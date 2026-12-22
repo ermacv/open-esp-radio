@@ -58,13 +58,13 @@ pub trait CoexistenceBlocks<C: oer_portable_mmio::Placement> {
 
 /// On the chip, the generated partition's whole coexistence blocks, which
 /// the reunion gives back.
-impl CoexistenceBlocks<oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>>
+impl CoexistenceBlocks<oer_portable_mmio::At<oer_chips_esp32s31_pac::instances::Coex>>
     for CoexistencePeripherals
 {
     fn grant_timer(
         &mut self,
     ) -> &mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<
-        oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>,
+        oer_portable_mmio::At<oer_chips_esp32s31_pac::instances::Coex>,
     > {
         &mut self.phy_grant_protect_timer
     }

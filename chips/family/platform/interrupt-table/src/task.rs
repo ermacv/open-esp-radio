@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use oer_portable_riscv::OnHart;
 
-use crate::{Controller, Entry, Here, InterruptSources};
+use crate::{Controller, Entry, Here, InterruptSources, SourceNumber};
 
 /// The part of a level task's entry: no source and no state. The task's
 /// state lies in its host's place.
@@ -15,7 +15,7 @@ use crate::{Controller, Entry, Here, InterruptSources};
 pub struct TaskPart;
 
 impl InterruptSources for TaskPart {
-    const SOURCES: &'static [u16] = &[];
+    const SOURCES: &'static [SourceNumber] = &[];
 }
 
 /// What a level task entry's vector enters: the task's host, which holds its

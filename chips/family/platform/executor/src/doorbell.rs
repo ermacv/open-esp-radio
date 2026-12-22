@@ -24,7 +24,7 @@ use crate::SoftwareInterrupt;
 use core::marker::PhantomData;
 
 use oer_chips_family_platform_interrupt_table::{
-    Bound, Context, Entry, InterruptSource, InterruptSources, request_direction,
+    Bound, Context, Entry, InterruptSource, InterruptSources, SourceNumber, request_direction,
     signal::{SignalExecutor, executor_context},
 };
 
@@ -52,10 +52,10 @@ pub struct DoorbellLine<B: Binding, const SWI: u8> {
 }
 
 /// Whether `source` is one of `sources`, at compile time.
-const fn holds(sources: &[u16], source: u16) -> bool {
+const fn holds(sources: &[SourceNumber], source: SourceNumber) -> bool {
     let mut rest = sources;
     while let [first, tail @ ..] = rest {
-        if *first == source {
+        if first.is(source) {
             return true;
         }
         rest = tail;
@@ -122,9 +122,9 @@ where
             if !request_direction(E::CONTEXT, Self::EXECUTOR) {
                 panic!("a request handler must be above its executor on the same hart");
             }
-            if Member::SOURCE
-                != software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>())
-            {
+            if !Member::SOURCE.is(software_interrupt_source::<PortOf<B>>(
+                SoftwareInterrupt::constant::<SWI>(),
+            )) {
                 panic!("the member is not the doorbell's software interrupt");
             }
             if !holds(<E::Part as InterruptSources>::SOURCES, Member::SOURCE) {
@@ -173,7 +173,7 @@ pub struct DoorbellAcknowledger<B: Binding, const SWI: u8> {
 }
 
 impl<B: Binding, const SWI: u8> InterruptSource for DoorbellAcknowledger<B, SWI> {
-    const SOURCE: u16 =
+    const SOURCE: SourceNumber =
         software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>());
 }
 

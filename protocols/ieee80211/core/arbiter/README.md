@@ -155,7 +155,8 @@ The coordinator
 cannot be copied into another owner. The crate uses the canonical strict
 lint block.
 
-Beacon schedules carry `BeaconInterval`, which rejects zero at construction.
+Beacon schedules carry the wire's `tsf::BeaconInterval`, a count of time units
+that is never zero.
 The arbiter and coordinator use the same TBTT grid: absences start at TBTT
 plus the guard, while a switch uses the TBTT itself. The next slot uses a
 checked difference, ceiling division, multiplication and addition; its cost

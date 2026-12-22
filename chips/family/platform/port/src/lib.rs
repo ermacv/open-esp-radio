@@ -50,6 +50,8 @@
 //!   its controller.
 
 use oer_portable_mmio::InterruptSource;
+#[cfg(chip_geometry)]
+use oer_portable_mmio::SourceNumber;
 
 mod level;
 pub use level::{LevelRun, LevelTaskLine, LevelWait};
@@ -257,9 +259,9 @@ pub struct ForeignHart {
 #[cfg(chip_geometry)]
 pub trait ExecutorPlatform {
     /// Sources of the software interrupt lines 0 through 3, in line order.
-    const SOFTWARE_SOURCES: [u16; 4];
+    const SOFTWARE_SOURCES: [SourceNumber; 4];
     /// Sources of comparators 0 through 2, in comparator order.
-    const ALARM_SOURCES: [u16; 3];
+    const ALARM_SOURCES: [SourceNumber; 3];
     /// The counter's ticks per microsecond.
     const TICKS_PER_MICROSECOND: u64;
     /// Software interrupt line 0's owner.
@@ -277,7 +279,7 @@ pub trait ExecutorPlatform {
     type Comparators: Comparators;
     /// Whether `source` is pending at `hart`'s interrupt matrix, without
     /// changing its route.
-    fn is_pending(hart: Hart, source: u16) -> bool;
+    fn is_pending(hart: Hart, source: SourceNumber) -> bool;
     /// Whether a debugger is attached to `hart`: a wait for an interrupt
     /// would stall its access.
     fn debugger_connected(hart: Hart) -> bool;

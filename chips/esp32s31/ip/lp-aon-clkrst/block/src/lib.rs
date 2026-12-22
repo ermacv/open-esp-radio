@@ -29,7 +29,7 @@ use oer_chips_esp32s31_pac::{
     lp_aonclkrst::{LpAonClkrstCpll, LpAonRadioClock},
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// The CPU PLL's divider pair (`LP_AONCLKRST_CPLL_DIV`): its rate is the
 /// 40 MHz XTAL times the feedback divider over the reference divider.
@@ -46,7 +46,7 @@ pub struct CpllDividers {
 
 /// The CPU PLL's divider word.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct CpllDivider<P: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>> {
+pub struct CpllDivider<P: Placement = At<instances::LpAonClkrst>> {
     part: LpAonClkrstCpll<P>,
 }
 
@@ -76,7 +76,7 @@ impl<P: Placement> CpllDivider<P> {
 
 /// LP-fast's source selector (`ROOT_CLK_CONF.FAST_CLK_SEL`).
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct LpFastClock<P: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>> {
+pub struct LpFastClock<P: Placement = At<instances::LpAonClkrst>> {
     part: LpAonRadioClock<P>,
 }
 

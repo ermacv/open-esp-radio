@@ -98,14 +98,6 @@ pub enum PeerQos {
     NonQos,
 }
 
-/// The More Data subfield of an MPDU sent from an AP: more bufferable units
-/// stay buffered for the peer, or none (IEEE Std 802.11-2020, 9.2.4.1.8).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MoreData {
-    Buffered,
-    Clear,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DataEncapPlan {
     /// The encoded 802.11 header, of `header_len` bytes. A hardware-generated
@@ -130,10 +122,6 @@ impl DataEncapPlan {
     /// Set the Protected Frame bit.
     pub(crate) const fn set_protected(&mut self) {
         self.set_control(self.control().with_protected(true));
-    }
-    /// Set the More Data bit.
-    pub(crate) const fn set_more_data(&mut self) {
-        self.set_control(self.control().with_more_data(true));
     }
     /// Set the Order bit: an HT Control field follows.
     pub(crate) const fn set_order(&mut self) {

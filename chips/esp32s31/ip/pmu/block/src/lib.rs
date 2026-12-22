@@ -31,7 +31,7 @@ pub use active::{ActivePower, Plls, Radio};
 
 use oer_chips_esp32s31_pac::{instances, pmu::PmuBootClock};
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// A PLL's lane in the PMU's immediate tie fields (`IMM_HP_CK_POWER_1`):
 /// each 4-bit tie field holds one bit per PLL.
@@ -73,7 +73,7 @@ pub struct PsramSupplyLevel {
 /// (`IMM_HP_CK_POWER_1`, write-trigger fields) and the PSRAM PHY's supply
 /// (`EXT_LDO_CTRL`, `PSRAM_CFG`).
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BootPower<P: Placement = Fixed<{ instances::pmu::BASE }>> {
+pub struct BootPower<P: Placement = At<instances::Pmu>> {
     part: PmuBootClock<P>,
 }
 

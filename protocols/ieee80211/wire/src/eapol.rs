@@ -100,12 +100,11 @@ impl ReplayCounter {
         self.0
     }
 
-    /// The counter after this one; `None` when it has no successor.
-    pub const fn next(self) -> Option<Self> {
-        match self.0.checked_add(1) {
-            Some(next) => Some(Self(next)),
-            None => None,
-        }
+    /// The counter after this one. It counts one handshake's frames from
+    /// zero, so its 64 bits never come to wrap.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
     }
 }
 
@@ -622,6 +621,11 @@ impl<const N: usize> EapolKeyBuffer<N> {
         self.length.prefix(&self.bytes)
     }
 
+    /// The place of the packet and its length there.
+    pub const fn bounded(&self) -> (&[u8; N], oer_portable_bounded::Length<N>) {
+        (&self.bytes, self.length)
+    }
+
     /// The packet as a checked view.
     pub fn key(&self) -> Result<EapolKey<'_>, EapolParseError> {
         EapolKey::parse(self.as_bytes())
@@ -825,12 +829,11 @@ mod tests {
 
     #[test]
     fn a_replay_counter_counts_up_to_its_last_value() {
-        assert_eq!(ReplayCounter::ZERO.next(), Some(ReplayCounter::new(1)));
+        assert_eq!(ReplayCounter::ZERO.next(), ReplayCounter::new(1));
         assert_eq!(
             ReplayCounter::new(u64::MAX - 1).next(),
-            Some(ReplayCounter::new(u64::MAX))
+            ReplayCounter::new(u64::MAX)
         );
-        assert_eq!(ReplayCounter::new(u64::MAX).next(), None);
         assert!(ReplayCounter::new(2) > ReplayCounter::new(1));
         assert_eq!(ReplayCounter::new(7).get(), 7);
     }

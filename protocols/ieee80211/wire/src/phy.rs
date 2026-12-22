@@ -37,6 +37,27 @@ pub enum LegacyRate {
 }
 
 impl LegacyRate {
+    /// The rate of `units` of 500 kbit/s, as a Supported Rates element counts
+    /// (IEEE Std 802.11-2020, 9.4.2.3), with `preamble` where it has a
+    /// choice; `None` for no rate of these.
+    pub const fn of_500_kbps(units: u8, preamble: DsssPreamble) -> Option<Self> {
+        Some(match units {
+            2 => Self::Dsss1M,
+            4 => Self::Dsss2M(preamble),
+            11 => Self::Cck5M5(preamble),
+            22 => Self::Cck11M(preamble),
+            12 => Self::Ofdm6M,
+            18 => Self::Ofdm9M,
+            24 => Self::Ofdm12M,
+            36 => Self::Ofdm18M,
+            48 => Self::Ofdm24M,
+            72 => Self::Ofdm36M,
+            96 => Self::Ofdm48M,
+            108 => Self::Ofdm54M,
+            _ => return None,
+        })
+    }
+
     /// The data rate in kb/s.
     pub const fn kbps(self) -> u32 {
         match self {

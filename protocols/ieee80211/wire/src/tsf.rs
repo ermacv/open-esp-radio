@@ -2,6 +2,8 @@
 //! the clock domain of a BSS's TSF, the Timestamp field beacons and probe
 //! responses carry, and the time unit beacon intervals and timeouts count in.
 
+use core::num::{NonZeroU16, NonZeroU64};
+
 use oer_portable_time::{DomainDuration, DomainInstant};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
@@ -49,6 +51,49 @@ impl TimeUnits {
         DomainDuration::from_micros((self.0 as u64).wrapping_mul(MICROS_PER_TIME_UNIT))
     }
 }
+
+/// The interval between an access point's target beacon transmission times:
+/// at least one time unit (IEEE Std 802.11-2020, 9.4.1.3 and 11.1.3.2).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct BeaconInterval(NonZeroU16);
+
+impl BeaconInterval {
+    /// The interval of `units`; `None` when they are zero.
+    pub const fn new(units: TimeUnits) -> Option<Self> {
+        match NonZeroU16::new(units.get()) {
+            Some(units) => Some(Self(units)),
+            None => None,
+        }
+    }
+
+    /// The interval in time units.
+    pub const fn units(self) -> TimeUnits {
+        TimeUnits::new(self.0.get())
+    }
+
+    /// The interval in microseconds.
+    pub fn micros(self) -> NonZeroU64 {
+        // The product is below 2^26: it does not saturate.
+        NonZeroU64::from(self.0).saturating_mul(MICROS)
+    }
+
+    /// The interval as a span of the domain `D`: the TSF's, or that of a
+    /// clock the target beacon transmission times are followed on.
+    pub fn span<D>(self) -> DomainDuration<D> {
+        DomainDuration::from_micros(self.micros().get())
+    }
+
+    /// How many intervals reach over `span`: none over no time.
+    pub fn covering<D>(self, span: DomainDuration<D>) -> u64 {
+        NonZeroU64::new(span.as_micros()).map_or(0, |span| span.div_ceil(self.micros()).get())
+    }
+}
+
+/// [`MICROS_PER_TIME_UNIT`] as a factor.
+const MICROS: NonZeroU64 = match NonZeroU64::new(MICROS_PER_TIME_UNIT) {
+    Some(micros) => micros,
+    None => panic!("a time unit is not zero"),
+};
 
 /// A count of time units in the 32-bit Timeout Interval Value of an
 /// association comeback time (IEEE Std 802.11-2020 9.4.2.48, Timeout
@@ -117,6 +162,33 @@ mod tests {
             u64::from(u32::MAX) * 1024
         );
         assert_eq!(ComebackTime::new(3).get(), 3);
+    }
+
+    /// The intervals over a span are rounded up, to the end of time.
+    #[test]
+    fn a_beacon_interval_covers_a_span_and_is_never_zero() {
+        assert_eq!(BeaconInterval::new(TimeUnits::ZERO), None);
+        let covering = |units, span| {
+            BeaconInterval::new(TimeUnits::new(units))
+                .unwrap()
+                .covering(TsfDuration::from_micros(span))
+        };
+        let longest = u64::from(u16::MAX) * 1_024;
+        for (units, span, expected) in [
+            (1, 0, 0),
+            (1, 1, 1),
+            (1, 1_024, 1),
+            (1, 1_025, 2),
+            (100, 102_400, 1),
+            (100, 102_401, 2),
+            (u16::MAX, longest, 1),
+            (u16::MAX, longest + 1, 2),
+            (1, u64::MAX, 1 << 54),
+        ] {
+            assert_eq!(covering(units, span), expected, "{units} over {span}");
+        }
+        let interval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+        assert_eq!(interval.span::<Ieee80211Tsf>().as_micros(), 102_400);
     }
 
     #[test]

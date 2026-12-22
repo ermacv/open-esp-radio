@@ -23,7 +23,7 @@ use oer_chips_esp32s31_pac::{
     instances,
     timg::{Timg0Wdt, Timg1Wdt, wdtwprotect::WdtWkey},
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -33,7 +33,7 @@ macro_rules! main_watchdog {
     ($(#[$doc:meta])* $device:ident, $part:ident, $instance:ident) => {
         $(#[$doc])*
         #[must_use = "dropping a register owner permanently loses its register authority"]
-        pub struct $device<P: Placement = Fixed<{ instances::$instance::BASE }>> {
+        pub struct $device<P: Placement = At<instances::$instance>> {
             words: $part<P>,
         }
 
@@ -67,7 +67,7 @@ main_watchdog!(
     /// protection; its owner stops it.
     MainWatchdog0,
     Timg0Wdt,
-    timg0
+    Timg0
 );
 
 main_watchdog!(
@@ -75,5 +75,5 @@ main_watchdog!(
     /// group runs.
     MainWatchdog1,
     Timg1Wdt,
-    timg1
+    Timg1
 );

@@ -34,7 +34,8 @@ impl<const SOURCE: u16> Drop for Owned<SOURCE> {
 impl<const SOURCE: u16> oer_chips_family_platform_interrupt_table::InterruptSource
     for Owned<SOURCE>
 {
-    const SOURCE: u16 = SOURCE;
+    const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber =
+        oer_chips_family_platform_interrupt_table::SourceNumber::new(SOURCE);
 }
 fn on_owned<const SOURCE: u16>(_: &mut Owned<SOURCE>) {}
 /// A level task's part: no source.
@@ -45,7 +46,7 @@ impl Drop for OwnedTask {
     }
 }
 impl oer_chips_family_platform_interrupt_table::InterruptSources for OwnedTask {
-    const SOURCES: &'static [u16] = &[];
+    const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = &[];
 }
 fn on_task(_: &mut OwnedTask) {}
 oer_chips_family_platform_interrupt_table::interrupt_table! {

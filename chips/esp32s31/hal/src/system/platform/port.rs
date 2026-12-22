@@ -9,7 +9,7 @@
 use oer_chips_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
 use oer_chips_family_platform_port as port;
 use oer_portable_memory::zeroed::ZeroedOnce;
-use oer_portable_mmio::InterruptSource;
+use oer_portable_mmio::{InterruptSource, SourceNumber};
 
 use crate::peripherals::{
     software_interrupt::{
@@ -150,7 +150,7 @@ impl port::SecondaryStart for Port {
 
 impl port::ExecutorPlatform for Port {
     /// Sources of `FROM_CPU_INTR0..3`, in line order.
-    const SOFTWARE_SOURCES: [u16; 4] = [
+    const SOFTWARE_SOURCES: [SourceNumber; 4] = [
         FromCpu0Irq::SOURCE,
         FromCpu1Irq::SOURCE,
         FromCpu2Irq::SOURCE,
@@ -158,7 +158,7 @@ impl port::ExecutorPlatform for Port {
     ];
 
     /// Sources of `SYSTIMER_TARGET0..2`, in comparator order.
-    const ALARM_SOURCES: [u16; 3] = [
+    const ALARM_SOURCES: [SourceNumber; 3] = [
         <SystimerAlarm0 as InterruptSource>::SOURCE,
         <SystimerAlarm1 as InterruptSource>::SOURCE,
         <SystimerAlarm2 as InterruptSource>::SOURCE,
@@ -176,7 +176,7 @@ impl port::ExecutorPlatform for Port {
     /// Whether `source` is pending at the checked hart's bank, without
     /// changing its route. The caller supplies its current hart's identity.
     #[inline(always)]
-    fn is_pending(hart: port::Hart, source: u16) -> bool {
+    fn is_pending(hart: port::Hart, source: SourceNumber) -> bool {
         interrupt_controller::is_pending(self::hart(hart), source)
     }
 
@@ -275,7 +275,10 @@ mod tests {
     fn nothing_is_pending_before_the_bank_is_published() {
         // The host test binary never splits the root's interrupt matrix.
         for hart in oer_chips_family_platform_port::Hart::ALL {
-            assert!(!Port::is_pending(hart, 68));
+            assert!(!Port::is_pending(
+                hart,
+                oer_portable_mmio::SourceNumber::new(68)
+            ));
             assert!(!Port::debugger_connected(hart));
         }
     }

@@ -104,7 +104,8 @@ pub(crate) struct Irq(pub(crate) Shared);
 
 impl oer_chips_family_platform_interrupt_table::InterruptSource for Irq {
     // Synthetic source in the host controller, independent of chip identities.
-    const SOURCE: u16 = 0;
+    const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber =
+        oer_chips_family_platform_interrupt_table::SourceNumber::new(0);
 }
 
 oer_chips_family_platform_interrupt_table::__fake_controller!();

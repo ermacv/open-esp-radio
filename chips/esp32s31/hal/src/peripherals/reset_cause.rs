@@ -14,7 +14,7 @@
 
 pub use oer_chips_esp32s31_pac::lp_aonclkrst::hpcore_reset_cause::HpcoreResetCause;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 use oer_chips_esp32s31_pac::{
     instances, lp_aonclkrst::LpAonResetCause, ownership::ResetCausePeripherals,
@@ -54,9 +54,7 @@ impl ResetCause {
 
 /// The reset-cause words of both HP cores.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct ResetCauseRegisters<P: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>>(
-    LpAonResetCause<P>,
-);
+pub struct ResetCauseRegisters<P: Placement = At<instances::LpAonClkrst>>(LpAonResetCause<P>);
 
 impl ResetCauseRegisters {
     /// Own the root's reset-cause partition.

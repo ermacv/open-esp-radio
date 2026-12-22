@@ -153,7 +153,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # #[derive(Default)]
 /// # pub struct UpperPart;
 /// # impl oer_chips_family_platform_interrupt_table::InterruptSources for UpperPart {
-/// #     const SOURCES: &'static [u16] = &[];
+/// #     const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = &[];
 /// # }
 /// # pub fn on_keeper(_: &mut KeeperPart) {}
 /// # pub fn on_upper(_: &mut UpperPart) {}

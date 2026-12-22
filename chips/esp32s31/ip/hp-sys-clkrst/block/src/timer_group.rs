@@ -28,14 +28,14 @@ use oer_chips_esp32s31_pac::{
     },
     instances,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
 
 /// Timer group zero's clock word.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct TimerGroup0Clock<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
+pub struct TimerGroup0Clock<P: Placement = At<instances::HpSysClkrst>> {
     word: HpSysClkrstTimg0<P>,
 }
 
@@ -59,14 +59,14 @@ impl<P: Placement> TimerGroup0Clock<P> {
 
 /// Timer group one's clock and reset word, as the split gives it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct TimerGroup1Clock<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
+pub struct TimerGroup1Clock<P: Placement = At<instances::HpSysClkrst>> {
     word: HpSysClkrstTimg1<P>,
 }
 
 /// Timer group one running from its reset, its word held so that nothing
 /// resets the group again.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct TimerGroup1Running<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
+pub struct TimerGroup1Running<P: Placement = At<instances::HpSysClkrst>> {
     /// Held, never written: no other owner reaches the group's reset.
     _word: HpSysClkrstTimg1<P>,
 }

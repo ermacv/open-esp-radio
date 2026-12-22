@@ -31,7 +31,7 @@
 //! - **Who may share a block.** A block whose words list [`SharedRegisters`]
 //!   (the generator's shared blocks: side-effect-free reads, write-trigger
 //!   strobes and one-field registers stored whole) is written through
-//!   `&self` with [`Block::write_shared`]; at a [`Fixed`] address it is
+//!   `&self` with [`Block::write_shared`]; at an instance ([`At`]) it is
 //!   `Sync`, so one owner in a `static` serves every execution context.
 //! - **Field values** are the PAC's own type (`Bits` of the generated
 //!   root): a value is cut to a field only there.
@@ -124,7 +124,7 @@ impl DeviceWord {
     #[inline(always)]
     fn load(self) -> u32 {
         // SAFETY: the private callers check this aligned word belongs to
-        // their Block, Part or Reader. Fixed words satisfy assume_owned's
+        // their Block, Part or Reader. An instance's words satisfy assume_owned's
         // device-register promise. Host words stay within their live borrow;
         // host authorities are !Send/!Sync, so no CPU access races this load.
         unsafe { self.0.read_volatile() }
@@ -167,7 +167,7 @@ impl DeviceByte {
         // `OWNED_BYTES`, `OBSERVED_BYTES`), or a byte another claimed block
         // holds that it only reads (`OBSERVED_SHARED_BYTES`: a shared block's
         // byte that reads without a side effect), as for a word
-        // (`DeviceWord::load`); a byte has no alignment to keep. Fixed bytes
+        // (`DeviceWord::load`); a byte has no alignment to keep. An instance's bytes
         // satisfy assume_owned's device-register promise, which a read of a
         // shared block's byte keeps: the shared block's stores are whole-byte
         // device writes outside Rust memory. Host bytes lie inside the live
@@ -189,77 +189,100 @@ impl DeviceByte {
     }
 }
 
-/// Where a register block lives: device registers at a fixed address
-/// ([`Fixed`]) or host memory ([`Host`]). Only this crate implements it.
+/// Where a register block lives: device registers at an instance's base
+/// ([`At`]) or host memory ([`Host`]). Only this crate implements it.
 pub trait Placement: sealed::Sealed {}
 
-/// Device registers at the fixed address `BASE`.
+/// One hardware block of a chip, as a type of its own: the chip declares it
+/// beside its base, and what else is one instance's alone (the interrupt
+/// source an output of it is wired to) is asked of this type.
+///
+/// It is a name and gives no access: a block at it is made only by
+/// [`assume_owned`].
+pub trait Instance {
+    /// The address of the block's first word.
+    const BASE: usize;
+}
+
+/// The device registers of the instance `I`.
 ///
 /// It is made only by [`assume_owned`], so its existence is the promise that
 /// the block's words are its alone. It is `Send` (an owner moves between
-/// execution contexts). A block or part carries its sharing restriction.
-pub struct Fixed<const BASE: usize> {
-    _owner: PhantomData<()>,
+/// execution contexts), whatever `I` is: no value of `I` is in it. A block
+/// or part carries its sharing restriction.
+pub struct At<I: Instance> {
+    _instance: PhantomData<fn() -> I>,
 }
 
-/// The device word at byte `offset` from `BASE`.
+/// The device word at byte `offset` from the base of `I`.
 #[inline(always)]
-fn fixed_word<const BASE: usize>(offset: usize) -> *mut u32 {
-    core::ptr::with_exposed_provenance_mut(BASE.wrapping_add(offset))
+fn device_word<I: Instance>(offset: usize) -> *mut u32 {
+    core::ptr::with_exposed_provenance_mut(I::BASE.wrapping_add(offset))
 }
 
-impl<const BASE: usize> sealed::Sealed for Fixed<BASE> {
-    type Reading = FixedReading<BASE>;
+impl<I: Instance> sealed::Sealed for At<I> {
+    type Reading = AtReading<I>;
 
     #[inline(always)]
     fn load(&self, offset: usize) -> u32 {
-        DeviceWord(fixed_word::<BASE>(offset)).load()
+        DeviceWord(device_word::<I>(offset)).load()
     }
 
     #[inline(always)]
     fn store(&self, offset: usize, value: u32) {
-        DeviceWord(fixed_word::<BASE>(offset)).store(value);
+        DeviceWord(device_word::<I>(offset)).store(value);
     }
 
     #[inline(always)]
     fn load_byte(&self, offset: usize) -> u32 {
-        DeviceByte::at(fixed_word::<BASE>, offset).load()
+        DeviceByte::at(device_word::<I>, offset).load()
     }
 
     #[inline(always)]
     fn store_byte(&self, offset: usize, value: u32) {
-        DeviceByte::at(fixed_word::<BASE>, offset).store(value);
+        DeviceByte::at(device_word::<I>, offset).store(value);
     }
 
     fn duplicate(&self) -> Self {
         Self {
-            _owner: PhantomData,
+            _instance: PhantomData,
         }
     }
 
-    fn reading(self) -> FixedReading<BASE> {
-        FixedReading
+    fn reading(self) -> AtReading<I> {
+        AtReading {
+            _instance: PhantomData,
+        }
     }
 }
 
-/// The read-only handle on device registers at `BASE` a [`Reader`] keeps:
+/// The read-only handle on the device registers of `I` a [`Reader`] keeps:
 /// `Copy`, `Send` and `Sync`, since it only reads.
-#[derive(Clone, Copy)]
-pub struct FixedReading<const BASE: usize>;
+pub struct AtReading<I: Instance> {
+    _instance: PhantomData<fn() -> I>,
+}
 
-impl<const BASE: usize> sealed::Reading for FixedReading<BASE> {
+impl<I: Instance> Clone for AtReading<I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<I: Instance> Copy for AtReading<I> {}
+
+impl<I: Instance> sealed::Reading for AtReading<I> {
     #[inline(always)]
     fn load(&self, offset: usize) -> u32 {
-        DeviceWord(fixed_word::<BASE>(offset)).load()
+        DeviceWord(device_word::<I>(offset)).load()
     }
 
     #[inline(always)]
     fn load_byte(&self, offset: usize) -> u32 {
-        DeviceByte::at(fixed_word::<BASE>, offset).load()
+        DeviceByte::at(device_word::<I>, offset).load()
     }
 }
 
-impl<const BASE: usize> Placement for Fixed<BASE> {}
+impl<I: Instance> Placement for At<I> {}
 
 /// Host memory standing in for a register block in a test.
 pub struct Host<'a> {
@@ -396,7 +419,7 @@ pub mod sharing {
 /// only for a policy's shared block, whose registers it checks are of these
 /// kinds; the marker grants this trait.
 ///
-/// Only such a block is `Sync`; an ordinary block at a fixed address is not:
+/// Only such a block is `Sync`; an ordinary block of device registers is not:
 ///
 /// ```compile_fail,E0277
 /// struct Words;
@@ -404,12 +427,39 @@ pub mod sharing {
 ///     type Sharing = oer_portable_mmio::sharing::Owned;
 ///     const WORDS: &'static [usize] = &[0];
 /// }
+/// struct Block0;
+/// impl oer_portable_mmio::Instance for Block0 {
+///     const BASE: usize = 0x1000;
+/// }
 /// fn sync<T: Sync>() {}
-/// sync::<oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x1000>, Words>>();
+/// sync::<oer_portable_mmio::Block<oer_portable_mmio::At<Block0>, Words>>();
 /// ```
 pub trait SharedRegisters: Registers<Sharing = sharing::Shared> {}
 
 impl<R: Registers<Sharing = sharing::Shared>> SharedRegisters for R {}
+
+/// The number of a source of a chip's interrupt matrix. Which numbers the
+/// matrix has is the chip's, checked where a source is routed.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[repr(transparent)]
+pub struct SourceNumber(u16);
+
+impl SourceNumber {
+    /// The source numbered `number`.
+    pub const fn new(number: u16) -> Self {
+        Self(number)
+    }
+
+    /// Its number, for a table's index and a register's word.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// Whether it is `other`, in a constant too.
+    pub const fn is(self, other: Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 /// The interrupt-matrix source of a register owner's interrupt: the owner
 /// a handler holds (the interrupt side of a divided block, or the whole
@@ -418,7 +468,7 @@ impl<R: Registers<Sharing = sharing::Shared>> SharedRegisters for R {}
 /// register access.
 pub trait InterruptSource {
     /// The source number of the chip's interrupt matrix.
-    const SOURCE: u16;
+    const SOURCE: SourceNumber;
 }
 
 /// Every interrupt-matrix source a register owner's handler serves: the one
@@ -428,21 +478,21 @@ pub trait InterruptSource {
 /// source is expected; it grants no register access.
 pub trait InterruptSources {
     /// The source numbers of the chip's interrupt matrix, each once.
-    const SOURCES: &'static [u16];
+    const SOURCES: &'static [SourceNumber];
 }
 
 impl<T: InterruptSource + ?Sized> InterruptSources for T {
-    const SOURCES: &'static [u16] = &[T::SOURCE];
+    const SOURCES: &'static [SourceNumber] = &[T::SOURCE];
 }
 
 /// Blocks of device registers one promise of [`assume_owned`] makes: a
-/// [`Block`] at a [`Fixed`] address, or a tuple of up to eight claims.
+/// [`Block`] at an instance ([`At`]), or a tuple of up to eight claims.
 pub trait Claim: sealed::Claimed {}
 
-impl<const BASE: usize, R: Registers> sealed::Claimed for Block<Fixed<BASE>, R> {
+impl<I: Instance, R: Registers> sealed::Claimed for Block<At<I>, R> {
     fn claimed(_promise: &sealed::Promise) -> Self {
         const {
-            if !(BASE.is_multiple_of(4)
+            if !(I::BASE.is_multiple_of(4)
                 && !(R::WORDS.is_empty() && R::BYTES.is_empty())
                 && ascending(R::WORDS))
             {
@@ -455,15 +505,15 @@ impl<const BASE: usize, R: Registers> sealed::Claimed for Block<Fixed<BASE>, R> 
                 panic!("a block's observed shared bytes ascend and are none of its words or bytes");
             };
             if !(match block_end::<R>() {
-                Some(end) => BASE.checked_add(end).is_some(),
+                Some(end) => I::BASE.checked_add(end).is_some(),
                 None => false,
             }) {
                 panic!("a claimed block lies inside the address space");
             };
         };
         Block {
-            place: Fixed {
-                _owner: PhantomData,
+            place: At {
+                _instance: PhantomData,
             },
             registers: PhantomData,
             sharing: PhantomData,
@@ -471,7 +521,7 @@ impl<const BASE: usize, R: Registers> sealed::Claimed for Block<Fixed<BASE>, R> 
     }
 }
 
-impl<const BASE: usize, R: Registers> Claim for Block<Fixed<BASE>, R> {}
+impl<I: Instance, R: Registers> Claim for Block<At<I>, R> {}
 
 macro_rules! tuple_claims {
     ($($claim:ident),+) => {
@@ -502,7 +552,11 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 ///     type Sharing = oer_portable_mmio::sharing::Owned;
 ///     const WORDS: &'static [usize] = &[0];
 /// }
-/// let block: oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x1000>, Control> = oer_portable_mmio::assume_owned();
+/// struct Block0;
+/// impl oer_portable_mmio::Instance for Block0 {
+///     const BASE: usize = 0x1000;
+/// }
+/// let block: oer_portable_mmio::Block<oer_portable_mmio::At<Block0>, Control> = oer_portable_mmio::assume_owned();
 /// ```
 ///
 /// # Safety
@@ -1061,7 +1115,7 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
     }
 }
 
-impl<const BASE: usize, R: Registers> Block<Fixed<BASE>, R> {
+impl<I: Instance, R: Registers> Block<At<I>, R> {
     /// The block again, from the two parts of one split.
     ///
     /// The parts are of the one split there is: device-register blocks come
@@ -1071,10 +1125,7 @@ impl<const BASE: usize, R: Registers> Block<Fixed<BASE>, R> {
     ///
     /// Together they own every word of the block, checked at compile time, so
     /// no third part of a division is still out.
-    pub fn join<A: Words, B: Words>(
-        first: Part<Fixed<BASE>, R, A>,
-        second: Part<Fixed<BASE>, R, B>,
-    ) -> Self {
+    pub fn join<A: Words, B: Words>(first: Part<At<I>, R, A>, second: Part<At<I>, R, B>) -> Self {
         const {
             if !(owners_cover(R::WORDS, A::OWNED, B::OWNED)) {
                 panic!("the joined parts own every word of the block");
@@ -1432,7 +1483,11 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
 ///     const OWNED: &'static [usize] = &[0];
 ///     const OBSERVED: &'static [usize] = &[];
 /// }
-/// fn give_up(block: oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x1000>, Words>) {
+/// struct Block0;
+/// impl oer_portable_mmio::Instance for Block0 {
+///     const BASE: usize = 0x1000;
+/// }
+/// fn give_up(block: oer_portable_mmio::Block<oer_portable_mmio::At<Block0>, Words>) {
 ///     let mut reader = block.into_reader::<Words>();
 ///     reader.write::<0>(1);
 /// }

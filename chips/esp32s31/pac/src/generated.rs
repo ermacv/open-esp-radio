@@ -434,13 +434,13 @@ pub enum Interrupt {
 impl Interrupt {
     /// The source's number in the interrupt matrix.
     #[inline]
-    pub const fn source(self) -> u16 {
-        self as u16
+    pub const fn source(self) -> oer_portable_mmio::SourceNumber {
+        oer_portable_mmio::SourceNumber::new(self as u16)
     }
 
     /// The source numbered `source`, if the chip has one.
-    pub const fn from_source(source: u16) -> Option<Self> {
-        match source {
+    pub const fn from_source(source: oer_portable_mmio::SourceNumber) -> Option<Self> {
+        match source.get() {
             0 => Some(Self::SYS_ICM),
             1 => Some(Self::AXI_PERF_MON),
             2 => Some(Self::USB_SERIAL_JTAG),
@@ -615,7 +615,7 @@ impl Interrupt {
     }
 }
 
-/// The MMIO instances of the root: their bases and interrupt sources.
+/// The MMIO instances of the root: their types, bases and interrupt sources.
 pub mod instances {
     /// The `LP_APM` instance of [`LP_APM`](super::lp_apm).
     ///
@@ -625,6 +625,14 @@ pub mod instances {
         pub const BASE: usize = 0x20706c00;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0xc0;
+    }
+
+    /// The `LP_APM` instance as a type: `oer_portable_mmio::At<LpApm>` is the
+    /// place of its device registers.
+    pub struct LpApm;
+
+    impl oer_portable_mmio::Instance for LpApm {
+        const BASE: usize = lp_apm::BASE;
     }
 
     /// The `HP_APM` instance of [`HP_APM`](super::hp_apm).
@@ -637,6 +645,14 @@ pub mod instances {
         pub const SIZE: usize = 0xc8;
     }
 
+    /// The `HP_APM` instance as a type: `oer_portable_mmio::At<HpApm>` is the
+    /// place of its device registers.
+    pub struct HpApm;
+
+    impl oer_portable_mmio::Instance for HpApm {
+        const BASE: usize = hp_apm::BASE;
+    }
+
     /// The `HP_MEM_APM` instance of [`HP_MEM_APM`](super::hp_mem_apm).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L56.
@@ -645,6 +661,14 @@ pub mod instances {
         pub const BASE: usize = 0x20504800;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0xc8;
+    }
+
+    /// The `HP_MEM_APM` instance as a type: `oer_portable_mmio::At<HpMemApm>` is the
+    /// place of its device registers.
+    pub struct HpMemApm;
+
+    impl oer_portable_mmio::Instance for HpMemApm {
+        const BASE: usize = hp_mem_apm::BASE;
     }
 
     /// The `CLIC` instance of [`CLIC`](super::clic).
@@ -657,6 +681,14 @@ pub mod instances {
         pub const SIZE: usize = 0x10c0;
     }
 
+    /// The `CLIC` instance as a type: `oer_portable_mmio::At<Clic>` is the
+    /// place of its device registers.
+    pub struct Clic;
+
+    impl oer_portable_mmio::Instance for Clic {
+        const BASE: usize = clic::BASE;
+    }
+
     /// The `FE` instance of [`FE`](super::fe).
     ///
     /// SOURCE: ESP_IDF_ESP32S31_MODEM_REG_BASE.
@@ -665,6 +697,14 @@ pub mod instances {
         pub const BASE: usize = 0x20100000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0xc24;
+    }
+
+    /// The `FE` instance as a type: `oer_portable_mmio::At<Fe>` is the
+    /// place of its device registers.
+    pub struct Fe;
+
+    impl oer_portable_mmio::Instance for Fe {
+        const BASE: usize = fe::BASE;
     }
 
     /// The `BT_MAC` instance of [`BT_MAC`](super::bt_mac).
@@ -684,6 +724,14 @@ pub mod instances {
             super::super::Interrupt::MODEM_BT_MAC_INT1;
     }
 
+    /// The `BT_MAC` instance as a type: `oer_portable_mmio::At<BtMac>` is the
+    /// place of its device registers.
+    pub struct BtMac;
+
+    impl oer_portable_mmio::Instance for BtMac {
+        const BASE: usize = bt_mac::BASE;
+    }
+
     /// The `BT_BB` instance of [`BT_BB`](super::bt_bb).
     ///
     /// SOURCE: BLOB_LIBBTBB_BT_BB_V2_ACCESSORS, BLOB_LIBBTBB_BLE_TX_CONFIG_CHECK, BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST, BLOB_LIBBTBB_CHANNEL_POWER_CONTROL, BLOB_LIBBTBB_GAUSSIAN_COEFFICIENTS, BLOB_LIBBTBB_BT_TX_SET, BLOB_LIBBTBB_BT_AGC_RESTART_SET, BLOB_LIBBTBB_SHARED_TX_TIMING_INIT, S31_MMIO_MODEM_RADIO_CORE_LOW, BLOB_LIBBTBB_BT_CTE_ACCESSORS, BLOB_LIBRFTEST_ADCTRIG, BLOB_LIBRFTEST_SET_DUMP_MODE, BLOB_LIBRFTEST_PRINT_DUMP_DATA, ESP_IDF_25FE69F_S31_PHY_RETENTION, BLOB_LIBPHY_PHY_DEBUG_REG_CHECK, BLOB_LIBBTBB_BT_BB_V2_RX_SET_SLICE, BLOB_LIBBTBB_BT_AGC_BASIC_RUNTIME, BLOB_LIBBTBB_BT_RX_SETUP, BLOB_LIBBTBB_SHARED_RX_INIT, BLOB_LIBBTBB_BT_BB_V2_INIT.
@@ -701,6 +749,14 @@ pub mod instances {
             super::super::Interrupt::MODEM_BT_BB_NMI;
     }
 
+    /// The `BT_BB` instance as a type: `oer_portable_mmio::At<BtBb>` is the
+    /// place of its device registers.
+    pub struct BtBb;
+
+    impl oer_portable_mmio::Instance for BtBb {
+        const BASE: usize = bt_bb::BASE;
+    }
+
     /// The `IEEE802154` instance of [`IEEE802154`](super::ieee802154).
     ///
     /// SOURCE: S31_REG_BASE.
@@ -712,6 +768,14 @@ pub mod instances {
 
         /// The interrupt source of the instance.
         pub const MODEM_ZB_MAC: super::super::Interrupt = super::super::Interrupt::MODEM_ZB_MAC;
+    }
+
+    /// The `IEEE802154` instance as a type: `oer_portable_mmio::At<Ieee802154>` is the
+    /// place of its device registers.
+    pub struct Ieee802154;
+
+    impl oer_portable_mmio::Instance for Ieee802154 {
+        const BASE: usize = ieee802154::BASE;
     }
 
     /// The `WIFI_MAC` instance of [`WIFI_MAC`](super::wifi_mac).
@@ -731,6 +795,14 @@ pub mod instances {
             super::super::Interrupt::MODEM_WIFI_MAC_NMI;
     }
 
+    /// The `WIFI_MAC` instance as a type: `oer_portable_mmio::At<WifiMac>` is the
+    /// place of its device registers.
+    pub struct WifiMac;
+
+    impl oer_portable_mmio::Instance for WifiMac {
+        const BASE: usize = wifi_mac::BASE;
+    }
+
     /// The `WIFI_BB` instance of [`WIFI_BB`](super::wifi_bb).
     ///
     /// SOURCE: ESP_IDF_ESP32S31_MODEM_REG_BASE.
@@ -744,6 +816,14 @@ pub mod instances {
         pub const MODEM_WIFI_BB: super::super::Interrupt = super::super::Interrupt::MODEM_WIFI_BB;
     }
 
+    /// The `WIFI_BB` instance as a type: `oer_portable_mmio::At<WifiBb>` is the
+    /// place of its device registers.
+    pub struct WifiBb;
+
+    impl oer_portable_mmio::Instance for WifiBb {
+        const BASE: usize = wifi_bb::BASE;
+    }
+
     /// The `WIFI_BB_BRX` instance of [`WIFI_BB_BRX`](super::wifi_bb_brx).
     ///
     /// SOURCE: ESP_IDF_ESP32S31_MODEM_REG_BASE.
@@ -752,6 +832,14 @@ pub mod instances {
         pub const BASE: usize = 0x20108000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x80;
+    }
+
+    /// The `WIFI_BB_BRX` instance as a type: `oer_portable_mmio::At<WifiBbBrx>` is the
+    /// place of its device registers.
+    pub struct WifiBbBrx;
+
+    impl oer_portable_mmio::Instance for WifiBbBrx {
+        const BASE: usize = wifi_bb_brx::BASE;
     }
 
     /// The `MODEM_TIMER` instance of [`MODEM_TIMER`](super::modem_timer).
@@ -764,6 +852,14 @@ pub mod instances {
         pub const SIZE: usize = 0x180;
     }
 
+    /// The `MODEM_TIMER` instance as a type: `oer_portable_mmio::At<ModemTimer>` is the
+    /// place of its device registers.
+    pub struct ModemTimer;
+
+    impl oer_portable_mmio::Instance for ModemTimer {
+        const BASE: usize = modem_timer::BASE;
+    }
+
     /// The `MODEM_ETM` instance of [`MODEM_ETM`](super::modem_etm).
     ///
     /// SOURCE: ESP_IDF_ESP32S31_MODEM_REG_BASE.
@@ -772,6 +868,14 @@ pub mod instances {
         pub const BASE: usize = 0x20108800;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x148;
+    }
+
+    /// The `MODEM_ETM` instance as a type: `oer_portable_mmio::At<ModemEtm>` is the
+    /// place of its device registers.
+    pub struct ModemEtm;
+
+    impl oer_portable_mmio::Instance for ModemEtm {
+        const BASE: usize = modem_etm::BASE;
     }
 
     /// The `MODEM_DATADUMP` instance of [`MODEM_DATADUMP`](super::modem_datadump).
@@ -784,6 +888,14 @@ pub mod instances {
         pub const SIZE: usize = 0x1c;
     }
 
+    /// The `MODEM_DATADUMP` instance as a type: `oer_portable_mmio::At<ModemDatadump>` is the
+    /// place of its device registers.
+    pub struct ModemDatadump;
+
+    impl oer_portable_mmio::Instance for ModemDatadump {
+        const BASE: usize = modem_datadump::BASE;
+    }
+
     /// The `BLE_ACCELERATOR` instance of [`BLE_ACCELERATOR`](super::ble_accelerator).
     ///
     /// SOURCE: BLOB_LIBBLE_PHY_INIT_REGISTERS, BLOB_LIBBLE_HW_ENCRYPT_BLOCK, BLOB_LIBBLE_HW_RESOLV_LIST_SEARCH, S31_MMIO_MODEM_RADIO_CORE_LOW.
@@ -792,6 +904,14 @@ pub mod instances {
         pub const BASE: usize = 0x20109800;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0xd4;
+    }
+
+    /// The `BLE_ACCELERATOR` instance as a type: `oer_portable_mmio::At<BleAccelerator>` is the
+    /// place of its device registers.
+    pub struct BleAccelerator;
+
+    impl oer_portable_mmio::Instance for BleAccelerator {
+        const BASE: usize = ble_accelerator::BASE;
     }
 
     /// The `MODEM_SYSCON` instance of [`MODEM_SYSCON`](super::modem_syscon).
@@ -804,6 +924,14 @@ pub mod instances {
         pub const SIZE: usize = 0x34;
     }
 
+    /// The `MODEM_SYSCON` instance as a type: `oer_portable_mmio::At<ModemSyscon>` is the
+    /// place of its device registers.
+    pub struct ModemSyscon;
+
+    impl oer_portable_mmio::Instance for ModemSyscon {
+        const BASE: usize = modem_syscon::BASE;
+    }
+
     /// The `BTDM` instance of [`BTDM`](super::btdm).
     ///
     /// SOURCE: S31_MMIO_MODEM_RADIO_CORE_MID, BLOB_LIBBTDM_SCHEDULER_LIFECYCLE, BLOB_LIBBTDM_SCHEDULER_HEAD_PUBLICATION, PUBLIC_ESP32S31_BT_SCHEDULER_ROLES.
@@ -812,6 +940,14 @@ pub mod instances {
         pub const BASE: usize = 0x2010a000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x10f4;
+    }
+
+    /// The `BTDM` instance as a type: `oer_portable_mmio::At<Btdm>` is the
+    /// place of its device registers.
+    pub struct Btdm;
+
+    impl oer_portable_mmio::Instance for Btdm {
+        const BASE: usize = btdm::BASE;
     }
 
     /// The `MODEM_PWR` instance of [`MODEM_PWR`](super::modem_pwr).
@@ -830,6 +966,14 @@ pub mod instances {
         pub const MODEM_LP_TIMER: super::super::Interrupt = super::super::Interrupt::MODEM_LP_TIMER;
     }
 
+    /// The `MODEM_PWR` instance as a type: `oer_portable_mmio::At<ModemPwr>` is the
+    /// place of its device registers.
+    pub struct ModemPwr;
+
+    impl oer_portable_mmio::Instance for ModemPwr {
+        const BASE: usize = modem_pwr::BASE;
+    }
+
     /// The `MODEM_LPCON` instance of [`MODEM_LPCON`](super::modem_lpcon).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_REG_BASE_H_L22.
@@ -838,6 +982,14 @@ pub mod instances {
         pub const BASE: usize = 0x2010f000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x5c;
+    }
+
+    /// The `MODEM_LPCON` instance as a type: `oer_portable_mmio::At<ModemLpcon>` is the
+    /// place of its device registers.
+    pub struct ModemLpcon;
+
+    impl oer_portable_mmio::Instance for ModemLpcon {
+        const BASE: usize = modem_lpcon::BASE;
     }
 
     /// The `COEX` instance of [`COEX`](super::coex).
@@ -853,6 +1005,14 @@ pub mod instances {
         pub const MODEM_COEX: super::super::Interrupt = super::super::Interrupt::MODEM_COEX;
     }
 
+    /// The `COEX` instance as a type: `oer_portable_mmio::At<Coex>` is the
+    /// place of its device registers.
+    pub struct Coex;
+
+    impl oer_portable_mmio::Instance for Coex {
+        const BASE: usize = coex::BASE;
+    }
+
     /// The `I2C_ANA_MST` instance of [`I2C_ANA_MST`](super::i2c_ana_mst).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_REG_BASE_H_L24.
@@ -866,6 +1026,14 @@ pub mod instances {
         pub const MODEM_I2C_MST: super::super::Interrupt = super::super::Interrupt::MODEM_I2C_MST;
     }
 
+    /// The `I2C_ANA_MST` instance as a type: `oer_portable_mmio::At<I2cAnaMst>` is the
+    /// place of its device registers.
+    pub struct I2cAnaMst;
+
+    impl oer_portable_mmio::Instance for I2cAnaMst {
+        const BASE: usize = i2c_ana_mst::BASE;
+    }
+
     /// The `I2C_ANA_MST_MEM` instance of [`I2C_ANA_MST_MEM`](super::i2c_ana_mst_mem).
     ///
     /// SOURCE: ESP_IDF_ESP32S31_MODEM_REG_BASE.
@@ -874,6 +1042,14 @@ pub mod instances {
         pub const BASE: usize = 0x2010fc00;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0xb4;
+    }
+
+    /// The `I2C_ANA_MST_MEM` instance as a type: `oer_portable_mmio::At<I2cAnaMstMem>` is the
+    /// place of its device registers.
+    pub struct I2cAnaMstMem;
+
+    impl oer_portable_mmio::Instance for I2cAnaMstMem {
+        const BASE: usize = i2c_ana_mst_mem::BASE;
     }
 
     /// The `UART0` instance of [`UART`](super::uart).
@@ -887,6 +1063,14 @@ pub mod instances {
 
         /// The interrupt source of the instance.
         pub const UART0: super::super::Interrupt = super::super::Interrupt::UART0;
+    }
+
+    /// The `UART0` instance as a type: `oer_portable_mmio::At<Uart0>` is the
+    /// place of its device registers.
+    pub struct Uart0;
+
+    impl oer_portable_mmio::Instance for Uart0 {
+        const BASE: usize = uart0::BASE;
     }
 
     /// The `USB_DEVICE` instance of [`USB_SERIAL_JTAG`](super::usb_serial_jtag).
@@ -903,6 +1087,14 @@ pub mod instances {
             super::super::Interrupt::USB_SERIAL_JTAG;
     }
 
+    /// The `USB_DEVICE` instance as a type: `oer_portable_mmio::At<UsbDevice>` is the
+    /// place of its device registers.
+    pub struct UsbDevice;
+
+    impl oer_portable_mmio::Instance for UsbDevice {
+        const BASE: usize = usb_device::BASE;
+    }
+
     /// The `SOC_ETM` instance of [`SOC_ETM`](super::soc_etm).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L40, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -911,6 +1103,14 @@ pub mod instances {
         pub const BASE: usize = 0x20393000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x278;
+    }
+
+    /// The `SOC_ETM` instance as a type: `oer_portable_mmio::At<SocEtm>` is the
+    /// place of its device registers.
+    pub struct SocEtm;
+
+    impl oer_portable_mmio::Instance for SocEtm {
+        const BASE: usize = soc_etm::BASE;
     }
 
     /// The `SYSTIMER` instance of [`SYSTIMER`](super::systimer).
@@ -935,6 +1135,14 @@ pub mod instances {
             super::super::Interrupt::SYSTIMER_TARGET2;
     }
 
+    /// The `SYSTIMER` instance as a type: `oer_portable_mmio::At<Systimer>` is the
+    /// place of its device registers.
+    pub struct Systimer;
+
+    impl oer_portable_mmio::Instance for Systimer {
+        const BASE: usize = systimer::BASE;
+    }
+
     /// The `SPI0` instance of [`SPI_MEM_C`](super::spi_mem_c).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L50, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -943,6 +1151,14 @@ pub mod instances {
         pub const BASE: usize = 0x20500000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `SPI0` instance as a type: `oer_portable_mmio::At<Spi0>` is the
+    /// place of its device registers.
+    pub struct Spi0;
+
+    impl oer_portable_mmio::Instance for Spi0 {
+        const BASE: usize = spi0::BASE;
     }
 
     /// The `SPI1` instance of [`SPI1_MEM_C`](super::spi1_mem_c).
@@ -955,6 +1171,14 @@ pub mod instances {
         pub const SIZE: usize = 0x400;
     }
 
+    /// The `SPI1` instance as a type: `oer_portable_mmio::At<Spi1>` is the
+    /// place of its device registers.
+    pub struct Spi1;
+
+    impl oer_portable_mmio::Instance for Spi1 {
+        const BASE: usize = spi1::BASE;
+    }
+
     /// The `MEMSPI2` instance of [`SPI_MEM_S`](super::spi_mem_s).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L52, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -965,6 +1189,14 @@ pub mod instances {
         pub const SIZE: usize = 0x1000;
     }
 
+    /// The `MEMSPI2` instance as a type: `oer_portable_mmio::At<Memspi2>` is the
+    /// place of its device registers.
+    pub struct Memspi2;
+
+    impl oer_portable_mmio::Instance for Memspi2 {
+        const BASE: usize = memspi2::BASE;
+    }
+
     /// The `MEMSPI3` instance of [`SPI1_MEM_S`](super::spi1_mem_s).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L53, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -973,6 +1205,14 @@ pub mod instances {
         pub const BASE: usize = 0x20503000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x1000;
+    }
+
+    /// The `MEMSPI3` instance as a type: `oer_portable_mmio::At<Memspi3>` is the
+    /// place of its device registers.
+    pub struct Memspi3;
+
+    impl oer_portable_mmio::Instance for Memspi3 {
+        const BASE: usize = memspi3::BASE;
     }
 
     /// The `TIMG0` instance of [`TIMG`](super::timg).
@@ -994,6 +1234,14 @@ pub mod instances {
         pub const TIMERGRP0_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_WDT;
     }
 
+    /// The `TIMG0` instance as a type: `oer_portable_mmio::At<Timg0>` is the
+    /// place of its device registers.
+    pub struct Timg0;
+
+    impl oer_portable_mmio::Instance for Timg0 {
+        const BASE: usize = timg0::BASE;
+    }
+
     /// The `TIMG1` instance of [`TIMG`](super::timg).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L72, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1013,6 +1261,14 @@ pub mod instances {
         pub const TIMERGRP1_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_WDT;
     }
 
+    /// The `TIMG1` instance as a type: `oer_portable_mmio::At<Timg1>` is the
+    /// place of its device registers.
+    pub struct Timg1;
+
+    impl oer_portable_mmio::Instance for Timg1 {
+        const BASE: usize = timg1::BASE;
+    }
+
     /// The `IOMUX_MSPI_PIN` instance of [`IOMUX_MSPI_PIN`](super::iomux_mspi_pin).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L76, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1021,6 +1277,14 @@ pub mod instances {
         pub const BASE: usize = 0x20584000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x48;
+    }
+
+    /// The `IOMUX_MSPI_PIN` instance as a type: `oer_portable_mmio::At<IomuxMspiPin>` is the
+    /// place of its device registers.
+    pub struct IomuxMspiPin;
+
+    impl oer_portable_mmio::Instance for IomuxMspiPin {
+        const BASE: usize = iomux_mspi_pin::BASE;
     }
 
     /// The `INTERRUPT_CORE0` instance of [`INTERRUPT_CORE`](super::interrupt_core).
@@ -1033,6 +1297,14 @@ pub mod instances {
         pub const SIZE: usize = 0x800;
     }
 
+    /// The `INTERRUPT_CORE0` instance as a type: `oer_portable_mmio::At<InterruptCore0>` is the
+    /// place of its device registers.
+    pub struct InterruptCore0;
+
+    impl oer_portable_mmio::Instance for InterruptCore0 {
+        const BASE: usize = interrupt_core0::BASE;
+    }
+
     /// The `INTERRUPT_CORE1` instance of [`INTERRUPT_CORE`](super::interrupt_core).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L137, ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L138.
@@ -1041,6 +1313,14 @@ pub mod instances {
         pub const BASE: usize = 0x20585800;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x800;
+    }
+
+    /// The `INTERRUPT_CORE1` instance as a type: `oer_portable_mmio::At<InterruptCore1>` is the
+    /// place of its device registers.
+    pub struct InterruptCore1;
+
+    impl oer_portable_mmio::Instance for InterruptCore1 {
+        const BASE: usize = interrupt_core1::BASE;
     }
 
     /// The `HP_SYS` instance of [`HP_SYSTEM`](super::hp_system).
@@ -1072,6 +1352,14 @@ pub mod instances {
         pub const HP_SYSREG: super::super::Interrupt = super::super::Interrupt::HP_SYSREG;
     }
 
+    /// The `HP_SYS` instance as a type: `oer_portable_mmio::At<HpSys>` is the
+    /// place of its device registers.
+    pub struct HpSys;
+
+    impl oer_portable_mmio::Instance for HpSys {
+        const BASE: usize = hp_sys::BASE;
+    }
+
     /// The `CNNT_SYS` instance of [`CNNT_SYS`](super::cnnt_sys).
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
@@ -1080,6 +1368,14 @@ pub mod instances {
         pub const BASE: usize = 0x20359000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x6c;
+    }
+
+    /// The `CNNT_SYS` instance as a type: `oer_portable_mmio::At<CnntSys>` is the
+    /// place of its device registers.
+    pub struct CnntSys;
+
+    impl oer_portable_mmio::Instance for CnntSys {
+        const BASE: usize = cnnt_sys::BASE;
     }
 
     /// The `HP_SYS_CLKRST` instance of [`HP_SYS_CLKRST`](super::hp_sys_clkrst).
@@ -1092,6 +1388,14 @@ pub mod instances {
         pub const SIZE: usize = 0x200;
     }
 
+    /// The `HP_SYS_CLKRST` instance as a type: `oer_portable_mmio::At<HpSysClkrst>` is the
+    /// place of its device registers.
+    pub struct HpSysClkrst;
+
+    impl oer_portable_mmio::Instance for HpSysClkrst {
+        const BASE: usize = hp_sys_clkrst::BASE;
+    }
+
     /// The `HP_ALIVE_SYS` instance of [`HP_ALIVE_SYS`](super::hp_alive_sys).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L81, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1100,6 +1404,14 @@ pub mod instances {
         pub const BASE: usize = 0x20589000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `HP_ALIVE_SYS` instance as a type: `oer_portable_mmio::At<HpAliveSys>` is the
+    /// place of its device registers.
+    pub struct HpAliveSys;
+
+    impl oer_portable_mmio::Instance for HpAliveSys {
+        const BASE: usize = hp_alive_sys::BASE;
     }
 
     /// The `LP_SYS` instance of [`LP_SYSTEM_REG`](super::lp_system_reg).
@@ -1112,6 +1424,14 @@ pub mod instances {
         pub const SIZE: usize = 0x168;
     }
 
+    /// The `LP_SYS` instance as a type: `oer_portable_mmio::At<LpSys>` is the
+    /// place of its device registers.
+    pub struct LpSys;
+
+    impl oer_portable_mmio::Instance for LpSys {
+        const BASE: usize = lp_sys::BASE;
+    }
+
     /// The `LP_AON_CLKRST` instance of [`LP_AONCLKRST`](super::lp_aonclkrst).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L84, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1120,6 +1440,14 @@ pub mod instances {
         pub const BASE: usize = 0x20701000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `LP_AON_CLKRST` instance as a type: `oer_portable_mmio::At<LpAonClkrst>` is the
+    /// place of its device registers.
+    pub struct LpAonClkrst;
+
+    impl oer_portable_mmio::Instance for LpAonClkrst {
+        const BASE: usize = lp_aon_clkrst::BASE;
     }
 
     /// The `LP_ANA_PERI` instance of [`LP_ANA`](super::lp_ana).
@@ -1133,6 +1461,14 @@ pub mod instances {
 
         /// The interrupt source of the instance.
         pub const LP_ANAPERI: super::super::Interrupt = super::super::Interrupt::LP_ANAPERI;
+    }
+
+    /// The `LP_ANA_PERI` instance as a type: `oer_portable_mmio::At<LpAnaPeri>` is the
+    /// place of its device registers.
+    pub struct LpAnaPeri;
+
+    impl oer_portable_mmio::Instance for LpAnaPeri {
+        const BASE: usize = lp_ana_peri::BASE;
     }
 
     /// The `PMU` instance of [`PMU`](super::pmu).
@@ -1151,6 +1487,14 @@ pub mod instances {
         pub const PMU_REG_1: super::super::Interrupt = super::super::Interrupt::PMU_REG_1;
     }
 
+    /// The `PMU` instance as a type: `oer_portable_mmio::At<Pmu>` is the
+    /// place of its device registers.
+    pub struct Pmu;
+
+    impl oer_portable_mmio::Instance for Pmu {
+        const BASE: usize = pmu::BASE;
+    }
+
     /// The `LP_PERICLKRST` instance of [`LP_PERI_CLKRST`](super::lp_peri_clkrst).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L92, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1159,6 +1503,14 @@ pub mod instances {
         pub const BASE: usize = 0x20710000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `LP_PERICLKRST` instance as a type: `oer_portable_mmio::At<LpPericlkrst>` is the
+    /// place of its device registers.
+    pub struct LpPericlkrst;
+
+    impl oer_portable_mmio::Instance for LpPericlkrst {
+        const BASE: usize = lp_periclkrst::BASE;
     }
 
     /// The `EFUSE` instance of [`EFUSE`](super::efuse).
@@ -1171,6 +1523,14 @@ pub mod instances {
         pub const SIZE: usize = 0x710;
     }
 
+    /// The `EFUSE` instance as a type: `oer_portable_mmio::At<Efuse>` is the
+    /// place of its device registers.
+    pub struct Efuse;
+
+    impl oer_portable_mmio::Instance for Efuse {
+        const BASE: usize = efuse::BASE;
+    }
+
     /// The `RTC_TIMER` instance of [`RTC_TIMER`](super::rtc_timer).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L97, ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_TIMER_REG_H.
@@ -1179,6 +1539,14 @@ pub mod instances {
         pub const BASE: usize = 0x20800000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `RTC_TIMER` instance as a type: `oer_portable_mmio::At<RtcTimer>` is the
+    /// place of its device registers.
+    pub struct RtcTimer;
+
+    impl oer_portable_mmio::Instance for RtcTimer {
+        const BASE: usize = rtc_timer::BASE;
     }
 
     /// The `LP_WDT` instance of [`RTC_WDT`](super::rtc_wdt).
@@ -1194,6 +1562,14 @@ pub mod instances {
         pub const LP_WDT: super::super::Interrupt = super::super::Interrupt::LP_WDT;
     }
 
+    /// The `LP_WDT` instance as a type: `oer_portable_mmio::At<LpWdt>` is the
+    /// place of its device registers.
+    pub struct LpWdt;
+
+    impl oer_portable_mmio::Instance for LpWdt {
+        const BASE: usize = lp_wdt::BASE;
+    }
+
     /// The `TRNG` instance of [`TRNG`](super::trng).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L107, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -1205,6 +1581,14 @@ pub mod instances {
 
         /// The interrupt source of the instance.
         pub const LP_TRNG: super::super::Interrupt = super::super::Interrupt::LP_TRNG;
+    }
+
+    /// The `TRNG` instance as a type: `oer_portable_mmio::At<Trng>` is the
+    /// place of its device registers.
+    pub struct Trng;
+
+    impl oer_portable_mmio::Instance for Trng {
+        const BASE: usize = trng::BASE;
     }
 
     /// The `LP_TSENS` instance of [`TSENS`](super::tsens).
@@ -1220,6 +1604,14 @@ pub mod instances {
         pub const LP_TSENS: super::super::Interrupt = super::super::Interrupt::LP_TSENS;
     }
 
+    /// The `LP_TSENS` instance as a type: `oer_portable_mmio::At<LpTsens>` is the
+    /// place of its device registers.
+    pub struct LpTsens;
+
+    impl oer_portable_mmio::Instance for LpTsens {
+        const BASE: usize = lp_tsens::BASE;
+    }
+
     /// The `BUS_MONITOR` instance of [`BUS_MONITOR`](super::bus_monitor).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L117.
@@ -1228,6 +1620,14 @@ pub mod instances {
         pub const BASE: usize = 0x2d002000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x400;
+    }
+
+    /// The `BUS_MONITOR` instance as a type: `oer_portable_mmio::At<BusMonitor>` is the
+    /// place of its device registers.
+    pub struct BusMonitor;
+
+    impl oer_portable_mmio::Instance for BusMonitor {
+        const BASE: usize = bus_monitor::BASE;
     }
 
     /// The `CACHE` instance of [`CACHE`](super::cache).
@@ -1243,6 +1643,14 @@ pub mod instances {
         pub const CACHE: super::super::Interrupt = super::super::Interrupt::CACHE;
     }
 
+    /// The `CACHE` instance as a type: `oer_portable_mmio::At<Cache>` is the
+    /// place of its device registers.
+    pub struct Cache;
+
+    impl oer_portable_mmio::Instance for Cache {
+        const BASE: usize = cache::BASE;
+    }
+
     /// The `AXI_DMA` instance of [`AXI_DMA`](super::axi_dma).
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA.
@@ -1251,6 +1659,14 @@ pub mod instances {
         pub const BASE: usize = 0x20348000;
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x2e0;
+    }
+
+    /// The `AXI_DMA` instance as a type: `oer_portable_mmio::At<AxiDma>` is the
+    /// place of its device registers.
+    pub struct AxiDma;
+
+    impl oer_portable_mmio::Instance for AxiDma {
+        const BASE: usize = axi_dma::BASE;
     }
 
     /// The `AES` instance of [`AES`](super::aes).
@@ -1264,6 +1680,14 @@ pub mod instances {
 
         /// The interrupt source of the instance.
         pub const AES: super::super::Interrupt = super::super::Interrupt::AES;
+    }
+
+    /// The `AES` instance as a type: `oer_portable_mmio::At<Aes>` is the
+    /// place of its device registers.
+    pub struct Aes;
+
+    impl oer_portable_mmio::Instance for Aes {
+        const BASE: usize = aes::BASE;
     }
 }
 
@@ -3196,9 +3620,9 @@ pub mod aes {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AES, TRM_S31_V01_AES, ESP_IDF_4D80C1B2_S31_AES_DMA.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct AesProgram<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20508000>>(
-        oer_portable_mmio::Block<P, AesProgramWords>,
-    );
+    pub struct AesProgram<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Aes>,
+    >(oer_portable_mmio::Block<P, AesProgramWords>);
 
     /// The words [`AesProgram`] holds, as byte offsets from its instance's base.
     pub struct AesProgramWords;
@@ -3223,7 +3647,7 @@ pub mod aes {
 
     /// The part's device registers, as the PAC root claims them.
     pub type AesProgramClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20508000>, AesProgramWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Aes>, AesProgramWords>;
 
     impl<P: oer_portable_mmio::Placement> AesProgram<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -3454,9 +3878,9 @@ pub mod aes {
     ///
     /// SOURCE: TRM_S31_V01_AES.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct AesInterrupt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20508000>>(
-        oer_portable_mmio::Block<P, AesInterruptWords>,
-    );
+    pub struct AesInterrupt<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Aes>,
+    >(oer_portable_mmio::Block<P, AesInterruptWords>);
 
     /// The words [`AesInterrupt`] holds, as byte offsets from its instance's base.
     pub struct AesInterruptWords;
@@ -3473,7 +3897,7 @@ pub mod aes {
 
     /// The part's device registers, as the PAC root claims them.
     pub type AesInterruptClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20508000>, AesInterruptWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Aes>, AesInterruptWords>;
 
     impl<P: oer_portable_mmio::Placement> AesInterrupt<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -3492,7 +3916,7 @@ pub mod aes {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for AesInterrupt<P> {
-        const SOURCE: u16 = 55;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(55);
     }
 
     impl<P: oer_portable_mmio::Placement> AesInterrupt<P> {
@@ -6552,9 +6976,9 @@ pub mod axi_dma {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA, ESP_IDF_4D80C1B2_S31_AXI_DMA_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct AxiDmaChannel0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20348000>>(
-        oer_portable_mmio::Block<P, AxiDmaChannel0Words>,
-    );
+    pub struct AxiDmaChannel0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::AxiDma>,
+    >(oer_portable_mmio::Block<P, AxiDmaChannel0Words>);
 
     /// The words [`AxiDmaChannel0`] holds, as byte offsets from its instance's base.
     pub struct AxiDmaChannel0Words;
@@ -6576,8 +7000,10 @@ pub mod axi_dma {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type AxiDmaChannel0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20348000>, AxiDmaChannel0Words>;
+    pub type AxiDmaChannel0Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::AxiDma>,
+        AxiDmaChannel0Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> AxiDmaChannel0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -8162,9 +8588,9 @@ pub mod ble_accelerator {
 
     /// The `BleHwAccelerator` part of `BLE_ACCELERATOR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct BleHwAccelerator<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20109800>>(
-        oer_portable_mmio::Block<P, BleHwAcceleratorWords>,
-    );
+    pub struct BleHwAccelerator<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BleAccelerator>,
+    >(oer_portable_mmio::Block<P, BleHwAcceleratorWords>);
 
     /// The words [`BleHwAccelerator`] holds, as byte offsets from its instance's base.
     pub struct BleHwAcceleratorWords;
@@ -8186,8 +8612,10 @@ pub mod ble_accelerator {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleHwAcceleratorClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109800>, BleHwAcceleratorWords>;
+    pub type BleHwAcceleratorClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BleAccelerator>,
+        BleHwAcceleratorWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleHwAccelerator<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -14663,7 +15091,7 @@ pub mod btdm {
     /// The `BtdmSchedulerTable` part of `BTDM`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BtdmSchedulerTable<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010a000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Btdm>,
     >(oer_portable_mmio::Block<P, BtdmSchedulerTableWords>);
 
     /// The words [`BtdmSchedulerTable`] holds, as byte offsets from its instance's base.
@@ -14686,8 +15114,10 @@ pub mod btdm {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BtdmSchedulerTableClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010a000>, BtdmSchedulerTableWords>;
+    pub type BtdmSchedulerTableClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Btdm>,
+        BtdmSchedulerTableWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BtdmSchedulerTable<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -27581,9 +28011,9 @@ pub mod bt_bb {
 
     /// The `PhyBtagcRecovered` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyBtagcRecovered<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>>(
-        oer_portable_mmio::Block<P, PhyBtagcRecoveredWords>,
-    );
+    pub struct PhyBtagcRecovered<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
+    >(oer_portable_mmio::Block<P, PhyBtagcRecoveredWords>);
 
     /// The words [`PhyBtagcRecovered`] holds, as byte offsets from its instance's base.
     pub struct PhyBtagcRecoveredWords;
@@ -27607,8 +28037,10 @@ pub mod bt_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyBtagcRecoveredClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, PhyBtagcRecoveredWords>;
+    pub type PhyBtagcRecoveredClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtBb>,
+        PhyBtagcRecoveredWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyBtagcRecovered<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -28263,7 +28695,7 @@ pub mod bt_bb {
     /// The `PhyAdcDumpRecoveredBtBb` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAdcDumpRecoveredBtBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
     >(oer_portable_mmio::Block<P, PhyAdcDumpRecoveredBtBbWords>);
 
     /// The words [`PhyAdcDumpRecoveredBtBb`] holds, as byte offsets from its instance's base.
@@ -28281,7 +28713,7 @@ pub mod bt_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyAdcDumpRecoveredBtBbClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20102000>,
+        oer_portable_mmio::At<super::instances::BtBb>,
         PhyAdcDumpRecoveredBtBbWords,
     >;
 
@@ -28337,7 +28769,7 @@ pub mod bt_bb {
 
     /// The `BtV32Cte` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct BtV32Cte<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>>(
+    pub struct BtV32Cte<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>>(
         oer_portable_mmio::Block<P, BtV32CteWords>,
     );
 
@@ -28362,7 +28794,7 @@ pub mod bt_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BtV32CteClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32CteWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::BtBb>, BtV32CteWords>;
 
     impl<P: oer_portable_mmio::Placement> BtV32Cte<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -28588,9 +29020,9 @@ pub mod bt_bb {
 
     /// The `BtV32Baseband` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct BtV32Baseband<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>>(
-        oer_portable_mmio::Block<P, BtV32BasebandWords>,
-    );
+    pub struct BtV32Baseband<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
+    >(oer_portable_mmio::Block<P, BtV32BasebandWords>);
 
     /// The words [`BtV32Baseband`] holds, as byte offsets from its instance's base.
     pub struct BtV32BasebandWords;
@@ -28615,7 +29047,7 @@ pub mod bt_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BtV32BasebandClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32BasebandWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::BtBb>, BtV32BasebandWords>;
 
     impl<P: oer_portable_mmio::Placement> BtV32Baseband<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -29099,7 +29531,7 @@ pub mod bt_bb {
     /// SOURCE: BLOB_LIBBTBB_BT_BB_V2_ACCESSORS, ESP_IDF_7B9CC1AC_IEEE802154_RECENT_RSSI.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BtV32BasebandRxInfo<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
     >(oer_portable_mmio::Block<P, BtV32BasebandRxInfoWords>);
 
     /// The words [`BtV32BasebandRxInfo`] holds, as byte offsets from its instance's base.
@@ -29116,8 +29548,10 @@ pub mod bt_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BtV32BasebandRxInfoClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32BasebandRxInfoWords>;
+    pub type BtV32BasebandRxInfoClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtBb>,
+        BtV32BasebandRxInfoWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BtV32BasebandRxInfo<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -29146,7 +29580,7 @@ pub mod bt_bb {
     /// The `SharedBasebandTxTiming` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct SharedBasebandTxTiming<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
     >(oer_portable_mmio::Block<P, SharedBasebandTxTimingWords>);
 
     /// The words [`SharedBasebandTxTiming`] holds, as byte offsets from its instance's base.
@@ -29163,8 +29597,10 @@ pub mod bt_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type SharedBasebandTxTimingClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, SharedBasebandTxTimingWords>;
+    pub type SharedBasebandTxTimingClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtBb>,
+        SharedBasebandTxTimingWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> SharedBasebandTxTiming<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -29204,9 +29640,9 @@ pub mod bt_bb {
 
     /// The `ZbbbRadioControl` part of `BT_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ZbbbRadioControl<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20102000>>(
-        oer_portable_mmio::Block<P, ZbbbRadioControlWords>,
-    );
+    pub struct ZbbbRadioControl<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtBb>,
+    >(oer_portable_mmio::Block<P, ZbbbRadioControlWords>);
 
     /// The words [`ZbbbRadioControl`] holds, as byte offsets from its instance's base.
     pub struct ZbbbRadioControlWords;
@@ -29226,8 +29662,10 @@ pub mod bt_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ZbbbRadioControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, ZbbbRadioControlWords>;
+    pub type ZbbbRadioControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtBb>,
+        ZbbbRadioControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ZbbbRadioControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -45991,7 +46429,7 @@ pub mod bt_mac {
     /// The `BleControllerAddressSlots` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleControllerAddressSlots<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleControllerAddressSlotsWords>);
 
     /// The words [`BleControllerAddressSlots`] holds, as byte offsets from its instance's base.
@@ -46009,7 +46447,7 @@ pub mod bt_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BleControllerAddressSlotsClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20101000>,
+        oer_portable_mmio::At<super::instances::BtMac>,
         BleControllerAddressSlotsWords,
     >;
 
@@ -46062,7 +46500,7 @@ pub mod bt_mac {
     /// The `BleHwCteRingControl` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleHwCteRingControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleHwCteRingControlWords>);
 
     /// The words [`BleHwCteRingControl`] holds, as byte offsets from its instance's base.
@@ -46085,8 +46523,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleHwCteRingControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwCteRingControlWords>;
+    pub type BleHwCteRingControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleHwCteRingControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleHwCteRingControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46165,7 +46605,7 @@ pub mod bt_mac {
     /// The `BleHwResolvingList` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleHwResolvingList<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleHwResolvingListWords>);
 
     /// The words [`BleHwResolvingList`] holds, as byte offsets from its instance's base.
@@ -46182,8 +46622,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleHwResolvingListClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwResolvingListWords>;
+    pub type BleHwResolvingListClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleHwResolvingListWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleHwResolvingList<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46225,7 +46667,7 @@ pub mod bt_mac {
     /// The `BleHwRuntimeControl` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleHwRuntimeControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleHwRuntimeControlWords>);
 
     /// The words [`BleHwRuntimeControl`] holds, as byte offsets from its instance's base.
@@ -46248,8 +46690,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleHwRuntimeControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwRuntimeControlWords>;
+    pub type BleHwRuntimeControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleHwRuntimeControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleHwRuntimeControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46348,7 +46792,7 @@ pub mod bt_mac {
     /// The `BleIsoSchedulerNotify` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleIsoSchedulerNotify<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleIsoSchedulerNotifyWords>);
 
     /// The words [`BleIsoSchedulerNotify`] holds, as byte offsets from its instance's base.
@@ -46365,8 +46809,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleIsoSchedulerNotifyClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleIsoSchedulerNotifyWords>;
+    pub type BleIsoSchedulerNotifyClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleIsoSchedulerNotifyWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleIsoSchedulerNotify<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46399,7 +46845,7 @@ pub mod bt_mac {
     /// The `BleHwPositionalWord1ff0` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleHwPositionalWord1ff0<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleHwPositionalWord1ff0Words>);
 
     /// The words [`BleHwPositionalWord1ff0`] holds, as byte offsets from its instance's base.
@@ -46417,7 +46863,7 @@ pub mod bt_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BleHwPositionalWord1ff0Claim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20101000>,
+        oer_portable_mmio::At<super::instances::BtMac>,
         BleHwPositionalWord1ff0Words,
     >;
 
@@ -46451,9 +46897,9 @@ pub mod bt_mac {
 
     /// The `BleScanBackoff` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct BleScanBackoff<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>>(
-        oer_portable_mmio::Block<P, BleScanBackoffWords>,
-    );
+    pub struct BleScanBackoff<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
+    >(oer_portable_mmio::Block<P, BleScanBackoffWords>);
 
     /// The words [`BleScanBackoff`] holds, as byte offsets from its instance's base.
     pub struct BleScanBackoffWords;
@@ -46469,8 +46915,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleScanBackoffClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleScanBackoffWords>;
+    pub type BleScanBackoffClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleScanBackoffWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleScanBackoff<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46533,7 +46981,7 @@ pub mod bt_mac {
     /// The `BleSyncPublication` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleSyncPublication<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BleSyncPublicationWords>);
 
     /// The words [`BleSyncPublication`] holds, as byte offsets from its instance's base.
@@ -46550,8 +46998,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BleSyncPublicationClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleSyncPublicationWords>;
+    pub type BleSyncPublicationClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BleSyncPublicationWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BleSyncPublication<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -46594,7 +47044,7 @@ pub mod bt_mac {
     /// The `BluetoothControllerCore` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BluetoothControllerCore<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BluetoothControllerCoreWords>);
 
     /// The words [`BluetoothControllerCore`] holds, as byte offsets from its instance's base.
@@ -46624,7 +47074,7 @@ pub mod bt_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BluetoothControllerCoreClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20101000>,
+        oer_portable_mmio::At<super::instances::BtMac>,
         BluetoothControllerCoreWords,
     >;
 
@@ -47532,7 +47982,7 @@ pub mod bt_mac {
     /// The `BluetoothResetIdleStatus0` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BluetoothResetIdleStatus0<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BluetoothResetIdleStatus0Words>);
 
     /// The words [`BluetoothResetIdleStatus0`] holds, as byte offsets from its instance's base.
@@ -47550,7 +48000,7 @@ pub mod bt_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BluetoothResetIdleStatus0Claim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20101000>,
+        oer_portable_mmio::At<super::instances::BtMac>,
         BluetoothResetIdleStatus0Words,
     >;
 
@@ -47584,9 +48034,9 @@ pub mod bt_mac {
     ///
     /// SOURCE: BLOB_LIBBLE_PHY_INIT_REGISTERS, S31_MMIO_USE_201014BC, S31_MMIO_DECLARED_201014BC, HW32_S31_BT_04BC_READ_SCOPE_20261027.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct BtmacBlePhyInit<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>>(
-        oer_portable_mmio::Block<P, BtmacBlePhyInitWords>,
-    );
+    pub struct BtmacBlePhyInit<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
+    >(oer_portable_mmio::Block<P, BtmacBlePhyInitWords>);
 
     /// The words [`BtmacBlePhyInit`] holds, as byte offsets from its instance's base.
     pub struct BtmacBlePhyInitWords;
@@ -47608,8 +48058,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BtmacBlePhyInitClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BtmacBlePhyInitWords>;
+    pub type BtmacBlePhyInitClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BtmacBlePhyInitWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BtmacBlePhyInit<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -48175,7 +48627,7 @@ pub mod bt_mac {
     /// SOURCE: BLOB_LIBBTDM_CONTROLLER_IRQ.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BluetoothInterruptBank<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BluetoothInterruptBankWords>);
 
     /// The words [`BluetoothInterruptBank`] holds, as byte offsets from its instance's base.
@@ -48196,8 +48648,10 @@ pub mod bt_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BluetoothInterruptBankClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BluetoothInterruptBankWords>;
+    pub type BluetoothInterruptBankClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BtMac>,
+        BluetoothInterruptBankWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BluetoothInterruptBank<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -48218,7 +48672,10 @@ pub mod bt_mac {
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources
         for BluetoothInterruptBank<P>
     {
-        const SOURCES: &'static [u16] = &[124, 133];
+        const SOURCES: &'static [oer_portable_mmio::SourceNumber] = &[
+            oer_portable_mmio::SourceNumber::new(124),
+            oer_portable_mmio::SourceNumber::new(133),
+        ];
     }
 
     /// The fixed policy image, before preservation of other lanes (`BT_MAC.IRQ_CLEAR_0`).
@@ -49091,7 +49548,7 @@ pub mod bt_mac {
     /// The `BluetoothSchedulerInterruptRuntime` part of `BT_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BluetoothSchedulerInterruptRuntime<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20101000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BtMac>,
     >(oer_portable_mmio::Block<P, BluetoothSchedulerInterruptRuntimeWords>);
 
     /// The words [`BluetoothSchedulerInterruptRuntime`] holds, as byte offsets from its instance's base.
@@ -49109,7 +49566,7 @@ pub mod bt_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BluetoothSchedulerInterruptRuntimeClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20101000>,
+        oer_portable_mmio::At<super::instances::BtMac>,
         BluetoothSchedulerInterruptRuntimeWords,
     >;
 
@@ -49441,9 +49898,9 @@ pub mod bus_monitor {
     /// Every context reads whether a debugger is attached to HP core 0; the word has no writable field.
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE.
-    pub struct DebugModeStatus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2d002000>>(
-        oer_portable_mmio::Reader<P, DebugModeStatusWords, DebugModeStatusWords>,
-    );
+    pub struct DebugModeStatus<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::BusMonitor>,
+    >(oer_portable_mmio::Reader<P, DebugModeStatusWords, DebugModeStatusWords>);
 
     impl<P: oer_portable_mmio::Placement> Clone for DebugModeStatus<P> {
         fn clone(&self) -> Self {
@@ -49467,8 +49924,10 @@ pub mod bus_monitor {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type DebugModeStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2d002000>, DebugModeStatusWords>;
+    pub type DebugModeStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::BusMonitor>,
+        DebugModeStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> DebugModeStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -68083,9 +68542,9 @@ pub mod cache {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H, ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CacheBusObserver<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2c000000>>(
-        oer_portable_mmio::Part<P, CacheDivision, CacheBusObserverWords>,
-    );
+    pub struct CacheBusObserver<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Cache>,
+    >(oer_portable_mmio::Part<P, CacheDivision, CacheBusObserverWords>);
 
     /// The words [`CacheBusObserver`] holds, observes and shares by field.
     pub struct CacheBusObserverWords;
@@ -68112,7 +68571,7 @@ pub mod cache {
     /// The `CacheAccessCounters` part of `CACHE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct CacheAccessCounters<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2c000000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Cache>,
     >(oer_portable_mmio::Block<P, CacheAccessCountersWords>);
 
     /// The words [`CacheAccessCounters`] holds, as byte offsets from its instance's base.
@@ -68135,8 +68594,10 @@ pub mod cache {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type CacheAccessCountersClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2c000000>, CacheAccessCountersWords>;
+    pub type CacheAccessCountersClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Cache>,
+        CacheAccessCountersWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> CacheAccessCounters<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -68422,9 +68883,9 @@ pub mod cache {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CacheGeometry<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2c000000>>(
-        oer_portable_mmio::Block<P, CacheGeometryWords>,
-    );
+    pub struct CacheGeometry<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Cache>,
+    >(oer_portable_mmio::Block<P, CacheGeometryWords>);
 
     /// The words [`CacheGeometry`] holds, as byte offsets from its instance's base.
     pub struct CacheGeometryWords;
@@ -68440,8 +68901,10 @@ pub mod cache {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type CacheGeometryClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2c000000>, CacheGeometryWords>;
+    pub type CacheGeometryClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Cache>,
+        CacheGeometryWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> CacheGeometry<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -68505,9 +68968,9 @@ pub mod cache {
 
     /// The `CacheBoot` part of `CACHE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CacheBoot<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2c000000>>(
-        oer_portable_mmio::Part<P, CacheDivision, CacheBootWords>,
-    );
+    pub struct CacheBoot<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Cache>,
+    >(oer_portable_mmio::Part<P, CacheDivision, CacheBootWords>);
 
     /// The words [`CacheBoot`] holds, observes and shares by field.
     pub struct CacheBootWords;
@@ -68800,7 +69263,7 @@ pub mod cache {
 
     /// The divided words' device registers, as the PAC root claims them.
     pub type CacheDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2c000000>, CacheDivision>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Cache>, CacheDivision>;
 
     /// Divide the block into its parts.
     #[inline]
@@ -69462,7 +69925,7 @@ pub mod clic {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_CLIC.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Clic<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x10800000>>(
+    pub struct Clic<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Clic>>(
         oer_portable_mmio::Part<P, ClicDivision, ClicWords>,
     );
 
@@ -69568,7 +70031,7 @@ pub mod clic {
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ClicPending<
         const H: u8,
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x10800000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Clic>,
     >(oer_portable_mmio::Block<P, ClicPendingWords>);
 
     /// The words [`ClicPending`] holds, as byte offsets from its instance's base.
@@ -69604,7 +70067,7 @@ pub mod clic {
 
     /// The part's device registers, as the PAC root claims them.
     pub type ClicPendingClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x10800000>, ClicPendingWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Clic>, ClicPendingWords>;
 
     impl<const H: u8, P: oer_portable_mmio::Placement> ClicPending<H, P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -69668,7 +70131,7 @@ pub mod clic {
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ClicEnables<
         const H: u8,
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x10800000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Clic>,
     >(oer_portable_mmio::Block<P, ClicEnablesWords>);
 
     /// The words [`ClicEnables`] holds, as byte offsets from its instance's base.
@@ -69704,7 +70167,7 @@ pub mod clic {
 
     /// The part's device registers, as the PAC root claims them.
     pub type ClicEnablesClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x10800000>, ClicEnablesWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Clic>, ClicEnablesWords>;
 
     impl<const H: u8, P: oer_portable_mmio::Placement> ClicEnables<H, P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -69766,9 +70229,9 @@ pub mod clic {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_CLIC.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ClicObserver<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x10800000>>(
-        oer_portable_mmio::Part<P, ClicDivision, ClicObserverWords>,
-    );
+    pub struct ClicObserver<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Clic>,
+    >(oer_portable_mmio::Part<P, ClicDivision, ClicObserverWords>);
 
     /// The words [`ClicObserver`] holds, observes and shares by field.
     pub struct ClicObserverWords;
@@ -69889,7 +70352,7 @@ pub mod clic {
 
     /// The divided words' device registers, as the PAC root claims them.
     pub type ClicDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x10800000>, ClicDivision>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Clic>, ClicDivision>;
 
     /// Divide the block into its parts.
     #[inline]
@@ -70042,7 +70505,7 @@ pub mod cnnt_sys {
     /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct UsbSerialJtagPhyClockReset<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20359000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::CnntSys>,
     >(oer_portable_mmio::Block<P, UsbSerialJtagPhyClockResetWords>);
 
     /// The words [`UsbSerialJtagPhyClockReset`] holds, as byte offsets from its instance's base.
@@ -70060,7 +70523,7 @@ pub mod cnnt_sys {
 
     /// The part's device registers, as the PAC root claims them.
     pub type UsbSerialJtagPhyClockResetClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20359000>,
+        oer_portable_mmio::At<super::instances::CnntSys>,
         UsbSerialJtagPhyClockResetWords,
     >;
 
@@ -71493,9 +71956,9 @@ pub mod coex {
     ///
     /// Timers zero through four owned by coexistence policy.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CoexPolicyTimers<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f400>>(
-        oer_portable_mmio::Block<P, CoexPolicyTimersWords>,
-    );
+    pub struct CoexPolicyTimers<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Coex>,
+    >(oer_portable_mmio::Block<P, CoexPolicyTimersWords>);
 
     /// The words [`CoexPolicyTimers`] holds, as byte offsets from its instance's base.
     pub struct CoexPolicyTimersWords;
@@ -71517,8 +71980,10 @@ pub mod coex {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type CoexPolicyTimersClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, CoexPolicyTimersWords>;
+    pub type CoexPolicyTimersClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Coex>,
+        CoexPolicyTimersWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> CoexPolicyTimers<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -71843,7 +72308,7 @@ pub mod coex {
     /// Timer five owned by PHY grant protection.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyGrantProtectTimer<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f400>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Coex>,
     >(oer_portable_mmio::Block<P, PhyGrantProtectTimerWords>);
 
     /// The words [`PhyGrantProtectTimer`] holds, as byte offsets from its instance's base.
@@ -71860,8 +72325,10 @@ pub mod coex {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyGrantProtectTimerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, PhyGrantProtectTimerWords>;
+    pub type PhyGrantProtectTimerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Coex>,
+        PhyGrantProtectTimerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyGrantProtectTimer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -71943,9 +72410,9 @@ pub mod coex {
 
     /// The `CoexExternal` part of `COEX`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CoexExternal<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f400>>(
-        oer_portable_mmio::Block<P, CoexExternalWords>,
-    );
+    pub struct CoexExternal<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Coex>,
+    >(oer_portable_mmio::Block<P, CoexExternalWords>);
 
     /// The words [`CoexExternal`] holds, as byte offsets from its instance's base.
     pub struct CoexExternalWords;
@@ -71962,7 +72429,7 @@ pub mod coex {
 
     /// The part's device registers, as the PAC root claims them.
     pub type CoexExternalClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, CoexExternalWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Coex>, CoexExternalWords>;
 
     impl<P: oer_portable_mmio::Placement> CoexExternal<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -83765,7 +84232,7 @@ pub mod efuse {
 
     /// The `Efuse` part of `EFUSE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Efuse<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20715000>>(
+    pub struct Efuse<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Efuse>>(
         oer_portable_mmio::Block<P, EfuseWords>,
     );
 
@@ -83784,7 +84251,7 @@ pub mod efuse {
 
     /// The part's device registers, as the PAC root claims them.
     pub type EfuseClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20715000>, EfuseWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Efuse>, EfuseWords>;
 
     impl<P: oer_portable_mmio::Placement> Efuse<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -93314,9 +93781,9 @@ pub mod fe {
 
     /// The `PhyAgcOracleFe` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyAgcOracleFe<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>>(
-        oer_portable_mmio::Block<P, PhyAgcOracleFeWords>,
-    );
+    pub struct PhyAgcOracleFe<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
+    >(oer_portable_mmio::Block<P, PhyAgcOracleFeWords>);
 
     /// The words [`PhyAgcOracleFe`] holds, as byte offsets from its instance's base.
     pub struct PhyAgcOracleFeWords;
@@ -93333,7 +93800,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyAgcOracleFeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyAgcOracleFeWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Fe>, PhyAgcOracleFeWords>;
 
     impl<P: oer_portable_mmio::Placement> PhyAgcOracleFe<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -93391,7 +93858,7 @@ pub mod fe {
     /// The `PhyBasebandConfigOracleFe` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyBasebandConfigOracleFe<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyBasebandConfigOracleFeWords>);
 
     /// The words [`PhyBasebandConfigOracleFe`] holds, as byte offsets from its instance's base.
@@ -93417,7 +93884,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyBasebandConfigOracleFeClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20100000>,
+        oer_portable_mmio::At<super::instances::Fe>,
         PhyBasebandConfigOracleFeWords,
     >;
 
@@ -93910,9 +94377,9 @@ pub mod fe {
 
     /// The `PhyClockOracleFe` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyClockOracleFe<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>>(
-        oer_portable_mmio::Block<P, PhyClockOracleFeWords>,
-    );
+    pub struct PhyClockOracleFe<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
+    >(oer_portable_mmio::Block<P, PhyClockOracleFeWords>);
 
     /// The words [`PhyClockOracleFe`] holds, as byte offsets from its instance's base.
     pub struct PhyClockOracleFeWords;
@@ -93928,8 +94395,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyClockOracleFeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyClockOracleFeWords>;
+    pub type PhyClockOracleFeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyClockOracleFeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyClockOracleFe<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94013,7 +94482,7 @@ pub mod fe {
     /// The `PhyFectrlRecovered` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFectrlRecovered<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyFectrlRecoveredWords>);
 
     /// The words [`PhyFectrlRecovered`] holds, as byte offsets from its instance's base.
@@ -94030,8 +94499,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyFectrlRecoveredClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFectrlRecoveredWords>;
+    pub type PhyFectrlRecoveredClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyFectrlRecoveredWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyFectrlRecovered<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94134,7 +94605,7 @@ pub mod fe {
     /// The `PhyAdcDumpRecoveredFe` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAdcDumpRecoveredFe<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyAdcDumpRecoveredFeWords>);
 
     /// The words [`PhyAdcDumpRecoveredFe`] holds, as byte offsets from its instance's base.
@@ -94151,8 +94622,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyAdcDumpRecoveredFeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyAdcDumpRecoveredFeWords>;
+    pub type PhyAdcDumpRecoveredFeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyAdcDumpRecoveredFeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyAdcDumpRecoveredFe<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94207,7 +94680,7 @@ pub mod fe {
     /// The `PhyFedataRecovered` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFedataRecovered<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyFedataRecoveredWords>);
 
     /// The words [`PhyFedataRecovered`] holds, as byte offsets from its instance's base.
@@ -94224,8 +94697,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyFedataRecoveredClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFedataRecoveredWords>;
+    pub type PhyFedataRecoveredClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyFedataRecoveredWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyFedataRecovered<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94296,7 +94771,7 @@ pub mod fe {
     /// The `PhyFedataWifiRecovered` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFedataWifiRecovered<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyFedataWifiRecoveredWords>);
 
     /// The words [`PhyFedataWifiRecovered`] holds, as byte offsets from its instance's base.
@@ -94313,8 +94788,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyFedataWifiRecoveredClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFedataWifiRecoveredWords>;
+    pub type PhyFedataWifiRecoveredClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyFedataWifiRecoveredWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyFedataWifiRecovered<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94401,7 +94878,7 @@ pub mod fe {
     /// The `PhyFrequencyChannelOracleFe` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFrequencyChannelOracleFe<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyFrequencyChannelOracleFeWords>);
 
     /// The words [`PhyFrequencyChannelOracleFe`] holds, as byte offsets from its instance's base.
@@ -94423,7 +94900,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyFrequencyChannelOracleFeClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20100000>,
+        oer_portable_mmio::At<super::instances::Fe>,
         PhyFrequencyChannelOracleFeWords,
     >;
 
@@ -94628,7 +95105,7 @@ pub mod fe {
     /// The `PhyIqEstimatorOracle` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyIqEstimatorOracle<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyIqEstimatorOracleWords>);
 
     /// The words [`PhyIqEstimatorOracle`] holds, as byte offsets from its instance's base.
@@ -94649,8 +95126,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyIqEstimatorOracleClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyIqEstimatorOracleWords>;
+    pub type PhyIqEstimatorOracleClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyIqEstimatorOracleWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyIqEstimatorOracle<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94785,7 +95264,7 @@ pub mod fe {
 
     /// The `PhyMemory` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyMemory<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>>(
+    pub struct PhyMemory<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>>(
         oer_portable_mmio::Block<P, PhyMemoryWords>,
     );
 
@@ -94808,7 +95287,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyMemoryClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyMemoryWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Fe>, PhyMemoryWords>;
 
     impl<P: oer_portable_mmio::Placement> PhyMemory<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -94999,7 +95478,7 @@ pub mod fe {
 
     /// The `PhyPbus` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyPbus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>>(
+    pub struct PhyPbus<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>>(
         oer_portable_mmio::Block<P, PhyPbusWords>,
     );
 
@@ -95018,7 +95497,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyPbusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyPbusWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Fe>, PhyPbusWords>;
 
     impl<P: oer_portable_mmio::Placement> PhyPbus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -95152,9 +95631,9 @@ pub mod fe {
 
     /// The `PhyRxDcoOracle` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyRxDcoOracle<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>>(
-        oer_portable_mmio::Block<P, PhyRxDcoOracleWords>,
-    );
+    pub struct PhyRxDcoOracle<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
+    >(oer_portable_mmio::Block<P, PhyRxDcoOracleWords>);
 
     /// The words [`PhyRxDcoOracle`] holds, as byte offsets from its instance's base.
     pub struct PhyRxDcoOracleWords;
@@ -95171,7 +95650,7 @@ pub mod fe {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyRxDcoOracleClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyRxDcoOracleWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Fe>, PhyRxDcoOracleWords>;
 
     impl<P: oer_portable_mmio::Placement> PhyRxDcoOracle<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -95226,7 +95705,7 @@ pub mod fe {
     /// The `PhyFecoexRecovered` part of `FE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFecoexRecovered<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20100000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Fe>,
     >(oer_portable_mmio::Block<P, PhyFecoexRecoveredWords>);
 
     /// The words [`PhyFecoexRecovered`] holds, as byte offsets from its instance's base.
@@ -95243,8 +95722,10 @@ pub mod fe {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyFecoexRecoveredClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFecoexRecoveredWords>;
+    pub type PhyFecoexRecoveredClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Fe>,
+        PhyFecoexRecoveredWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyFecoexRecovered<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -99390,7 +99871,7 @@ pub mod hp_alive_sys {
     /// The `HpAliveSysPllClock` part of `HP_ALIVE_SYS`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct HpAliveSysPllClock<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20589000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpAliveSys>,
     >(oer_portable_mmio::Block<P, HpAliveSysPllClockWords>);
 
     /// The words [`HpAliveSysPllClock`] holds, as byte offsets from its instance's base.
@@ -99407,8 +99888,10 @@ pub mod hp_alive_sys {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpAliveSysPllClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20589000>, HpAliveSysPllClockWords>;
+    pub type HpAliveSysPllClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpAliveSys>,
+        HpAliveSysPllClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpAliveSysPllClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -99809,9 +100292,9 @@ pub mod hp_apm {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_REG_H_L1950.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpApmFilter<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20504400>>(
-        oer_portable_mmio::Block<P, HpApmFilterWords>,
-    );
+    pub struct HpApmFilter<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpApm>,
+    >(oer_portable_mmio::Block<P, HpApmFilterWords>);
 
     /// The words [`HpApmFilter`] holds, as byte offsets from its instance's base.
     pub struct HpApmFilterWords;
@@ -99828,7 +100311,7 @@ pub mod hp_apm {
 
     /// The part's device registers, as the PAC root claims them.
     pub type HpApmFilterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20504400>, HpApmFilterWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::HpApm>, HpApmFilterWords>;
 
     impl<P: oer_portable_mmio::Placement> HpApmFilter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -100182,9 +100665,9 @@ pub mod hp_mem_apm {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_MEM_APM_REG_H_L1214.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpMemApmFilter<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20504800>>(
-        oer_portable_mmio::Block<P, HpMemApmFilterWords>,
-    );
+    pub struct HpMemApmFilter<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpMemApm>,
+    >(oer_portable_mmio::Block<P, HpMemApmFilterWords>);
 
     /// The words [`HpMemApmFilter`] holds, as byte offsets from its instance's base.
     pub struct HpMemApmFilterWords;
@@ -100200,8 +100683,10 @@ pub mod hp_mem_apm {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpMemApmFilterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20504800>, HpMemApmFilterWords>;
+    pub type HpMemApmFilterClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpMemApm>,
+        HpMemApmFilterWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpMemApmFilter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111123,7 +111608,7 @@ pub mod hp_system {
     /// The `HpSysCoreStallStatus` part of `HP_SYS`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct HpSysCoreStallStatus<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20586000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSys>,
     >(oer_portable_mmio::Block<P, HpSysCoreStallStatusWords>);
 
     /// The words [`HpSysCoreStallStatus`] holds, as byte offsets from its instance's base.
@@ -111140,8 +111625,10 @@ pub mod hp_system {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysCoreStallStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, HpSysCoreStallStatusWords>;
+    pub type HpSysCoreStallStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSys>,
+        HpSysCoreStallStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysCoreStallStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111173,9 +111660,9 @@ pub mod hp_system {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_FROM_CPU.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct FromCpu0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20586000>>(
-        oer_portable_mmio::Block<P, FromCpu0Words>,
-    );
+    pub struct FromCpu0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSys>,
+    >(oer_portable_mmio::Block<P, FromCpu0Words>);
 
     /// The words [`FromCpu0`] holds, as byte offsets from its instance's base.
     pub struct FromCpu0Words;
@@ -111196,7 +111683,7 @@ pub mod hp_system {
 
     /// The part's device registers, as the PAC root claims them.
     pub type FromCpu0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu0Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::HpSys>, FromCpu0Words>;
 
     impl<P: oer_portable_mmio::Placement> FromCpu0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111215,7 +111702,7 @@ pub mod hp_system {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for FromCpu0<P> {
-        const SOURCE: u16 = 65;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(65);
     }
 
     impl<P: oer_portable_mmio::Placement> FromCpu0<P> {
@@ -111254,9 +111741,9 @@ pub mod hp_system {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_FROM_CPU.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct FromCpu1<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20586000>>(
-        oer_portable_mmio::Block<P, FromCpu1Words>,
-    );
+    pub struct FromCpu1<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSys>,
+    >(oer_portable_mmio::Block<P, FromCpu1Words>);
 
     /// The words [`FromCpu1`] holds, as byte offsets from its instance's base.
     pub struct FromCpu1Words;
@@ -111277,7 +111764,7 @@ pub mod hp_system {
 
     /// The part's device registers, as the PAC root claims them.
     pub type FromCpu1Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu1Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::HpSys>, FromCpu1Words>;
 
     impl<P: oer_portable_mmio::Placement> FromCpu1<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111296,7 +111783,7 @@ pub mod hp_system {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for FromCpu1<P> {
-        const SOURCE: u16 = 66;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(66);
     }
 
     impl<P: oer_portable_mmio::Placement> FromCpu1<P> {
@@ -111335,9 +111822,9 @@ pub mod hp_system {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_FROM_CPU.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct FromCpu2<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20586000>>(
-        oer_portable_mmio::Block<P, FromCpu2Words>,
-    );
+    pub struct FromCpu2<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSys>,
+    >(oer_portable_mmio::Block<P, FromCpu2Words>);
 
     /// The words [`FromCpu2`] holds, as byte offsets from its instance's base.
     pub struct FromCpu2Words;
@@ -111358,7 +111845,7 @@ pub mod hp_system {
 
     /// The part's device registers, as the PAC root claims them.
     pub type FromCpu2Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu2Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::HpSys>, FromCpu2Words>;
 
     impl<P: oer_portable_mmio::Placement> FromCpu2<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111377,7 +111864,7 @@ pub mod hp_system {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for FromCpu2<P> {
-        const SOURCE: u16 = 67;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(67);
     }
 
     impl<P: oer_portable_mmio::Placement> FromCpu2<P> {
@@ -111416,9 +111903,9 @@ pub mod hp_system {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_FROM_CPU.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct FromCpu3<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20586000>>(
-        oer_portable_mmio::Block<P, FromCpu3Words>,
-    );
+    pub struct FromCpu3<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSys>,
+    >(oer_portable_mmio::Block<P, FromCpu3Words>);
 
     /// The words [`FromCpu3`] holds, as byte offsets from its instance's base.
     pub struct FromCpu3Words;
@@ -111439,7 +111926,7 @@ pub mod hp_system {
 
     /// The part's device registers, as the PAC root claims them.
     pub type FromCpu3Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu3Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::HpSys>, FromCpu3Words>;
 
     impl<P: oer_portable_mmio::Placement> FromCpu3<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -111458,7 +111945,7 @@ pub mod hp_system {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for FromCpu3<P> {
-        const SOURCE: u16 = 68;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(68);
     }
 
     impl<P: oer_portable_mmio::Placement> FromCpu3<P> {
@@ -137077,7 +137564,7 @@ pub mod hp_sys_clkrst {
     /// The `HpSysClkrstSystimer` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct HpSysClkrstSystimer<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
     >(oer_portable_mmio::Block<P, HpSysClkrstSystimerWords>);
 
     /// The words [`HpSysClkrstSystimer`] holds, as byte offsets from its instance's base.
@@ -137094,8 +137581,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstSystimerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstSystimerWords>;
+    pub type HpSysClkrstSystimerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstSystimerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstSystimer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137167,7 +137656,7 @@ pub mod hp_sys_clkrst {
     /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct UsbSerialJtagBusClock<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
     >(oer_portable_mmio::Block<P, UsbSerialJtagBusClockWords>);
 
     /// The words [`UsbSerialJtagBusClock`] holds, as byte offsets from its instance's base.
@@ -137184,8 +137673,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type UsbSerialJtagBusClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, UsbSerialJtagBusClockWords>;
+    pub type UsbSerialJtagBusClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        UsbSerialJtagBusClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> UsbSerialJtagBusClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137232,9 +137723,9 @@ pub mod hp_sys_clkrst {
 
     /// The `HpSysClkrstCore` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstCore<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstCoreWords>,
-    );
+    pub struct HpSysClkrstCore<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstCoreWords>);
 
     /// The words [`HpSysClkrstCore`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstCoreWords;
@@ -137250,8 +137741,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstCoreClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstCoreWords>;
+    pub type HpSysClkrstCoreClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstCoreWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstCore<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137292,9 +137785,9 @@ pub mod hp_sys_clkrst {
 
     /// The `HpSysClkrstUart0` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstUart0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstUart0Words>,
-    );
+    pub struct HpSysClkrstUart0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstUart0Words>);
 
     /// The words [`HpSysClkrstUart0`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstUart0Words;
@@ -137310,8 +137803,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstUart0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstUart0Words>;
+    pub type HpSysClkrstUart0Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstUart0Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstUart0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137400,9 +137895,9 @@ pub mod hp_sys_clkrst {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstTimg0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstTimg0Words>,
-    );
+    pub struct HpSysClkrstTimg0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstTimg0Words>);
 
     /// The words [`HpSysClkrstTimg0`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstTimg0Words;
@@ -137418,8 +137913,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstTimg0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstTimg0Words>;
+    pub type HpSysClkrstTimg0Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstTimg0Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstTimg0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137506,9 +138003,9 @@ pub mod hp_sys_clkrst {
 
     /// The `HpSysClkrstTimg1` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstTimg1<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstTimg1Words>,
-    );
+    pub struct HpSysClkrstTimg1<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstTimg1Words>);
 
     /// The words [`HpSysClkrstTimg1`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstTimg1Words;
@@ -137524,8 +138021,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstTimg1Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstTimg1Words>;
+    pub type HpSysClkrstTimg1Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstTimg1Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstTimg1<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137612,9 +138111,9 @@ pub mod hp_sys_clkrst {
 
     /// The `HpSysClkrstRadio` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstRadio<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstRadioWords>,
-    );
+    pub struct HpSysClkrstRadio<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstRadioWords>);
 
     /// The words [`HpSysClkrstRadio`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstRadioWords;
@@ -137630,8 +138129,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstRadioClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstRadioWords>;
+    pub type HpSysClkrstRadioClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstRadioWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstRadio<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137765,9 +138266,9 @@ pub mod hp_sys_clkrst {
 
     /// The `HpSysClkrstPll160` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct HpSysClkrstPll160<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, HpSysClkrstPll160Words>,
-    );
+    pub struct HpSysClkrstPll160<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, HpSysClkrstPll160Words>);
 
     /// The words [`HpSysClkrstPll160`] holds, as byte offsets from its instance's base.
     pub struct HpSysClkrstPll160Words;
@@ -137783,8 +138284,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstPll160Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstPll160Words>;
+    pub type HpSysClkrstPll160Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstPll160Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstPll160<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -137822,7 +138325,7 @@ pub mod hp_sys_clkrst {
     /// The `HpSysClkrstBootClock` part of `HP_SYS_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct HpSysClkrstBootClock<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
     >(oer_portable_mmio::Block<P, HpSysClkrstBootClockWords>);
 
     /// The words [`HpSysClkrstBootClock`] holds, as byte offsets from its instance's base.
@@ -137843,8 +138346,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type HpSysClkrstBootClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstBootClockWords>;
+    pub type HpSysClkrstBootClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        HpSysClkrstBootClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> HpSysClkrstBootClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -138191,9 +138696,9 @@ pub mod hp_sys_clkrst {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AES.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CryptoClock<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, CryptoClockWords>,
-    );
+    pub struct CryptoClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, CryptoClockWords>);
 
     /// The words [`CryptoClock`] holds, as byte offsets from its instance's base.
     pub struct CryptoClockWords;
@@ -138209,8 +138714,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type CryptoClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, CryptoClockWords>;
+    pub type CryptoClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        CryptoClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> CryptoClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -138269,9 +138776,9 @@ pub mod hp_sys_clkrst {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct AxiDmaClock<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>>(
-        oer_portable_mmio::Block<P, AxiDmaClockWords>,
-    );
+    pub struct AxiDmaClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
+    >(oer_portable_mmio::Block<P, AxiDmaClockWords>);
 
     /// The words [`AxiDmaClock`] holds, as byte offsets from its instance's base.
     pub struct AxiDmaClockWords;
@@ -138287,8 +138794,10 @@ pub mod hp_sys_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type AxiDmaClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, AxiDmaClockWords>;
+    pub type AxiDmaClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
+        AxiDmaClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> AxiDmaClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -138348,7 +138857,7 @@ pub mod hp_sys_clkrst {
     /// SOURCE: ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct HpSysClkrstTimg0Calibration<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::HpSysClkrst>,
     >(oer_portable_mmio::Block<P, HpSysClkrstTimg0CalibrationWords>);
 
     /// The words [`HpSysClkrstTimg0Calibration`] holds, as byte offsets from its instance's base.
@@ -138366,7 +138875,7 @@ pub mod hp_sys_clkrst {
 
     /// The part's device registers, as the PAC root claims them.
     pub type HpSysClkrstTimg0CalibrationClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20587000>,
+        oer_portable_mmio::At<super::instances::HpSysClkrst>,
         HpSysClkrstTimg0CalibrationWords,
     >;
 
@@ -140839,9 +141348,9 @@ pub mod i2c_ana_mst {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct I2cAnaMst<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f800>>(
-        oer_portable_mmio::Block<P, I2cAnaMstWords>,
-    );
+    pub struct I2cAnaMst<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::I2cAnaMst>,
+    >(oer_portable_mmio::Block<P, I2cAnaMstWords>);
 
     /// The words [`I2cAnaMst`] holds, as byte offsets from its instance's base.
     pub struct I2cAnaMstWords;
@@ -140861,8 +141370,10 @@ pub mod i2c_ana_mst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type I2cAnaMstClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f800>, I2cAnaMstWords>;
+    pub type I2cAnaMstClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::I2cAnaMst>,
+        I2cAnaMstWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> I2cAnaMst<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -141219,9 +141730,9 @@ pub mod i2c_ana_mst_mem {
 
     /// The `PhyI2cCommandRam` part of `I2C_ANA_MST_MEM`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PhyI2cCommandRam<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010fc00>>(
-        oer_portable_mmio::Block<P, PhyI2cCommandRamWords>,
-    );
+    pub struct PhyI2cCommandRam<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::I2cAnaMstMem>,
+    >(oer_portable_mmio::Block<P, PhyI2cCommandRamWords>);
 
     /// The words [`PhyI2cCommandRam`] holds, as byte offsets from its instance's base.
     pub struct PhyI2cCommandRamWords;
@@ -141247,8 +141758,10 @@ pub mod i2c_ana_mst_mem {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyI2cCommandRamClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010fc00>, PhyI2cCommandRamWords>;
+    pub type PhyI2cCommandRamClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::I2cAnaMstMem>,
+        PhyI2cCommandRamWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyI2cCommandRam<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -149659,7 +150172,7 @@ pub mod ieee802154 {
     /// The `SharedBasebandResetIdleStatus` part of `IEEE802154`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct SharedBasebandResetIdleStatus<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20103000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Ieee802154>,
     >(oer_portable_mmio::Block<P, SharedBasebandResetIdleStatusWords>);
 
     /// The words [`SharedBasebandResetIdleStatus`] holds, as byte offsets from its instance's base.
@@ -149677,7 +150190,7 @@ pub mod ieee802154 {
 
     /// The part's device registers, as the PAC root claims them.
     pub type SharedBasebandResetIdleStatusClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20103000>,
+        oer_portable_mmio::At<super::instances::Ieee802154>,
         SharedBasebandResetIdleStatusWords,
     >;
 
@@ -149707,9 +150220,9 @@ pub mod ieee802154 {
 
     /// The `Ieee802154MacTask` part of `IEEE802154`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Ieee802154MacTask<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20103000>>(
-        oer_portable_mmio::Part<P, Ieee802154Division, Ieee802154MacTaskWords>,
-    );
+    pub struct Ieee802154MacTask<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Ieee802154>,
+    >(oer_portable_mmio::Part<P, Ieee802154Division, Ieee802154MacTaskWords>);
 
     /// The words [`Ieee802154MacTask`] holds, observes and shares by field.
     pub struct Ieee802154MacTaskWords;
@@ -150390,9 +150903,9 @@ pub mod ieee802154 {
     ///
     /// SOURCE: esp-idf-7b9cc1ac-ieee802154-common-ll.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Ieee802154MacIrq<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20103000>>(
-        oer_portable_mmio::Part<P, Ieee802154Division, Ieee802154MacIrqWords>,
-    );
+    pub struct Ieee802154MacIrq<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Ieee802154>,
+    >(oer_portable_mmio::Part<P, Ieee802154Division, Ieee802154MacIrqWords>);
 
     /// The words [`Ieee802154MacIrq`] holds, observes and shares by field.
     pub struct Ieee802154MacIrqWords;
@@ -150403,7 +150916,7 @@ pub mod ieee802154 {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for Ieee802154MacIrq<P> {
-        const SOURCE: u16 = 132;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(132);
     }
 
     /// The fixed policy image, before preservation of other lanes (`IEEE802154.EVENT_STATUS`).
@@ -150486,8 +150999,10 @@ pub mod ieee802154 {
     }
 
     /// The divided words' device registers, as the PAC root claims them.
-    pub type Ieee802154DivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20103000>, Ieee802154Division>;
+    pub type Ieee802154DivisionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Ieee802154>,
+        Ieee802154Division,
+    >;
 
     /// Divide the block into its parts.
     #[inline]
@@ -151492,9 +152007,9 @@ pub mod interrupt_core {
 
     /// The `InterruptCore0` part of `INTERRUPT_CORE0`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct InterruptCore0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20585000>>(
-        oer_portable_mmio::Part<P, InterruptCore0Division, InterruptCore0Words>,
-    );
+    pub struct InterruptCore0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::InterruptCore0>,
+    >(oer_portable_mmio::Part<P, InterruptCore0Division, InterruptCore0Words>);
 
     /// The words [`InterruptCore0`] holds, observes and shares by field.
     pub struct InterruptCore0Words;
@@ -151547,7 +152062,7 @@ pub mod interrupt_core {
     /// SOURCE: ESP_IDF_4D59230D_S31_INTERRUPT_MATRIX.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct InterruptCore0Observer<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20585000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::InterruptCore0>,
     >(oer_portable_mmio::Part<P, InterruptCore0Division, InterruptCore0ObserverWords>);
 
     /// The words [`InterruptCore0Observer`] holds, observes and shares by field.
@@ -151594,7 +152109,7 @@ pub mod interrupt_core {
     /// SOURCE: ESP_IDF_4D59230D_S31_INTERRUPT_MATRIX.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct InterruptCore0Status<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20585000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::InterruptCore0>,
     >(oer_portable_mmio::Block<P, InterruptCore0StatusWords>);
 
     /// The words [`InterruptCore0Status`] holds, as byte offsets from its instance's base.
@@ -151615,8 +152130,10 @@ pub mod interrupt_core {
     // The sharing marker grants SharedRegisters and derives Sync.
 
     /// The part's device registers, as the PAC root claims them.
-    pub type InterruptCore0StatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585000>, InterruptCore0StatusWords>;
+    pub type InterruptCore0StatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::InterruptCore0>,
+        InterruptCore0StatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> InterruptCore0Status<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -151679,7 +152196,7 @@ pub mod interrupt_core {
     /// SOURCE: ESP_IDF_4D59230D_S31_INTERRUPT_MATRIX.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct InterruptCore1Status<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20585800>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::InterruptCore1>,
     >(oer_portable_mmio::Block<P, InterruptCore1StatusWords>);
 
     /// The words [`InterruptCore1Status`] holds, as byte offsets from its instance's base.
@@ -151700,8 +152217,10 @@ pub mod interrupt_core {
     // The sharing marker grants SharedRegisters and derives Sync.
 
     /// The part's device registers, as the PAC root claims them.
-    pub type InterruptCore1StatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585800>, InterruptCore1StatusWords>;
+    pub type InterruptCore1StatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::InterruptCore1>,
+        InterruptCore1StatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> InterruptCore1Status<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -151759,9 +152278,9 @@ pub mod interrupt_core {
 
     /// The `InterruptCore1` part of `INTERRUPT_CORE1`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct InterruptCore1<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20585800>>(
-        oer_portable_mmio::Block<P, InterruptCore1Words>,
-    );
+    pub struct InterruptCore1<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::InterruptCore1>,
+    >(oer_portable_mmio::Block<P, InterruptCore1Words>);
 
     /// The words [`InterruptCore1`] holds, as byte offsets from its instance's base.
     pub struct InterruptCore1Words;
@@ -151807,8 +152326,10 @@ pub mod interrupt_core {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type InterruptCore1Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585800>, InterruptCore1Words>;
+    pub type InterruptCore1Claim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::InterruptCore1>,
+        InterruptCore1Words,
+    >;
 
     impl<P: oer_portable_mmio::Placement> InterruptCore1<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -151872,8 +152393,10 @@ pub mod interrupt_core {
     }
 
     /// The divided words' device registers, as the PAC root claims them.
-    pub type InterruptCore0DivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585000>, InterruptCore0Division>;
+    pub type InterruptCore0DivisionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::InterruptCore0>,
+        InterruptCore0Division,
+    >;
 
     /// Divide the block into its parts.
     #[inline]
@@ -155492,7 +156015,7 @@ pub mod iomux_mspi_pin {
     /// The `IomuxMspiPsramPins` part of `IOMUX_MSPI_PIN`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct IomuxMspiPsramPins<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20584000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::IomuxMspiPin>,
     >(oer_portable_mmio::Block<P, IomuxMspiPsramPinsWords>);
 
     /// The words [`IomuxMspiPsramPins`] holds, as byte offsets from its instance's base.
@@ -155513,8 +156036,10 @@ pub mod iomux_mspi_pin {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type IomuxMspiPsramPinsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20584000>, IomuxMspiPsramPinsWords>;
+    pub type IomuxMspiPsramPinsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::IomuxMspiPin>,
+        IomuxMspiPsramPinsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> IomuxMspiPsramPins<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -157072,9 +157597,9 @@ pub mod lp_ana {
 
     /// The `LpAnaBrownout` part of `LP_ANA_PERI`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpAnaBrownout<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20702000>>(
-        oer_portable_mmio::Block<P, LpAnaBrownoutWords>,
-    );
+    pub struct LpAnaBrownout<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAnaPeri>,
+    >(oer_portable_mmio::Block<P, LpAnaBrownoutWords>);
 
     /// The words [`LpAnaBrownout`] holds, as byte offsets from its instance's base.
     pub struct LpAnaBrownoutWords;
@@ -157090,8 +157615,10 @@ pub mod lp_ana {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAnaBrownoutClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20702000>, LpAnaBrownoutWords>;
+    pub type LpAnaBrownoutClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAnaPeri>,
+        LpAnaBrownoutWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAnaBrownout<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -160577,7 +161104,7 @@ pub mod lp_aonclkrst {
     /// The `LpAonClkrstCoreReset` part of `LP_AON_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct LpAonClkrstCoreReset<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20701000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAonClkrst>,
     >(oer_portable_mmio::Block<P, LpAonClkrstCoreResetWords>);
 
     /// The words [`LpAonClkrstCoreReset`] holds, as byte offsets from its instance's base.
@@ -160594,8 +161121,10 @@ pub mod lp_aonclkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAonClkrstCoreResetClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstCoreResetWords>;
+    pub type LpAonClkrstCoreResetClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAonClkrst>,
+        LpAonClkrstCoreResetWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAonClkrstCoreReset<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -160657,9 +161186,9 @@ pub mod lp_aonclkrst {
 
     /// The `LpAonResetCause` part of `LP_AON_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpAonResetCause<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20701000>>(
-        oer_portable_mmio::Block<P, LpAonResetCauseWords>,
-    );
+    pub struct LpAonResetCause<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAonClkrst>,
+    >(oer_portable_mmio::Block<P, LpAonResetCauseWords>);
 
     /// The words [`LpAonResetCause`] holds, as byte offsets from its instance's base.
     pub struct LpAonResetCauseWords;
@@ -160675,8 +161204,10 @@ pub mod lp_aonclkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAonResetCauseClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonResetCauseWords>;
+    pub type LpAonResetCauseClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAonClkrst>,
+        LpAonResetCauseWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAonResetCause<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -160750,9 +161281,9 @@ pub mod lp_aonclkrst {
     ///
     /// LP root clock word: bootstrap selects LP-fast before consumers start; runtime PHY observes the RTC slow-clock source and diagnostic image.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpAonRadioClock<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20701000>>(
-        oer_portable_mmio::Block<P, LpAonRadioClockWords>,
-    );
+    pub struct LpAonRadioClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAonClkrst>,
+    >(oer_portable_mmio::Block<P, LpAonRadioClockWords>);
 
     /// The words [`LpAonRadioClock`] holds, as byte offsets from its instance's base.
     pub struct LpAonRadioClockWords;
@@ -160768,8 +161299,10 @@ pub mod lp_aonclkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAonRadioClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonRadioClockWords>;
+    pub type LpAonRadioClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAonClkrst>,
+        LpAonRadioClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAonRadioClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -160825,9 +161358,9 @@ pub mod lp_aonclkrst {
     ///
     /// PHY power-detector circuit mode.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpAonClkrst<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20701000>>(
-        oer_portable_mmio::Block<P, LpAonClkrstWords>,
-    );
+    pub struct LpAonClkrst<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAonClkrst>,
+    >(oer_portable_mmio::Block<P, LpAonClkrstWords>);
 
     /// The words [`LpAonClkrst`] holds, as byte offsets from its instance's base.
     pub struct LpAonClkrstWords;
@@ -160843,8 +161376,10 @@ pub mod lp_aonclkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAonClkrstClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstWords>;
+    pub type LpAonClkrstClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAonClkrst>,
+        LpAonClkrstWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAonClkrst<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -160901,9 +161436,9 @@ pub mod lp_aonclkrst {
 
     /// The `LpAonClkrstCpll` part of `LP_AON_CLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpAonClkrstCpll<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20701000>>(
-        oer_portable_mmio::Block<P, LpAonClkrstCpllWords>,
-    );
+    pub struct LpAonClkrstCpll<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpAonClkrst>,
+    >(oer_portable_mmio::Block<P, LpAonClkrstCpllWords>);
 
     /// The words [`LpAonClkrstCpll`] holds, as byte offsets from its instance's base.
     pub struct LpAonClkrstCpllWords;
@@ -160919,8 +161454,10 @@ pub mod lp_aonclkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpAonClkrstCpllClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstCpllWords>;
+    pub type LpAonClkrstCpllClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpAonClkrst>,
+        LpAonClkrstCpllWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpAonClkrstCpll<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -161180,9 +161717,9 @@ pub mod lp_apm {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_APM_REG_H_L990.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpApmFilter<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20706c00>>(
-        oer_portable_mmio::Block<P, LpApmFilterWords>,
-    );
+    pub struct LpApmFilter<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpApm>,
+    >(oer_portable_mmio::Block<P, LpApmFilterWords>);
 
     /// The words [`LpApmFilter`] holds, as byte offsets from its instance's base.
     pub struct LpApmFilterWords;
@@ -161199,7 +161736,7 @@ pub mod lp_apm {
 
     /// The part's device registers, as the PAC root claims them.
     pub type LpApmFilterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20706c00>, LpApmFilterWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::LpApm>, LpApmFilterWords>;
 
     impl<P: oer_portable_mmio::Placement> LpApmFilter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -163826,7 +164363,7 @@ pub mod lp_peri_clkrst {
     /// SOURCE: ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct LpPericlkrstRngInit<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20710000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpPericlkrst>,
     >(oer_portable_mmio::Block<P, LpPericlkrstRngInitWords>);
 
     /// The words [`LpPericlkrstRngInit`] holds, as byte offsets from its instance's base.
@@ -163843,8 +164380,10 @@ pub mod lp_peri_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpPericlkrstRngInitClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20710000>, LpPericlkrstRngInitWords>;
+    pub type LpPericlkrstRngInitClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpPericlkrst>,
+        LpPericlkrstRngInitWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpPericlkrstRngInit<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -163901,9 +164440,9 @@ pub mod lp_peri_clkrst {
 
     /// The `LpPericlkrst` part of `LP_PERICLKRST`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpPericlkrst<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20710000>>(
-        oer_portable_mmio::Block<P, LpPericlkrstWords>,
-    );
+    pub struct LpPericlkrst<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpPericlkrst>,
+    >(oer_portable_mmio::Block<P, LpPericlkrstWords>);
 
     /// The words [`LpPericlkrst`] holds, as byte offsets from its instance's base.
     pub struct LpPericlkrstWords;
@@ -163919,8 +164458,10 @@ pub mod lp_peri_clkrst {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpPericlkrstClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20710000>, LpPericlkrstWords>;
+    pub type LpPericlkrstClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpPericlkrst>,
+        LpPericlkrstWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpPericlkrst<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -164231,9 +164772,9 @@ pub mod lp_system_reg {
 
     /// The `LpSysCoreControl` part of `LP_SYS`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpSysCoreControl<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20700000>>(
-        oer_portable_mmio::Block<P, LpSysCoreControlWords>,
-    );
+    pub struct LpSysCoreControl<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpSys>,
+    >(oer_portable_mmio::Block<P, LpSysCoreControlWords>);
 
     /// The words [`LpSysCoreControl`] holds, as byte offsets from its instance's base.
     pub struct LpSysCoreControlWords;
@@ -164249,8 +164790,10 @@ pub mod lp_system_reg {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type LpSysCoreControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20700000>, LpSysCoreControlWords>;
+    pub type LpSysCoreControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::LpSys>,
+        LpSysCoreControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> LpSysCoreControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -164326,9 +164869,9 @@ pub mod lp_system_reg {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_RTC_SLEEP_WAKE_STUB, ROM_REV0_SECONDARY_WAKE_STUB.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpWakeStub<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20700000>>(
-        oer_portable_mmio::Block<P, LpWakeStubWords>,
-    );
+    pub struct LpWakeStub<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpSys>,
+    >(oer_portable_mmio::Block<P, LpWakeStubWords>);
 
     /// The words [`LpWakeStub`] holds, as byte offsets from its instance's base.
     pub struct LpWakeStubWords;
@@ -164345,7 +164888,7 @@ pub mod lp_system_reg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type LpWakeStubClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20700000>, LpWakeStubWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::LpSys>, LpWakeStubWords>;
 
     impl<P: oer_portable_mmio::Placement> LpWakeStub<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -165026,7 +165569,7 @@ pub mod modem_datadump {
     /// The `PhyAdcDumpRecoveredModemDatadump` part of `MODEM_DATADUMP`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAdcDumpRecoveredModemDatadump<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20109000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemDatadump>,
     >(oer_portable_mmio::Block<P, PhyAdcDumpRecoveredModemDatadumpWords>);
 
     /// The words [`PhyAdcDumpRecoveredModemDatadump`] holds, as byte offsets from its instance's base.
@@ -165044,7 +165587,7 @@ pub mod modem_datadump {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyAdcDumpRecoveredModemDatadumpClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20109000>,
+        oer_portable_mmio::At<super::instances::ModemDatadump>,
         PhyAdcDumpRecoveredModemDatadumpWords,
     >;
 
@@ -166037,7 +166580,7 @@ pub mod modem_etm {
     /// The `BleHwPositionalWord891c` part of `MODEM_ETM`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BleHwPositionalWord891c<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108800>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemEtm>,
     >(oer_portable_mmio::Block<P, BleHwPositionalWord891cWords>);
 
     /// The words [`BleHwPositionalWord891c`] holds, as byte offsets from its instance's base.
@@ -166055,7 +166598,7 @@ pub mod modem_etm {
 
     /// The part's device registers, as the PAC root claims them.
     pub type BleHwPositionalWord891cClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20108800>,
+        oer_portable_mmio::At<super::instances::ModemEtm>,
         BleHwPositionalWord891cWords,
     >;
 
@@ -166094,7 +166637,7 @@ pub mod modem_etm {
     /// SOURCE: ESP_IDF_7B9CC1AC_IEEE802154_DRIVER_ETM, ESP_IDF_7B9CC1AC_S31_SOC_ETM, BLOB_LIBBLE_PHY_INIT_REGISTERS, BLOB_LIBBTDM_RUNTIME_CONTROL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ModemEtmIeee802154<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108800>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemEtm>,
     >(oer_portable_mmio::Part<P, ModemEtmDivision, ModemEtmIeee802154Words>);
 
     /// The words [`ModemEtmIeee802154`] holds, observes and shares by field.
@@ -166217,7 +166760,7 @@ pub mod modem_etm {
     /// SOURCE: ESP_IDF_7B9CC1AC_IEEE802154_DRIVER_ETM, ESP_IDF_7B9CC1AC_S31_SOC_ETM, BLOB_LIBBLE_PHY_INIT_REGISTERS, BLOB_LIBBTDM_RUNTIME_CONTROL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ModemEtmBluetoothPhy<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108800>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemEtm>,
     >(oer_portable_mmio::Part<P, ModemEtmDivision, ModemEtmBluetoothPhyWords>);
 
     /// The words [`ModemEtmBluetoothPhy`] holds, observes and shares by field.
@@ -166285,9 +166828,9 @@ pub mod modem_etm {
     ///
     /// SOURCE: ESP_IDF_7B9CC1AC_IEEE802154_DRIVER_ETM, ESP_IDF_7B9CC1AC_S31_SOC_ETM, BLOB_LIBBLE_PHY_INIT_REGISTERS, BLOB_LIBBTDM_RUNTIME_CONTROL, BX4_S31_LP_SLEEP0_OBSERVERS_20261027, HW29_S31_LP_SLEEP_20261027.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ModemEtmBluetooth<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108800>>(
-        oer_portable_mmio::Part<P, ModemEtmDivision, ModemEtmBluetoothWords>,
-    );
+    pub struct ModemEtmBluetooth<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemEtm>,
+    >(oer_portable_mmio::Part<P, ModemEtmDivision, ModemEtmBluetoothWords>);
 
     /// The words [`ModemEtmBluetooth`] holds, observes and shares by field.
     pub struct ModemEtmBluetoothWords;
@@ -166570,8 +167113,10 @@ pub mod modem_etm {
     }
 
     /// The divided words' device registers, as the PAC root claims them.
-    pub type ModemEtmDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20108800>, ModemEtmDivision>;
+    pub type ModemEtmDivisionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemEtm>,
+        ModemEtmDivision,
+    >;
 
     /// Divide the block into its parts.
     #[inline]
@@ -170457,9 +171002,9 @@ pub mod modem_lpcon {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_LPCON_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ModemWakeStatus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>>(
-        oer_portable_mmio::Block<P, ModemWakeStatusWords>,
-    );
+    pub struct ModemWakeStatus<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
+    >(oer_portable_mmio::Block<P, ModemWakeStatusWords>);
 
     /// The words [`ModemWakeStatus`] holds, as byte offsets from its instance's base.
     pub struct ModemWakeStatusWords;
@@ -170475,8 +171020,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemWakeStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemWakeStatusWords>;
+    pub type ModemWakeStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        ModemWakeStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemWakeStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -170513,7 +171060,7 @@ pub mod modem_lpcon {
     /// Bluetooth low-power timer clock selection.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BluetoothLpTimerClock<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
     >(oer_portable_mmio::Block<P, BluetoothLpTimerClockWords>);
 
     /// The words [`BluetoothLpTimerClock`] holds, as byte offsets from its instance's base.
@@ -170530,8 +171077,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BluetoothLpTimerClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, BluetoothLpTimerClockWords>;
+    pub type BluetoothLpTimerClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        BluetoothLpTimerClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BluetoothLpTimerClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -170587,9 +171136,9 @@ pub mod modem_lpcon {
     ///
     /// Coexistence timer clock selection.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct CoexLpClock<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>>(
-        oer_portable_mmio::Block<P, CoexLpClockWords>,
-    );
+    pub struct CoexLpClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
+    >(oer_portable_mmio::Block<P, CoexLpClockWords>);
 
     /// The words [`CoexLpClock`] holds, as byte offsets from its instance's base.
     pub struct CoexLpClockWords;
@@ -170605,8 +171154,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type CoexLpClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, CoexLpClockWords>;
+    pub type CoexLpClockClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        CoexLpClockWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> CoexLpClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -170662,9 +171213,9 @@ pub mod modem_lpcon {
     ///
     /// Modem power-state mapping and Wi-Fi power clock selection.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ModemLpconPower<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>>(
-        oer_portable_mmio::Block<P, ModemLpconPowerWords>,
-    );
+    pub struct ModemLpconPower<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
+    >(oer_portable_mmio::Block<P, ModemLpconPowerWords>);
 
     /// The words [`ModemLpconPower`] holds, as byte offsets from its instance's base.
     pub struct ModemLpconPowerWords;
@@ -170680,8 +171231,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemLpconPowerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconPowerWords>;
+    pub type ModemLpconPowerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        ModemLpconPowerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemLpconPower<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -170770,9 +171323,9 @@ pub mod modem_lpcon {
 
     /// The `ModemLpconPhyTick` part of `MODEM_LPCON`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ModemLpconPhyTick<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>>(
-        oer_portable_mmio::Block<P, ModemLpconPhyTickWords>,
-    );
+    pub struct ModemLpconPhyTick<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
+    >(oer_portable_mmio::Block<P, ModemLpconPhyTickWords>);
 
     /// The words [`ModemLpconPhyTick`] holds, as byte offsets from its instance's base.
     pub struct ModemLpconPhyTickWords;
@@ -170788,8 +171341,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemLpconPhyTickClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconPhyTickWords>;
+    pub type ModemLpconPhyTickClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        ModemLpconPhyTickWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemLpconPhyTick<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -170844,7 +171399,7 @@ pub mod modem_lpcon {
     /// The `ModemLpconChipClocks` part of `MODEM_LPCON`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ModemLpconChipClocks<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010f000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemLpcon>,
     >(oer_portable_mmio::Block<P, ModemLpconChipClocksWords>);
 
     /// The words [`ModemLpconChipClocks`] holds, as byte offsets from its instance's base.
@@ -170861,8 +171416,10 @@ pub mod modem_lpcon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemLpconChipClocksClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconChipClocksWords>;
+    pub type ModemLpconChipClocksClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemLpcon>,
+        ModemLpconChipClocksWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemLpconChipClocks<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180246,7 +180803,7 @@ pub mod modem_pwr {
     /// SOURCE: BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacAuxTsfControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacAuxTsfControlWords>);
 
     /// The words [`WifiMacAuxTsfControl`] holds, as byte offsets from its instance's base.
@@ -180263,8 +180820,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacAuxTsfControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacAuxTsfControlWords>;
+    pub type WifiMacAuxTsfControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacAuxTsfControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacAuxTsfControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180383,7 +180942,7 @@ pub mod modem_pwr {
     /// The `WifiMacCoexRuntime` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacCoexRuntime<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacCoexRuntimeWords>);
 
     /// The words [`WifiMacCoexRuntime`] holds, as byte offsets from its instance's base.
@@ -180400,8 +180959,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacCoexRuntimeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacCoexRuntimeWords>;
+    pub type WifiMacCoexRuntimeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacCoexRuntimeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacCoexRuntime<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180502,7 +181063,7 @@ pub mod modem_pwr {
     /// The `WifiMacRegdmaControl` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRegdmaControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacRegdmaControlWords>);
 
     /// The words [`WifiMacRegdmaControl`] holds, as byte offsets from its instance's base.
@@ -180519,8 +181080,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRegdmaControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacRegdmaControlWords>;
+    pub type WifiMacRegdmaControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacRegdmaControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRegdmaControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180558,7 +181121,7 @@ pub mod modem_pwr {
     /// The `WifiMacRtcTimerUpdate` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRtcTimerUpdate<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacRtcTimerUpdateWords>);
 
     /// The words [`WifiMacRtcTimerUpdate`] holds, as byte offsets from its instance's base.
@@ -180579,8 +181142,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRtcTimerUpdateClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacRtcTimerUpdateWords>;
+    pub type WifiMacRtcTimerUpdateClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacRtcTimerUpdateWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRtcTimerUpdate<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180756,7 +181321,7 @@ pub mod modem_pwr {
     /// The `WifiMacStaTbttTarget` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacStaTbttTarget<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacStaTbttTargetWords>);
 
     /// The words [`WifiMacStaTbttTarget`] holds, as byte offsets from its instance's base.
@@ -180773,8 +181338,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacStaTbttTargetClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacStaTbttTargetWords>;
+    pub type WifiMacStaTbttTargetClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacStaTbttTargetWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacStaTbttTarget<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180815,9 +181382,9 @@ pub mod modem_pwr {
     ///
     /// SOURCE: BLOB_S31_TSF_COUNTER_SELECT_20261027.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTsfLoad<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>>(
-        oer_portable_mmio::Block<P, WifiMacTsfLoadWords>,
-    );
+    pub struct WifiMacTsfLoad<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
+    >(oer_portable_mmio::Block<P, WifiMacTsfLoadWords>);
 
     /// The words [`WifiMacTsfLoad`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTsfLoadWords;
@@ -180833,8 +181400,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTsfLoadClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfLoadWords>;
+    pub type WifiMacTsfLoadClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacTsfLoadWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTsfLoad<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180921,9 +181490,9 @@ pub mod modem_pwr {
 
     /// The `WifiMacTsfStatus` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTsfStatus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>>(
-        oer_portable_mmio::Block<P, WifiMacTsfStatusWords>,
-    );
+    pub struct WifiMacTsfStatus<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
+    >(oer_portable_mmio::Block<P, WifiMacTsfStatusWords>);
 
     /// The words [`WifiMacTsfStatus`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTsfStatusWords;
@@ -180939,8 +181508,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTsfStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfStatusWords>;
+    pub type WifiMacTsfStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacTsfStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTsfStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -180986,9 +181557,9 @@ pub mod modem_pwr {
 
     /// The `WifiMacTsfTimer` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTsfTimer<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>>(
-        oer_portable_mmio::Block<P, WifiMacTsfTimerWords>,
-    );
+    pub struct WifiMacTsfTimer<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
+    >(oer_portable_mmio::Block<P, WifiMacTsfTimerWords>);
 
     /// The words [`WifiMacTsfTimer`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTsfTimerWords;
@@ -181004,8 +181575,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTsfTimerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfTimerWords>;
+    pub type WifiMacTsfTimerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacTsfTimerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTsfTimer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -181070,7 +181643,7 @@ pub mod modem_pwr {
     /// SOURCE: BLOB_LIBPP_HAL_PWR_INTERRUPT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacPowerInterrupt<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, WifiMacPowerInterruptWords>);
 
     /// The words [`WifiMacPowerInterrupt`] holds, as byte offsets from its instance's base.
@@ -181087,8 +181660,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacPowerInterruptClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacPowerInterruptWords>;
+    pub type WifiMacPowerInterruptClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacPowerInterruptWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacPowerInterrupt<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -181109,7 +181684,7 @@ pub mod modem_pwr {
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource
         for WifiMacPowerInterrupt<P>
     {
-        const SOURCE: u16 = 122;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(122);
     }
 
     /// The fixed policy image, before preservation of other lanes (`MODEM_PWR.CLEAR`).
@@ -181463,9 +182038,9 @@ pub mod modem_pwr {
     /// The read of the free-running MAC local-time counter: side-effect free and written by no part, so one `Copy` reader serves the radio PHY's SDM-stability deadline and the Wi-Fi MAC's receive timestamps.
     ///
     /// SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE, BLOB_LIBPP_MAC_LOCAL_TIME.
-    pub struct WifiMacLocalTime<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>>(
-        oer_portable_mmio::Reader<P, WifiMacLocalTimeWords, WifiMacLocalTimeWords>,
-    );
+    pub struct WifiMacLocalTime<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
+    >(oer_portable_mmio::Reader<P, WifiMacLocalTimeWords, WifiMacLocalTimeWords>);
 
     impl<P: oer_portable_mmio::Placement> Clone for WifiMacLocalTime<P> {
         fn clone(&self) -> Self {
@@ -181489,8 +182064,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacLocalTimeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacLocalTimeWords>;
+    pub type WifiMacLocalTimeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        WifiMacLocalTimeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacLocalTime<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -181519,7 +182096,7 @@ pub mod modem_pwr {
     /// The `BtdmRuntimeControl` part of `MODEM_PWR`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct BtdmRuntimeControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
     >(oer_portable_mmio::Block<P, BtdmRuntimeControlWords>);
 
     /// The words [`BtdmRuntimeControl`] holds, as byte offsets from its instance's base.
@@ -181542,8 +182119,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BtdmRuntimeControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, BtdmRuntimeControlWords>;
+    pub type BtdmRuntimeControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        BtdmRuntimeControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BtdmRuntimeControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -181562,7 +182141,7 @@ pub mod modem_pwr {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for BtdmRuntimeControl<P> {
-        const SOURCE: u16 = 127;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(127);
     }
 
     /// The fixed policy image, before preservation of other lanes (`MODEM_PWR.WORD_0024_OPAQUE`).
@@ -182056,9 +182635,9 @@ pub mod modem_pwr {
     /// Side-effect-free LP cause status, retained by the permanent Bluetooth handler even while the timer owner is absent. The timer reads the same status through a copy; only its runtime-control owner acknowledges pending.
     ///
     /// SOURCE: BLOB_LIBBTDM_LP_CONTROLS_CURRENT, HW_BLE_LP_CAUSES_2026_10_26.
-    pub struct BtdmLpTimerStatus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x2010d000>>(
-        oer_portable_mmio::Reader<P, BtdmLpTimerStatusWords, BtdmLpTimerStatusWords>,
-    );
+    pub struct BtdmLpTimerStatus<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemPwr>,
+    >(oer_portable_mmio::Reader<P, BtdmLpTimerStatusWords, BtdmLpTimerStatusWords>);
 
     impl<P: oer_portable_mmio::Placement> Clone for BtdmLpTimerStatus<P> {
         fn clone(&self) -> Self {
@@ -182082,8 +182661,10 @@ pub mod modem_pwr {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type BtdmLpTimerStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, BtdmLpTimerStatusWords>;
+    pub type BtdmLpTimerStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemPwr>,
+        BtdmLpTimerStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> BtdmLpTimerStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -186825,7 +187406,7 @@ pub mod modem_syscon {
     /// Modem power, module clocks and client resets.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct ModemSysconClockReset<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20109c00>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemSyscon>,
     >(oer_portable_mmio::Block<P, ModemSysconClockResetWords>);
 
     /// The words [`ModemSysconClockReset`] holds, as byte offsets from its instance's base.
@@ -186842,8 +187423,10 @@ pub mod modem_syscon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemSysconClockResetClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109c00>, ModemSysconClockResetWords>;
+    pub type ModemSysconClockResetClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemSyscon>,
+        ModemSysconClockResetWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemSysconClockReset<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -187347,9 +187930,9 @@ pub mod modem_syscon {
     ///
     /// PHY-owned Wi-Fi baseband configuration.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct ModemSysconRadio<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20109c00>>(
-        oer_portable_mmio::Block<P, ModemSysconRadioWords>,
-    );
+    pub struct ModemSysconRadio<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::ModemSyscon>,
+    >(oer_portable_mmio::Block<P, ModemSysconRadioWords>);
 
     /// The words [`ModemSysconRadio`] holds, as byte offsets from its instance's base.
     pub struct ModemSysconRadioWords;
@@ -187365,8 +187948,10 @@ pub mod modem_syscon {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type ModemSysconRadioClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109c00>, ModemSysconRadioWords>;
+    pub type ModemSysconRadioClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::ModemSyscon>,
+        ModemSysconRadioWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> ModemSysconRadio<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -209351,9 +209936,9 @@ pub mod pmu {
 
     /// The `PmuCpuStall` part of `PMU`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuCpuStall<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuCpuStallWords>,
-    );
+    pub struct PmuCpuStall<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuCpuStallWords>);
 
     /// The words [`PmuCpuStall`] holds, as byte offsets from its instance's base.
     pub struct PmuCpuStallWords;
@@ -209370,7 +209955,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuCpuStallClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuCpuStallWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuCpuStallWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuCpuStall<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -209411,9 +209996,9 @@ pub mod pmu {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuSleepState<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuSleepStateWords>,
-    );
+    pub struct PmuSleepState<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuSleepStateWords>);
 
     /// The words [`PmuSleepState`] holds, as byte offsets from its instance's base.
     pub struct PmuSleepStateWords;
@@ -209436,7 +210021,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuSleepStateClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuSleepStateWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuSleepStateWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuSleepState<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -209909,9 +210494,9 @@ pub mod pmu {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuSleepControl<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuSleepControlWords>,
-    );
+    pub struct PmuSleepControl<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuSleepControlWords>);
 
     /// The words [`PmuSleepControl`] holds, as byte offsets from its instance's base.
     pub struct PmuSleepControlWords;
@@ -209933,8 +210518,10 @@ pub mod pmu {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PmuSleepControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuSleepControlWords>;
+    pub type PmuSleepControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Pmu>,
+        PmuSleepControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PmuSleepControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -210219,9 +210806,9 @@ pub mod pmu {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuWakeStatus<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuWakeStatusWords>,
-    );
+    pub struct PmuWakeStatus<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuWakeStatusWords>);
 
     /// The words [`PmuWakeStatus`] holds, as byte offsets from its instance's base.
     pub struct PmuWakeStatusWords;
@@ -210238,7 +210825,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuWakeStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuWakeStatusWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuWakeStatusWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuWakeStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -210302,7 +210889,7 @@ pub mod pmu {
 
     /// The `PmuRadio` part of `PMU`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuRadio<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
+    pub struct PmuRadio<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>>(
         oer_portable_mmio::Block<P, PmuRadioWords>,
     );
 
@@ -210321,7 +210908,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuRadioClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuRadioWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuRadioWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuRadio<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -210555,9 +211142,9 @@ pub mod pmu {
     ///
     /// The active state's clock power: the PLLs' power fields, the bootstrap's, beside the radio front end's, the radio's. The HAL's two-stage type gives each stage its own fields.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuActiveCkPower<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuActiveCkPowerWords>,
-    );
+    pub struct PmuActiveCkPower<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuActiveCkPowerWords>);
 
     /// The words [`PmuActiveCkPower`] holds, as byte offsets from its instance's base.
     pub struct PmuActiveCkPowerWords;
@@ -210573,8 +211160,10 @@ pub mod pmu {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PmuActiveCkPowerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuActiveCkPowerWords>;
+    pub type PmuActiveCkPowerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Pmu>,
+        PmuActiveCkPowerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PmuActiveCkPower<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -210631,9 +211220,9 @@ pub mod pmu {
 
     /// The `PmuBootClock` part of `PMU`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuBootClock<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
-        oer_portable_mmio::Block<P, PmuBootClockWords>,
-    );
+    pub struct PmuBootClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>,
+    >(oer_portable_mmio::Block<P, PmuBootClockWords>);
 
     /// The words [`PmuBootClock`] holds, as byte offsets from its instance's base.
     pub struct PmuBootClockWords;
@@ -210650,7 +211239,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuBootClockClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuBootClockWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuBootClockWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuBootClock<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -210775,7 +211364,7 @@ pub mod pmu {
 
     /// The `PmuSarI2c` part of `PMU`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct PmuSarI2c<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20704000>>(
+    pub struct PmuSarI2c<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Pmu>>(
         oer_portable_mmio::Block<P, PmuSarI2cWords>,
     );
 
@@ -210794,7 +211383,7 @@ pub mod pmu {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PmuSarI2cClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuSarI2cWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pmu>, PmuSarI2cWords>;
 
     impl<P: oer_portable_mmio::Placement> PmuSarI2c<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -212761,9 +213350,9 @@ pub mod rtc_timer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_TIMER_REG_H.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct RtcTimerWake<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20800000>>(
-        oer_portable_mmio::Block<P, RtcTimerWakeWords>,
-    );
+    pub struct RtcTimerWake<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::RtcTimer>,
+    >(oer_portable_mmio::Block<P, RtcTimerWakeWords>);
 
     /// The words [`RtcTimerWake`] holds, as byte offsets from its instance's base.
     pub struct RtcTimerWakeWords;
@@ -212779,8 +213368,10 @@ pub mod rtc_timer {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type RtcTimerWakeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20800000>, RtcTimerWakeWords>;
+    pub type RtcTimerWakeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::RtcTimer>,
+        RtcTimerWakeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> RtcTimerWake<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -214580,7 +215171,7 @@ pub mod rtc_wdt {
 
     /// The `LpWdt` part of `LP_WDT`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpWdt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20801000>>(
+    pub struct LpWdt<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpWdt>>(
         oer_portable_mmio::Block<P, LpWdtWords>,
     );
 
@@ -214599,7 +215190,7 @@ pub mod rtc_wdt {
 
     /// The part's device registers, as the PAC root claims them.
     pub type LpWdtClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20801000>, LpWdtWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::LpWdt>, LpWdtWords>;
 
     impl<P: oer_portable_mmio::Placement> LpWdt<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -214674,9 +215265,9 @@ pub mod rtc_wdt {
 
     /// The `LpWdtSwd` part of `LP_WDT`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpWdtSwd<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20801000>>(
-        oer_portable_mmio::Block<P, LpWdtSwdWords>,
-    );
+    pub struct LpWdtSwd<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpWdt>,
+    >(oer_portable_mmio::Block<P, LpWdtSwdWords>);
 
     /// The words [`LpWdtSwd`] holds, as byte offsets from its instance's base.
     pub struct LpWdtSwdWords;
@@ -214693,7 +215284,7 @@ pub mod rtc_wdt {
 
     /// The part's device registers, as the PAC root claims them.
     pub type LpWdtSwdClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20801000>, LpWdtSwdWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::LpWdt>, LpWdtSwdWords>;
 
     impl<P: oer_portable_mmio::Placement> LpWdtSwd<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -262428,9 +263019,9 @@ pub mod spi1_mem_c {
 
     /// The `Spi1Flash` part of `SPI1`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Spi1Flash<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20501000>>(
-        oer_portable_mmio::Block<P, Spi1FlashWords>,
-    );
+    pub struct Spi1Flash<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Spi1>,
+    >(oer_portable_mmio::Block<P, Spi1FlashWords>);
 
     /// The words [`Spi1Flash`] holds, as byte offsets from its instance's base.
     pub struct Spi1FlashWords;
@@ -262455,7 +263046,7 @@ pub mod spi1_mem_c {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Spi1FlashClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20501000>, Spi1FlashWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Spi1>, Spi1FlashWords>;
 
     impl<P: oer_portable_mmio::Placement> Spi1Flash<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -268303,9 +268894,9 @@ pub mod spi1_mem_s {
 
     /// The `Memspi3Psram` part of `MEMSPI3`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Memspi3Psram<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20503000>>(
-        oer_portable_mmio::Block<P, Memspi3PsramWords>,
-    );
+    pub struct Memspi3Psram<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Memspi3>,
+    >(oer_portable_mmio::Block<P, Memspi3PsramWords>);
 
     /// The words [`Memspi3Psram`] holds, as byte offsets from its instance's base.
     pub struct Memspi3PsramWords;
@@ -268327,8 +268918,10 @@ pub mod spi1_mem_s {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type Memspi3PsramClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20503000>, Memspi3PsramWords>;
+    pub type Memspi3PsramClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Memspi3>,
+        Memspi3PsramWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> Memspi3Psram<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -293390,9 +293983,9 @@ pub mod spi_mem_c {
 
     /// The `Spi0Flash` part of `SPI0`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Spi0Flash<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20500000>>(
-        oer_portable_mmio::Block<P, Spi0FlashWords>,
-    );
+    pub struct Spi0Flash<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Spi0>,
+    >(oer_portable_mmio::Block<P, Spi0FlashWords>);
 
     /// The words [`Spi0Flash`] holds, as byte offsets from its instance's base.
     pub struct Spi0FlashWords;
@@ -293433,7 +294026,7 @@ pub mod spi_mem_c {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Spi0FlashClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20500000>, Spi0FlashWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Spi0>, Spi0FlashWords>;
 
     impl<P: oer_portable_mmio::Placement> Spi0Flash<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -311758,9 +312351,9 @@ pub mod spi_mem_s {
 
     /// The `Memspi2Psram` part of `MEMSPI2`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Memspi2Psram<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20502000>>(
-        oer_portable_mmio::Block<P, Memspi2PsramWords>,
-    );
+    pub struct Memspi2Psram<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Memspi2>,
+    >(oer_portable_mmio::Block<P, Memspi2PsramWords>);
 
     /// The words [`Memspi2Psram`] holds, as byte offsets from its instance's base.
     pub struct Memspi2PsramWords;
@@ -311780,8 +312373,10 @@ pub mod spi_mem_s {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type Memspi2PsramClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20502000>, Memspi2PsramWords>;
+    pub type Memspi2PsramClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Memspi2>,
+        Memspi2PsramWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> Memspi2Psram<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -312002,9 +312597,9 @@ pub mod spi_mem_s {
 
     /// The `Memspi2PsramMmu` part of `MEMSPI2`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Memspi2PsramMmu<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20502000>>(
-        oer_portable_mmio::Block<P, Memspi2PsramMmuWords>,
-    );
+    pub struct Memspi2PsramMmu<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Memspi2>,
+    >(oer_portable_mmio::Block<P, Memspi2PsramMmuWords>);
 
     /// The words [`Memspi2PsramMmu`] holds, as byte offsets from its instance's base.
     pub struct Memspi2PsramMmuWords;
@@ -312020,8 +312615,10 @@ pub mod spi_mem_s {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type Memspi2PsramMmuClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20502000>, Memspi2PsramMmuWords>;
+    pub type Memspi2PsramMmuClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Memspi2>,
+        Memspi2PsramMmuWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> Memspi2PsramMmu<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -314241,9 +314838,9 @@ pub mod systimer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Systimer<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20399000>>(
-        oer_portable_mmio::Block<P, SystimerWords>,
-    );
+    pub struct Systimer<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Systimer>,
+    >(oer_portable_mmio::Block<P, SystimerWords>);
 
     /// The words [`Systimer`] holds, as byte offsets from its instance's base.
     pub struct SystimerWords;
@@ -314266,7 +314863,7 @@ pub mod systimer {
 
     /// The part's device registers, as the PAC root claims them.
     pub type SystimerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20399000>, SystimerWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Systimer>, SystimerWords>;
 
     impl<P: oer_portable_mmio::Placement> Systimer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -314456,9 +315053,9 @@ pub mod systimer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER, ESP_IDF_4D59230D_S31_SYSTIMER_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct SystimerCounter<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20399000>>(
-        oer_portable_mmio::Block<P, SystimerCounterWords>,
-    );
+    pub struct SystimerCounter<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Systimer>,
+    >(oer_portable_mmio::Block<P, SystimerCounterWords>);
 
     /// The words [`SystimerCounter`] holds, as byte offsets from its instance's base.
     pub struct SystimerCounterWords;
@@ -314478,8 +315075,10 @@ pub mod systimer {
     // The sharing marker grants SharedRegisters and derives Sync.
 
     /// The part's device registers, as the PAC root claims them.
-    pub type SystimerCounterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20399000>, SystimerCounterWords>;
+    pub type SystimerCounterClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Systimer>,
+        SystimerCounterWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> SystimerCounter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -314531,9 +315130,9 @@ pub mod systimer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct SystimerAlarm0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20399000>>(
-        oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm0Words>,
-    );
+    pub struct SystimerAlarm0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Systimer>,
+    >(oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm0Words>);
 
     /// The words [`SystimerAlarm0`] holds, observes and shares by field.
     pub struct SystimerAlarm0Words;
@@ -314545,7 +315144,7 @@ pub mod systimer {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for SystimerAlarm0<P> {
-        const SOURCE: u16 = 33;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(33);
     }
 
     impl<P: oer_portable_mmio::Placement> SystimerAlarm0<P> {
@@ -314565,9 +315164,9 @@ pub mod systimer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct SystimerAlarm1<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20399000>>(
-        oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm1Words>,
-    );
+    pub struct SystimerAlarm1<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Systimer>,
+    >(oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm1Words>);
 
     /// The words [`SystimerAlarm1`] holds, observes and shares by field.
     pub struct SystimerAlarm1Words;
@@ -314579,7 +315178,7 @@ pub mod systimer {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for SystimerAlarm1<P> {
-        const SOURCE: u16 = 34;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(34);
     }
 
     impl<P: oer_portable_mmio::Placement> SystimerAlarm1<P> {
@@ -314599,9 +315198,9 @@ pub mod systimer {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct SystimerAlarm2<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20399000>>(
-        oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm2Words>,
-    );
+    pub struct SystimerAlarm2<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Systimer>,
+    >(oer_portable_mmio::Part<P, SystimerDivision, SystimerAlarm2Words>);
 
     /// The words [`SystimerAlarm2`] holds, observes and shares by field.
     pub struct SystimerAlarm2Words;
@@ -314613,7 +315212,7 @@ pub mod systimer {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for SystimerAlarm2<P> {
-        const SOURCE: u16 = 35;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(35);
     }
 
     impl<P: oer_portable_mmio::Placement> SystimerAlarm2<P> {
@@ -314637,8 +315236,10 @@ pub mod systimer {
     }
 
     /// The divided words' device registers, as the PAC root claims them.
-    pub type SystimerDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20399000>, SystimerDivision>;
+    pub type SystimerDivisionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Systimer>,
+        SystimerDivision,
+    >;
 
     /// Divide the block into its parts.
     #[inline]
@@ -317448,9 +318049,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Wdt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20580000>>(
-        oer_portable_mmio::Block<P, Timg0WdtWords>,
-    );
+    pub struct Timg0Wdt<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
+    >(oer_portable_mmio::Block<P, Timg0WdtWords>);
 
     /// The words [`Timg0Wdt`] holds, as byte offsets from its instance's base.
     pub struct Timg0WdtWords;
@@ -317467,7 +318068,7 @@ pub mod timg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Timg0WdtClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0WdtWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg0>, Timg0WdtWords>;
 
     impl<P: oer_portable_mmio::Placement> Timg0Wdt<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -317582,9 +318183,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Wdt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>>(
-        oer_portable_mmio::Block<P, Timg1WdtWords>,
-    );
+    pub struct Timg1Wdt<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
+    >(oer_portable_mmio::Block<P, Timg1WdtWords>);
 
     /// The words [`Timg1Wdt`] holds, as byte offsets from its instance's base.
     pub struct Timg1WdtWords;
@@ -317601,7 +318202,7 @@ pub mod timg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Timg1WdtClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1WdtWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1WdtWords>;
 
     impl<P: oer_portable_mmio::Placement> Timg1Wdt<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -317716,9 +318317,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW7_S31_TIMG0_20261026.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Timer0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20580000>>(
-        oer_portable_mmio::Block<P, Timg0Timer0Words>,
-    );
+    pub struct Timg0Timer0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
+    >(oer_portable_mmio::Block<P, Timg0Timer0Words>);
 
     /// The words [`Timg0Timer0`] holds, as byte offsets from its instance's base.
     pub struct Timg0Timer0Words;
@@ -317735,7 +318336,7 @@ pub mod timg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Timg0Timer0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0Timer0Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg0>, Timg0Timer0Words>;
 
     impl<P: oer_portable_mmio::Placement> Timg0Timer0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -317952,7 +318553,7 @@ pub mod timg {
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW7_S31_TIMG0_20261026.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct Timg0InterruptBank<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20580000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
     >(oer_portable_mmio::Block<P, Timg0InterruptBankWords>);
 
     /// The words [`Timg0InterruptBank`] holds, as byte offsets from its instance's base.
@@ -317969,8 +318570,10 @@ pub mod timg {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type Timg0InterruptBankClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0InterruptBankWords>;
+    pub type Timg0InterruptBankClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Timg0>,
+        Timg0InterruptBankWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> Timg0InterruptBank<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -317989,7 +318592,7 @@ pub mod timg {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for Timg0InterruptBank<P> {
-        const SOURCE: u16 = 25;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(25);
     }
 
     impl<P: oer_portable_mmio::Placement> Timg0InterruptBank<P> {
@@ -318036,9 +318639,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Timer0<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>>(
-        oer_portable_mmio::Block<P, Timg1Timer0Words>,
-    );
+    pub struct Timg1Timer0<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
+    >(oer_portable_mmio::Block<P, Timg1Timer0Words>);
 
     /// The words [`Timg1Timer0`] holds, as byte offsets from its instance's base.
     pub struct Timg1Timer0Words;
@@ -318055,7 +318658,7 @@ pub mod timg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Timg1Timer0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1Timer0Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Timer0Words>;
 
     impl<P: oer_portable_mmio::Placement> Timg1Timer0<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -318239,7 +318842,7 @@ pub mod timg {
     /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct Timg1InterruptBank<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
     >(oer_portable_mmio::Part<P, Timg1Division, Timg1InterruptBankWords>);
 
     /// The words [`Timg1InterruptBank`] holds, observes and shares by field.
@@ -318252,7 +318855,7 @@ pub mod timg {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for Timg1InterruptBank<P> {
-        const SOURCE: u16 = 28;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(28);
     }
 
     impl<P: oer_portable_mmio::Placement> Timg1InterruptBank<P> {
@@ -318301,9 +318904,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Timer1<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>>(
-        oer_portable_mmio::Block<P, Timg1Timer1Words>,
-    );
+    pub struct Timg1Timer1<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
+    >(oer_portable_mmio::Block<P, Timg1Timer1Words>);
 
     /// The words [`Timg1Timer1`] holds, as byte offsets from its instance's base.
     pub struct Timg1Timer1Words;
@@ -318320,7 +318923,7 @@ pub mod timg {
 
     /// The part's device registers, as the PAC root claims them.
     pub type Timg1Timer1Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1Timer1Words>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Timer1Words>;
 
     impl<P: oer_portable_mmio::Placement> Timg1Timer1<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -318489,7 +319092,7 @@ pub mod timg {
     /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct Timg1Timer1Interrupt<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
     >(oer_portable_mmio::Part<P, Timg1Division, Timg1Timer1InterruptWords>);
 
     /// The words [`Timg1Timer1Interrupt`] holds, observes and shares by field.
@@ -318504,7 +319107,7 @@ pub mod timg {
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource
         for Timg1Timer1Interrupt<P>
     {
-        const SOURCE: u16 = 29;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(29);
     }
 
     impl<P: oer_portable_mmio::Placement> Timg1Timer1Interrupt<P> {
@@ -318522,9 +319125,9 @@ pub mod timg {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Calibration<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20580000>>(
-        oer_portable_mmio::Block<P, Timg0CalibrationWords>,
-    );
+    pub struct Timg0Calibration<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
+    >(oer_portable_mmio::Block<P, Timg0CalibrationWords>);
 
     /// The words [`Timg0Calibration`] holds, as byte offsets from its instance's base.
     pub struct Timg0CalibrationWords;
@@ -318540,8 +319143,10 @@ pub mod timg {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type Timg0CalibrationClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0CalibrationWords>;
+    pub type Timg0CalibrationClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::Timg0>,
+        Timg0CalibrationWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> Timg0Calibration<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -318608,7 +319213,7 @@ pub mod timg {
 
     /// The divided words' device registers, as the PAC root claims them.
     pub type Timg1DivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1Division>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Division>;
 
     /// Divide the block into its parts.
     #[inline]
@@ -320270,7 +320875,7 @@ pub mod trng {
     ///
     /// SOURCE: ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct TrngInit<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20814000>>(
+    pub struct TrngInit<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Trng>>(
         oer_portable_mmio::Part<P, TrngDivision, TrngInitWords>,
     );
 
@@ -320371,7 +320976,7 @@ pub mod trng {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_TRNG.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Trng<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20814000>>(
+    pub struct Trng<P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Trng>>(
         oer_portable_mmio::Part<P, TrngDivision, TrngWords>,
     );
 
@@ -320437,7 +321042,7 @@ pub mod trng {
 
     /// The divided words' device registers, as the PAC root claims them.
     pub type TrngDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20814000>, TrngDivision>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Trng>, TrngDivision>;
 
     /// Divide the block into its parts.
     #[inline]
@@ -321759,9 +322364,9 @@ pub mod tsens {
 
     /// The `LpTsens` part of `LP_TSENS`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct LpTsens<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20818000>>(
-        oer_portable_mmio::Block<P, LpTsensWords>,
-    );
+    pub struct LpTsens<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::LpTsens>,
+    >(oer_portable_mmio::Block<P, LpTsensWords>);
 
     /// The words [`LpTsens`] holds, as byte offsets from its instance's base.
     pub struct LpTsensWords;
@@ -321778,7 +322383,7 @@ pub mod tsens {
 
     /// The part's device registers, as the PAC root claims them.
     pub type LpTsensClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20818000>, LpTsensWords>;
+        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::LpTsens>, LpTsensWords>;
 
     impl<P: oer_portable_mmio::Placement> LpTsens<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -333298,9 +333903,9 @@ pub mod usb_serial_jtag {
 
     /// The `UsbSerialJtagTask` part of `USB_DEVICE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct UsbSerialJtagTask<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
-        oer_portable_mmio::Part<P, UsbDeviceDivision, UsbSerialJtagTaskWords>,
-    );
+    pub struct UsbSerialJtagTask<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::UsbDevice>,
+    >(oer_portable_mmio::Part<P, UsbDeviceDivision, UsbSerialJtagTaskWords>);
 
     /// The words [`UsbSerialJtagTask`] holds, observes and shares by field.
     pub struct UsbSerialJtagTaskWords;
@@ -333392,9 +333997,9 @@ pub mod usb_serial_jtag {
     ///
     /// SOURCE: ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct UsbSerialJtagIrq<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
-        oer_portable_mmio::Part<P, UsbDeviceDivision, UsbSerialJtagIrqWords>,
-    );
+    pub struct UsbSerialJtagIrq<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::UsbDevice>,
+    >(oer_portable_mmio::Part<P, UsbDeviceDivision, UsbSerialJtagIrqWords>);
 
     /// The words [`UsbSerialJtagIrq`] holds, observes and shares by field.
     pub struct UsbSerialJtagIrqWords;
@@ -333405,7 +334010,7 @@ pub mod usb_serial_jtag {
     }
 
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for UsbSerialJtagIrq<P> {
-        const SOURCE: u16 = 2;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(2);
     }
 
     /// One sample of the `USB_DEVICE.INT_ST` events `USB_DEVICE.INT_CLR` acknowledges, to acknowledge once.
@@ -333500,9 +334105,9 @@ pub mod usb_serial_jtag {
 
     /// The `UsbSerialJtagPads` part of `USB_DEVICE`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct UsbSerialJtagPads<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
-        oer_portable_mmio::Block<P, UsbSerialJtagPadsWords>,
-    );
+    pub struct UsbSerialJtagPads<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::UsbDevice>,
+    >(oer_portable_mmio::Block<P, UsbSerialJtagPadsWords>);
 
     /// The words [`UsbSerialJtagPads`] holds, as byte offsets from its instance's base.
     pub struct UsbSerialJtagPadsWords;
@@ -333518,8 +334123,10 @@ pub mod usb_serial_jtag {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type UsbSerialJtagPadsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20391000>, UsbSerialJtagPadsWords>;
+    pub type UsbSerialJtagPadsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::UsbDevice>,
+        UsbSerialJtagPadsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> UsbSerialJtagPads<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -333564,8 +334171,10 @@ pub mod usb_serial_jtag {
     }
 
     /// The divided words' device registers, as the PAC root claims them.
-    pub type UsbDeviceDivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20391000>, UsbDeviceDivision>;
+    pub type UsbDeviceDivisionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::UsbDevice>,
+        UsbDeviceDivision,
+    >;
 
     /// Divide the block into its parts.
     #[inline]
@@ -342414,7 +343023,7 @@ pub mod wifi_bb {
     /// The `WifiPhyRateOracleWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiPhyRateOracleWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, WifiPhyRateOracleWifiBbWords>);
 
     /// The words [`WifiPhyRateOracleWifiBb`] holds, as byte offsets from its instance's base.
@@ -342432,7 +343041,7 @@ pub mod wifi_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiPhyRateOracleWifiBbClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20107000>,
+        oer_portable_mmio::At<super::instances::WifiBb>,
         WifiPhyRateOracleWifiBbWords,
     >;
 
@@ -342463,7 +343072,7 @@ pub mod wifi_bb {
     /// The `PhyAgcOracleWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAgcOracleWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyAgcOracleWifiBbWords>);
 
     /// The words [`PhyAgcOracleWifiBb`] holds, as byte offsets from its instance's base.
@@ -342486,8 +343095,10 @@ pub mod wifi_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyAgcOracleWifiBbClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyAgcOracleWifiBbWords>;
+    pub type PhyAgcOracleWifiBbClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBb>,
+        PhyAgcOracleWifiBbWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyAgcOracleWifiBb<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -342960,7 +343571,7 @@ pub mod wifi_bb {
     /// The `PhyAgcRecoveredGaps` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAgcRecoveredGaps<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyAgcRecoveredGapsWords>);
 
     /// The words [`PhyAgcRecoveredGaps`] holds, as byte offsets from its instance's base.
@@ -342981,8 +343592,10 @@ pub mod wifi_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyAgcRecoveredGapsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyAgcRecoveredGapsWords>;
+    pub type PhyAgcRecoveredGapsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBb>,
+        PhyAgcRecoveredGapsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyAgcRecoveredGaps<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -343197,7 +343810,7 @@ pub mod wifi_bb {
     /// The `PhyBasebandConfigOracleWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyBasebandConfigOracleWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyBasebandConfigOracleWifiBbWords>);
 
     /// The words [`PhyBasebandConfigOracleWifiBb`] holds, as byte offsets from its instance's base.
@@ -343223,7 +343836,7 @@ pub mod wifi_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyBasebandConfigOracleWifiBbClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20107000>,
+        oer_portable_mmio::At<super::instances::WifiBb>,
         PhyBasebandConfigOracleWifiBbWords,
     >;
 
@@ -343788,7 +344401,7 @@ pub mod wifi_bb {
     /// The `PhyBbRecoveredGaps` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyBbRecoveredGaps<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyBbRecoveredGapsWords>);
 
     /// The words [`PhyBbRecoveredGaps`] holds, as byte offsets from its instance's base.
@@ -343805,8 +344418,10 @@ pub mod wifi_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyBbRecoveredGapsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyBbRecoveredGapsWords>;
+    pub type PhyBbRecoveredGapsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBb>,
+        PhyBbRecoveredGapsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyBbRecoveredGaps<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -343927,7 +344542,7 @@ pub mod wifi_bb {
     /// The `PhyClockOracleWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyClockOracleWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyClockOracleWifiBbWords>);
 
     /// The words [`PhyClockOracleWifiBb`] holds, as byte offsets from its instance's base.
@@ -343944,8 +344559,10 @@ pub mod wifi_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyClockOracleWifiBbClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyClockOracleWifiBbWords>;
+    pub type PhyClockOracleWifiBbClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBb>,
+        PhyClockOracleWifiBbWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyClockOracleWifiBb<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -343992,7 +344609,7 @@ pub mod wifi_bb {
     /// The `PhyAdcDumpRecoveredWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAdcDumpRecoveredWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyAdcDumpRecoveredWifiBbWords>);
 
     /// The words [`PhyAdcDumpRecoveredWifiBb`] holds, as byte offsets from its instance's base.
@@ -344010,7 +344627,7 @@ pub mod wifi_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyAdcDumpRecoveredWifiBbClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20107000>,
+        oer_portable_mmio::At<super::instances::WifiBb>,
         PhyAdcDumpRecoveredWifiBbWords,
     >;
 
@@ -344067,7 +344684,7 @@ pub mod wifi_bb {
     /// The `PhyFrequencyChannelOracleWifiBb` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFrequencyChannelOracleWifiBb<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyFrequencyChannelOracleWifiBbWords>);
 
     /// The words [`PhyFrequencyChannelOracleWifiBb`] holds, as byte offsets from its instance's base.
@@ -344085,7 +344702,7 @@ pub mod wifi_bb {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyFrequencyChannelOracleWifiBbClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20107000>,
+        oer_portable_mmio::At<super::instances::WifiBb>,
         PhyFrequencyChannelOracleWifiBbWords,
     >;
 
@@ -344185,7 +344802,7 @@ pub mod wifi_bb {
     /// The `PhyNrxRecoveredGaps` part of `WIFI_BB`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyNrxRecoveredGaps<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20107000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBb>,
     >(oer_portable_mmio::Block<P, PhyNrxRecoveredGapsWords>);
 
     /// The words [`PhyNrxRecoveredGaps`] holds, as byte offsets from its instance's base.
@@ -344202,8 +344819,10 @@ pub mod wifi_bb {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyNrxRecoveredGapsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyNrxRecoveredGapsWords>;
+    pub type PhyNrxRecoveredGapsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBb>,
+        PhyNrxRecoveredGapsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyNrxRecoveredGaps<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -345110,7 +345729,7 @@ pub mod wifi_bb_brx {
     /// The `WifiPhyRateOracleWifiBbBrx` part of `WIFI_BB_BRX`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiPhyRateOracleWifiBbBrx<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBbBrx>,
     >(oer_portable_mmio::Block<P, WifiPhyRateOracleWifiBbBrxWords>);
 
     /// The words [`WifiPhyRateOracleWifiBbBrx`] holds, as byte offsets from its instance's base.
@@ -345128,7 +345747,7 @@ pub mod wifi_bb_brx {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiPhyRateOracleWifiBbBrxClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20108000>,
+        oer_portable_mmio::At<super::instances::WifiBbBrx>,
         WifiPhyRateOracleWifiBbBrxWords,
     >;
 
@@ -345189,7 +345808,7 @@ pub mod wifi_bb_brx {
     /// The `PhyAgcOracleWifiBbBrx` part of `WIFI_BB_BRX`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyAgcOracleWifiBbBrx<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBbBrx>,
     >(oer_portable_mmio::Block<P, PhyAgcOracleWifiBbBrxWords>);
 
     /// The words [`PhyAgcOracleWifiBbBrx`] holds, as byte offsets from its instance's base.
@@ -345206,8 +345825,10 @@ pub mod wifi_bb_brx {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyAgcOracleWifiBbBrxClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20108000>, PhyAgcOracleWifiBbBrxWords>;
+    pub type PhyAgcOracleWifiBbBrxClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBbBrx>,
+        PhyAgcOracleWifiBbBrxWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyAgcOracleWifiBbBrx<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -345445,7 +346066,7 @@ pub mod wifi_bb_brx {
     /// The `PhyBrxRecoveredGaps` part of `WIFI_BB_BRX`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyBrxRecoveredGaps<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20108000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiBbBrx>,
     >(oer_portable_mmio::Block<P, PhyBrxRecoveredGapsWords>);
 
     /// The words [`PhyBrxRecoveredGaps`] holds, as byte offsets from its instance's base.
@@ -345462,8 +346083,10 @@ pub mod wifi_bb_brx {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type PhyBrxRecoveredGapsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20108000>, PhyBrxRecoveredGapsWords>;
+    pub type PhyBrxRecoveredGapsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiBbBrx>,
+        PhyBrxRecoveredGapsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> PhyBrxRecoveredGaps<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -391648,7 +392271,7 @@ pub mod wifi_mac {
     /// The `WifiMacAntennaInit` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacAntennaInit<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacAntennaInitWords>);
 
     /// The words [`WifiMacAntennaInit`] holds, as byte offsets from its instance's base.
@@ -391665,8 +392288,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacAntennaInitClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacAntennaInitWords>;
+    pub type WifiMacAntennaInitClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacAntennaInitWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacAntennaInit<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -391723,7 +392348,7 @@ pub mod wifi_mac {
     /// The `WifiMacBeaconIeCrc` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacBeaconIeCrc<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacBeaconIeCrcWords>);
 
     /// The words [`WifiMacBeaconIeCrc`] holds, as byte offsets from its instance's base.
@@ -391740,8 +392365,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacBeaconIeCrcClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBeaconIeCrcWords>;
+    pub type WifiMacBeaconIeCrcClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacBeaconIeCrcWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacBeaconIeCrc<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -391770,7 +392397,7 @@ pub mod wifi_mac {
     /// The `WifiMacBeamformingFeedbackTest` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacBeamformingFeedbackTest<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacBeamformingFeedbackTestWords>);
 
     /// The words [`WifiMacBeamformingFeedbackTest`] holds, as byte offsets from its instance's base.
@@ -391788,7 +392415,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacBeamformingFeedbackTestClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacBeamformingFeedbackTestWords,
     >;
 
@@ -391830,7 +392457,7 @@ pub mod wifi_mac {
     /// The `WifiMacBeamformingReport` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacBeamformingReport<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacBeamformingReportWords>);
 
     /// The words [`WifiMacBeamformingReport`] holds, as byte offsets from its instance's base.
@@ -391848,7 +392475,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacBeamformingReportClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacBeamformingReportWords,
     >;
 
@@ -391878,9 +392505,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacBlockAck` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacBlockAck<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacBlockAckWords>,
-    );
+    pub struct WifiMacBlockAck<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacBlockAckWords>);
 
     /// The words [`WifiMacBlockAck`] holds, as byte offsets from its instance's base.
     pub struct WifiMacBlockAckWords;
@@ -391920,8 +392547,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacBlockAckClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBlockAckWords>;
+    pub type WifiMacBlockAckClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacBlockAckWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacBlockAck<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392571,7 +393200,7 @@ pub mod wifi_mac {
     /// The `WifiMacBssidPolicy` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacBssidPolicy<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacBssidPolicyWords>);
 
     /// The words [`WifiMacBssidPolicy`] holds, as byte offsets from its instance's base.
@@ -392588,8 +393217,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacBssidPolicyClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBssidPolicyWords>;
+    pub type WifiMacBssidPolicyClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacBssidPolicyWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacBssidPolicy<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392649,9 +393280,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacCoexInit` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacCoexInit<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacCoexInitWords>,
-    );
+    pub struct WifiMacCoexInit<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacCoexInitWords>);
 
     /// The words [`WifiMacCoexInit`] holds, as byte offsets from its instance's base.
     pub struct WifiMacCoexInitWords;
@@ -392667,8 +393298,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacCoexInitClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCoexInitWords>;
+    pub type WifiMacCoexInitClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacCoexInitWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacCoexInit<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392754,7 +393387,7 @@ pub mod wifi_mac {
     /// The `WifiMacColdHandshake` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacColdHandshake<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacColdHandshakeWords>);
 
     /// The words [`WifiMacColdHandshake`] holds, as byte offsets from its instance's base.
@@ -392771,8 +393404,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacColdHandshakeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacColdHandshakeWords>;
+    pub type WifiMacColdHandshakeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacColdHandshakeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacColdHandshake<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392874,9 +393509,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacControl` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacControl<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacControlWords>,
-    );
+    pub struct WifiMacControl<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacControlWords>);
 
     /// The words [`WifiMacControl`] holds, as byte offsets from its instance's base.
     pub struct WifiMacControlWords;
@@ -392892,8 +393527,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacControlWords>;
+    pub type WifiMacControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392930,9 +393567,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacCoreEnable` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacCoreEnable<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacCoreEnableWords>,
-    );
+    pub struct WifiMacCoreEnable<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacCoreEnableWords>);
 
     /// The words [`WifiMacCoreEnable`] holds, as byte offsets from its instance's base.
     pub struct WifiMacCoreEnableWords;
@@ -392948,8 +393585,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacCoreEnableClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCoreEnableWords>;
+    pub type WifiMacCoreEnableClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacCoreEnableWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacCoreEnable<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -392990,7 +393629,7 @@ pub mod wifi_mac {
     /// The `WifiMacCryptoControl` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacCryptoControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacCryptoControlWords>);
 
     /// The words [`WifiMacCryptoControl`] holds, as byte offsets from its instance's base.
@@ -393007,8 +393646,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacCryptoControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCryptoControlWords>;
+    pub type WifiMacCryptoControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacCryptoControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacCryptoControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -393117,9 +393758,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacCsiDump` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacCsiDump<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacCsiDumpWords>,
-    );
+    pub struct WifiMacCsiDump<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacCsiDumpWords>);
 
     /// The words [`WifiMacCsiDump`] holds, as byte offsets from its instance's base.
     pub struct WifiMacCsiDumpWords;
@@ -393135,8 +393776,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacCsiDumpClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCsiDumpWords>;
+    pub type WifiMacCsiDumpClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacCsiDumpWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacCsiDump<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -393174,7 +393817,7 @@ pub mod wifi_mac {
     /// The `WifiMacDiagnosticStatistics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacDiagnosticStatistics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacDiagnosticStatisticsWords>);
 
     /// The words [`WifiMacDiagnosticStatistics`] holds, as byte offsets from its instance's base.
@@ -393198,7 +393841,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacDiagnosticStatisticsClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacDiagnosticStatisticsWords,
     >;
 
@@ -393301,7 +393944,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeBufferStatus` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeBufferStatus<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeBufferStatusWords>);
 
     /// The words [`WifiMacHeBufferStatus`] holds, as byte offsets from its instance's base.
@@ -393324,8 +393967,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeBufferStatusClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeBufferStatusWords>;
+    pub type WifiMacHeBufferStatusClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeBufferStatusWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeBufferStatus<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -393391,7 +394036,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeColorCollision` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeColorCollision<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeColorCollisionWords>);
 
     /// The words [`WifiMacHeColorCollision`] holds, as byte offsets from its instance's base.
@@ -393409,7 +394054,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacHeColorCollisionClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacHeColorCollisionWords,
     >;
 
@@ -393446,7 +394091,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeInitPrefix` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeInitPrefix<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeInitPrefixWords>);
 
     /// The words [`WifiMacHeInitPrefix`] holds, as byte offsets from its instance's base.
@@ -393467,8 +394112,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeInitPrefixClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeInitPrefixWords>;
+    pub type WifiMacHeInitPrefixClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeInitPrefixWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeInitPrefix<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -393677,7 +394324,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeInitSuffix` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeInitSuffix<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeInitSuffixWords>);
 
     /// The words [`WifiMacHeInitSuffix`] holds, as byte offsets from its instance's base.
@@ -393722,8 +394369,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeInitSuffixClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeInitSuffixWords>;
+    pub type WifiMacHeInitSuffixClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeInitSuffixWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeInitSuffix<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394043,7 +394692,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeMuEdcaTimer` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeMuEdcaTimer<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeMuEdcaTimerWords>);
 
     /// The words [`WifiMacHeMuEdcaTimer`] holds, as byte offsets from its instance's base.
@@ -394060,8 +394709,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeMuEdcaTimerClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeMuEdcaTimerWords>;
+    pub type WifiMacHeMuEdcaTimerClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeMuEdcaTimerWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeMuEdcaTimer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394103,7 +394754,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeObssNarrowBandRu` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeObssNarrowBandRu<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeObssNarrowBandRuWords>);
 
     /// The words [`WifiMacHeObssNarrowBandRu`] holds, as byte offsets from its instance's base.
@@ -394121,7 +394772,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacHeObssNarrowBandRuClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacHeObssNarrowBandRuWords,
     >;
 
@@ -394179,7 +394830,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeTbDiagnostics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeTbDiagnostics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeTbDiagnosticsWords>);
 
     /// The words [`WifiMacHeTbDiagnostics`] holds, as byte offsets from its instance's base.
@@ -394196,8 +394847,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeTbDiagnosticsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeTbDiagnosticsWords>;
+    pub type WifiMacHeTbDiagnosticsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeTbDiagnosticsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeTbDiagnostics<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394244,7 +394897,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeTbStatistics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeTbStatistics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeTbStatisticsWords>);
 
     /// The words [`WifiMacHeTbStatistics`] holds, as byte offsets from its instance's base.
@@ -394261,8 +394914,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacHeTbStatisticsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeTbStatisticsWords>;
+    pub type WifiMacHeTbStatisticsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacHeTbStatisticsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacHeTbStatistics<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394297,7 +394952,7 @@ pub mod wifi_mac {
     /// The `WifiMacHeTriggerRxDiagnostics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacHeTriggerRxDiagnostics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacHeTriggerRxDiagnosticsWords>);
 
     /// The words [`WifiMacHeTriggerRxDiagnostics`] holds, as byte offsets from its instance's base.
@@ -394319,7 +394974,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacHeTriggerRxDiagnosticsClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacHeTriggerRxDiagnosticsWords,
     >;
 
@@ -394404,7 +395059,7 @@ pub mod wifi_mac {
     /// The `WifiMacInternalTxBlockAck` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacInternalTxBlockAck<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacInternalTxBlockAckWords>);
 
     /// The words [`WifiMacInternalTxBlockAck`] holds, as byte offsets from its instance's base.
@@ -394422,7 +395077,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacInternalTxBlockAckClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacInternalTxBlockAckWords,
     >;
 
@@ -394476,9 +395131,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacKeyTable` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacKeyTable<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacKeyTableWords>,
-    );
+    pub struct WifiMacKeyTable<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacKeyTableWords>);
 
     /// The words [`WifiMacKeyTable`] holds, as byte offsets from its instance's base.
     pub struct WifiMacKeyTableWords;
@@ -394542,8 +395197,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacKeyTableClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacKeyTableWords>;
+    pub type WifiMacKeyTableClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacKeyTableWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacKeyTable<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394786,7 +395443,7 @@ pub mod wifi_mac {
     /// The `WifiMacLastRxBuffer` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacLastRxBuffer<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacLastRxBufferWords>);
 
     /// The words [`WifiMacLastRxBuffer`] holds, as byte offsets from its instance's base.
@@ -394809,8 +395466,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacLastRxBufferClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacLastRxBufferWords>;
+    pub type WifiMacLastRxBufferClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacLastRxBufferWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacLastRxBuffer<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394933,7 +395592,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxBssidList` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxBssidList<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxBssidListWords>);
 
     /// The words [`WifiMacRxBssidList`] holds, as byte offsets from its instance's base.
@@ -394950,8 +395609,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxBssidListClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxBssidListWords>;
+    pub type WifiMacRxBssidListClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxBssidListWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxBssidList<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -394992,7 +395653,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxCsiControl` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxCsiControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxCsiControlWords>);
 
     /// The words [`WifiMacRxCsiControl`] holds, as byte offsets from its instance's base.
@@ -395009,8 +395670,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxCsiControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxCsiControlWords>;
+    pub type WifiMacRxCsiControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxCsiControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxCsiControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395048,7 +395711,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxCustomType` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxCustomType<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxCustomTypeWords>);
 
     /// The words [`WifiMacRxCustomType`] holds, as byte offsets from its instance's base.
@@ -395065,8 +395728,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxCustomTypeClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxCustomTypeWords>;
+    pub type WifiMacRxCustomTypeClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxCustomTypeWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxCustomType<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395106,9 +395771,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacRxEndState` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacRxEndState<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacRxEndStateWords>,
-    );
+    pub struct WifiMacRxEndState<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacRxEndStateWords>);
 
     /// The words [`WifiMacRxEndState`] holds, as byte offsets from its instance's base.
     pub struct WifiMacRxEndStateWords;
@@ -395124,8 +395789,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxEndStateClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxEndStateWords>;
+    pub type WifiMacRxEndStateClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxEndStateWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxEndState<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395153,9 +395820,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacRxFilter` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacRxFilter<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacRxFilterWords>,
-    );
+    pub struct WifiMacRxFilter<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacRxFilterWords>);
 
     /// The words [`WifiMacRxFilter`] holds, as byte offsets from its instance's base.
     pub struct WifiMacRxFilterWords;
@@ -395171,8 +395838,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxFilterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxFilterWords>;
+    pub type WifiMacRxFilterClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxFilterWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxFilter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395260,7 +395929,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxHangStatistics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxHangStatistics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxHangStatisticsWords>);
 
     /// The words [`WifiMacRxHangStatistics`] holds, as byte offsets from its instance's base.
@@ -395278,7 +395947,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacRxHangStatisticsClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacRxHangStatisticsWords,
     >;
 
@@ -395321,7 +395990,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxPowerSave` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxPowerSave<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxPowerSaveWords>);
 
     /// The words [`WifiMacRxPowerSave`] holds, as byte offsets from its instance's base.
@@ -395338,8 +396007,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxPowerSaveClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxPowerSaveWords>;
+    pub type WifiMacRxPowerSaveClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxPowerSaveWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxPowerSave<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395380,7 +396051,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxRuntimeResults` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxRuntimeResults<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxRuntimeResultsWords>);
 
     /// The words [`WifiMacRxRuntimeResults`] holds, as byte offsets from its instance's base.
@@ -395398,7 +396069,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacRxRuntimeResultsClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacRxRuntimeResultsWords,
     >;
 
@@ -395450,7 +396121,7 @@ pub mod wifi_mac {
     /// The `WifiMacRxStatistics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacRxStatistics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacRxStatisticsWords>);
 
     /// The words [`WifiMacRxStatistics`] holds, as byte offsets from its instance's base.
@@ -395475,8 +396146,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxStatisticsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxStatisticsWords>;
+    pub type WifiMacRxStatisticsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxStatisticsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxStatistics<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395718,7 +396391,7 @@ pub mod wifi_mac {
     /// The `WifiMacStaBeaconFilter` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacStaBeaconFilter<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacStaBeaconFilterWords>);
 
     /// The words [`WifiMacStaBeaconFilter`] holds, as byte offsets from its instance's base.
@@ -395735,8 +396408,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacStaBeaconFilterClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacStaBeaconFilterWords>;
+    pub type WifiMacStaBeaconFilterClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacStaBeaconFilterWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacStaBeaconFilter<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395777,7 +396452,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxrxCallbacks` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxrxCallbacks<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxrxCallbacksWords>);
 
     /// The words [`WifiMacTxrxCallbacks`] holds, as byte offsets from its instance's base.
@@ -395798,8 +396473,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxrxCallbacksClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxCallbacksWords>;
+    pub type WifiMacTxrxCallbacksClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxrxCallbacksWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxrxCallbacks<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -395971,9 +396648,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacTxrxPrefix` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTxrxPrefix<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacTxrxPrefixWords>,
-    );
+    pub struct WifiMacTxrxPrefix<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacTxrxPrefixWords>);
 
     /// The words [`WifiMacTxrxPrefix`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTxrxPrefixWords;
@@ -395991,8 +396668,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxrxPrefixClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxPrefixWords>;
+    pub type WifiMacTxrxPrefixClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxrxPrefixWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxrxPrefix<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396119,9 +396798,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacTxrxSuffix` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTxrxSuffix<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacTxrxSuffixWords>,
-    );
+    pub struct WifiMacTxrxSuffix<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacTxrxSuffixWords>);
 
     /// The words [`WifiMacTxrxSuffix`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTxrxSuffixWords;
@@ -396137,8 +396816,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxrxSuffixClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxSuffixWords>;
+    pub type WifiMacTxrxSuffixClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxrxSuffixWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxrxSuffix<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396220,9 +396901,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacTxCommon` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacTxCommon<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacTxCommonWords>,
-    );
+    pub struct WifiMacTxCommon<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacTxCommonWords>);
 
     /// The words [`WifiMacTxCommon`] holds, as byte offsets from its instance's base.
     pub struct WifiMacTxCommonWords;
@@ -396238,8 +396919,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxCommonClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxCommonWords>;
+    pub type WifiMacTxCommonClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxCommonWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxCommon<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396652,7 +397335,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxCompletion` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxCompletion<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxCompletionWords>);
 
     /// The words [`WifiMacTxCompletion`] holds, as byte offsets from its instance's base.
@@ -396675,8 +397358,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxCompletionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxCompletionWords>;
+    pub type WifiMacTxCompletionClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxCompletionWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxCompletion<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396717,7 +397402,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxPowerInit` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxPowerInit<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxPowerInitWords>);
 
     /// The words [`WifiMacTxPowerInit`] holds, as byte offsets from its instance's base.
@@ -396740,8 +397425,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxPowerInitClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxPowerInitWords>;
+    pub type WifiMacTxPowerInitClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxPowerInitWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxPowerInit<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396839,7 +397526,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxQueueControl` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxQueueControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxQueueControlWords>);
 
     /// The words [`WifiMacTxQueueControl`] holds, as byte offsets from its instance's base.
@@ -396860,8 +397547,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxQueueControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxQueueControlWords>;
+    pub type WifiMacTxQueueControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxQueueControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxQueueControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -396941,7 +397630,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxQueueVector` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxQueueVector<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxQueueVectorWords>);
 
     /// The words [`WifiMacTxQueueVector`] holds, as byte offsets from its instance's base.
@@ -396972,8 +397661,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxQueueVectorClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxQueueVectorWords>;
+    pub type WifiMacTxQueueVectorClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxQueueVectorWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxQueueVector<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397303,7 +397994,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxHighQueues` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxHighQueues<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxHighQueuesWords>);
 
     /// The words [`WifiMacTxHighQueues`] holds, as byte offsets from its instance's base.
@@ -397328,8 +398019,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxHighQueuesClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxHighQueuesWords>;
+    pub type WifiMacTxHighQueuesClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxHighQueuesWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxHighQueues<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397503,7 +398196,7 @@ pub mod wifi_mac {
     /// The `WifiMacTxStatistics` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacTxStatistics<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacTxStatisticsWords>);
 
     /// The words [`WifiMacTxStatistics`] holds, as byte offsets from its instance's base.
@@ -397520,8 +398213,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacTxStatisticsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxStatisticsWords>;
+    pub type WifiMacTxStatisticsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacTxStatisticsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacTxStatistics<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397568,7 +398263,7 @@ pub mod wifi_mac {
     /// The `WifiMacInterfaceAddress` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacInterfaceAddress<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacInterfaceAddressWords>);
 
     /// The words [`WifiMacInterfaceAddress`] holds, as byte offsets from its instance's base.
@@ -397586,7 +398281,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type WifiMacInterfaceAddressClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         WifiMacInterfaceAddressWords,
     >;
 
@@ -397648,9 +398343,9 @@ pub mod wifi_mac {
 
     /// The `WifiMacRxDma` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct WifiMacRxDma<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>>(
-        oer_portable_mmio::Block<P, WifiMacRxDmaWords>,
-    );
+    pub struct WifiMacRxDma<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
+    >(oer_portable_mmio::Block<P, WifiMacRxDmaWords>);
 
     /// The words [`WifiMacRxDma`] holds, as byte offsets from its instance's base.
     pub struct WifiMacRxDmaWords;
@@ -397666,8 +398361,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacRxDmaClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxDmaWords>;
+    pub type WifiMacRxDmaClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacRxDmaWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacRxDma<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397819,7 +398516,7 @@ pub mod wifi_mac {
     /// SOURCE: BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacInterruptEnable<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacInterruptEnableWords>);
 
     /// The words [`WifiMacInterruptEnable`] holds, as byte offsets from its instance's base.
@@ -397836,8 +398533,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacInterruptEnableClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacInterruptEnableWords>;
+    pub type WifiMacInterruptEnableClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacInterruptEnableWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacInterruptEnable<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397879,7 +398578,7 @@ pub mod wifi_mac {
     /// SOURCE: BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct WifiMacInterruptEvents<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, WifiMacInterruptEventsWords>);
 
     /// The words [`WifiMacInterruptEvents`] holds, as byte offsets from its instance's base.
@@ -397896,8 +398595,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type WifiMacInterruptEventsClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacInterruptEventsWords>;
+    pub type WifiMacInterruptEventsClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        WifiMacInterruptEventsWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> WifiMacInterruptEvents<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -397918,7 +398619,7 @@ pub mod wifi_mac {
     impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource
         for WifiMacInterruptEvents<P>
     {
-        const SOURCE: u16 = 120;
+        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(120);
     }
 
     /// One sample of the `WIFI_MAC.STATUS` events `WIFI_MAC.CLEAR` acknowledges, to acknowledge once.
@@ -398520,7 +399221,7 @@ pub mod wifi_mac {
     /// The `PhyBasebandConfigOracleWifiMac` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyBasebandConfigOracleWifiMac<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, PhyBasebandConfigOracleWifiMacWords>);
 
     /// The words [`PhyBasebandConfigOracleWifiMac`] holds, as byte offsets from its instance's base.
@@ -398538,7 +399239,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyBasebandConfigOracleWifiMacClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         PhyBasebandConfigOracleWifiMacWords,
     >;
 
@@ -398600,7 +399301,7 @@ pub mod wifi_mac {
     /// The `PhyFrequencyChannelOracleWifiMac` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct PhyFrequencyChannelOracleWifiMac<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, PhyFrequencyChannelOracleWifiMacWords>);
 
     /// The words [`PhyFrequencyChannelOracleWifiMac`] holds, as byte offsets from its instance's base.
@@ -398618,7 +399319,7 @@ pub mod wifi_mac {
 
     /// The part's device registers, as the PAC root claims them.
     pub type PhyFrequencyChannelOracleWifiMacClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::Fixed<0x20104000>,
+        oer_portable_mmio::At<super::instances::WifiMac>,
         PhyFrequencyChannelOracleWifiMacWords,
     >;
 
@@ -398680,7 +399381,7 @@ pub mod wifi_mac {
     /// The `SharedRadioInitControl` part of `WIFI_MAC`.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct SharedRadioInitControl<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::WifiMac>,
     >(oer_portable_mmio::Block<P, SharedRadioInitControlWords>);
 
     /// The words [`SharedRadioInitControl`] holds, as byte offsets from its instance's base.
@@ -398697,8 +399398,10 @@ pub mod wifi_mac {
     }
 
     /// The part's device registers, as the PAC root claims them.
-    pub type SharedRadioInitControlClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, SharedRadioInitControlWords>;
+    pub type SharedRadioInitControlClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::At<super::instances::WifiMac>,
+        SharedRadioInitControlWords,
+    >;
 
     impl<P: oer_portable_mmio::Placement> SharedRadioInitControl<P> {
         /// The owner of the part's words: the PAC root's claim of its device
@@ -400380,10 +401083,10 @@ pub mod ownership {
 
     // Each hart reaches its own copy of a hart-local block at one address, so
     // each hart's context is checked alone: every other block with that hart's copies.
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 0's context list the same word or byte")
 };
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 1's context list the same word or byte")
 };
 }

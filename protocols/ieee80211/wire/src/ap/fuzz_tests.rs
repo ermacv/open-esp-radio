@@ -8,7 +8,7 @@ use crate::sequence::seq;
 use crate::station::{
     OpenAuthenticationRequest, SaeAuthenticationFrame, StaManagementFrame, StaManagementSubtype,
 };
-use crate::station_power_save::{StaNullDataFrame, StaPowerManagement};
+use crate::station_power_save::{STA_NULL_DATA_FRAME_LEN, StaNullDataFrame, StaPowerManagement};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use std::vec::Vec;
 
@@ -194,16 +194,12 @@ fn power_save(count: usize) {
     }
     .encode(&mut null_data)
     .unwrap();
-    assert!(observe_ap_power_save_for_access_point(&ps_poll, Eui48::new(ACCESS_POINT)).is_some());
-    assert!(observe_ap_power_save(&data).is_some());
-    assert!(
-        observe_ap_null_data_power_save_for_access_point(&null_data, Eui48::new(ACCESS_POINT))
-            .is_some()
-    );
+    let observe = |bytes: &[u8]| {
+        observe_ap_power_save_for_access_point(bytes, Eui48::new(ACCESS_POINT)).is_some()
+    };
+    assert!(observe(&ps_poll) && observe(&data) && observe(&null_data));
     inputs(&[&ps_poll, &data, &null_data], count, 48, |bytes| {
-        let _ = observe_ap_power_save(bytes);
-        let _ = observe_ap_power_save_for_access_point(bytes, Eui48::new(ACCESS_POINT));
-        let _ = observe_ap_null_data_power_save_for_access_point(bytes, Eui48::new(ACCESS_POINT));
+        let _ = observe(bytes);
     });
 }
 

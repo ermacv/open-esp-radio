@@ -72,7 +72,7 @@ unsafe impl oer_portable_memory::ExecutionContext for TestExecutor {
 impl SignalExecutor for TestExecutor {
     type Context = Self;
     type Task = host::HostTask;
-    const SOURCE: u16 = 5;
+    const SOURCE: SourceNumber = SourceNumber::new(5);
     const INTERRUPT_MODE: bool = true;
     fn pend(_: &'static IrqSignal<Self>) {
         PENDS.with(|pends| pends.set(pends.get() + 1));
@@ -356,7 +356,7 @@ fn list_pending_observation_preserves_undelivered_and_delivered_facts() {
     impl SignalExecutor for ObserveExecutor {
         type Context = Self;
         type Task = host::HostTask;
-        const SOURCE: u16 = 5;
+        const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<host::HostTask, Self::Context> {
@@ -406,7 +406,7 @@ fn a_waker_of_no_task_is_refused_without_registering() {
     impl SignalExecutor for Refusing {
         type Context = Self;
         type Task = host::HostTask;
-        const SOURCE: u16 = 5;
+        const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<host::HostTask, Self::Context> {

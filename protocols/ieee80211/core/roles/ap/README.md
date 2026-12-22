@@ -16,12 +16,12 @@ heard.
 
 | Module | Holds |
 | --- | --- |
-| `machine` | The run, the clock of the beacons, the admission of clients, the replies and the frames |
-| `client` | One client: a sum by state, what it owes next and what moves it |
+| `machine` | The network and its run, the admission of clients, the replies and the frames |
+| `client` | One client: a sum by state, what moves it, and what it owes as a view of the state that owes it |
 | `profile` | The network: its name, security, channel, beacon and number of clients |
 | `policy` | The application's numbers |
 | `security_policy` | What a network offers in its RSN element and whom it admits |
-| `beacon`, `tbtt` | The beacon as a written template with its few live fields, and the schedule of the target beacon transmission times |
+| `beacon`, `tbtt` | The announced move to another channel as the beacons count it; the TSF's link to the owner's clock and the schedule of the target beacon transmission times |
 
 ## A client
 
@@ -36,7 +36,20 @@ table, run through the public calls.
 | Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3 |
 | Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after |
 | Leaving | the cause and what is left: the link's end, the frames that tell it, the key's removal |
+| Left | an associated client of which nothing is left but its notice |
 
+- A poll settles every place first: `Place::settle` does what time and the
+  finished steps do, and the same walk counts the members' protection. Then
+  `Place::owes` gives a view of the one state that owes something. The view
+  borrows the step it moves, and its `went` is the transition, so no state is
+  matched a second time.
+- What a run needs is in the network it serves (`Life`, `Security`): no
+  function asks whether there is a network, a PMK or a run.
+- Every frame fits the machine's buffer by the build, so its writer answers a
+  length and nothing else.
+- A Message 3 that is not built (the engine stopped, or there is no group key
+  to carry) ends as a frame that did not go: its window opens, and the client
+  leaves by its attempts.
 - A place owes one thing at a time and has at most one frame on its way. It
   is given to another client only when it is free and quiet, so no late end
   meets another client and no generation is counted.
@@ -88,8 +101,11 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 - The beacon's ERP and HT protection do not follow the members; an
   association response's do (`AccessPoint::bss_protection`). Overlapping
   legacy networks are not observed.
-- The beacon can announce a channel switch (`ApBeacon`), and the machine has
-  no command for it.
+- The beacon can announce a channel switch (`beacon::ChannelMove`), and the
+  machine has no command for it.
+- Whether the access point's advertisement can be sent on a network's channel
+  (`ApChannel`) is asked when the network is given: the advertisement is the
+  image's and the channel the application's.
 - The Listen Interval bounds nothing, and a silent client is not polled before
   it leaves, as the vendor does not.
 - 40 MHz in 2.4 GHz is the profile's choice: the 20/40 coexistence rules are

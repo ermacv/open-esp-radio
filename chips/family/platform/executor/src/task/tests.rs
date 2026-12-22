@@ -638,7 +638,8 @@ mod thread_signals {
     impl SignalExecutor for TestThread {
         type Context = Self;
         type Task = TaskId;
-        const SOURCE: u16 = 5;
+        const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber =
+            oer_chips_family_platform_interrupt_table::SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {
             pend(EXECUTOR);

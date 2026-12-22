@@ -1,11 +1,13 @@
 //! The network an access point serves: its name, its security, its channel
 //! and its clients' number.
 
+use oer_portable_bounded::Length;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
-use oer_protocols_ieee80211_wire::beacon::ApBeaconBuildError;
+use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
+use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::security_policy::ApSecurityPolicy;
 
@@ -28,7 +30,7 @@ impl ApSecurity {
 /// How many clients a network admits: one to the `CLIENTS` places the access
 /// point has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApClientLimit<const CLIENTS: usize>(usize);
+pub struct ApClientLimit<const CLIENTS: usize>(Length<CLIENTS>);
 
 /// A limit outside one to the access point's places.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,7 +40,7 @@ pub struct ApClientLimitError {
 
 impl<const CLIENTS: usize> ApClientLimit<CLIENTS> {
     /// Every place.
-    pub const ALL: Self = Self(CLIENTS);
+    pub const ALL: Self = Self(Length::constant::<CLIENTS>());
 
     /// The limit `limit`.
     ///
@@ -46,14 +48,14 @@ impl<const CLIENTS: usize> ApClientLimit<CLIENTS> {
     ///
     /// It is zero or more than `CLIENTS`.
     pub const fn new(limit: usize) -> Result<Self, ApClientLimitError> {
-        if limit == 0 || limit > CLIENTS {
-            return Err(ApClientLimitError { limit });
+        match Length::new(limit) {
+            Ok(places) if limit != 0 => Ok(Self(places)),
+            Ok(_) | Err(_) => Err(ApClientLimitError { limit }),
         }
-        Ok(Self(limit))
     }
 
     pub const fn get(self) -> usize {
-        self.0
+        self.0.get()
     }
 }
 
@@ -62,9 +64,9 @@ pub struct ApProfile<const CLIENTS: usize> {
     pub ssid: Ssid,
     pub security: ApSecurity,
     pub channel: Channel,
-    pub beacon_interval: TimeUnits,
+    pub beacon_interval: BeaconInterval,
     /// Every how many beacons one announces group traffic.
-    pub dtim_period: u8,
+    pub dtim_period: DtimPeriod,
     pub limit: ApClientLimit<CLIENTS>,
 }
 
@@ -85,10 +87,8 @@ pub enum ApProfileError {
     /// The access point serves its present network: it takes another once it
     /// told that it stopped.
     Serving,
-    /// The beacon interval is zero.
-    BeaconInterval,
-    /// The beacon of this network cannot be written.
-    Beacon(ApBeaconBuildError),
+    /// The access point's advertisement cannot be sent on the channel.
+    Channel(ApChannelError),
 }
 
 /// A profile the access point did not take: the same profile, which erases

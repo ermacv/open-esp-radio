@@ -31,10 +31,7 @@ use pac::*;
 #[test]
 fn a_part_of_several_sources_names_them_all_and_no_single_one() {
     assert_eq!(
-        format!(
-            "{:?}",
-            <radio::Irq as oer_portable_mmio::InterruptSources>::SOURCES
-        ),
-        "[0, 3]"
+        <radio::Irq as oer_portable_mmio::InterruptSources>::SOURCES,
+        [0, 3].map(oer_portable_mmio::SourceNumber::new)
     );
 }

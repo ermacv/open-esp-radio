@@ -289,9 +289,9 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
     }
     output.push_str(
         "}\n\nimpl Interrupt {\n/// The source's number in the interrupt matrix.\n\
-         #[inline]\npub const fn source(self) -> u16 {\nself as u16\n}\n\n\
+         #[inline]\npub const fn source(self) -> oer_portable_mmio::SourceNumber {\noer_portable_mmio::SourceNumber::new(self as u16)\n}\n\n\
          /// The source numbered `source`, if the chip has one.\n\
-         pub const fn from_source(source: u16) -> Option<Self> {\nmatch source {\n",
+         pub const fn from_source(source: oer_portable_mmio::SourceNumber) -> Option<Self> {\nmatch source.get() {\n",
     );
     for (source, name, _) in &sources {
         let _ = writeln!(output, "{source} => Some(Self::{name}),");
@@ -300,7 +300,7 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
 }
 
 fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&str, TypePlan<'_>>) {
-    output.push_str("/// The MMIO instances of the root: their bases and interrupt sources.\npub mod instances {\n");
+    output.push_str("/// The MMIO instances of the root: their types, bases and interrupt sources.\npub mod instances {\n");
     for instance in model.instances() {
         let Some(plan) = plans.get(instance.block_type.as_str()) else {
             continue;
@@ -336,6 +336,16 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             );
         }
         output.push_str("}\n\n");
+        let _ = writeln!(
+            output,
+            "/// The `{0}` instance as a type: `oer_portable_mmio::At<{1}>` is the\n\
+             /// place of its device registers.\npub struct {1};\n\n\
+             impl oer_portable_mmio::Instance for {1} {{\n\
+             const BASE: usize = {2}::BASE;\n}}\n",
+            instance.name,
+            names::camel(&instance.name),
+            names::ident(&names::snake(&instance.name)),
+        );
     }
     output.push_str("}\n\n");
 }

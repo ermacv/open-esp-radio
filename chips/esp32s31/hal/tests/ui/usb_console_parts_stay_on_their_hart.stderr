@@ -39,7 +39,7 @@ note: required because it appears within the type `Part<P, oer_chips_esp32s31_pa
 note: required because it appears within the type `oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagTask<P>`
       --> $WORKSPACE/chips/esp32s31/pac/src/generated.rs
        |
-       |     pub struct UsbSerialJtagTask<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
+       |     pub struct UsbSerialJtagTask<
        |                ^^^^^^^^^^^^^^^^^
 note: required because it appears within the type `Endpoint<P>`
       --> src/peripherals/usb_serial_jtag.rs
@@ -69,13 +69,13 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`, the trait `Send` is not implemented for `*const ()`
+   = help: within `UsbPads<P>`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`
+note: required because it appears within the type `UsbPads<P>`
   --> src/peripherals/usb_serial_jtag.rs
    |
    | pub struct UsbPads<
@@ -102,9 +102,9 @@ note: required because it appears within the type `oer_portable_mmio::Block<P, o
 note: required because it appears within the type `oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagPads<P>`
       --> $WORKSPACE/chips/esp32s31/pac/src/generated.rs
        |
-       |     pub struct UsbSerialJtagPads<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
+       |     pub struct UsbSerialJtagPads<
        |                ^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`
+note: required because it appears within the type `UsbPads<P>`
       --> src/peripherals/usb_serial_jtag.rs
        |
        | pub struct UsbPads<

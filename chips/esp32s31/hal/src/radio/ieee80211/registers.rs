@@ -36,7 +36,7 @@ use oer_chips_esp32s31_pac::{
     },
 };
 use oer_portable_bounded::Index;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 pub use values::*;
 
@@ -73,10 +73,10 @@ pub trait MacPlacement: sealed::Sealed {
 }
 
 impl MacPlacement for Chip {
-    type Mac = Fixed<{ instances::wifi_mac::BASE }>;
-    type Power = Fixed<{ instances::modem_pwr::BASE }>;
-    type Baseband = Fixed<{ instances::wifi_bb::BASE }>;
-    type BasebandRx = Fixed<{ instances::wifi_bb_brx::BASE }>;
+    type Mac = At<instances::WifiMac>;
+    type Power = At<instances::ModemPwr>;
+    type Baseband = At<instances::WifiBb>;
+    type BasebandRx = At<instances::WifiBbBrx>;
 }
 
 #[cfg(test)]
@@ -304,7 +304,7 @@ pub(crate) struct HostOwners<'a> {
 /// effect and no part writes it, so the radio PHY (its SDM-stability
 /// deadline) and the Wi-Fi MAC (the time its receive timestamps count in)
 /// each hold a copy.
-pub struct MacLocalTime<P: Placement = Fixed<{ instances::modem_pwr::BASE }>>(WifiMacLocalTime<P>);
+pub struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(WifiMacLocalTime<P>);
 
 impl<P: Placement> Clone for MacLocalTime<P> {
     fn clone(&self) -> Self {
