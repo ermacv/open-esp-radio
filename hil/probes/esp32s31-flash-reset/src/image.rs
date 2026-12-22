@@ -7,7 +7,7 @@ use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PE
 use oer_chips_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_chips_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::system::boot::FLASH_MMU_WINDOW;
+use oer_chips_esp32s31_hal::system::boot::{CacheRegisters, FLASH_MMU_WINDOW};
 use oer_chips_esp32s31_hal::system::platform::Port;
 use oer_chips_esp32s31_hal::system::root::{FlashParts, Root};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -15,7 +15,8 @@ use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_family_platform_executor::Executor;
 use oer_hil_services_flash_reset::{
-    self as service, FlashRead, MmuEntries, Pulsed, RecordRead, Request, Taken, WordsRead,
+    self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead, Taken,
+    WordsRead,
 };
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
@@ -45,7 +46,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         fail(name!("root"; 32));
     };
     let (
-        (timer, software, watchdogs, reset_causes, cycles, entropy, clocks, flash),
+        (timer, software, watchdogs, reset_causes, cycles, entropy, clocks, flash, cache),
         _psram,
         mut adopted,
     ) = match oer_chips_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
@@ -65,6 +66,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
                 hardware.entropy,
                 hardware.clocks,
                 hardware.flash,
+                hardware.cache,
             )
         },
     ) {
@@ -111,6 +113,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         owner: Owner {
             flash: Controllers::AtRest(flash),
             clocks,
+            cache,
+            pages: crate::shut::Pages::default(),
         },
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
@@ -169,13 +173,17 @@ impl service::Observer for Observing {}
 struct Owner {
     flash: Controllers,
     clocks: BootClocks,
+    cache: CacheRegisters,
+    /// The words of the last shut reads.
+    pages: crate::shut::Pages,
 }
 
 /// Who holds the flash controllers' parts.
 enum Controllers {
     /// The probe, as the adoption handed them: their words are read.
     AtRest(FlashParts),
-    /// The flash driver, since the take, for the rest of the boot.
+    /// The flash driver since the take, or the blocks the shut reads made
+    /// of the parts, for the rest of the boot.
     Driven,
 }
 
@@ -226,6 +234,24 @@ impl service::Commander for Owner {
                 cycles,
             },
             None => Taken::Failed,
+        }
+    }
+
+    async fn read_shut(&mut self, request: service::ReadShut) -> ShutRead {
+        let Some(place) = crate::shut::Place::of(request) else {
+            return ShutRead::OutOfWindow;
+        };
+        let Controllers::AtRest(parts) = core::mem::replace(&mut self.flash, Controllers::Driven)
+        else {
+            return ShutRead::Driven;
+        };
+        crate::shut::read(parts, &mut self.cache, &place, &mut self.pages)
+    }
+
+    async fn read_page(&mut self, request: service::ReadPage) -> PageRead {
+        PageRead {
+            read: request.read,
+            words: *self.pages.of(request.read),
         }
     }
 

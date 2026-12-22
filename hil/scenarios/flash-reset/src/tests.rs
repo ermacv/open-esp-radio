@@ -31,6 +31,8 @@ fn every_step_has_its_own_stall_verdict() {
         Step::FlashAfter,
         Step::Take,
         Step::FlashTaken,
+        Step::Shut,
+        Step::Page,
     ];
     let names = steps.map(Step::stalled);
     let unique = names.iter().collect::<std::collections::BTreeSet<_>>();
@@ -120,4 +122,102 @@ fn a_record_names_each_value_by_its_place_and_drops_what_is_past_the_list() {
 fn the_valid_entries_are_found_by_their_bit_and_keep_their_page() {
     let entries = [0, VALID | 5, 3, VALID | PAGE, 0];
     assert_eq!(valid_entries(&entries), (vec![(1, 5), (3, PAGE)], 3));
+}
+
+/// The reads of a board whose loads reach the flash with the bus shut.
+fn reached() -> ShutPages {
+    let words = |from: u32| (from..from + 64).collect::<Vec<_>>();
+    ShutPages {
+        first: words(0x100),
+        second: words(0x200),
+        open: words(0x100),
+        kept: words(0x100),
+        shut: words(0x200),
+        reopened: words(0x200),
+    }
+}
+
+/// The verdict once `change` altered the reads.
+fn verdict_of(change: impl FnOnce(&mut ShutPages)) -> Result<&'static str, &'static str> {
+    let mut pages = reached();
+    change(&mut pages);
+    shut_verdict(&pages)
+}
+
+#[test]
+fn loads_with_the_bus_shut_pass_only_with_every_word_of_the_command_port() {
+    assert_eq!(shut_verdict(&reached()), Ok("equal"));
+    assert_eq!(
+        verdict_of(|pages| pages.shut[63] ^= 1),
+        Err("another-word-with-the-bus-shut")
+    );
+    assert_eq!(
+        verdict_of(|pages| pages.shut.fill(0)),
+        Err("another-word-with-the-bus-shut")
+    );
+    assert_eq!(
+        verdict_of(|pages| pages.shut = pages.first.clone()),
+        Err("answered-from-the-cache")
+    );
+    // One line kept of the first page is another word, not a pass.
+    assert_eq!(
+        verdict_of(|pages| pages.shut[16..32].copy_from_slice(&pages.first[16..32])),
+        Err("another-word-with-the-bus-shut")
+    );
+}
+
+#[test]
+fn a_run_whose_controls_do_not_hold_is_no_pass() {
+    assert_eq!(
+        verdict_of(|pages| {
+            pages.second.fill(0);
+            pages.shut.fill(0);
+            pages.reopened.fill(0);
+        }),
+        Err("no-reference")
+    );
+    // One erased line of the reference.
+    assert_eq!(
+        verdict_of(|pages| {
+            for words in [&mut pages.second, &mut pages.shut, &mut pages.reopened] {
+                words[48..].fill(u32::MAX);
+            }
+        }),
+        Err("no-reference")
+    );
+    assert_eq!(
+        verdict_of(|pages| {
+            for words in [&mut pages.first, &mut pages.open, &mut pages.kept] {
+                words[..16].copy_from_slice(&(0x200..0x210).collect::<Vec<_>>());
+            }
+        }),
+        Err("pages-alike")
+    );
+    assert_eq!(
+        verdict_of(|pages| pages.open[0] = 0),
+        Err("open-loads-read-another-word")
+    );
+    assert_eq!(
+        verdict_of(|pages| pages.kept = pages.second.clone()),
+        Err("kept-lines-not-shown")
+    );
+    assert_eq!(
+        verdict_of(|pages| pages.reopened[0] = 0),
+        Err("reopened-loads-read-another-word")
+    );
+    assert_eq!(
+        verdict_of(|pages| {
+            for words in [
+                &mut pages.first,
+                &mut pages.second,
+                &mut pages.open,
+                &mut pages.kept,
+                &mut pages.shut,
+                &mut pages.reopened,
+            ] {
+                words.clear();
+            }
+        }),
+        Err("no-reference")
+    );
 }

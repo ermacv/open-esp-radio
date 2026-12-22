@@ -354,6 +354,7 @@ impl Root {
                     cache_side: boot.spi0_flash,
                     command_port: boot.spi1_flash,
                 },
+                cache: CacheRegisters::new(boot.cache_boot),
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
                     wifi_mac,
                     wifi_mac_interface,

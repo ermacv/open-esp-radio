@@ -21,7 +21,12 @@
 //! the order and the verdict; an answer that does not come is its own named
 //! verdict.
 //!
-//! The take gives the controllers' parts to the driver for good: the
+//! And (tasks/711, Q3) whether a load reads the flash while core 0's
+//! instruction bus to the cache is shut, as the bootstrap's timing sweep
+//! would with one suspension for all its pages: [`ReadShut`] runs the
+//! reads, [`ReadPage`] gives each one's words.
+//!
+//! The take and the shut reads keep the controllers' parts for good: the
 //! requests that read or reset them answer `Driven` from then on.
 
 pub mod words;
@@ -31,6 +36,13 @@ use serde::{Deserialize, Serialize};
 
 /// The flash MMU's entries one answer carries.
 pub const MMU_CHUNK: usize = 32;
+
+/// The words of half a flash page, the most an array of a message holds.
+pub const HALF_WORDS: usize = 32;
+
+/// The words of a flash page, the unit the timing sweep compares, in its
+/// two halves: 256 bytes.
+pub type FlashPage = [[u32; HALF_WORDS]; 2];
 
 /// The recorded words one answer carries.
 pub const RECORD_CHUNK: usize = 32;
@@ -42,12 +54,16 @@ oer_protocols_hil_protocol::messages! {
     endpoint ReadMmu = "flash-reset/read-mmu" => MmuEntries;
     endpoint ReadFlash = "flash-reset/read-flash" => FlashRead;
     endpoint Take = "flash-reset/take" => Taken;
+    endpoint ReadShut = "flash-reset/read-shut" => ShutRead;
+    endpoint ReadPage = "flash-reset/read-page" => PageRead;
     topic WordsRead = "flash-reset/words";
     topic RecordRead = "flash-reset/record";
     topic Taken = "flash-reset/taken";
     topic Pulsed = "flash-reset/pulsed";
     topic MmuEntries = "flash-reset/mmu-entries";
     topic FlashRead = "flash-reset/flash-read";
+    topic ShutRead = "flash-reset/shut-read";
+    topic PageRead = "flash-reset/page-read";
 }
 
 /// Read the words as they stand.
@@ -97,6 +113,46 @@ pub struct ReadFlash {
     pub entry: u16,
     /// Bytes into the page, a multiple of four below the page's size.
     pub offset: u32,
+}
+
+/// Read one flash page's words through the free MMU entry `entry` by loads,
+/// in the order of [`Read`], with the hart's interrupts masked. The entry
+/// maps `first` and then `second`, so a line the cache kept of `first`
+/// answers with other words than `second` holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadShut {
+    /// An entry of the flash MMU that maps nothing.
+    pub entry: u16,
+    /// Two pages of the flash, in the MMU's pages.
+    pub first: u16,
+    pub second: u16,
+    /// Bytes into the page, a multiple of the flash page's 256.
+    pub offset: u32,
+}
+
+/// The words `read` answered in the last [`ReadShut`]; zeros before one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadPage {
+    pub read: Read,
+}
+
+/// The reads of one [`ReadShut`], in its order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Read {
+    /// `first` by the command port.
+    FirstByCommand,
+    /// `second` by the command port.
+    SecondByCommand,
+    /// By loads: the entry maps `first`, its lines dropped before.
+    Open,
+    /// By loads: the entry maps `second` and no line is dropped, so the
+    /// cache may answer with `first`'s.
+    Kept,
+    /// By loads, core 0's instruction fetch suspended (its bus to the
+    /// cache shut): the entry maps `second`, its lines dropped before.
+    Shut,
+    /// By loads, the fetch resumed: `second`, its lines dropped again.
+    Reopened,
 }
 
 /// The words' answer.
@@ -226,6 +282,51 @@ pub enum Taken {
     Driven,
 }
 
+/// The shut reads' answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ShutRead {
+    /// Every read ended: the cycles of each one's loads.
+    Done(LoadCycles),
+    /// The entry, a page or the offset is outside the MMU's window.
+    OutOfWindow,
+    /// The entry maps a page already: nothing was written.
+    Occupied,
+    /// A command, a wait or an entry's write failed; the entry may be
+    /// left mapped.
+    Failed(ShutFailure),
+    /// The driver holds the controllers.
+    Driven,
+}
+
+/// The hart's cycles of each read's loads, a page's words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LoadCycles {
+    pub open: u32,
+    pub kept: u32,
+    pub shut: u32,
+    pub reopened: u32,
+}
+
+/// Where the shut reads ended early.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ShutFailure {
+    /// A read by the command port.
+    Command,
+    /// The entry did not read back.
+    Entry,
+    /// The lines' drop.
+    Lines,
+    /// The lines' drop before the shut read, or the suspension's own waits.
+    Suspension,
+}
+
+/// A page's words, as one read answered them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PageRead {
+    pub read: Read,
+    pub words: FlashPage,
+}
+
 /// Entries of the flash MMU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum MmuEntries {
@@ -259,6 +360,8 @@ oer_protocols_hil_agent::service! {
         ReadMmu(ReadMmu) => command read_mmu,
         ReadFlash(ReadFlash) => command read_flash,
         Take(Take) => command take,
+        ReadShut(ReadShut) => command read_shut,
+        ReadPage(ReadPage) => command read_page,
     }
 }
 

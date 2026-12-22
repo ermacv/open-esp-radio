@@ -12,20 +12,23 @@
 
 //! What the flash controller's reset clears (tasks/711, Q-C3) and the
 //! flash driver's take after it (B2), over the probe
-//! `esp32s31-flash-reset`. Two cases, each ending with the board's reset.
+//! `esp32s31-flash-reset`. Three cases, each ending with the board's reset.
 //! `flash-reset`, in its order: the words, the flash MMU and one word of
 //! the flash's window before; the pulse; the words, the MMU and a word of
 //! a line not read before, after. `take-after-reset`: a word of a flash
 //! page read through one MMU entry; the pulse; the driver's take; the same
-//! word read through another entry of that page. Each answer is bounded;
+//! word read through another entry of that page. `load-with-the-bus-shut`
+//! (Q3): a flash page read by loads while core 0's instruction fetch is
+//! suspended, against the command port's read of it. Each answer is bounded;
 //! one that does not come ends the case with the verdict that names its
 //! step. See the README.
 
 use std::time::Duration;
 
 use oer_hil_services_flash_reset::{
-    Controller, FlashRead, Found, MMU_CHUNK, MmuEntries, Pulse, Pulsed, ReadFlash, ReadMmu,
-    ReadRecord, ReadWords, RecordRead, Request, Start, Take, Taken, Words, WordsRead,
+    Controller, FlashRead, Found, LoadCycles, MMU_CHUNK, MmuEntries, PageRead, Pulse, Pulsed, Read,
+    ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadWords, RecordRead, Request, ShutRead,
+    Start, Take, Taken, Words, WordsRead,
     words::{CACHE_SIDE, COMMAND_PORT, WordName},
 };
 use oer_protocols_hil_protocol::{Endpoint, Service as _};
@@ -72,6 +75,10 @@ const CASES: &[Case] = &[
         name: "take-after-reset",
         run: take_after_reset,
     },
+    Case {
+        name: "load-with-the-bus-shut",
+        run: load_with_the_bus_shut,
+    },
 ];
 
 fn main() -> oer_tools_hil_harness::Main {
@@ -93,6 +100,8 @@ enum Step {
     FlashAfter,
     Take,
     FlashTaken,
+    Shut,
+    Page,
 }
 
 impl Step {
@@ -110,6 +119,8 @@ impl Step {
             Self::FlashAfter => "stalled-reading-the-flash",
             Self::Take => "stalled-in-the-take",
             Self::FlashTaken => "stalled-reading-the-flash-after-the-take",
+            Self::Shut => "stalled-with-the-bus-shut",
+            Self::Page => "stalled-answering-a-page",
         }
     }
 
@@ -121,6 +132,7 @@ impl Step {
             Self::Pulse => "restarted-after-the-reset",
             Self::Take => "restarted-in-the-take",
             Self::FlashTaken => "restarted-reading-the-flash-after-the-take",
+            Self::Shut => "restarted-with-the-bus-shut",
             _ => "restarted",
         }
     }
@@ -493,6 +505,140 @@ fn take_after_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Err(differs) => {
             cx.measure("verdict", serde_json::json!("read-another-word"));
             return Err(Failure::Fail(differs));
+        }
+    }
+    cx.reset()?;
+    Ok(())
+}
+
+/// The two pages of the shut reads and where in them, in the MMU's pages:
+/// the application's first page, which the loader maps, and the flash's
+/// first page, which no entry maps, at the loader's image (0x2000 on) in it.
+const FIRST_PAGE: u16 = 1;
+const SECOND_PAGE: u16 = 0;
+const SHUT_OFFSET: u32 = 0x3000;
+
+/// A line of the data cache, in words.
+const LINE_WORDS: usize = 16;
+
+/// The words of each of the shut reads.
+struct ShutPages {
+    first: Vec<u32>,
+    second: Vec<u32>,
+    open: Vec<u32>,
+    kept: Vec<u32>,
+    shut: Vec<u32>,
+    reopened: Vec<u32>,
+}
+
+/// The verdict of the shut reads. `equal` alone says that the loads read the
+/// flash with the bus shut: every other name is a doubt or a refusal.
+fn shut_verdict(pages: &ShutPages) -> Result<&'static str, &'static str> {
+    let (first, _) = pages.first.as_chunks::<LINE_WORDS>();
+    let (second, _) = pages.second.as_chunks::<LINE_WORDS>();
+    let blank = |line: &[u32; LINE_WORDS]| line.iter().all(|word| *word == 0 || *word == u32::MAX);
+    if second.is_empty() || second.iter().any(blank) {
+        // A line of zeros or of an erased flash is no evidence of a read.
+        Err("no-reference")
+    } else if first
+        .iter()
+        .zip(second)
+        .any(|(first, second)| first == second)
+    {
+        // A line kept of the first page would pass for the second's.
+        Err("pages-alike")
+    } else if pages.open != pages.first {
+        Err("open-loads-read-another-word")
+    } else if pages.kept != pages.first {
+        // The cache did not answer with its lines: a hit cannot be told.
+        Err("kept-lines-not-shown")
+    } else if pages.shut == pages.first {
+        Err("answered-from-the-cache")
+    } else if pages.shut != pages.second {
+        Err("another-word-with-the-bus-shut")
+    } else if pages.reopened != pages.second {
+        Err("reopened-loads-read-another-word")
+    } else {
+        Ok("equal")
+    }
+}
+
+/// A page's words, as measured.
+fn page(words: &[u32]) -> serde_json::Value {
+    words
+        .iter()
+        .map(|word| serde_json::json!(format!("{word:#010x}")))
+        .collect::<Vec<_>>()
+        .into()
+}
+
+fn read_page(cx: &mut Cx<'_>, read: Read) -> Result<Vec<u32>, Failure> {
+    let PageRead {
+        read: answered,
+        words,
+    } = ask(cx, Step::Page, ReadPage { read })?;
+    if answered == read {
+        Ok(words.concat())
+    } else {
+        Err(Failure::Fail(format!("asked {read:?}, got {answered:?}")))
+    }
+}
+
+fn load_with_the_bus_shut(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let entries = read_mmu(cx, Step::MmuBefore)?;
+    cx.measure("before.mmu", mmu(&entries));
+    let free = (0..)
+        .zip(&entries)
+        .find(|(_, content)| *content & VALID == 0);
+    let Some((entry, _)) = free else {
+        return Err(Failure::Fail("no free flash MMU entry".into()));
+    };
+    let request = ReadShut {
+        entry,
+        first: FIRST_PAGE,
+        second: SECOND_PAGE,
+        offset: SHUT_OFFSET,
+    };
+    match ask(cx, Step::Shut, request)? {
+        ShutRead::Done(LoadCycles {
+            open,
+            kept,
+            shut,
+            reopened,
+        }) => cx.measure(
+            "cycles",
+            serde_json::json!({
+                "entry": entry, "open": open, "kept": kept, "shut": shut, "reopened": reopened,
+            }),
+        ),
+        refused => {
+            cx.measure("verdict", serde_json::json!("refused"));
+            return Err(Failure::Fail(format!("the reads ended: {refused:?}")));
+        }
+    }
+    let pages = ShutPages {
+        first: read_page(cx, Read::FirstByCommand)?,
+        second: read_page(cx, Read::SecondByCommand)?,
+        open: read_page(cx, Read::Open)?,
+        kept: read_page(cx, Read::Kept)?,
+        shut: read_page(cx, Read::Shut)?,
+        reopened: read_page(cx, Read::Reopened)?,
+    };
+    for (name, words) in [
+        ("page.first-by-command", &pages.first),
+        ("page.second-by-command", &pages.second),
+        ("page.open", &pages.open),
+        ("page.kept", &pages.kept),
+        ("page.shut", &pages.shut),
+        ("page.reopened", &pages.reopened),
+    ] {
+        cx.measure(name, page(words));
+    }
+    match shut_verdict(&pages) {
+        Ok(verdict) => cx.measure("verdict", serde_json::json!(verdict)),
+        Err(verdict) => {
+            cx.measure("verdict", serde_json::json!(verdict));
+            return Err(Failure::Fail(verdict.into()));
         }
     }
     cx.reset()?;

@@ -4,7 +4,7 @@ use super::{
     InterruptBlocks, RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer,
     Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
-use crate::system::cores;
+use crate::system::{boot::CacheRegisters, cores};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -66,6 +66,7 @@ pub struct RuntimeResources {
     pub(super) wifi_interrupts: WifiInterruptBanks,
     pub(super) radio: RadioHardware,
     pub(super) flash: FlashParts,
+    pub(super) cache: CacheRegisters,
 }
 
 /// The flash's two controllers' partitions, at rest: the cache's side
@@ -121,6 +122,9 @@ pub struct Hardware {
     pub clocks: oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks,
     /// The flash's controllers' partitions, at rest.
     pub flash: FlashParts,
+    /// The L1 cache's fetch suspension and sync engine, at rest. The
+    /// runtime calls neither; a probe reads the flash under it.
+    pub cache: CacheRegisters,
 }
 
 impl Port for RuntimePort {
@@ -168,6 +172,7 @@ impl Port for RuntimePort {
             wifi_interrupts,
             radio,
             flash,
+            cache,
         } = resources;
         PlatformParts {
             interrupts: InterruptBlocks::new(interrupt_matrix),
@@ -191,6 +196,7 @@ impl Port for RuntimePort {
                 cycles: crate::system::cycles::CycleCounter::new(cpu),
                 clocks: cpu_clock.into_keeper(),
                 flash,
+                cache,
             },
         }
     }
