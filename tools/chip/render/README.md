@@ -23,7 +23,7 @@ it.
 - `script`: a chip's linker scripts, each stage's entry (`runtime.x`,
   `bootstrap.x`) and its module's part (`module.x`: the module's PSRAM, and
   no ROM symbol), from the facts' regions and the family's link rows (`[link]`
-  of `chips/family/facts/layers/family.toml`), rendered by the engine
+  of `soc/espressif/family/facts/layers/family.toml`), rendered by the engine
   (`oer-tools-link-script`). Every line names the fact and the file it
   comes from; what follows from the rows (a span's bounds, a copy's step,
   each stack's place and checks, the DMA storage off its region's origin) is
@@ -45,10 +45,10 @@ it.
   for an image on the application entry, and `first_link_stacks` the
   stacks of an image's first link;
 
-- `tracked_layout`: a chip's `LAYOUT` (`oer-chips-family-platform-layout`), from
+- `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-platform-layout`), from
   its facts and its stack policy's analysis placeholders
   `analysis_stack_bytes` and `analysis_isr_stack_bytes`
-  (`chips/<id>/facts/stack.toml`), which its layout crate's build writes;
+  (`soc/<vendor>/<id>/facts/stack.toml`), which its layout crate's build writes;
 - `vectors`, over the model's `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
   entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
@@ -83,7 +83,7 @@ it.
 - `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
   checked hart identities and the debug triggers each hart has.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
-  `oer-chips-esp32s31-platform-bootstrap`, in the HAL port's named source
+  `oer-soc-espressif-esp32s31-platform-bootstrap`, in the HAL port's named source
   type; the encodings remain the register model's.
 - `interrupt_table`: the image's interrupt table template with the chip's
   `[interrupt-layout]`.

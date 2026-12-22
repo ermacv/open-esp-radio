@@ -25,7 +25,7 @@ oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
 # application entry.
 oer-tools-chip-render = { path = "../../chip/render" }
 # The stage-two contract the writer packs for: its payload CRC.
-oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
+oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }

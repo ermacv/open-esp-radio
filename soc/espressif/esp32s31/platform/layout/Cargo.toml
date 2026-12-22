@@ -1,0 +1,18 @@
+[package]
+name = "oer-soc-espressif-esp32s31-platform-layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Staged-boot address map of ESP32-S31-Function-CoreBoard-1"
+
+[dependencies]
+oer-soc-espressif-family-platform-layout = { path = "../../../family/platform/layout" }
+
+[build-dependencies]
+oer-tools-chip-render = { path = "../../../../../tools/chip/render" }
+
+[lints]
+workspace = true

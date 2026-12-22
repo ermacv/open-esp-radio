@@ -4,33 +4,37 @@
 //! answer by its executor's timer; hart 1 serves the slot in a loop, with
 //! `mstatus.MIE` clear but inside the control case.
 
-use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
-use oer_chips_esp32s31_hal::peripherals::software_interrupt::{FromCpu0Irq, FromCpu1, FromCpu1Irq};
-use oer_chips_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::system::cores::Cores;
-use oer_chips_esp32s31_hal::system::platform::Port;
-use oer_chips_esp32s31_hal::system::root::Root;
-use oer_chips_esp32s31_platform_board as board;
-use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_family_platform_executor::Executor;
-use oer_chips_family_platform_runtime::SecondaryHandoff;
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
 use oer_portable_clock::Timer as _;
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::{InPlaceClient, InPlaceServer, RequestSlot};
 use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_drivers_watchdog::{
+    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
+    FromCpu0Irq, FromCpu1, FromCpu1Irq,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
+use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
+use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+use oer_soc_espressif_esp32s31_hal::system::root::Root;
+use oer_soc_espressif_esp32s31_platform_board as board;
+use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_family_platform_executor::Executor;
+use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::usb;
 
-oer_chips_family_platform_interrupt_table::interrupt_table! {
-    lines: oer_chips_family_platform_runtime::interrupts::LINES,
+oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+    lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; }
-    wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     /// The line the masked cases raise, on hart 1. It is raised only while
     /// `MIE` is clear and the probe's vectors stand, and lowered before
     /// `MIE` returns; hart 1 enables no interrupt outside a case: this
@@ -38,15 +42,15 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
     pended: PendedToken = FromCpu1Irq => pended, line 40, context app, hart 1, Hardware;
 }
 
-oer_chips_family_platform_executor::tasks! {
+oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
         watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
         host(host: Host) = host_task;
     }
 }
-oer_chips_family_platform_executor::time_driver!(Esp32s31);
-oer_chips_family_platform_runtime::entry!(main, Port);
-oer_chips_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
+oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
+oer_soc_espressif_family_platform_runtime::entry!(main, Port);
+oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
 
 /// The bound of hart 1's answer: 100 waits of 1 ms, far above a case's
 /// microseconds.
@@ -60,7 +64,7 @@ enum Exchange {
     Answered(Record),
 }
 
-oer_chips_family_platform_runtime::placed_static! {
+oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The boot hart's cases to hart 1 and their records.
     static SLOT: RequestSlot<Exchange> = RequestSlot::new_in_place(), in critical_data "hart_exchange";
 }
@@ -74,19 +78,20 @@ struct Hart1Parts {
     server: InPlaceServer<Exchange>,
 }
 
-fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
+fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! {
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
     let ((timer, software, watchdogs, reset_causes, hart1, cycles, entropy), _psram, mut adopted) =
-        match oer_chips_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
+        match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
             handoff,
             root.into_runtime(),
             InterruptTable,
             board::BootstrapPsram,
             |hardware| {
-                let reset_causes =
-                    oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
+                let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
+                    hardware.reset_cause,
+                );
                 (
                     hardware.system_timer,
                     hardware.software_interrupts,
@@ -104,8 +109,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     let Some(interrupts) = Interrupts::take() else {
         fail(name!("interrupts"; 32));
     };
-    let timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
-        oer_chips_family_platform_executor::systimer::SystemTimer {
+    let timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
+        oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
         },
@@ -114,13 +119,14 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         timer.alarm0,
     )
     .unwrap_or_else(|failure| failure.reset());
-    let mut rng = oer_chips_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
+    let mut rng =
+        oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
     let boot = match (rng.random(), rng.random()) {
         (Ok(high), Ok(low)) => (u64::from(high) << 32) | u64::from(low),
         _ => fail(name!("entropy"; 32)),
     };
     let records = oer_hil_agent::Records {
-        reset_cause: reset_causes.of(oer_chips_esp32s31_hal::system::platform::BOOT_HART),
+        reset_cause: reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
         previous_panic: None,
         previous_exception: None,
     };
@@ -130,7 +136,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     let Ok(Some(mut cores)) = Cores::take() else {
         fail(name!("cores"; 32));
     };
-    let _hart1 = oer_chips_esp32s31_platform_runtime::secondary::launch_hart1(
+    let _hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
         &mut cores,
         hart1,
         reset_causes,
@@ -184,8 +190,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
-    oer_chips_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
-        let _note = oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
+    oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
+        let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
             &oer_portable_diagnostics::Note::runtime_fail(reason),
         );
     })
@@ -213,7 +219,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         Err(error) => fail(error.name()),
     };
     let _pended = adopted.router().bind(token, irq).unwrap_or_else(|error| {
-        oer_chips_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
+        oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
     });
     let pend = Pend(line);
     loop {

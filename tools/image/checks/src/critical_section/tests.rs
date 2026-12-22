@@ -185,7 +185,7 @@ fn an_inlined_section_shim_is_detected_in_its_containing_function() {
     assert!(image.symbol(ENTRIES[0]).is_none());
     let owners = callers(&image);
     assert!(!owners.is_empty());
-    let root = image.address_of("oer_chips_family_platform_runtime::entry")[0];
+    let root = image.address_of("oer_soc_espressif_family_platform_runtime::entry")[0];
     assert!(owners.contains(&root));
     let roots = BTreeMap::from([((OTHER, root), "foreign inlined section".into())]);
     let error = audit_roots(&image, &roots, BOOT).unwrap_err().to_string();

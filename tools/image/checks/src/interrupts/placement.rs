@@ -133,7 +133,7 @@ impl Sram {
         Ok(Self {
             region,
             source: format!(
-                "chips/{}/facts/chip.toml [memory] internal-sram, the ROM's reserves of [rom] sram included: stage two calls no ROM function",
+                "soc/espressif/{}/facts/chip.toml [memory] internal-sram, the ROM's reserves of [rom] sram included: stage two calls no ROM function",
                 profile.facts.id
             ),
             ranges,

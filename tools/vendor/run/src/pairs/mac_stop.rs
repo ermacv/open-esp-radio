@@ -6,9 +6,9 @@
 //! What the reset leaves in these words is the stand's to show
 //! (`radio-pair`'s case `move`): the models answer what was written.
 
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_portable_address_space::Offset;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_tools_analysis_journal_run::planes::{Mark, Time};
 use oer_tools_test_journal::{Direction, JournalLog};
 
@@ -25,7 +25,7 @@ const CASES: [Ran; 1] = [Ran];
 pub const PAIR: Pair<Ran> = Pair {
     name: "mac-stop",
     vendor: "hal_deinit",
-    ours: "oer_chips_esp32s31_hal::system::owner::MacInterruptEnable::mask_all_mac_interrupts",
+    ours: "oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable::mask_all_mac_interrupts",
     start: Start::Mac,
     arguments: |_| Vec::new(),
     structures: None,

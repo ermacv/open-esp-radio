@@ -1,5 +1,5 @@
 //! The step scan: the reference search, as the radio's calibration runs
-//! it (`chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs`,
+//! it (`soc/espressif/esp32s31/radio/phy/src/tx/dc_power_detector.rs`,
 //! `tx_dc_pwdet_search`).
 //!
 //! For each component in turn, from the start's code `base`:

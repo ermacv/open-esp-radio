@@ -3,21 +3,21 @@
 //! between its edges answered, ours is the TX power's level
 //! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
 
-use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_chips_esp32s31_radio_phy::{
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_radio_phy::{
     BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
 };
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_chips_esp32s31_testing_models::analog_bus::Command;
-use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
-use oer_chips_esp32s31_testing_models::analog_bus::ReadWrite;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, JournalLog};
@@ -34,7 +34,7 @@ const CASES: [Cold; 1] = [Cold];
 pub const PAIR: Pair<Cold> = Pair {
     name: "bt-tx-pwctrl",
     vendor: "phy_bt_tx_pwctrl_init",
-    ours: "oer_chips_esp32s31_radio_phy::{BluetoothTxPowerLevel, within}",
+    ours: "oer_soc_espressif_esp32s31_radio_phy::{BluetoothTxPowerLevel, within}",
     start: Start::InLibrary,
     arguments,
     structures: None,
@@ -139,7 +139,7 @@ fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
 /// run of the same day: on both boards the four registers held
 /// `parameter_f0` whenever the level was made.
 fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
-    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
     let first_write = vendor
         .iter()
         .position(

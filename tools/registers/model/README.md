@@ -4,7 +4,7 @@
 
 `chip_model::ChipModel::load(root, evidence)` reads a chip as one root file
 and the block type files it includes; `Chip::load(checkout, chip)` loads
-`chips/<chip>/registers/chip.toml` with every evidence catalog of its
+`soc/<vendor>/<soc>/registers/chip.toml` with every evidence catalog of its
 `evidence/` directory, and `Chip::policy()` its ownership policy
 `policy.toml`. The PAC crate's recipe renders the PAC from them
 (`render_into`); `cargo registers generate --chip <chip> --print <dir>`
@@ -505,7 +505,7 @@ regions = ["dma-window"]
 
 A RAM region is unique by name, nonempty and inside 32 bits. A `memory`
 row has no sources of its own: its place's bounds and sources are the
-facts' (`chips/<chip>/facts/`), and the place's kind must be `dma`. The
+facts' (`soc/<vendor>/<soc>/facts/`), and the place's kind must be `dma`. The
 `dma-window` row is always such a row, so the DMA window has one source,
 the facts. A stated row names its address view: `cpu`, or `{ bus =
 "<INSTANCE>" }` for an address a bus master sees, which names an instance
@@ -1282,7 +1282,7 @@ no access: `blocks` (each code), `Profile`, `route(profile, code)`,
 a module per instance with the shape's modules, `READ_SAFE` (the bytes a
 finite reviewed epoch admits to a read) and `CAPTURE` (those with an
 explicit comparison mask). Its transport's types are
-`chips/family/registers/analog-i2c`. `AnalogAddress { block, index }` is a
+`soc/espressif/family/registers/analog-i2c`. `AnalogAddress { block, index }` is a
 transport identity, never a CPU address.
 
 ### Command ports

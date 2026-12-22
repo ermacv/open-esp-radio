@@ -1,0 +1,206 @@
+//! The PHY's use of the analog-register I2C master. The PAC renders the
+//! analog-I²C vocabulary and the master's registers; the bus's atoms and
+//! transactions are [`oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block`]'s. [`commands`] holds
+//! the command tables. This module owns the configuration operations and the
+//! Bluetooth TX-power operations over the bus's transactions, and the
+//! restore obligation.
+
+pub use oer_soc_espressif_esp32s31_pac::analog_i2c::{
+    self as analog_i2c, Address, CAPTURE, Field, Host, Placed, Profile, Route, route,
+};
+
+pub mod commands;
+
+pub use commands::{
+    BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
+    PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
+};
+
+use crate::system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut};
+use oer_portable_mmio::Placement;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+
+/// One complete Bluetooth TX-power analog-control operation: the two
+/// edges of the Bluetooth TX power's level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BluetoothTxPowerControlOperation {
+    /// Force the four analog-control registers for the calibration.
+    ConfigureCalibration,
+    /// Write the four registers back to the registration's value: the byte
+    /// the analog I2C configuration wrote there (the filter D-cap result
+    /// `parameter_f0`), to both low registers whole and its high field into
+    /// both high registers. Known values: nothing is read to be written
+    /// back.
+    Restore {
+        /// The registration's value of the four registers.
+        registration: u8,
+    },
+}
+
+/// The Bluetooth TX-power high field's value the calibration writes.
+const CALIBRATION_HIGH: Placed =
+    match analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0.place(2) {
+        Some(value) => value,
+        None => panic!("two fits the six-bit field"),
+    };
+
+// One field value restores both high registers: they lie in the same bits
+// of their bytes.
+const _: () = if !analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+    .same_lanes(analog_i2c::bbtop::bluetooth_tx_power_high_1::BLUETOOTH_TX_POWER_HIGH_1)
+{
+    panic!("the two high fields share their lanes");
+};
+
+/// `address` as the analog bus routes it, built in a const item: the build
+/// refuses a byte of a block no host serves.
+const fn routed(address: Address) -> analog_bus::Request {
+    match analog_bus::routed(address) {
+        Some(byte) => byte,
+        None => panic!("a host serves the BBTOP block"),
+    }
+}
+
+const LOW_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low0.address());
+const LOW_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low1.address());
+const HIGH_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High0.address());
+const HIGH_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High1.address());
+
+impl BluetoothTxPowerControlRegister {
+    /// The register's byte as the analog bus routes it, each routed in its
+    /// const item.
+    pub const fn request(self) -> analog_bus::Request {
+        match self {
+            Self::Low0 => LOW_0,
+            Self::Low1 => LOW_1,
+            Self::High0 => HIGH_0,
+            Self::High1 => HIGH_1,
+        }
+    }
+}
+
+/// The low registers' value the calibration writes.
+const CALIBRATION_LOW: u8 = 2;
+
+/// One Bluetooth TX-power analog-control operation, whole: each byte a
+/// transaction of the analog bus (`analog_bus::read_byte`, `write_byte`),
+/// each of its waits a copy of `wait`.
+///
+/// - `ConfigureCalibration` writes 2 to both low bytes and the calibration's
+///   high field into both high bytes, each high byte read and its other lanes
+///   kept.
+/// - `Restore` writes the registration's value the same way.
+///
+/// SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore of the
+/// four BBTOP bytes through `phy_i2c_readReg` and `phy_i2c_writeReg_Mask`.
+/// The vendor reads the first low and high bytes to write them back; ours
+/// writes the value the registration's analog I2C configuration wrote
+/// there, which they hold whenever the calibration begins (no writer
+/// between; oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+///
+/// # Errors
+///
+/// A bus wait ran out: the byte it stopped at; the bytes before it were
+/// written.
+pub fn run_bluetooth_tx_power_control<W: oer_portable_settle::Wait>(
+    registers: &mut impl SharedPhyAccess,
+    operation: BluetoothTxPowerControlOperation,
+    wait: W,
+) -> Result<(), analog_bus::Fault<W::Exhausted>> {
+    let mut master = bus_mut(registers).master();
+    match operation {
+        BluetoothTxPowerControlOperation::ConfigureCalibration => {
+            write_bluetooth_tx_power_control(&mut master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)
+        }
+        BluetoothTxPowerControlOperation::Restore { registration } => {
+            write_bluetooth_tx_power_control(
+                &mut master,
+                registration,
+                analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+                    .value_in(registration),
+                wait,
+            )
+        }
+    }
+}
+
+/// The four bytes in the vendor's order: both low bytes whole, then each
+/// high byte read and `high` placed into it.
+fn write_bluetooth_tx_power_control<P: Placement, W: oer_portable_settle::Wait>(
+    master: &mut analog_bus::Master<'_, P>,
+    low: u8,
+    high: Placed,
+    wait: W,
+) -> Result<(), analog_bus::Fault<W::Exhausted>> {
+    analog_bus::write_byte(master.renew(), LOW_0, low, wait)?;
+    analog_bus::write_byte(master.renew(), LOW_1, low, wait)?;
+    for byte in [HIGH_0, HIGH_1] {
+        let read = analog_bus::read_byte(master.renew(), byte, wait)?;
+        analog_bus::write_byte(master.renew(), byte, high.apply(read), wait)?;
+    }
+    Ok(())
+}
+
+/// Publish one full-word PHY-I2C master reset command.
+///
+/// The complete ROM parent writes only bit 26 to a busy host and then polls
+/// bit 25. This finite method publishes that one edge; retry and timeout
+/// ownership remain in the Rust transition.
+pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
+    bus_mut(registers).pulse_master_reset(host);
+}
+
+/// Sample one PHY-I2C master reset busy edge without retrying.
+pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) -> bool {
+    bus(registers).is_busy(host)
+}
+
+/// Apply all six writes of the recovered PHY-I2C clock selection.
+///
+/// Basis: complete rev0 ROM `phy_i2c_clk_sel` at `0x2f829f1c`, size `0x68`.
+/// Each of three registers receives a high-field update followed by a fresh
+/// read and low-field update, preserving all instruction-evidenced
+/// intermediate states.
+pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
+    bus_mut(registers).configure_clock_selection();
+}
+
+/// Configure the PHY-I2C master register mode and enable bit.
+///
+/// Basis: complete rev0 ROM `phy_i2cmst_reg_init` at `0x2f8276c4`, size
+/// `0x22`. It writes `MASTER_CONTROL.REGISTER_MODE = 2`, then sets
+/// `REGISTER_ENABLE`, using a fresh read for each update.
+pub fn configure_master_registers(registers: &mut impl SharedPhyAccess) {
+    bus_mut(registers).configure_master_registers();
+}
+
+/// Select the complete rev0 ROM `phy_bbpll_cal` mode.
+///
+/// The body at `0x2f82_7dbc`, size `0x1c`, performs one fresh-read
+/// replacement of `MASTER_CONTROL` bits 3:2. Zero selects encoded mode one;
+/// every nonzero input selects encoded mode two. The two names of the
+/// model's dictionary are that two-state contract; every unrelated shared
+/// field is preserved.
+pub fn configure_bbpll_calibration(
+    registers: &mut impl SharedPhyAccess,
+    mode: crate::types::PhyBbpllCalibration,
+) {
+    bus_mut(registers).set_bbpll_calibration(mode);
+}
+
+/// Program the complete PHY-I²C command memory.
+///
+/// Basis: complete S31
+/// `libphy.a[phy_i2c.o]::phy_i2c_master_cmd_mem_init`. The SVD `dim=45`
+/// array localizes every destination; its indices, internal analog addresses,
+/// fixed values and derived images stay in [`commands`].
+pub fn configure_command_memory(
+    registers: &mut impl SharedPhyAccess,
+    inputs: PhyI2cCommandMemoryInputs,
+) {
+    let entry = |slot| inputs.command_memory_entry(slot);
+    bus_mut(registers).load_command_memory(entry);
+}
+
+#[cfg(test)]
+mod tests;

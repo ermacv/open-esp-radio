@@ -1,8 +1,10 @@
 use super::*;
 use alloc::string::ToString;
 
-const S31: &str = include_str!("../../../../../chips/esp32s31/vendor/esp-idf/second-stage.toml");
-const C5: &str = include_str!("../../../../../chips/esp32c5/vendor/esp-idf/second-stage.toml");
+const S31: &str =
+    include_str!("../../../../../soc/espressif/esp32s31/vendor/esp-idf/second-stage.toml");
+const C5: &str =
+    include_str!("../../../../../soc/espressif/esp32c5/vendor/esp-idf/second-stage.toml");
 
 fn s31() -> SecondStage {
     SecondStage::of("s.toml", S31).unwrap()

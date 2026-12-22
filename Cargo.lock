@@ -1281,817 +1281,10 @@ dependencies = [
 name = "oer"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-app",
- "oer-chips-family-app",
  "oer-portable-diagnostics",
+ "oer-soc-espressif-esp32s31-app",
+ "oer-soc-espressif-family-app",
 ]
-
-[[package]]
-name = "oer-chips-esp32s31-app"
-version = "0.1.0"
-dependencies = [
- "embassy-time",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-app",
- "oer-chips-family-boot",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-runtime",
- "oer-portable-clock",
- "oer-portable-diagnostics",
- "oer-portable-embassy-time",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-trace",
- "oer-portable-waker",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-aes"
-version = "0.1.0"
-dependencies = [
- "aes",
- "oer-chips-esp32s31-hal",
- "oer-portable-crypto",
- "oer-portable-settle",
- "zeroize",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-brownout"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-ip-lp-ana-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-cache"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-cache-block",
- "oer-chips-esp32s31-ip-cache-model",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-cpu-clock"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-hp-alive-sys-block",
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
- "oer-chips-esp32s31-ip-pmu-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-family-boot",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-flash"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-cache-block",
- "oer-chips-esp32s31-ip-cache-model",
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-spi-mem-c-block",
- "oer-chips-esp32s31-ip-spi1-mem-c-block",
- "oer-chips-esp32s31-ip-spi1-mem-c-model",
- "oer-chips-esp32s31-knowledge",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-devices-spi-nor-flash-device",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-command-port",
- "oer-portable-mmio",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-lp-clocks"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-ip-espressif-timg-block",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-psram"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-cache-block",
- "oer-chips-esp32s31-ip-cache-model",
- "oer-chips-esp32s31-ip-hp-alive-sys-block",
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-ip-iomux-mspi-pin-block",
- "oer-chips-esp32s31-ip-memspi2-block",
- "oer-chips-esp32s31-ip-memspi3-block",
- "oer-chips-esp32s31-ip-memspi3-model",
- "oer-chips-esp32s31-ip-pmu-block",
- "oer-chips-esp32s31-knowledge",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-devices-ap-octal-psram-device",
- "oer-devices-ap-octal-psram-model",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-command-port",
- "oer-portable-mmio",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
- "oer-tools-test-ui-cases",
- "tempfile",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-drivers-watchdog"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-lp-wdt-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-ip-espressif-timg-block",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-hal"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "critical-section",
- "oer-chips-esp32s31-ip-cache-block",
- "oer-chips-esp32s31-ip-hp-alive-sys-block",
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-ip-iomux-mspi-pin-block",
- "oer-chips-esp32s31-ip-lp-ana-block",
- "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
- "oer-chips-esp32s31-ip-lp-wdt-block",
- "oer-chips-esp32s31-ip-memspi2-block",
- "oer-chips-esp32s31-ip-memspi3-block",
- "oer-chips-esp32s31-ip-pmu-block",
- "oer-chips-esp32s31-ip-spi-mem-c-block",
- "oer-chips-esp32s31-ip-spi1-mem-c-block",
- "oer-chips-esp32s31-knowledge",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-chips-family-drivers-efuse",
- "oer-chips-family-drivers-pmu",
- "oer-chips-family-drivers-receive-list",
- "oer-chips-family-drivers-system-timer",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-layout",
- "oer-chips-family-platform-port",
- "oer-chips-family-radio-coex",
- "oer-chips-family-radio-modem-clock",
- "oer-chips-family-radio-phy",
- "oer-chips-family-radio-power",
- "oer-ip-espressif-ecc-block",
- "oer-ip-espressif-timg-block",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-clock",
- "oer-portable-command-port",
- "oer-portable-diagnostics",
- "oer-portable-hand-over",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-protocols-radio-coex",
- "oer-protocols-radio-regulatory",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
- "oer-tools-test-journal",
- "oer-tools-test-ui-cases",
- "pin-project",
- "serde_json",
- "static_cell",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-cache-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-cache-model",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-cache-model"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-address-space",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-hp-alive-sys-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-bounded",
- "oer-portable-mmio",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-hp-sys-clkrst-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-i2c-ana-mst-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-iomux-mspi-pin-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-lp-ana-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-bounded",
- "oer-portable-mmio",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-lp-aon-clkrst-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-bounded",
- "oer-portable-mmio",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-lp-wdt-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-memspi2-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-knowledge",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-command-port",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-memspi3-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-memspi3-model",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-devices-ap-octal-psram-model",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-command-port",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-memspi3-model"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-pmu-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-bounded",
- "oer-portable-mmio",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-spi-mem-c-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-devices-spi-nor-flash-device",
- "oer-portable-bounded",
- "oer-portable-command-port",
- "oer-portable-mmio",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-spi1-mem-c-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-spi1-mem-c-model",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-devices-spi-nor-flash-device",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-command-port",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-ip-spi1-mem-c-model"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-knowledge"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-command-port",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-pac"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "oer-chips-family-registers-analog-i2c",
- "oer-ip-espressif-ecc-block",
- "oer-ip-espressif-timg-block",
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-tools-registers-model",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-platform-board"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-platform-layout",
- "oer-chips-family-platform-layout",
- "oer-protocols-radio-regulatory",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-platform-bootstrap"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-drivers-brownout",
- "oer-chips-esp32s31-drivers-cache",
- "oer-chips-esp32s31-drivers-cpu-clock",
- "oer-chips-esp32s31-drivers-flash",
- "oer-chips-esp32s31-drivers-lp-clocks",
- "oer-chips-esp32s31-drivers-psram",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-pmu-block",
- "oer-chips-esp32s31-platform-layout",
- "oer-chips-family-boot",
- "oer-chips-family-drivers-system-timer",
- "oer-chips-family-platform-bootstrap",
- "oer-chips-family-platform-layout",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-time",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-platform-layout"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-platform-layout",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-platform-runtime"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "embedded-io-async",
- "oer-chips-esp32s31-drivers-aes",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-family-boot",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
- "oer-portable-clock",
- "oer-portable-diagnostics",
- "oer-portable-embassy-time",
- "oer-portable-hand-over",
- "oer-portable-memory",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-trace",
- "static_cell",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-radio-ieee80211-port"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-hal",
- "oer-chips-family-drivers-receive-list",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-radio-ieee80211-transmit-book",
- "oer-portable-bounded",
- "oer-portable-hand-over",
- "oer-portable-hot",
- "oer-portable-memory",
- "oer-portable-receive-keeper",
- "oer-portable-riscv",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-protocols-ieee80211-contracts-port",
- "oer-protocols-ieee80211-testing-model",
- "oer-protocols-ieee80211-wire",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-radio-phy"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-radio-phy",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-clock",
- "oer-portable-hot",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
- "oer-tools-test-ui-cases",
- "pin-project-lite",
- "tempfile",
-]
-
-[[package]]
-name = "oer-chips-esp32s31-testing-models"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-memspi3-model",
- "oer-chips-esp32s31-pac",
- "oer-devices-ap-octal-psram-model",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-chips-family-app"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-memory",
- "oer-portable-waker",
- "static_cell",
-]
-
-[[package]]
-name = "oer-chips-family-boot"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-platform-layout",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
-]
-
-[[package]]
-name = "oer-chips-family-drivers-efuse"
-version = "0.1.0"
-
-[[package]]
-name = "oer-chips-family-drivers-pmu"
-version = "0.1.0"
-
-[[package]]
-name = "oer-chips-family-drivers-receive-list"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-hand-over",
- "oer-portable-receive-keeper",
-]
-
-[[package]]
-name = "oer-chips-family-drivers-system-timer"
-version = "0.1.0"
-dependencies = [
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
-]
-
-[[package]]
-name = "oer-chips-family-drivers-usb-serial-jtag"
-version = "0.1.0"
-dependencies = [
- "embedded-io-async",
- "oer-chips-family-platform-interrupt-table",
- "oer-portable-diagnostics",
- "oer-portable-memory",
-]
-
-[[package]]
-name = "oer-chips-family-platform-bootstrap"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "oer-chips-family-boot",
- "oer-chips-family-drivers-system-timer",
- "oer-chips-family-platform-layout",
- "oer-chips-family-platform-port",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-family-platform-executor"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "embassy-time-driver",
- "oer-chips-family-drivers-system-timer",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-layout",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
- "oer-portable-clock",
- "oer-portable-cooperate",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-portable-trace",
- "oer-tools-test-ui-cases",
- "portable-atomic",
- "static_cell",
- "tempfile",
-]
-
-[[package]]
-name = "oer-chips-family-platform-interrupt-table"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "oer-chips-family-platform-interrupt-table",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-tools-test-ui-cases",
- "static_cell",
- "tempfile",
-]
-
-[[package]]
-name = "oer-chips-family-platform-layout"
-version = "0.1.0"
-dependencies = [
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-family-platform-port"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-platform-layout",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
-name = "oer-chips-family-platform-runtime"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "critical-section",
- "oer-chips-family-boot",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-layout",
- "oer-chips-family-platform-port",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-diagnostics",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-portable-trace",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
- "oer-tools-test-ui-cases",
- "tempfile",
-]
-
-[[package]]
-name = "oer-chips-family-radio-coex"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
-]
-
-[[package]]
-name = "oer-chips-family-radio-ieee80211-policy"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-wire",
- "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-contracts-port",
- "oer-protocols-ieee80211-core-upper-mac",
- "oer-protocols-ieee80211-wire",
- "oer-protocols-network-wire",
- "oer-tools-test-ui-cases",
-]
-
-[[package]]
-name = "oer-chips-family-radio-ieee80211-transmit-book"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-protocols-ieee80211-contracts-port",
- "oer-protocols-ieee80211-testing-conformance",
- "oer-protocols-ieee80211-wire",
-]
-
-[[package]]
-name = "oer-chips-family-radio-modem-clock"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
-]
-
-[[package]]
-name = "oer-chips-family-radio-phy"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-registers-analog-i2c",
-]
-
-[[package]]
-name = "oer-chips-family-radio-power"
-version = "0.1.0"
-
-[[package]]
-name = "oer-chips-family-registers-analog-i2c"
-version = "0.1.0"
 
 [[package]]
 name = "oer-devices-ap-octal-psram-device"
@@ -2126,11 +1319,11 @@ name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
  "embedded-io-async",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-platform-runtime",
  "oer-portable-riscv",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-platform-runtime",
 ]
 
 [[package]]
@@ -2151,19 +1344,19 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-boot-smoke"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-runtime",
  "oer-portable-clock",
  "oer-portable-crypto",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-memory",
  "oer-portable-time",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
 ]
 
@@ -2174,20 +1367,6 @@ dependencies = [
  "bytemuck",
  "embedded-io-async",
  "heapless",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-esp32s31-radio-ieee80211-port",
- "oer-chips-esp32s31-radio-phy",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
- "oer-chips-family-radio-ieee80211-transmit-book",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
  "oer-portable-aes-software",
@@ -2214,6 +1393,20 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-esp32s31-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-radio-phy",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-chip-render",
  "static_cell",
 ]
@@ -2223,22 +1416,6 @@ name = "oer-hil-probes-esp32s31-flash-reset"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-chips-esp32s31-drivers-cache",
- "oer-chips-esp32s31-drivers-flash",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-cache-block",
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-spi-mem-c-block",
- "oer-chips-esp32s31-ip-spi1-mem-c-block",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-boot",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-flash-reset",
  "oer-portable-bounded",
@@ -2250,6 +1427,22 @@ dependencies = [
  "oer-portable-riscv",
  "oer-portable-time",
  "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-drivers-cache",
+ "oer-soc-espressif-esp32s31-drivers-flash",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
+ "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
  "static_cell",
 ]
@@ -2258,15 +1451,6 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-hart-extensions"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-hart-extensions",
  "oer-portable-clock",
@@ -2276,6 +1460,15 @@ dependencies = [
  "oer-portable-riscv",
  "oer-portable-time",
  "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
  "static_cell",
 ]
@@ -2284,19 +1477,19 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-peer-overdue"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-runtime",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-time",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
 ]
 
@@ -2307,20 +1500,6 @@ dependencies = [
  "bytemuck",
  "embedded-io-async",
  "heapless",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-esp32s31-radio-ieee80211-port",
- "oer-chips-esp32s31-radio-phy",
- "oer-chips-family-drivers-receive-list",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
  "oer-portable-bounded",
@@ -2341,6 +1520,20 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-esp32s31-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-radio-phy",
+ "oer-soc-espressif-family-drivers-receive-list",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
  "static_cell",
 ]
@@ -2351,17 +1544,6 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "heapless",
- "oer-chips-esp32s31-drivers-watchdog",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-platform-board",
- "oer-chips-esp32s31-platform-runtime",
- "oer-chips-family-drivers-system-timer",
- "oer-chips-family-drivers-usb-serial-jtag",
- "oer-chips-family-platform-executor",
- "oer-chips-family-platform-interrupt-table",
- "oer-chips-family-platform-port",
- "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-timer-facts",
  "oer-portable-bounded",
@@ -2373,6 +1555,17 @@ dependencies = [
  "oer-portable-settle",
  "oer-portable-time",
  "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
  "oer-tools-chip-render",
  "static_cell",
 ]
@@ -2799,7 +1992,6 @@ name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
  "heapless",
- "oer-chips-family-radio-ieee80211-transmit-book",
  "oer-portable-bounded",
  "oer-portable-events",
  "oer-portable-time",
@@ -2812,6 +2004,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-test-ui-cases",
 ]
 
@@ -3032,7 +2225,6 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "heapless",
- "oer-chips-family-radio-ieee80211-policy",
  "oer-portable-aes-software",
  "oer-portable-clock",
  "oer-portable-events",
@@ -3056,6 +2248,7 @@ dependencies = [
  "oer-protocols-network-wire",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-family-radio-ieee80211-policy",
  "smoltcp",
 ]
 
@@ -3089,6 +2282,813 @@ dependencies = [
  "oer-portable-bounded",
  "oer-tools-regulatory-generate",
 ]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-app"
+version = "0.1.0"
+dependencies = [
+ "embassy-time",
+ "oer-portable-clock",
+ "oer-portable-diagnostics",
+ "oer-portable-embassy-time",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-trace",
+ "oer-portable-waker",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-app",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-aes"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "oer-portable-crypto",
+ "oer-portable-settle",
+ "oer-soc-espressif-esp32s31-hal",
+ "zeroize",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-brownout"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-ana-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-cache"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-cpu-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-flash"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
+ "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
+ "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-lp-clocks"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-timg-block",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-psram"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-ap-octal-psram-device",
+ "oer-devices-ap-octal-psram-model",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
+ "oer-soc-espressif-esp32s31-ip-memspi2-block",
+ "oer-soc-espressif-esp32s31-ip-memspi3-block",
+ "oer-soc-espressif-esp32s31-ip-memspi3-model",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+ "oer-tools-test-ui-cases",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-watchdog"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-timg-block",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-hal"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "critical-section",
+ "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-timg-block",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-clock",
+ "oer-portable-command-port",
+ "oer-portable-diagnostics",
+ "oer-portable-hand-over",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-protocols-radio-coex",
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-ip-cache-block",
+ "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
+ "oer-soc-espressif-esp32s31-ip-lp-ana-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
+ "oer-soc-espressif-esp32s31-ip-memspi2-block",
+ "oer-soc-espressif-esp32s31-ip-memspi3-block",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
+ "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-efuse",
+ "oer-soc-espressif-family-drivers-pmu",
+ "oer-soc-espressif-family-drivers-receive-list",
+ "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-radio-coex",
+ "oer-soc-espressif-family-radio-modem-clock",
+ "oer-soc-espressif-family-radio-phy",
+ "oer-soc-espressif-family-radio-power",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+ "oer-tools-test-journal",
+ "oer-tools-test-ui-cases",
+ "pin-project",
+ "serde_json",
+ "static_cell",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-cache-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-cache-model"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-lp-ana-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-lp-wdt-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-memspi2-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-knowledge",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-memspi3-block"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-ap-octal-psram-model",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-ip-memspi3-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-memspi3-model"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-pmu-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-spi-mem-c-block"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-knowledge"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-pac"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-timg-block",
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-soc-espressif-family-registers-analog-i2c",
+ "oer-tools-registers-model",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-platform-board"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-family-platform-layout",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-platform-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-soc-espressif-esp32s31-drivers-brownout",
+ "oer-soc-espressif-esp32s31-drivers-cache",
+ "oer-soc-espressif-esp32s31-drivers-cpu-clock",
+ "oer-soc-espressif-esp32s31-drivers-flash",
+ "oer-soc-espressif-esp32s31-drivers-lp-clocks",
+ "oer-soc-espressif-esp32s31-drivers-psram",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-platform-bootstrap",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-platform-layout"
+version = "0.1.0"
+dependencies = [
+ "oer-soc-espressif-family-platform-layout",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-platform-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embedded-io-async",
+ "oer-portable-clock",
+ "oer-portable-diagnostics",
+ "oer-portable-embassy-time",
+ "oer-portable-hand-over",
+ "oer-portable-memory",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-trace",
+ "oer-soc-espressif-esp32s31-drivers-aes",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
+ "static_cell",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-radio-ieee80211-port"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-hand-over",
+ "oer-portable-hot",
+ "oer-portable-memory",
+ "oer-portable-receive-keeper",
+ "oer-portable-riscv",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-drivers-receive-list",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-radio-phy"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-clock",
+ "oer-portable-hot",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-radio-phy",
+ "oer-tools-test-journal",
+ "oer-tools-test-ui-cases",
+ "pin-project-lite",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-testing-models"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-ap-octal-psram-model",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-soc-espressif-esp32s31-ip-memspi3-model",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-app"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-memory",
+ "oer-portable-waker",
+ "static_cell",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-boot"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-family-platform-layout",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-drivers-efuse"
+version = "0.1.0"
+
+[[package]]
+name = "oer-soc-espressif-family-drivers-pmu"
+version = "0.1.0"
+
+[[package]]
+name = "oer-soc-espressif-family-drivers-receive-list"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-hand-over",
+ "oer-portable-receive-keeper",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-drivers-system-timer"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-drivers-usb-serial-jtag"
+version = "0.1.0"
+dependencies = [
+ "embedded-io-async",
+ "oer-portable-diagnostics",
+ "oer-portable-memory",
+ "oer-soc-espressif-family-platform-interrupt-table",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-bootstrap"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-soc-espressif-family-platform-port",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-executor"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-time-driver",
+ "oer-portable-clock",
+ "oer-portable-cooperate",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-portable-trace",
+ "oer-soc-espressif-family-drivers-system-timer",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-tools-test-ui-cases",
+ "portable-atomic",
+ "static_cell",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-interrupt-table"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-tools-test-ui-cases",
+ "static_cell",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-layout"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-port"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-platform-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "critical-section",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-diagnostics",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-portable-trace",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-soc-espressif-family-platform-port",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
+ "oer-tools-test-ui-cases",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-coex"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-ieee80211-policy"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-wire",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-network-wire",
+ "oer-tools-test-ui-cases",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-ieee80211-transmit-book"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-testing-conformance",
+ "oer-protocols-ieee80211-wire",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-modem-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-phy"
+version = "0.1.0"
+dependencies = [
+ "oer-soc-espressif-family-registers-analog-i2c",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-radio-power"
+version = "0.1.0"
+
+[[package]]
+name = "oer-soc-espressif-family-registers-analog-i2c"
+version = "0.1.0"
 
 [[package]]
 name = "oer-tools-analysis-blobray"
@@ -3291,8 +3291,8 @@ dependencies = [
 name = "oer-tools-chip-profile"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-platform-layout",
- "oer-chips-family-platform-layout",
+ "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-family-platform-layout",
  "oer-tools-chip-facts",
  "oer-tools-os-durable",
  "oer-tools-vendor-boot-chain",
@@ -3371,9 +3371,9 @@ version = "0.1.0"
 dependencies = [
  "espflash",
  "object",
- "oer-chips-family-platform-layout",
  "oer-portable-bounded",
  "oer-portable-riscv-isa",
+ "oer-soc-espressif-family-platform-layout",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-program",
  "oer-tools-chip-facts",
@@ -3564,7 +3564,7 @@ name = "oer-tools-lab-board"
 version = "0.1.0"
 dependencies = [
  "espflash",
- "oer-chips-family-platform-layout",
+ "oer-soc-espressif-family-platform-layout",
  "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
@@ -3683,7 +3683,7 @@ dependencies = [
 name = "oer-tools-lab-service"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-platform-layout",
+ "oer-soc-espressif-family-platform-layout",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-arbiter",
@@ -4014,11 +4014,6 @@ name = "oer-tools-vendor-run"
 version = "0.1.0"
 dependencies = [
  "clap",
- "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-radio-ieee80211-port",
- "oer-chips-esp32s31-radio-phy",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-radio-ieee80211-transmit-book",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -4029,6 +4024,11 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-radio-phy",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-analysis-journal-run",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-program",

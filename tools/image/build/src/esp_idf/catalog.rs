@@ -193,10 +193,10 @@ pub fn bundle<H: crate::exclusion::Hold>(
 
 /// The file of a peer chip's facts, below the repository root.
 pub fn peer_file(chip: &str) -> String {
-    format!("chips/{chip}/facts/peer.toml")
+    format!("soc/espressif/{chip}/facts/peer.toml")
 }
 
-/// `chips/<chip>/facts/peer.toml`: what the image bundle of a chip without
+/// `soc/<vendor>/<soc>/facts/peer.toml`: what the image bundle of a chip without
 /// a profile, an ESP-IDF peer, needs from the chip: its ROM as the
 /// first-stage loader and its module's flash. The second stage and the
 /// partition table are the vendor SDK's, as for a chip with a profile.

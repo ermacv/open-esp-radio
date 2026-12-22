@@ -2,7 +2,7 @@
 //! and the queues the units, the spares and the long places cross on.
 //!
 //! A walk is a service of a receive list, given by its order (on the
-//! ESP32-S31, `oer-chips-family-drivers-receive-list`). The keeper sees a unit
+//! ESP32-S31, `oer-soc-espressif-family-drivers-receive-list`). The keeper sees a unit
 //! as a buffer's handle and a length, a chain as bytes to join; it reads no
 //! frame, knows no descriptor and names no chip. Its policy, unit by unit in
 //! the walk's order:

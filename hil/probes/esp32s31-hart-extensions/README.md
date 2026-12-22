@@ -1,7 +1,7 @@
 # esp32s31-hart-extensions
 
 Which of the ISA extensions the chip facts name (`isa` in
-`chips/esp32s31/facts/chip.toml`) the S31's hart 1 executes. The image
+`soc/espressif/esp32s31/facts/chip.toml`) the S31's hart 1 executes. The image
 pipeline compiles the whole image with the facts' extensions
 (`tools/image/build/README.md`, "The harts' extensions"); the cases write
 each instruction themselves in their own assembly (`.option arch`), so

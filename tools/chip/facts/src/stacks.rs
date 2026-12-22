@@ -187,8 +187,8 @@ mod tests {
     #[test]
     fn the_analysis_placeholder_is_the_policy_s_and_refuses_a_misaligned_one() {
         for id in tracked_ids() {
-            let policy =
-                crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
+            let policy = crate::tracked::text(&format!("soc/espressif/{id}/facts/stack.toml"))
+                .expect("policy");
             assert_eq!(analysis_isr_stack_bytes(policy).unwrap(), 0x8000);
         }
         for refused in [
@@ -204,8 +204,8 @@ mod tests {
     #[test]
     fn the_task_placeholder_is_the_policy_s_and_refuses_a_misaligned_one() {
         for id in tracked_ids() {
-            let policy =
-                crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
+            let policy = crate::tracked::text(&format!("soc/espressif/{id}/facts/stack.toml"))
+                .expect("policy");
             assert_eq!(analysis_stack_bytes(policy).unwrap(), 0x4000);
         }
         for refused in [

@@ -38,13 +38,14 @@ fn registry_path(root: &Path, chip: &str) -> Result<String> {
 /// Sources scanned for `SOURCE:` blocks: Rust files, with `#` comments TOML
 /// files, and Markdown, such as
 /// the recovered facts of each chip's `notes/`.
-const PRODUCTION: [&str; 4] = ["protocols", "portable", "chips", "firmware"];
+const PRODUCTION: [&str; 4] = ["protocols", "portable", "soc", "firmware"];
 
 /// Whether `file` is generated data, which holds no recovered fact of its
-/// own: the fact files below `chips/<chip>/vendor/facts/`.
+/// own: the fact files below `soc/<vendor>/<soc>/vendor/facts/`.
 fn generated(file: &str) -> bool {
     let mut parts = file.split('/');
-    parts.next() == Some("chips")
+    parts.next() == Some("soc")
+        && parts.next().is_some()
         && parts.next().is_some()
         && parts.next() == Some("vendor")
         && parts.next() == Some("facts")

@@ -2,20 +2,20 @@
 //! boot's two snapshots in pages and the receive path's counters
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
-use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
-use oer_chips_esp32s31_hal::{
+use oer_hil_services_radio_pair as service;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::dma::receive::{NextAt, Standing},
     radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
-use oer_chips_esp32s31_radio_phy::{PhyCalibrationSnapshot, Rf};
-use oer_hil_services_radio_pair as service;
+use oer_soc_espressif_esp32s31_radio_phy::{PhyCalibrationSnapshot, Rf};
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use crate::radio::Phy;
-use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
-use oer_chips_esp32s31_hal::power::ChipClockWords;
-use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
+use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
+use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 
 /// The most readings a snapshot holds: the bring-up's registers, the
 /// temperature code, the RF PLL's four words and every calibration result.
@@ -110,7 +110,7 @@ pub(crate) fn cold(
 /// it behind the open Wi-Fi baseband, itself behind the open modem register
 /// bus of `bus`; unreadable when either is closed.
 pub(crate) fn agc_disable(
-    radio: &oer_chips_esp32s31_hal::system::root::RadioHardware,
+    radio: &oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
     bus: &ModemBus<'_>,
 ) -> Value {
     match bus {
@@ -135,9 +135,9 @@ pub(crate) enum Attached {
 /// The boot hart's (hart 0's) debugger bit, as the executor's idle reads it before it waits
 /// for an interrupt (`ASSIST_DEBUG` `DEBUG_MODULE_ACTIVE`).
 pub(crate) fn debugger_attached() -> Attached {
-    use oer_chips_family_platform_port::ExecutorPlatform as _;
-    if oer_chips_esp32s31_hal::system::platform::Port::debugger_connected(
-        oer_chips_family_platform_port::BOOT_HART,
+    use oer_soc_espressif_family_platform_port::ExecutorPlatform as _;
+    if oer_soc_espressif_esp32s31_hal::system::platform::Port::debugger_connected(
+        oer_soc_espressif_family_platform_port::BOOT_HART,
     ) {
         Attached::Yes
     } else {
@@ -277,7 +277,7 @@ pub(crate) fn up(
     let (calibration, frequency) = match phy.rf() {
         Rf::Open(mut open) => (
             Some(open.calibration_snapshot()),
-            oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware()),
+            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware()),
         ),
         Rf::Closed(_) | Rf::Out => (None, None),
     };
@@ -414,7 +414,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         Item::WifiRxSaturation,
         [u32::from(matches!(
             wifi.rx_saturation,
-            oer_chips_esp32s31_radio_phy::RxSaturation::Detected
+            oer_soc_espressif_esp32s31_radio_phy::RxSaturation::Detected
         ))],
     );
     words(
@@ -571,7 +571,7 @@ pub(crate) fn ring_state<const N: usize>(
 
 /// A descriptor's control word as its fields read.
 pub(crate) fn seat(
-    control: oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl,
+    control: oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl,
 ) -> service::Seat {
     if control.rx_done() {
         service::Seat::Done {

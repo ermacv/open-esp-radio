@@ -226,7 +226,7 @@ fn boot_mode(mode: oer_tools_chip_facts::FlashMode) -> &'static str {
 
 fn region(region: Region) -> String {
     format!(
-        "const {{ oer_chips_family_platform_layout::Region::new({:#010x}, {:#010x}).expect(\"region end fits u32\") }}",
+        "const {{ oer_soc_espressif_family_platform_layout::Region::new({:#010x}, {:#010x}).expect(\"region end fits u32\") }}",
         region.origin(),
         region.length()
     )
@@ -395,7 +395,7 @@ impl StagedLayout {
     }
 }
 
-/// The Rust source of a chip's `LAYOUT` (`oer_chips_family_platform_layout::Layout`)
+/// The Rust source of a chip's `LAYOUT` (`oer_soc_espressif_family_platform_layout::Layout`)
 /// with its compile-time check, from its facts, its second stage and the
 /// stack policy's task- and interrupt-stack placeholders of the analysis-only
 /// link.
@@ -422,7 +422,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          // `{id}` (its layers from the ISA to the board) and the chip's stack\n\
          // policy; edit those, not this.\n\n\
          /// The staged-boot layout of `{id}` on {board}.\n\
-         pub const LAYOUT: oer_chips_family_platform_layout::Layout = oer_chips_family_platform_layout::Layout {{\n\
+         pub const LAYOUT: oer_soc_espressif_family_platform_layout::Layout = oer_soc_espressif_family_platform_layout::Layout {{\n\
          \x20   sram: {sram},\n\
          \x20   bootstrap_sram: {bootstrap_sram},\n\
          \x20   second_stage_loader_start: {loader:#010x},\n\
@@ -446,7 +446,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          /// What the shared linker scripts align to (`[staged]` and\n\
          /// `[interrupts]`, each with its `SOURCE:`): the links and the\n\
          /// bootstrap's check of the flash sweep's own constant read it.\n\
-         pub const LINK: oer_chips_family_platform_layout::LinkAlignments = oer_chips_family_platform_layout::LinkAlignments {{\n\
+         pub const LINK: oer_soc_espressif_family_platform_layout::LinkAlignments = oer_soc_espressif_family_platform_layout::LinkAlignments {{\n\
          \x20   entry_loop_step_bytes: {step},\n\
          \x20   image_segment_bytes: {segment},\n\
          \x20   stack_bytes: {stack},\n\
@@ -454,7 +454,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
          }};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
-         const _: () = if LAYOUT.boot_hart as usize != oer_chips_family_platform_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
+         const _: () = if LAYOUT.boot_hart as usize != oer_soc_espressif_family_platform_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
         id = staged.id,
         board = staged.board,
         sram = region(staged.sram),
@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(offset, "0x10000u32\n");
         assert_eq!(
             file,
-            "chips/esp32s31/vendor/esp-idf/partitions/applications.csv"
+            "soc/espressif/esp32s31/vendor/esp-idf/partitions/applications.csv"
         );
         flash_mib(&mut facts, 0);
         assert!(
@@ -1110,16 +1110,16 @@ mod tests {
         let tasks = 0x4000;
         let layout = layout(&facts, &s31_stage(), tasks, 0x8000).expect("a staged layout");
         for field in [
-            "sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
-            "bootstrap_sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
+            "sram: const { oer_soc_espressif_family_platform_layout::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
+            "bootstrap_sram: const { oer_soc_espressif_family_platform_layout::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
             "second_stage_loader_start: 0x2f06cfb0,",
-            "psram: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
-            "retained: const { oer_chips_family_platform_layout::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
+            "psram: const { oer_soc_espressif_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
+            "retained: const { oer_soc_espressif_family_platform_layout::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
             "retained_reserved_tail: 24,",
             "boot_stage_word: 0x2e007fe4,",
             "analysis_isr_stack_bytes: 0x8000,",
             "analysis_stack_bytes: 0x4000,",
-            "stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
+            "stacks: const { oer_soc_espressif_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
             "mmu_page_bytes: 0x10000,",
         ] {
@@ -1148,7 +1148,7 @@ mod tests {
 
         let peer = SecondStage::of(
             "c5.toml",
-            include_str!("../../../../chips/esp32c5/vendor/esp-idf/second-stage.toml"),
+            include_str!("../../../../soc/espressif/esp32c5/vendor/esp-idf/second-stage.toml"),
         )
         .expect("the peer's second stage");
         assert!(
@@ -1172,9 +1172,9 @@ mod tests {
         let tasks = 16;
         let build = tempfile::tempdir().expect("a private compiler fixture");
         let layout_sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../chips/family/platform/layout/src");
+            .join("../../../soc/espressif/family/platform/layout/src");
         let prefix = format!(
-            "mod oer_chips_family_platform_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, LinkAlignments, Region}};\n}}\n",
+            "mod oer_soc_espressif_family_platform_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, LinkAlignments, Region}};\n}}\n",
             boot = layout_sources.join("boot.rs"),
             memory = layout_sources.join("memory.rs"),
         );

@@ -20,7 +20,7 @@ Not affiliated with or endorsed by Espressif Systems.
 | `tools/` | the developer's machine, by domain: `cargo registers`, `cargo fw`, `cargo stand`, `cargo hil`, ... ([tools](tools/README.md)) |
 | `portable/` | generic `no_std` support: time, memory, trace, crypto, Embassy bindings |
 | `protocols/` | sans-IO protocols: Wi-Fi, the radio port, network, HIL ([layout](docs/repository-layout.md)) |
-| `chips/` | the hardware layers: `family/` what every chip shares (staged boot, executor, facts), `<chip>/` its register model, PAC, HAL, PHY, drivers, bootstrap and application entry |
+| `soc/` | the hardware layers: `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts), `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, bootstrap and application entry |
 | `oer/` | the application entry (`oer`): what an image uses, the chip selected by the build |
 | `examples/` | examples on the entry |
 | `hil/` | checks on hardware: images on the entry, probes below it, their services, agent and host programs |
@@ -33,7 +33,7 @@ The toolchain is pinned in `rust-toolchain.toml`.
 ```console
 cargo test
 cargo clippy --all-targets
-cargo check -p oer-chips-esp32s31-hal --target riscv32imafc-unknown-none-elf
+cargo check -p oer-soc-espressif-esp32s31-hal --target riscv32imafc-unknown-none-elf
 ```
 
 The S31 workspace uses its own PAC, HAL, reset entry and staged runtime.

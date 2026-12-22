@@ -308,11 +308,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
   instructions), `portable/memory` (cells, placement, DMA custody), the executor's level
-  task's place (`chips/family/platform/executor`), the interrupt table's
-  handler place (`chips/family/platform/interrupt-table`),
+  task's place (`soc/espressif/family/platform/executor`), the interrupt table's
+  handler place (`soc/espressif/family/platform/interrupt-table`),
   `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
-  `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
+  `soc/espressif/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the PSRAM's driver (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
   each citing its stand record), narrow and with `// SAFETY:`; crates above the
@@ -399,7 +399,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   placement) are generated from that source; only what the facts
   cannot express is written by hand.
 - **Hardware access.** MMIO only through typed accessors, the PAC's or a
-  unit's. A missing field is added to `chips/<chip>/registers/`, or for a unit
+  unit's. A missing field is added to `soc/<vendor>/<soc>/registers/`, or for a unit
   to its `facts/`, and the next build renders it; it is never written as a
   local mask or shift. Code preserves reserved and unknown bits; the one
   exception is a PAC policy fixed image marked `whole-word`, a vendor's store
@@ -458,13 +458,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   <dir>`, and for a unit `cargo registers unit --path ip/<vendor>/<unit>
   --print <dir>`, write them into a directory for a review to diff; the printed
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
-  (`[link]` of `chips/family/facts/layers/family.toml`) are the one source of
+  (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
   every input section name the code writes but `#[hot]`'s, which is
   `oer-portable-hot`'s own. What a tool extracts from a vendor's files lies
   under `target/`, made by the tool that reads it; what it is made from is
   named in the tree once, by its pin or by the tool's README. In the tree stay
   `Cargo.lock`, the reviewed fingerprints of the vendor's functions
-  (`chips/<chip>/vendor/facts/provenance.toml`), which are never read whole or
+  (`soc/<vendor>/<soc>/vendor/facts/provenance.toml`), which are never read whole or
   edited by hand, and what a test reads or compares with.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
@@ -521,10 +521,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   host model; the block stands on `portable/` alone, and the chip makes
   the unit's instances, binds what they ask for and gives its divisions
   their owners),
-  `chips/` the hardware layers
-  (`chips/family` what every chip of the family shares, `chips/<chip>` one
-  chip, `chips/<chip>/ip` the chip's own blocks, whose fields name other
-  blocks of it, `chips/<chip>/app` its application entry), `oer/` the
+  `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
+  `soc/<vendor>/family` what every chip of the vendor's family shares,
+  `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other
+  blocks of it, `soc/<vendor>/<soc>/app` its application entry), `oer/` the
   application entry an image uses, `examples/` examples on it, `hil/` checks
   on hardware (`agent`, `services`, `images` on the entry, `probes` below
   it, `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
@@ -532,9 +532,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   are two things. The code (`src/`, `[dependencies]`) runs on the chip;
   the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
   thin line that calls a tool of `tools/`, and depends on tools alone, so
-  that no recipe compiles the code of a crate of `chips/`, `protocols/`,
+  that no recipe compiles the code of a crate of `soc/`, `protocols/`,
   `oer/`, `hil/` or `examples/` for the host (`portable/` libraries may be
-  among a tool's dependencies). `chips/` holds what runs on the chip and
+  among a tool's dependencies). `soc/` holds what runs on the chip and
   the data about the chip (the facts' TOML); the facts' model
   (`tools/chip/facts`), its renders and the links (`tools/chip/render`)
   are tools. A value derived from the facts is computed once, by the tool,
@@ -543,13 +543,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   A recipe with logic of its own, a product crate in a recipe's closure
   and host code behind a feature of a product crate are debt to remove,
   never a precedent to repeat. Every package is `oer-` plus its whole
-  path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
+  path (`oer-soc-espressif-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).
   A unit is named after its type, never after an instance, under the
   vendor that defines its registers or commands: the maker, or the body
   of the standard it follows. A block becomes a unit when it has facts and
-  a render of its own, never before: until then it lies in `chips/<chip>/ip`
+  a render of its own, never before: until then it lies in `soc/<vendor>/<soc>/ip`
   and its type in the chip's register model.
   A module read by one crate lives in that crate, unless a rule names its
   home (a hand-over between contexts is `portable/hand-over`'s, whoever
@@ -584,7 +584,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | Subject | Contract |
 |---|---|
 | Unsafe homes and their exceptions (`ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
-| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](chips/family/platform/interrupt-table/README.md), [executor](chips/family/platform/executor/README.md) |
+| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/platform/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](tools/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |

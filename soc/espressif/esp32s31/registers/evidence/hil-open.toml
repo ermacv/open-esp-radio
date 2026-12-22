@@ -1,0 +1,162 @@
+# Reviewed register evidence: hil open.
+schema = 1
+
+[[sources]]
+id = "HIL_OPEN_HE_BSSID_LIFECYCLE_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and controlled HE20 AP, 2026-07-30. After association, WPA2/CCMP, TID0 AddBA and sustained 32-MPDU HE MCS9 transmission, typed PAC diagnostics read HE_BSSID_ENABLE=1, BSSID_SELECT=0, INTRA_PPDU_PS_ENABLE=1 and INTRA_PS_CHECK_BSS_COLOR_ENABLE=1. The AP advertised disabled BSS color 0x99, so BSS_COLOR_ENABLE correctly remained zero."
+
+[[sources]]
+id = "HIL_OPEN_AUTH_PTI_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC and standard psram-code-psram-data profile, 2026-07-29. Five reset-to-connect runs read scheduler priority one and PTI image 0x00111110 for Authentication/Association."
+
+[[sources]]
+id = "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and controlled HE20 AP, 2026-07-29. After HE association, WPA2 and TID0 AddBA, all ordinary-SU TB_ENA fields and Trigger/TB counters remained zero; MU-EDCA timers were disabled with REACHED=1."
+
+[[sources]]
+id = "HIL_OPEN_HE_RATE_CONTROL_ACK_SNR_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and FRITZ!Box 7530 FN HE20 channel 1, 2026-07-30. The owned Dot11Ax/1 schedule selected rate byte 0x19; the typed arena decoder published HE MCS9, two LTFs/1600 ns and peer-qualified LDPC at 108.3 Mbit/s. The first three-member A-MPDU received BlockAck bitmap 0x7 and its successful PRIMARY completion decoded ACK-SNR sample 70. DHCP completed in 7 ms; a following 100-packet ICMP run had zero loss and 4.244 ms average RTT."
+
+[[sources]]
+id = "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, open PHY/MAC, standard psram-code-psram-data profile and nearby FRITZ HE20 peer, 2026-07-30. The generated PAC plus complete ROM/wDev transform read -92 dBm, scan RSSI was -20 dBm and the blob-compatible signed-byte metric was 72. The Rust-owned association selected Dot11Ax schedule 1, rate code 0x19, maximum schedule 13, 16 entries and BF report mode/rate 1/16. WPA2/CCMP, TID0/TID7/TID5 AddBA, a three-subframe TX A-MPDU and DHCP completed; 100/100 ICMP packets completed with 3.692 ms mean RTT and zero driver RX drops or duplicates."
+
+[[sources]]
+id = "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, fully open PHY/MAC, standard psram-code-psram-data profile and FRITZ!Box 7530 FN HE20 channel 1, 2026-07-30. The AP requested TID0 RX BlockAck at starting sequence five and negotiated window sixteen. Immediately after the open driver programmed ordinary bank zero, typed PAC readback at 0x20104274 reported control 0xc0000001, peer dc:15:c8:54:bc:1e, interface zero, window sixteen, current and loaded sequences five, and zero bitmaps. After two independent 500-packet ICMP receive runs, the hardware-maintained current-sequence word advanced first to 491 and then to 992 while the loaded starting sequence remained five. This qualifies the direct-bank geometry, field packing, publication update bit and live-state/load split; it does not qualify the separate extra-SoftAP staging path."
+
+[[sources]]
+id = "HIL_OPEN_RX_STATISTICS_BASELINE_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile, complete open PHY and MAC, controlled AX211 HE20 WPA2 AP on channel 11, 2026-07-29. After HE association, WPA2, successful TID0 AddBA window 32 and one complete 30-profile HE matrix round, the typed snapshot observed MPDU 6216, end 6197, data-success 286, FCS 42, power-drop 42, HT-SIG error 8, HE-SIG-A CRC 1, ACK interrupt 25 and RTS interrupt 6. FIFO overflow, buffer full, TKIP, abort and all four hang/panic counters were zero. The color bitmap had bit 25 set, threshold one and timeout 60 seconds. Four subsequent 30-profile matrix rounds remained clean."
+
+[[sources]]
+id = "HIL_OPEN_HE_TB_COUNTER_BASELINE_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0 against the controlled Linux AX211 HE20 AP, 2026-07-29. After HE association, WPA2/CCMP setup and more than nineteen complete three-profile DCM A-MPDU rounds, two independent ten-second snapshots both reported RX_TRIGGER_COUNT=0, TB_TRANSMISSION_COUNT=0 and TB_QOS_NULL_COUNT=0. WDEVAXTBDIAG0..3 also remained all zero. This proves the typed read path and a no-Trigger baseline; it does not qualify OFDMA because this ordinary AP configuration did not schedule uplink Trigger frames."
+
+[[sources]]
+id = "HIL_OPEN_HE_BSR_TID_LIFECYCLE_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0 against the controlled Linux AX211 HE20 AP, 2026-07-29. The fully open STA completed HE association, WPA2/CCMP and a TID0 AddBA response with window 32. Applying the complete vendor TID-bitmap edge at the transition to Operational produced two independent snapshots with WDEVTXQBSR_CTRL TID_BITMAP=0x01. Hardware/software BSR values and validity bits remained zero because the AP sent no Trigger frames. Twenty-four complete three-profile DCM A-MPDU rounds reported zero failures, qualifying the TID0 lifecycle write without an HE SU regression; this does not qualify OFDMA scheduling."
+
+[[sources]]
+id = "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, open-radio-phy-prelude-hil, HE20 channel6/FRITZ!Box 7530 FN, 2026-07-30: queue2 TID0/TB_ENA, MU-EDCA2, 32 contiguous MPLEN links and BSR-valid bit 2 published; ordinary SU received full BlockAck. BSR immediate read remained zero and no AP Trigger occurred; neither BSR-latch semantics nor over-air TB/OFDMA is qualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30)."
+
+[[sources]]
+id = "HIL_OPEN_REGDMA_LINK4_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs switch_channel_with_mac_restart on ESP32-S31 rev0, psram-code-psram-data profile, 2026-07-29. An exact working vendor pre-auth snapshot read 0x2010d83c=0x080801ff (ACTIVE_LINK=4), while the failing open path read 0x080001ff (ACTIVE_LINK=0). Restoring the complete libpp[if_hwctrl.o]::ic_mac_init link-four tail produced first-attempt Authentication, Association, WPA2 and DHCP at the ordinary 80-quarter-dBm limit; 200/200 ICMP echoes completed with 0 percent loss and 4.539 ms average RTT. The accumulated open TX counters were 211 immediate successes, three recovered ACK retries, zero other failures and zero hardware timeouts."
+
+[[sources]]
+id = "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, open-radio-phy-prelude-hil, Android shiva HE20/WPA2 channel6, 2026-07-30, open-radio-he-control-metadata-ch6-air-20260730.pcapng frames843/78088: metadata byte7 bit 0 inserts four hardware HE-Control bytes ahead of intact CCMP without changing low14 DMA MPDU length or adding a software placeholder. ARP decryption and eight ICMP replies validate this bounded metadata contract. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HE_CONTROL_METADATA_2026_07_30)."
+
+[[sources]]
+id = "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile with complete open PHY and MAC, controlled AX211 HE20 WPA2 AP on channel 11, 2026-07-29. After open scan, HE association, WPA2 and DHCP, the typed owner submitted one 24-byte non-QoS HE20 BCC DCM MCS0 S-MPDU using the exact bounded vendor DMA layout. Hardware completion returned status zero, proving ordinary ACK reception. The synchronous queue snapshot carried rate 0x1a, PLCP0 format one at 0x01636230 with only the live descriptor-address bits differing from vendor, PLCP1 0x0401a000, HE-SIG-A1 0xfc204087, HE-SIG-A2 0x00010105, power 0x14141314 and LENGTH_CONTROL 0x004002c4. The immediately following two-MPDU DCM A-MPDU retained status five and no BlockAck for all three supported GI/LTF profiles, localizing the remaining DCM failure to aggregate construction or BA handling rather than PHY, power, HE-SIG or DCM coding."
+
+[[sources]]
+id = "HIL_OPEN_HE20_MCS0_DCM_AMPDU_2026_07_29"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, open-radio-phy-prelude-hil, OnePlus IN2023 Android13 HE20/WPA2 channel11, 2026-07-29: MCS0 BPSK DCM S-MPDU and 30/29/26-MPDU aggregates at the three supported GI/LTF profiles received ACK/BlockAck; 27x64 bounded rounds per profile had no terminal retry failure. APEP bounds and aggregate retry are covered; peer-unadvertised MCS1/MCS3 DCM remain unqualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HE20_MCS0_DCM_AMPDU_2026_07_29)."
+
+[[sources]]
+id = "HIL_OPEN_HE20_MCS9_AMPDU_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0 and the same nearby FRITZ!Box HE20 WPA2 BSS, 2026-07-29. The fully open PHY/MAC path associated as HE20, installed the recovered HE peer state, then published selector-one GI/LTF, descriptor rate 0x23/MCS9 and 32 owned CCMP MPDUs through the typed HE queue program. The first aggregate completed with status zero and a full BlockAck bitmap 0x00000000ffffffff on its first attempt. A sustained raw-MAC run exceeded 13,800 aggregates with tx_ampdu_partial zero, RX dropped zero and five-second Ethernet-payload windows of 83.6 to 87.5 Mbit/s. This qualifies the complete bounded HE SU q0 image and its ordered PAC publication, not OFDMA, DCM, LDPC, STBC or beamforming."
+
+[[sources]]
+id = "HIL_OPEN_HE20_STBC_NSTS_2026_07_30"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile, fully open PHY/MAC against the nearby FRITZ!Box HE20 WPA2 BSS, 2026-07-30. During a controlled 10-Mbit/s UDP downlink the RX owner captured HE-SIG-A1 0x00e0591b and HE-SIG-A2 0x4a0c for HE-SU MCS3, and later 0x00a0594b/0x520c for MCS9. Both vectors set STBC and encode bits 25:23 as one. Because the S31 is 1T1R, this is two space-time streams generated from one spatial stream and independently disproves the previous unconditional spatial_streams_minus_one label."
+
+[[sources]]
+id = "HIL_OPEN_HE20_MCS9_EMPTY_DELIMITERS_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust open-radio-phy-prelude-hil on ESP32-S31 rev0, standard psram-code-psram-data profile, complete open PHY and MAC, controlled AX211 HE20 WPA2 AP on channel 11, 2026-07-29. A deterministic 32-MPDU protected-QoS aggregate used 54-byte PSDUs, HE20 MCS9, 2xLTF/0.8-us GI and an explicit 16-us density. Complete blob arithmetic produced minimum subframe length 230, 43 empty four-byte delimiters after every non-final MPDU and APEP length 7250. Keeping the old fixed queue PROTECTION value 0x31 produced completion status four and zero acknowledged MPDUs after four attempts. Changing only all three PROTECTION lanes to 230 produced status zero, a first-attempt BlockAck bitmap 0x00000000ffffffff and then more than 13,000 acknowledged MPDUs without final retry failure. This A/B HIL qualifies metadata-byte-four delimiter generation, final-tail APEP accounting and the descriptor-offset-0x28 to PROTECTION-lane mapping together."
+
+[[sources]]
+id = "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile with ISR and DMA audited in internal SRAM, complete open PHY and MAC, controlled Linux WPA2 AP on channel 11 HT40-, 2026-07-29. The Rust STA initiated a TID-0 immediate BlockAck agreement with window four, retained separate pinned storage for single and aggregate submission, and transmitted four observed two-MPDU A-MPDUs at HT40 MCS7 SGI. Every completion reported both submitted sequence bits through a BlockAck bitmap ending in 0x000f, with zero aggregate hardware timeouts. The same run continued using the single-MPDU path whenever only one network frame was queued. This qualifies the open direct-DMA descriptor head, PLCP format two, aggregate HT-SIG/length class, descriptor-count two and BlockAck-before-completion-clear ordering; it does not yet qualify partial-BlockAck retry or a throughput ceiling."
+
+[[sources]]
+id = "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, open-radio-phy-prelude-hil, Linux WPA2 HT40- channel11, 2026-07-29: peer exponent3 admitted 32 MPDUs/48448 aggregate bytes and full32 BlockAck. PTI 0x00111110 count1 is independent of HT_DESCRIPTOR_COUNTS. Retained ppResortTxAMPDU-style aggregate retry completed without hardware timeout; observations do not establish universal throughput or timing. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29)."
+
+[[sources]]
+id = "HIL_OPEN_HT_SINGLE_EXTREMES_2026_07_29"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on ESP32-S31 rev0, standard psram-code-psram-data profile with ISR and DMA audited in internal SRAM, complete open PHY and MAC, controlled Linux WPA2 AP on channel 11. HT20 MCS0 LGI completed first-attempt Authentication, Association, WPA2 and DHCP; 200/200 ICMP replies completed at 2.483-ms average RTT, while the open TX counters recorded 210 immediate successes, two recovered ACK retries, zero other failures and zero hardware timeouts over 212 attempts. HT40 MCS7 SGI then negotiated 150 Mbit/s in both directions; 500/500 ICMP replies completed at 2.203-ms average RTT, while open TX recorded 510 immediate successes and two recovered ACK retries over 512 attempts. These are single-MPDU results. They hardware-qualify PLCP format one and both extreme MCS/CBW/GI encodings; they do not qualify the separate A-MPDU constructor."
+
+[[sources]]
+id = "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs run_connected_network on ESP32-S31 rev0, psram-code-psram-data profile, 2026-07-27; rotating 32-entry ring survived more than 7000 receives and completed open scan, WPA2, DHCP and 5/5 ICMP echo with zero loss"
+
+[[sources]]
+id = "HIL_OPEN_MAC_IRQ_STATUS_CLASSIFICATION_2026_08_03"
+kind = "unattested-hil-observation"
+description = "Open-radio connected RX classification on ESP32-S31 rev0, 2026-08-03; a sustained 30-second HE20 RX run recorded 220732 RX-bearing first STATUS snapshots with auxiliary bits 5 and 24, no spurious first snapshot and no bounded acknowledgement-loop saturation"
+
+[[sources]]
+id = "HIL_OPEN_AUTH_PLCP_FORMAT_2026_07_28"
+kind = "unattested-hil-observation"
+description = "../esp32s31_rust/firmware/esp32s31/app/src/open_radio_phy_prelude_hil.rs on connected ESP32-S31 rev0, open PHY and MAC, 2026-07-28. Controlled A/B kept the 30-byte authentication MPDU, descriptor, PLCP1 0x22, power, rate, channel and RX policy fixed. Format one yielded completion status five with no response; format zero yielded status zero and one addressed authentication response, but later format-zero repetitions failed. Earlier repeated format-one runs had completed authentication through DHCP. Therefore this experiment proves that TX completion status is not by itself a protocol-success oracle; it does not supersede the instruction-exact libpp[hal_mac_tx.o]::mac_tx_set_plcp0 mapping."
+
+[[sources]]
+id = "hil-open-ieee802154-ed-done-selected-write-2026-08-25"
+kind = "unattested-hil-observation"
+description = "ESP32-S31 rev0 hardware run at repository commit d26e70ee37355d485b989b19c1734170e890b071 on 2026-08-25. The diagnostic-ieee802154-ed-event application had SHA-256 f0d7b2f4db196e63753bf3e04992d8afdbac27e64dd8b86890eecfa4a83a5607 and runtime CRC32 fc2624b2; the schema-1 result had SHA-256 b437528fd9d6f4837c8ee92f12d7bab4f48ca1e0fcb28f110b51c9994f66ddce and passed 3/3 reset-isolated boots. In the bounded event window, EVENT_STATUS 0x0140 became 0x0100 after writing the exact selected image 0x0040, then became zero after the separate TIMER0 write. This qualifies only the literal ED_DONE selected write in that serialized transaction, not whole-register W1C, other event bits, concurrent same-bit arrival, IRQ behavior, STOP, or production PHY/RF readiness."
+
+[[sources]]
+id = "hil-open-ieee802154-generated-ed-done-write-2026-08-25"
+kind = "unattested-hil-observation"
+description = "ESP32-S31 rev0 hardware rerun on 2026-08-25. The diagnostic-ieee802154-ed-event application had SHA-256 590a6ce232d617148ff557d7eca23e2d7b747714730bb9d612a0e4c4360563bb and runtime CRC32 9be0ea77; the schema-1 result had SHA-256 af87cbf4bb22a75f70215b75fa8a660ccbdedea51c09fd04152f4914942ec561 and passed 3/3 reset-isolated boots. Its ED_DONE write crossed the reviewed schema-4 selected-register-write generated from the binary analysis and the production PAC lease, while the independent validation-only TIMER0 write remained separate. EVENT_STATUS 0x0140 became 0x0100 after the exact generated image 0x0040, then zero after TIMER0. This qualifies the generated integration path only within the same serialized boundary; it does not add a whole-register, concurrency, IRQ, STOP, RF-readiness, or repeated-operation claim."
+
+[[sources]]
+id = "HIL_OPEN_HT40_SOFTWARE_CTS_2026_09_21"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, diagnostic-tx-protection-air runs1789981709062-0027be8b/1789982329025-0027f28d, 2026-09-21: primary13 and secondary9 captures witness DUT CTS-to-self before HT40 MCS7 SGI data and ACK/BlockAck; single-MPDU CTS/data Duration104/44 at24 Mbit/s. Other PHY/rate/receiver/NAV, CTS recovery and warm turnover are unqualified; this historical observation does not establish current admission policy. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_SOFTWARE_CTS_2026_09_21)."
+
+[[sources]]
+id = "HIL_OPEN_HT40_SOFTWARE_RTS_2026_09_21"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, diagnostic-tx-protection-air runs1789981986182-0027d860/1789982495219-0027f53c, 2026-09-21: primary13/secondary9 captures witness RTS/CTS before HT40 MCS7 SGI data/ACK, control24 Mbit/s; single Duration152/108, full32 Duration5680/5636. Repeat passed128 aggregates; first88 missed workload threshold. Missing CTS, turnover, complete NAV and other configurations are unqualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_SOFTWARE_RTS_2026_09_21)."
+
+[[sources]]
+id = "HIL_OPEN_HT40_PROTECTION_TURNOVER_2026_09_21"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, diagnostic-tx-protection-air run 1789985071050-0028227b, 2026-09-21: descriptor-bound idle-queue CTS/RTS replacement cycles CtsToSelf/RtsCts/None; primary capture witnesses protected publications. 175 aggregates/185 publications completed without timeout/collision. Capture loss prevents absence proofs for unprotected exchanges; other configurations, every NAV and missing-CTS recovery are unqualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_PROTECTION_TURNOVER_2026_09_21)."
+
+[[sources]]
+id = "HIL_OPEN_HT40_MISSING_CTS_RECOVERY_2026_09_21"
+kind = "unattested-hil-observation"
+description = "SOURCE: S31 rev0, diagnostic-tx-protection-air run 1790007947790-002b0d7d, 2026-09-21: paced individual HT40 MCS7 SGI UDP cycles RTS/CTS, CTS-to-self and None; first RTS targets an absent receiver, retry targets AP. OTXR reports204 successes and68 recovered CTS timeouts; independent capture witnesses absent RTS then AP RTS/CTS/data/ACK. Complete-burst workload failed; capture loss, retry exhaustion, aggregates, other configurations and current admission remain outside scope. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_MISSING_CTS_RECOVERY_2026_09_21)."
+
+[[sources]]
+id = "HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03"
+kind = "unattested-hil-observation"
+description = "Diagnostic RX-clock run on ESP32-S31 rev0, open PHY/MAC, diagnostic-rx-clock image and a controlled AP over HE20, 2026-10-03, run 1791029233233-001511d2. 335 readings of WIFI_MAC_LOCAL_TIME.COUNTER, each between two system-timer readings 1-3 us apart, over 34 s fitted one microsecond per tick at 1.000000003 times the system-timer rate with a residual of -0.5 to +0.6 ticks and no step; receive timestamps of the RX-control prefix were readings of the same counter, 131-442 us before their executor handoff."
+
+[[sources]]
+id = "HIL_W1_RX_WALKER_2026_10_18"
+kind = "unattested-hil-observation"
+description = "W1 stand runs 1-6 of 2026-10-18 on ESP32-S31 rev0, the open driver on the W1 image (firmware/apps/w1): a 32-descriptor ring of 1664-byte buffers, 32 staging leases, 2.4 GHz, two hold cycles per run. A doorbell rung with NEXT = 0 resumed the walker at LAST.next; a bare RX_DESCRIPTOR_BASE write with NEXT = 0 was picked up; no held lease changed. Armed descriptors carried word0 0x81a00680: size 1664 in bits 13:0, length 1664 in bits 27:14, bit 31 set, bits 30:29 clear; completed ones bit 30 set with the received length in bits 27:14. Described in oer-notes/evidence/chips-notes/soc/espressif/esp32s31/notes/wifi/rx-walker.md; console logs in the ignored target/fw/runs/."
+
+[[sources]]
+id = "HIL_W1_OWNER_BIT_2026_10_18"
+kind = "unattested-hil-observation"
+description = "ESP32-S31 rev0 (board s31-a), receive-only on channel 13 with the stand AP, ring of 32 descriptors x 1664 bytes plus the reserved descriptor, 2026-10-18, six runs. Clearing bit 31 of an armed descriptor word0 (0x81a00680 to 0x01a00680) ahead of the walker stopped it there without writing the descriptor or its buffer (12 repeats); restoring the bit and one reload doorbell resumed it in place (9); with bit 31 cleared on LAST at exhaustion, a rearm behind it and a doorbell continued in order: the walker does not check LAST's own bit (6). Hardware leaves bit 31 set when it completes a descriptor and sets bit 30. Method and results in oer-notes/evidence/chips-notes/soc/espressif/esp32s31/notes/wifi/rx-walker.md, \"Owner bit\"."

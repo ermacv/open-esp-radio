@@ -36,7 +36,7 @@ fn the_check_refuses_what_a_span_s_kind_cannot_be() {
 /// Whether the check refuses the family's layout with `from` replaced by
 /// `to` in its text.
 fn refused(from: &str, to: &str) -> bool {
-    const FAMILY: &str = "chips/family/facts/layers/family.toml";
+    const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
     let text = crate::tracked::text(FAMILY).unwrap();
     assert!(text.contains(from), "{from}");
     let mut table: Table = toml::from_str(&text.replacen(from, to, 1)).unwrap();

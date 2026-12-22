@@ -5,7 +5,7 @@ How time is represented across the stack. The values are in `oer-portable-time`
 (`portable/clock`), and the radio ports' clock vocabulary in `oer-protocols-radio-port` (`protocols/radio/port`); measured
 facts about the Wi-Fi stamp are cataloged as
 `HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03` in
-[hil-open.toml](../chips/esp32s31/registers/evidence/hil-open.toml).
+[hil-open.toml](../soc/espressif/esp32s31/registers/evidence/hil-open.toml).
 
 ## Three kinds of time object
 
@@ -64,7 +64,7 @@ sample of another generation does not convert (`StaleSample`).
   reception. A consumer that needs the reception time converts the stamp.
 - Hardware counters and alarms belong to their driver and reach the layers
   above as read-only capabilities (`MacLocalTime`) or port operations.
-- Only adapters, the executor binding (`chips/family/platform/executor`, the time
+- Only adapters, the executor binding (`soc/espressif/family/platform/executor`, the time
   driver) and the firmware depend on `embassy-time`, dev dependencies
   included; every lower layer reads and waits through the `oer-portable-clock` ports,
   takes its timer from its owner or caller, and is tested with

@@ -108,7 +108,7 @@ mod tests {
         let chip = tracked::ids()[0];
         for path in [
             oer_tools_chip_facts::chip_file(chip),
-            "chips/family/facts/layers/family.toml".to_owned(),
+            "soc/espressif/family/facts/layers/family.toml".to_owned(),
         ] {
             let built = tracked::text(&path).unwrap();
             write(
@@ -131,14 +131,18 @@ mod tests {
         let chip = tracked::ids()[0];
         write(
             &fs,
-            &format!("chips/{chip}/facts/boards/another.toml"),
+            &format!("soc/espressif/{chip}/facts/boards/another.toml"),
             b"schema = 2\n",
         );
         let error = check_in(&fs, chip).unwrap_err();
         assert!(error.to_string().contains("Blobray is stale"), "{error}");
 
         let fs = Memory::new();
-        write(&fs, "chips/new-chip/facts/chip.toml", b"schema = 2\n");
+        write(
+            &fs,
+            "soc/espressif/new-chip/facts/chip.toml",
+            b"schema = 2\n",
+        );
         let error = check_in(&fs, "new-chip").unwrap_err();
         assert!(error.to_string().contains("Blobray is stale"), "{error}");
     }

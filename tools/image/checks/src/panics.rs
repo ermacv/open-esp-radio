@@ -33,13 +33,13 @@ use oer_tools_image_report::panics::COMPILER_RESUMED;
 /// The crate layer a function belongs to.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Layer {
-    /// Generated register access: `chips/**/pac`, `pac-raw`, `*-pac`,
+    /// Generated register access: `soc/**/pac`, `pac-raw`, `*-pac`,
     /// `*-pac-raw`.
     Pac,
-    /// `chips/<chip>/hal`.
+    /// `soc/<vendor>/<soc>/hal`.
     Hal,
-    /// Every other crate below `chips/`: drivers, platform, adapters.
-    Chips,
+    /// Every other crate below `soc/`: drivers, platform, adapters.
+    Soc,
     Portable,
     Protocols,
     Firmware,
@@ -58,7 +58,7 @@ impl Layer {
     pub const ALL: [Self; 10] = [
         Self::Pac,
         Self::Hal,
-        Self::Chips,
+        Self::Soc,
         Self::Portable,
         Self::Protocols,
         Self::Firmware,
@@ -73,7 +73,7 @@ impl Layer {
         match self {
             Self::Pac => "pac",
             Self::Hal => "hal",
-            Self::Chips => "chips",
+            Self::Soc => "soc",
             Self::Portable => "portable",
             Self::Protocols => "protocols",
             Self::Firmware => "firmware",
@@ -94,17 +94,17 @@ impl Layer {
         let parts: Vec<&str> = directory.iter().filter_map(|part| part.to_str()).collect();
         let last = *parts.last()?;
         Some(match *parts.first()? {
-            "chips" if last == "hal" => Self::Hal,
+            "soc" if last == "hal" => Self::Hal,
             // A chip's bootstrap is an image of its own.
-            "chips" if last == "bootstrap" => Self::Firmware,
-            "chips"
+            "soc" if last == "bootstrap" => Self::Firmware,
+            "soc"
                 if ["pac", "pac-raw"].contains(&last)
                     || last.ends_with("-pac")
                     || last.ends_with("-pac-raw") =>
             {
                 Self::Pac
             }
-            "chips" => Self::Chips,
+            "soc" => Self::Soc,
             "portable" => Self::Portable,
             "protocols" => Self::Protocols,
             "examples" => Self::Firmware,
@@ -123,7 +123,7 @@ impl std::fmt::Display for Layer {
     }
 }
 
-/// The layer of each workspace crate, by its Rust name (`oer_chips_esp32s31_hal`).
+/// The layer of each workspace crate, by its Rust name (`oer_soc_espressif_esp32s31_hal`).
 #[derive(Clone, Debug, Default)]
 pub struct Layers {
     crates: BTreeMap<String, Layer>,

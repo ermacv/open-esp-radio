@@ -1,5 +1,5 @@
 use super::*;
-use oer_chips_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_analysis_journal_run::planes::Word;
 use oer_tools_test_journal::{Direction, Width};
 

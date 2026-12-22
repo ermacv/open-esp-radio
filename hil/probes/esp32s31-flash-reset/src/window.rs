@@ -1,7 +1,7 @@
 //! One word read through the flash's window.
 
-use oer_chips_esp32s31_drivers_flash::WINDOW;
-use oer_chips_esp32s31_ip_spi_mem_c_block::EntryIndex;
+use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
+use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 
 /// The window's address of the byte at `offset` of the page `entry` maps,
 /// `offset` below the page's bytes. The window ends below the last address

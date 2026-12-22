@@ -55,7 +55,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
-        # This includes host tests of chips/family/platform/interrupt-table.
+        # This includes host tests of soc/espressif/family/platform/interrupt-table.
         run: cargo test --locked
       - name: Tests in the feature sets the workspace run does not build
         run: |
@@ -126,19 +126,19 @@ jobs:
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - name: Portable and chip libraries for the chip target
-        # Libraries of protocols/, portable/ and chips/ build for the chip,
+        # Libraries of protocols/, portable/ and soc/ build for the chip,
         # except the host-only (std) network model and IEEE 802.11 model and
         # conformance suite, covered by the host job;
         # the platform packages (the board, the chip's bootstrap and the
         # staged runtime and bootstrap) are checked with the images.
-        # chips/family/platform/interrupt-table is included by the chips/ selection.
+        # soc/espressif/family/platform/interrupt-table is included by the soc/ selection.
         run: |
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
-            | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|chips)/"))
+            | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
@@ -156,18 +156,18 @@ jobs:
           : > "$json"
           status=0
           libraries() {
-            jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|chips)/"))
+            jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
           # with their cfgs, as `cargo fw` builds it.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -227,7 +227,7 @@ jobs:
           # The clippy step checks the instrumented images, with their cfgs.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p " + .name' <<<"$meta"
           }
@@ -390,7 +390,7 @@ jobs:
       - name: The comparisons' pins
         # The artifacts the comparisons read (`cargo vendor-run pins`),
         # fetched from their public sources and verified against
-        # chips/esp32s31/vendor/artifacts.toml.
+        # soc/espressif/esp32s31/vendor/artifacts.toml.
         run: cargo pins fetch --chip esp32s31 $(cargo vendor-run pins)
       - name: The base
         # This job's artifact of the latest run of `main` that has one, this

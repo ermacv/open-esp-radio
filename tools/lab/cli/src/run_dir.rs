@@ -132,10 +132,16 @@ mod tests {
             };
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
-        fs.put(&root.join("chips/esp32s31/registers/chip.toml"), b"model")
-            .unwrap();
-        fs.put(&root.join("chips/esp32s31/pac/src/lib.rs"), b"not read")
-            .unwrap();
+        fs.put(
+            &root.join("soc/espressif/esp32s31/registers/chip.toml"),
+            b"model",
+        )
+        .unwrap();
+        fs.put(
+            &root.join("soc/espressif/esp32s31/pac/src/lib.rs"),
+            b"not read",
+        )
+        .unwrap();
         fs.put(&root.join("target/tools/stand"), b"executable")
             .unwrap();
     }
@@ -164,8 +170,11 @@ mod tests {
         );
         assert_ne!(a.id, run_of(&fs, "/c").id, "a fact changed");
         // A file the service does not read changes nothing.
-        fs.put(Path::new("/b/chips/esp32s31/pac/src/lib.rs"), b"changed")
-            .unwrap();
+        fs.put(
+            Path::new("/b/soc/espressif/esp32s31/pac/src/lib.rs"),
+            b"changed",
+        )
+        .unwrap();
         assert_eq!(a.id, run_of(&fs, "/b").id);
         fs.put(Path::new("/b/target/tools/stand"), b"rebuilt")
             .unwrap();
@@ -187,12 +196,12 @@ mod tests {
         let place = tool.join(RUNS).join(&a.id);
         assert_eq!(fs.read(&place.join(EXECUTABLE)).unwrap(), b"executable");
         assert_eq!(
-            fs.read(&place.join("tree/chips/esp32s31/registers/chip.toml"))
+            fs.read(&place.join("tree/soc/espressif/esp32s31/registers/chip.toml"))
                 .unwrap(),
             b"model"
         );
         assert!(
-            fs.kind(&place.join("tree/chips/esp32s31/pac"))
+            fs.kind(&place.join("tree/soc/espressif/esp32s31/pac"))
                 .unwrap()
                 .is_none()
         );

@@ -1,0 +1,17 @@
+# SOURCE: short source120 RX register observations; raw evidence stays outside git.
+schema = 1
+
+[[sources]]
+id = "HW20_RX_RAW_RETENTION_20261027"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev0, hw20-20261027-rx-irq120-01-s31b, source 035c80cc98bf58c35bf80d8ddd0f556137dae27a: passive channel13, 32x128+R, 700ms, no take/recycle. New RAW5/14 arrives while masked; unmask/remask preserves and redelivers STATUS. Selected W1C5 retains14/opaque2..4, then14 clears independently. Lane24 sample is zero. No universal status equation/RAW-write contract, CPU delivery or simultaneous-clear priority. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-rx-irq120.toml (source HW20_RX_RAW_RETENTION_20261027)."
+
+[[sources]]
+id = "HW20_RX_AUXILIARY_OBSERVATION_20261027"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev0, hw20-20261027-rx-irq120-01-s31b source 035c80cc98bf58c35bf80d8ddd0f556137dae27a: three enabled lane5 positives accompany accepted beacons, 14 same/later sample; no positive24 recorded. Sample/ack gaps can hide an entire event. FCS/buffer-full correlations do not identify causes or establish RX5 equivalence, absence of24 or positive24 clear/retention. No controlled erroneous/full-buffer stimulus. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-rx-irq120.toml (source HW20_RX_AUXILIARY_OBSERVATION_20261027)."
+
+[[sources]]
+id = "HW20_RX_IRQ_DMA_BRACKETS_20261027"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev0, hw20-20261027-rx-irq120-01-s31b source 035c80cc98bf58c35bf80d8ddd0f556137dae27a, SRAM journal: all three first observed enabled14 positives follow corresponding DONE/advanced NEXT reads. First STATUS5 falls inside a DMA-transition bracket, ordering unresolved. This is sampled read order, not electrical assertion, all-beat durability or CPU IRQ timing; no source 120 handler or positive24 case. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-rx-irq120.toml (source HW20_RX_IRQ_DMA_BRACKETS_20261027)."

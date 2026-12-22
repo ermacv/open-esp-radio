@@ -447,7 +447,9 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
         reset_cause: Some(3),
         boot_stage: Some(oer_tools_lab_board::stand::BootStageRead {
             word: RUNTIME_ENTERED,
-            stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(RUNTIME_ENTERED),
+            stage: oer_soc_espressif_family_platform_layout::boot_stage::BootStage::read(
+                RUNTIME_ENTERED,
+            ),
         }),
     };
     assert_eq!(

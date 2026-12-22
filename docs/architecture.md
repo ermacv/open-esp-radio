@@ -52,7 +52,7 @@ application          credentials, the network core, sockets
   protocols          sans-IO state machines: frames, MAC, RSN, station, AP,
   radio port         lifecycle and capacity vocabulary shared by the ports
 image                boot (chosen peripherals and services), application tasks
-  application entry  `oer` over `chips/<chip>/app`: peripherals taken once,
+  application entry  `oer` over `soc/<vendor>/<soc>/app`: peripherals taken once,
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
@@ -67,7 +67,7 @@ image                boot (chosen peripherals and services), application tasks
                      partitions, typestate, routing, the DMA memory core;
                      the chip's composition of its IP blocks
   IP blocks          one block's devices and their atoms over its PAC
-                     partitions (`chips/<chip>/ip/`)
+                     partitions (`soc/<vendor>/<soc>/ip/`)
   PAC                the exact hardware model, generated: blocks, field
                      accessors, value domains, DMA pointers, ownership parts;
                      the units' instances and the one claim
@@ -77,9 +77,9 @@ image                boot (chosen peripherals and services), application tasks
                      hardware-free knowledge
 ```
 
-The family's `oer-chips-family-boot::drivers` holds
+The family's `oer-soc-espressif-family-boot::drivers` holds
 secondary containment and release, access-filter and TRNG startup operations
-over register ports implemented by the HAL's owned boot parts. `oer-chips-esp32s31-platform-bootstrap` supplies
+over register ports implemented by the HAL's owned boot parts. `oer-soc-espressif-esp32s31-platform-bootstrap` supplies
 S31 profiles, including the generated LP-fast source, which the chip's
 `drivers/lp-clocks` selects on the selector's IP device. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
@@ -151,7 +151,7 @@ the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL file
 layer tests that only shrinks, and so are the HAL's files and directories
 that decide (the Wi-Fi DMA's machines, the PHY's
 calibration machines, the domain's transactions),
-by their lines ([HAL](../chips/esp32s31/hal/README.md)).
+by their lines ([HAL](../soc/espressif/esp32s31/hal/README.md)).
 
 Wi-Fi is split into `wire` (over-the-air formats), `contracts/` (the
 backend port and the installed-protection contract), the sans-IO cores under
@@ -199,16 +199,16 @@ synchronous block engine that finishes each block on return or answers its
 stop, which carries nothing (`EngineStopped`; a software engine cannot stop,
 its stop is `Infallible`). A protocol's synchronous software primitive
 lives in its `cipher`. The chip composition chooses the engine as a static type.
-The S31 Typical AES engine lives in `chips/esp32s31/drivers/aes`, over the HAL's
+The S31 Typical AES engine lives in `soc/espressif/esp32s31/drivers/aes`, over the HAL's
 `peripherals::aes` atoms and exclusive crypto clock/reset word. The shared
-chip composition's `crypto` (`oer-chips-esp32s31-platform-runtime`) selects
+chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
 launches hart 1 moves `AesParts` into hart 1's launch parts and builds the
 engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
 either hart: the proof checks the table's entries of every hart and that
 router's own bank, and every hart's router silences its own bank at install,
-before that hart first unmasks. The engine (`oer-chips-esp32s31-drivers-aes::AesBlocks`)
+before that hart first unmasks. The engine (`oer-soc-espressif-esp32s31-drivers-aes::AesBlocks`)
 is a synchronous AES-128 engine: it owns AES by value, retains IRQ55 with
 `Silent`, waits for each Typical block on its `STATE` flag within a named
 settle and erases the hardware key and intermediates when its keyed view
@@ -299,7 +299,7 @@ including aliases, optional entries and target-specific entries:
   depends on either.
 - `embassy-time` belongs to `portable/embassy/time` and the application
   entry (`oer`), which re-exports the executors' clock;
-  `embassy-time-driver` belongs to `chips/family/platform/executor`.
+  `embassy-time-driver` belongs to `soc/espressif/family/platform/executor`.
 
 A crate is sans-IO when its manifest says so: `layer = "sans-io"` in
 `[package.metadata.open-radio]`. The manifests are the one list; the layer
@@ -316,12 +316,12 @@ The workspace denies both `clippy::disallowed_methods` and
 the whole catalogue for every product crate, and a sans-IO crate (testing
 packages aside) has no configuration of its own.
 
-The console `oer-chips-family-drivers-usb-serial-jtag` depends transitively on mmio
-through `oer-chips-family-platform-interrupt-table`, which owns platform interrupt
+The console `oer-soc-espressif-family-drivers-usb-serial-jtag` depends transitively on mmio
+through `oer-soc-espressif-family-platform-interrupt-table`, which owns platform interrupt
 bindings below the unsafe boundary. Staged-layout owns an unsafe memory/ABI
 contract;
 platform-bootstrap, platform-runtime and executor depend on the platform.
-`oer-chips-family-platform-port` holds the family's platform contracts (the
+`oer-soc-espressif-family-platform-port` holds the family's platform contracts (the
 early console writer, the fatal path's mask, stop of the other harts and
 software reset, a secondary hart's release, boot-word retirement and the
 hand-over of its interrupt grant, which only that hart makes into its
@@ -339,14 +339,14 @@ statics once in the chip's composition crate: the storage of the port's owned
 blocks and the one waker vtable. Each image declares its Embassy time driver
 and observer through `time_driver!`; the driver's exported ABI remains shared.
 The platform port names the counter owner; the executor binding requires
-`oer-chips-family-drivers-system-timer::CounterLatch` on it. HAL supplies
+`oer-soc-espressif-family-drivers-system-timer::CounterLatch` on it. HAL supplies
 strobe/VALID/LO/HI atoms, and the family driver owns settling, verification
 and the bootstrap's named `Monotonic::start_initial_latch_check` check.
 The core driver likewise owns status, confirmation, peer-stop and reset
 preparation; HAL keeps ownership, fatal election, the sealing of the
 control owners that are not released before the reset, and the final
 system-reset trigger.
-`oer-chips-esp32s31-platform-runtime` is the chip's side of an image's platform: the
+`oer-soc-espressif-esp32s31-platform-runtime` is the chip's side of an image's platform: the
 executor's binding `Esp32s31`, which images name in every executor type
 (`Executor<Esp32s31, 0>`), and the Wi-Fi fault records,
 which need both the HAL's types and the runtime's retained memory and fatal
@@ -358,12 +358,12 @@ and unanswered request resets bind through that same platform.
 The application entry is three crates. `oer` is what an image uses: the
 chip's implementation selected by a feature (`esp32s31`) that the image
 pipeline sets from the board, its re-exports and `entry!`. A chip's
-`chips/<chip>/app` implements it above the chip's composition
+`soc/<vendor>/<soc>/app` implements it above the chip's composition
 (boot sequence, interrupt table, executors, service tasks, peripherals and
-the Wi-Fi, AES and console API); `chips/family/app` holds what every chip's
+the Wi-Fi, AES and console API); `soc/espressif/family/app` holds what every chip's
 entry shares (boot identity, the typed channel between task groups, the IP
 service's status and the observation counters). A second chip adds its
-`chips/<chip>/app` with the same API.
+`soc/<vendor>/<soc>/app` with the same API.
 
 An image built on it writes `entry!(main)`: the synchronous `main` runs once
 before any executor, takes the peripherals it needs and builds drivers and
@@ -525,7 +525,7 @@ to their end at each entry.
   a read of a pending byte (an observer's, the fatal path's) takes no
   proof.
 - A level between the handlers and the application runs one task: an entry
-  of the image's table (`oer-chips-family-platform-interrupt-table`) of
+  of the image's table (`oer-soc-espressif-family-platform-interrupt-table`) of
   class `LevelTask` whose part lists no source, with the token, cell and
   binding every entry has and a handler `fn(&mut Part)` that runs the task
   to its end on each entry. Its line is a software line of its own that its
@@ -543,7 +543,7 @@ to their end at each entry.
   poll, as an executor's is, and its level is one level of its hart's
   interrupt stack bound.
 - A level's task of the `Task` form (`TaskPart => Host, …, Task`) is one
-  `async fn` in a static place of its host (`oer-chips-family-platform-executor`'s
+  `async fn` in a static place of its host (`oer-soc-espressif-family-platform-executor`'s
   `level`): the router binds its line disabled and gives its control
   (enable, disable, clear) once to the one holder of its `LevelLine`, which
   stays in its owner's place; a start takes the proof of rest (the line
@@ -585,7 +585,7 @@ to their end at each entry.
   system cannot keep a `Waker` on its hart. A task
   reaches an executor on another hart only by raising that executor's
   signal, declared with a `FromPeerHart` raiser
-  (`oer-chips-family-platform-executor::peer` carries one request and its answer that
+  (`oer-soc-espressif-family-platform-executor::peer` carries one request and its answer that
   way, over an in-place request slot, with a deadline on the client's
   executor timer; `peer::liveness` supervises a peer hart with a periodic
   such request, below). Every software-interrupt raise fences `w, o` after the
@@ -622,7 +622,7 @@ to their end at each entry.
   when it serves its timers at the start of a round), then the alarm
   interrupt and the receiving executor's round. Every context of every hart
   reads the one SYSTIMER counter latch through
-  `oer-chips-family-drivers-system-timer`: across harts strobes and reads
+  `oer-soc-espressif-family-drivers-system-timer`: across harts strobes and reads
   interleave access by access, and the LO/HI/LO verification still returns
   one whole copy completed during the read, monotonic across harts, or an
   unverified monotonic floor once another hart's strobes exhaust its rounds
@@ -690,8 +690,8 @@ to their end at each entry.
 - No PHY procedure asks for CPU admission or gives its level up between
   steps: each runs to its next timer wait, and the stretch it makes is
   declared at its site (the registration's in
-  `chips/esp32s31/radio/phy/src/target_port/registration.rs`)
-  ([PHY execution](../chips/esp32s31/radio/phy/README.md#runtime-sequence-and-timing)).
+  `soc/espressif/esp32s31/radio/phy/src/target_port/registration.rs`)
+  ([PHY execution](../soc/espressif/esp32s31/radio/phy/README.md#runtime-sequence-and-timing)).
 - A lower-priority task wakes a higher-priority one only through
   `oer_portable_sync::PriorityWaker` ([notifications](execution-wakes.md)).
 - Each interrupt table entry binds one interrupt part, whose type names its
@@ -722,7 +722,7 @@ to their end at each entry.
   The table fails to compile when two entries share a line, or two entries or
   one part list a source twice, and a binding when its entry lies outside
   the chip's interrupt controller.
-- `chips/family/platform/interrupt-table` (`oer-chips-family-platform-interrupt-table`) owns
+- `soc/espressif/family/platform/interrupt-table` (`oer-soc-espressif-family-platform-interrupt-table`) owns
   the Espressif interrupt matrix contract, vector ABI and platform-runtime
   symbol names. Its controller contract binds a line at a level, disables
   it and checks it against the table, naming no trigger, enable or
@@ -788,7 +788,7 @@ to their end at each entry.
   The image check counts, for each root
   (the bootstrap, each used hart's task entry, each task, each interrupt
   context), the panic sites it reaches, by the crate layer of the function
-  holding them: PAC, HAL, chips, portable, protocols, firmware, core,
+  holding them: PAC, HAL, soc, portable, protocols, firmware, core,
   embassy, third-party, unnamed (`#[no_mangle]` and assembly
   symbols). Each image declares a budget of its runtime and bootstrap in
   `[package.metadata.open-radio.panic-budget]`, per layer and for the sites
@@ -1147,7 +1147,7 @@ The current mechanisms have narrower guarantees than the policy:
   failure records, the S31 exception observations, and RX-chain observations.
   PHY retains operation and epoch. None of these values grants ownership.
   Every S31 image on the staged runtime, the SDK's included, binds one
-  exception hook (`oer-chips-esp32s31-platform-runtime::exception`). It repeats none of the
+  exception hook (`oer-soc-espressif-esp32s31-platform-runtime::exception`). It repeats none of the
   frame's registers: after the stop it samples the trapping hart's pending
   sources and, for an interrupt of a line without a handler, the routes to
   that line and its state, recording whether the stop held, and copies the
@@ -1191,7 +1191,7 @@ defines the scan's scope and limits.
   unique owner; `Root::into_bootstrap` and `Root::into_runtime` split its
   partitions for each image's phase. Only these owned partitions grant
   access. The bootstrap owns reset, its linker sections and application
-  descriptor, and runs the bounded `oer-chips-family-boot` sequences over the
+  descriptor, and runs the bounded `oer-soc-espressif-family-boot` sequences over the
   HAL's register traits.
   All bootstrap code and ordinary constants stay in internal SRAM: cache
   suspension and flash tuning may reach out-of-line callees across crates.
@@ -1221,11 +1221,11 @@ defines the scan's scope and limits.
   from `oer-portable-riscv`.
   Embassy futures, network and time utilities follow the external-crate
   homes above.
-  Tasks run on the static executor (`chips/family/platform/executor`), in static
+  Tasks run on the static executor (`soc/espressif/family/platform/executor`), in static
   slots, polled by direct calls, with one waker vtable, the binding's, whose
   data names the executor and task.
 - **Hart topology.** ESP32-S31's `[interrupts] harts` in
-  `chips/esp32s31/facts/chip.toml` is the sole HP-hart cardinality;
+  `soc/espressif/esp32s31/facts/chip.toml` is the sole HP-hart cardinality;
   `boot-hart` is required and names primary initialization. Facts derive the
   host core count, vector geometry and the PAC's checked `Hart`,
   `SecondaryHart` and `HARTS`; the platform port renders the same identities
@@ -1240,7 +1240,7 @@ defines the scan's scope and limits.
   launch permit (hart 1's route bank, the ROM wake-stub word and the cache-bus
   observer); `Cores::start_secondary` consumes it to release a declared hart
   into its generated entry during boot, before any executor
-  ([secondary launch](../chips/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
+  ([secondary launch](../soc/espressif/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
   An architectural ID outside this list is `InvalidHart { raw }`, never a
   different hart. The fatal path records the full raw ID, seals the free
   control owners, which are not released before the reset, and requests
@@ -1268,7 +1268,7 @@ defines the scan's scope and limits.
   interrupt sources, analog-I2C bytes (a separate space addressed by block
   and index), RAM regions and the memory the hardware reads and writes (DMA
   descriptors, the RX control prefix, TX descriptor words, BLE exchange
-  memory), all in `chips/<chip>/registers/`: `types/`, `layouts/` and
+  memory), all in `soc/<vendor>/<soc>/registers/`: `types/`, `layouts/` and
   `chip.toml`, with sources in `evidence/` and the schema-7 ownership policy
   in `policy.toml` ([hardware memory](hardware-memory.md)). A bit is
   described, opaque (a use observed, meaning unknown), reserved or absent;
@@ -1290,7 +1290,7 @@ defines the scan's scope and limits.
   Register atoms, fixed vendor write series and interrupt routing belong to
   the HAL, each vendor step with its `SOURCE:`; phased sequencing, polls,
   retries and lifecycle policy belong to drivers (Layers)
-  ([PAC](../chips/esp32s31/pac/README.md),
+  ([PAC](../soc/espressif/esp32s31/pac/README.md),
   [the thin PAC](../tools/registers/model/README.md#the-thin-pac)).
 - **Radio access.** The HAL root returns one `RadioHardware` by value.
   Its split gives the PHY's owner the shared `RadioDomain` and each
@@ -1310,20 +1310,20 @@ bus clock to their reset or off values. The 160 MHz reference's gate is not
 the radio's: the console's PLL chain hangs on it, so a hold opens it and no
 release writes it. HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
-family dependency and module contracts. `oer-chips-family-radio-modem-clock`
+family dependency and module contracts. `oer-soc-espressif-family-radio-modem-clock`
 keeps which modules are held and derives each dependency's edge from that,
 and its `execution` orders the upstream-source and device edges; none can
 refuse, and a second hold of a module or a release of one not held changes
 nothing. The PHY's right (`PhyStateRight`) is the authority over the PHY's
 and calibration's holds; Wi-Fi's level, a guard over the registered PHY, holds
-Wi-Fi's (`WifiOff::on`). The family `oer-chips-family-radio-power` keeps the registration's epoch and Wi-Fi's
+Wi-Fi's (`WifiOff::on`). The family `oer-soc-espressif-family-radio-power` keeps the registration's epoch and Wi-Fi's
 low-power clock choice. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those
 drivers. The PHY's registers are lent from the domain for the length of one
 operation. Neither family depends on a chip or protocol
 driver.
 
-The family `oer-chips-family-radio-phy` owns analog-I2C power/reset decisions,
+The family `oer-soc-espressif-family-radio-phy` owns analog-I2C power/reset decisions,
 retained-wake parallel-host sequencing, serial-byte starts and completion
 observations, PBus mode/completion order and named short settles over HAL atom
 ports. The serial port uses an opaque S31-validated address for command
@@ -1331,7 +1331,7 @@ publication; a fake port cannot manufacture an address for the hardware port. Th
 command profile and adopted-clock delay binding. HAL retains the physical
 parts, fixed vendor write series, calibration restore storage and exact affine
 transaction custody, including the existing fault ABI. The analog bus is
-an IP block (`chips/esp32s31/ip/i2c-ana-mst/block`), one device for the
+an IP block (`soc/espressif/esp32s31/ip/i2c-ana-mst/block`), one device for the
 bootstrap and the radio: its atoms and its whole
 transactions (byte read and write, field read and write, the command
 memory's load), each opening the wait its caller gives; the PHY's old
@@ -1364,7 +1364,7 @@ guard of its own.
 No built image owns the radio but probes. A probe holds the HAL's radio
 domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
 and of RF's state, and the guard over it (the
-[PHY architecture](../chips/esp32s31/radio/phy/README.md), "The one owner").
+[PHY architecture](../soc/espressif/esp32s31/radio/phy/README.md), "The one owner").
 This section describes what the build holds.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
@@ -1440,7 +1440,7 @@ This section describes what the build holds.
   only (the BLE connection event, 802.15.4 timed TX/RX and CSL slot, the
   beacon window of a dozing Wi-Fi station). Ports name what an operation is;
   one coexistence owner maps (client, kind) to a priority through the chip
-  family's table (`oer-chips-family-radio-coex`). Each MAC's PTI registers belong to
+  family's table (`oer-soc-espressif-family-radio-coex`). Each MAC's PTI registers belong to
   its driver. Windows shorter than a grant are enforced by PTI alone and
   reported as blackouts. No coexistence runtime exists: the radio domain
   answers each event's priority from the vendor table, which no code
@@ -1465,7 +1465,7 @@ its model and conformance case.
   task on P2.
 - The Wi-Fi port is one owner, the task that holds it, whose contract is
   cut by plane (on the S31 its receive side is the port crate,
-  `chips/esp32s31/radio/ieee80211/port`): its types (`PortBase`: the
+  `soc/espressif/esp32s31/radio/ieee80211/port`): its types (`PortBase`: the
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
   (`TxPort`: the frames laid, published, settled and withdrawn over the
@@ -1524,7 +1524,7 @@ its model and conformance case.
 
 ## Protocols
 
-- **Wi-Fi** (`protocols/ieee80211`, backend `chips/esp32s31/radio/ieee80211`). The
+- **Wi-Fi** (`protocols/ieee80211`, backend `soc/espressif/esp32s31/radio/ieee80211`). The
   driver owns the four EDCA queues and executes caller-selected single
   attempts, or a fixed-rate `ManagementTxPlan`;
   EDCA parameters belong to a VIF. Rate selection is its own portable
@@ -1588,7 +1588,7 @@ evaluates no argument and leaves no code. Owners keep no counters of
 observations: a count is the number of events of a kind, which the collector
 of an image declaring the `trace` class keeps.
 Instrumentation is never a Cargo feature of a library under
-`chips/`, `protocols/` or `portable/`; `oer-tools-test-layers` rejects feature
+`soc/`, `protocols/` or `portable/`; `oer-tools-test-layers` rejects feature
 names carrying an instrumentation word, and its list of remaining ones only
 shrinks. No package of the tree records a trace into retained memory today;
 the retained recorder that served the old Wi-Fi backend is at the tag

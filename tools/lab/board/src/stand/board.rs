@@ -76,11 +76,11 @@ pub struct BoardExamination {
 
 /// The boot's stage word as read by the board's JTAG: the raw word and the
 /// stage it records, none when it records no stage
-/// (`oer_chips_family_platform_layout::boot_stage`).
+/// (`oer_soc_espressif_family_platform_layout::boot_stage`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BootStageRead {
     pub word: u32,
-    pub stage: Option<oer_chips_family_platform_layout::boot_stage::BootStage>,
+    pub stage: Option<oer_soc_espressif_family_platform_layout::boot_stage::BootStage>,
 }
 
 /// A board whose chip has a profile: the operations of its [`Board`] and
@@ -790,7 +790,7 @@ fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStage
         .and_then(|(_, word)| *word)
         .map(|word| BootStageRead {
             word,
-            stage: oer_chips_family_platform_layout::boot_stage::BootStage::read(word),
+            stage: oer_soc_espressif_family_platform_layout::boot_stage::BootStage::read(word),
         })
 }
 

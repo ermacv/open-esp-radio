@@ -39,7 +39,7 @@ use crate::StagedLayout;
 use crate::stacks::Names;
 
 /// The family layer, which holds the link rows.
-const FAMILY: &str = "chips/family/facts/layers/family.toml";
+const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
 
 /// What a chip's scripts are built from.
 pub struct Chip<'a> {
@@ -48,7 +48,7 @@ pub struct Chip<'a> {
     pub rows: &'a Layout,
     pub vectors: &'a Vectors,
     /// The module's layer, relative to the root
-    /// (`chips/<id>/facts/modules/<module>.toml`).
+    /// (`soc/<vendor>/<id>/facts/modules/<module>.toml`).
     pub module_file: &'a str,
 }
 
@@ -1167,7 +1167,7 @@ mod tests {
     use super::*;
     use oer_tools_chip_facts::tracked;
 
-    const MODULE: &str = "chips/esp32s31/facts/modules/esp32-s31-wroom.toml";
+    const MODULE: &str = "soc/espressif/esp32s31/facts/modules/esp32-s31-wroom.toml";
 
     /// The tracked S31's inputs, for a test to edit.
     struct Inputs {

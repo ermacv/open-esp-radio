@@ -1032,7 +1032,7 @@ static void command_dump(void)
 /* The three words inside the Wi-Fi MAC block (`WIFI_MAC`, 0x20104000) that
  * the open driver's register model gives to the PHY and the shared radio:
  * CHANNEL_TX_OFFSET_CONTROL, I2C_TX_RATE_CONTROL, RADIO_INIT_CONTROL
- * (chips/esp32s31/registers/types/wifi-mac.toml). */
+ * (soc/espressif/esp32s31/registers/types/wifi-mac.toml). */
 #define WIFI_MAC_BASE 0x20104000u
 #define CHANNEL_TX_OFFSET_CONTROL (WIFI_MAC_BASE + 0x400u)
 #define I2C_TX_RATE_CONTROL (WIFI_MAC_BASE + 0x48cu)

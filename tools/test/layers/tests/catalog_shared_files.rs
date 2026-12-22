@@ -170,7 +170,7 @@ fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathB
 /// the chips' facts below `root` of the tree `fs` holds.
 fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
-    for tree in ["tools/lab/peers", "tools/vendor/references", "chips"] {
+    for tree in ["tools/lab/peers", "tools/vendor/references", "soc"] {
         files_below(fs, &root.join(tree), &mut files);
     }
     files
@@ -225,8 +225,8 @@ fn checked(
 fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let root = Path::new("/r");
     let project = Path::new("/r/tools/lab/peers/peer");
-    let table = "/r/chips/chip-a/vendor/esp-idf/partitions/applications.csv";
-    let reference = "../../../../chips/chip-a/vendor/esp-idf/partitions/applications.csv";
+    let table = "/r/soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
+    let reference = "../../../../soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
         let files = [
             (

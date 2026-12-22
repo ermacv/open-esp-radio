@@ -3,11 +3,6 @@
 
 use core::convert::Infallible;
 
-use oer_chips_esp32s31_platform_runtime::{
-    exception::Observed,
-    reset_causes::{HpcoreResetCause, ResetCause},
-};
-use oer_chips_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
 use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Ended, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
@@ -15,6 +10,11 @@ use oer_protocols_hil_protocol::base::{
     BootEvidence, ExceptionFault, Fault, ImageKeySet, PlatformPanic, PostMortemCheckpoints,
     PostMortemSummary, ResetReason, TrapLine, TrapObservation, TrapState,
 };
+use oer_soc_espressif_esp32s31_platform_runtime::{
+    exception::Observed,
+    reset_causes::{HpcoreResetCause, ResetCause},
+};
+use oer_soc_espressif_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
 
 /// What the console of an image is made of, all the image's: the writer's
 /// place, what observes and what commands, split once at its composition.
@@ -30,7 +30,7 @@ struct EarlyUsb;
 
 impl console::Immediate for EarlyUsb {
     fn take_lost() -> u32 {
-        oer_chips_esp32s31_platform_runtime::console::take_early_lost()
+        oer_soc_espressif_esp32s31_platform_runtime::console::take_early_lost()
     }
 }
 
@@ -79,7 +79,7 @@ where
     let intake = Intake::new(
         boot,
         image.keys,
-        oer_chips_family_platform_runtime::layout::payload_crc32(),
+        oer_soc_espressif_family_platform_runtime::layout::payload_crc32(),
     );
     let platform = Platform(records);
     let Mount {

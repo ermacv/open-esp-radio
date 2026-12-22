@@ -1,7 +1,7 @@
 # Register outputs and checks
 
 `oer-tools-registers-generate` is the service behind `cargo registers`. It
-validates a chip's register model (`chips/<chip>/registers/`: the root
+validates a chip's register model (`soc/<vendor>/<soc>/registers/`: the root
 `chip.toml`, the block types and layouts it includes, every evidence catalog
 of `evidence/` and the ownership policy `policy.toml`;
 [format](../model/README.md)), prints what the chip's builds render, and runs

@@ -2,26 +2,26 @@
 //! (`record-words` in the register model's policy, tasks/711 Q-C3), the
 //! reset's pulse and the flash driver's take.
 
-use oer_chips_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
-use oer_chips_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
-use oer_chips_esp32s31_hal::system::boot::CPLL_HZ;
-use oer_chips_esp32s31_hal::system::root::FlashParts;
-use oer_chips_esp32s31_ip_cache_block::Placed;
-use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
-use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
-use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
-use oer_chips_family_boot::flash::{self, FlashStart};
-use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
 use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
     TimingCali, Words,
 };
 use oer_portable_bounded::Index;
 use oer_portable_time::{Duration, Instant};
+use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
+use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
+use oer_soc_espressif_esp32s31_hal::system::boot::CPLL_HZ;
+use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
+use oer_soc_espressif_esp32s31_ip_cache_block::Placed;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
+use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
+use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
+use oer_soc_espressif_family_boot::flash::{self, FlashStart};
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 /// A reset as the service carries it.
 #[inline(always)]
-fn line(line: oer_chips_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> ResetLine {
+fn line(line: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> ResetLine {
     ResetLine {
         state: match line.state {
             Reset::Asserted => ResetState::Asserted,

@@ -145,7 +145,7 @@ fn host_espflash_and_our_packages_are_allowed() {
         r#"
 [dependencies]
 espflash = "4"
-oer-chips-family-boot = { path = "boot" }
+oer-soc-espressif-family-boot = { path = "boot" }
 "#,
     )
     .expect("manifest");
@@ -252,7 +252,7 @@ version = "0.5.3"
 fn facts_and_raw_pac_manifests_cannot_hide_platform_dependencies() {
     let fs = Memory::new();
     let root = Path::new("/tree");
-    for path in ["chips/facts", "chips/pac-raw"] {
+    for path in ["soc/espressif/facts", "soc/espressif/pac-raw"] {
         fs.put(
             &root.join(path).join("Cargo.toml"),
             b"[dependencies]\nesp-config = \"1\"\n",

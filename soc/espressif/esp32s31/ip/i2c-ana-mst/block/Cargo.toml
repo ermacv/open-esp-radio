@@ -1,0 +1,26 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 IP block: the analog I2C master (I2C_ANA_MST) and its command memory, the bus of the analog register space, and its transactions"
+
+[dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+oer-portable-byte-registers = { path = "../../../../../../portable/byte-registers" }
+oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-settle = { path = "../../../../../../portable/settle" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-time = { path = "../../../../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../../../../portable/time-virtual" }
+oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+
+[lints]
+workspace = true

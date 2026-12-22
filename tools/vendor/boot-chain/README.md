@@ -8,8 +8,8 @@ chip's ROM layer, [`oer-tools-chip-facts`](../../chip/facts/README.md)).
 
 | Module | File | What it states |
 | --- | --- | --- |
-| `second_stage` | `chips/<chip>/vendor/esp-idf/second-stage.toml` | the ESP-IDF revision the loader is built from, where the loader comes from (`espflash`'s bundled build, or the image's own ESP-IDF build), the offset it reads the partition table at, the application header it switches the flash to, and for a chip whose images it loads into the chip's memory (`[memory]`) its mapped segments, the end of the application's SRAM, where it runs while it loads and the retained memory it reserves |
-| `partitions` | `chips/<chip>/vendor/esp-idf/partitions/applications.csv` | the one partition table: one application partition, one OTA data partition; its binary form and the OTA data that selects a slot |
+| `second_stage` | `soc/<vendor>/<soc>/vendor/esp-idf/second-stage.toml` | the ESP-IDF revision the loader is built from, where the loader comes from (`espflash`'s bundled build, or the image's own ESP-IDF build), the offset it reads the partition table at, the application header it switches the flash to, and for a chip whose images it loads into the chip's memory (`[memory]`) its mapped segments, the end of the application's SRAM, where it runs while it loads and the retained memory it reserves |
+| `partitions` | `soc/<vendor>/<soc>/vendor/esp-idf/partitions/applications.csv` | the one partition table: one application partition, one OTA data partition; its binary form and the OTA data that selects a slot |
 
 Every value of `second-stage.toml` carries its `SOURCE:` at the file's one
 revision, the revision of the pinned loader; a value that cannot be read

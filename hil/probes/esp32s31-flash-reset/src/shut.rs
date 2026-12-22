@@ -13,14 +13,6 @@
 //! step, before the bus opens again: the return into code fetched over it
 //! may fault, and the host then asks the next boot for the record.
 
-use oer_chips_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
-use oer_chips_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
-use oer_chips_esp32s31_hal::system::boot::COMMAND_WAIT;
-use oer_chips_esp32s31_hal::system::root::FlashParts;
-use oer_chips_esp32s31_ip_cache_block::{Caches, Command, IbusAccess};
-use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
-use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
-use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
 use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
@@ -28,6 +20,14 @@ use oer_hil_services_flash_reset::{
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{read_volatile, write_volatile};
 use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
+use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
+use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
+use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
+use oer_soc_espressif_esp32s31_ip_cache_block::{Caches, Command, IbusAccess};
+use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
+use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 
 use crate::words::{CYCLES_A_MICROSECOND, Cycles, suspend};
 
@@ -56,7 +56,7 @@ const SHUT: u32 = 2;
 /// The record's number of the first differing word when none does.
 const NONE_DIFFERS: u32 = u32::MAX;
 
-oer_chips_family_platform_runtime::retained_static! {
+oer_soc_espressif_family_platform_runtime::retained_static! {
     /// The last request's record. One task runs the requests, so the claim
     /// is always free; a boot frees it.
     static RECORD: Record;

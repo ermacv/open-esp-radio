@@ -8,7 +8,7 @@ use oer_tools_chip_facts::{Result, Vectors, sections::LinkSymbols};
 
 /// The first lines of the coverage reviews: what they are made from.
 const COVERAGE_HEADER: &str = "# @generated from the chip facts, the family's `[[sections]]` and\n\
-     # chips/family/platform/layout/stack-coverage-reviews.toml.\n";
+     # soc/espressif/family/platform/layout/stack-coverage-reviews.toml.\n";
 
 /// Every name of one hart's stacks ([`oer_tools_chip_facts::stacks`]).
 pub(crate) struct Names {
@@ -93,8 +93,9 @@ pub fn symbols(vectors: &Vectors) -> String {
 /// Exact coverage inventory plus the reviewed, handwritten ABI obligations:
 /// the stack analysis's reviews, which the image checks read in memory.
 pub fn coverage(vectors: &Vectors, symbols: &LinkSymbols) -> Result<String> {
-    let template =
-        include_str!("../../../../chips/family/platform/layout/stack-coverage-reviews.toml");
+    let template = include_str!(
+        "../../../../soc/espressif/family/platform/layout/stack-coverage-reviews.toml"
+    );
     if !template.contains("symbols = [") {
         return Err("missing assembly coverage symbols".into());
     }

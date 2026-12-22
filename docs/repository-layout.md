@@ -8,12 +8,12 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `chips/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `devices/` | The parts a package, a module or a board carries beside the SoC. Each `devices/<device>` is a unit that holds its parts: `facts/`, its facts (its type of the register model and the sources it cites, hand-written; the part's facts name the unit by its directory); `device/`, its sans-IO operations over a transport's interface of `portable/`, whose recipe renders the facts; and `model/`, its host model, which answers transactions as the facts say and names no chip. The driver that joins a device to a chip's blocks is the chip's |
 | `ip/` | The blocks inside a SoC that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers with their access forms, how its words divide among owners, the clocks, resets and interrupt outputs it asks its chip to bind, and the sources they cite); `block/`, its devices and their atoms, whose recipe renders the facts; and `model/`, its host model. The vendor is who defines the block's registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance. A chip's root names the units it has instances of; the instances, their bindings and the owners of their divisions are the chip's |
-| `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`app`) |
+| `soc/` | The hardware layers of a chip: `<vendor>/family/` what every chip of the vendor's family shares, `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
 | `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`) and one host program per scenario (`scenarios/`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
@@ -63,25 +63,25 @@ protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
 devices/spi-nor-flash/{facts, device}/
 ip/espressif/{ecc, timg}/{facts, block}/
-chips/esp32s31/{app, hal, knowledge, pac}/
-chips/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
+soc/espressif/esp32s31/{app, hal, knowledge, pac}/
+soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
     watchdog}/
-chips/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
+soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
     lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi-mem-c,
     spi1-mem-c}/block/
-chips/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
-chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
-chips/esp32s31/radio/phy/
-chips/esp32s31/radio/ieee80211/port/
-chips/esp32s31/testing/models/
-chips/family/{app, boot}/
-chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
+soc/espressif/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
+soc/espressif/esp32s31/platform/{board, bootstrap, layout, runtime}/
+soc/espressif/esp32s31/radio/phy/
+soc/espressif/esp32s31/radio/ieee80211/port/
+soc/espressif/esp32s31/testing/models/
+soc/espressif/family/{app, boot}/
+soc/espressif/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
-chips/family/registers/analog-i2c/
-chips/family/platform/{bootstrap, executor, interrupt-table, layout, port,
+soc/espressif/family/registers/analog-i2c/
+soc/espressif/family/platform/{bootstrap, executor, interrupt-table, layout, port,
     runtime}/
-chips/family/radio/{coex, modem-clock, phy, power}/
-chips/family/radio/ieee80211/policy/
+soc/espressif/family/radio/{coex, modem-clock, phy, power}/
+soc/espressif/family/radio/ieee80211/policy/
 oer/
 hil/agent/
 hil/images/aes/
@@ -92,7 +92,7 @@ hil/services/{aes, hart-extensions, radio-pair, timer-facts}/
 ```
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
-(`chips/esp32s31/registers/`, what the PAC generates from them, the chip
+(`soc/espressif/esp32s31/registers/`, what the PAC generates from them, the chip
 knowledge and the vendor facts) and no code.
 The last tree in which CI built both radios is the tag
 `legacy-bluetooth-ieee802154-2026-11-15`.
@@ -106,7 +106,7 @@ system and client are at `legacy-wifi-2026-11-20`.
 Inside built packages, files stay as sources outside their
 crate's module tree:
 - the family application's observation counters
-  (`chips/family/app/src/observe{.rs,/}`), whose one reader is at the tag
+  (`soc/espressif/family/app/src/observe{.rs,/}`), whose one reader is at the tag
   `legacy-unbuilt-2026-12-08`;
 - what no step of the current work reads: the wire's ESP-NOW formats
   (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
@@ -115,9 +115,9 @@ crate's module tree:
 
 ## Data and supporting files
 
-- `chips/family/facts/layers/` holds family and ISA fact layers. Their
+- `soc/espressif/family/facts/layers/` holds family and ISA fact layers. Their
   model (types, reading and queries) is the host tool `tools/chip/facts`:
-  the facts are data about the chip, read on the host, and `chips/` holds
+  the facts are data about the chip, read on the host, and `soc/` holds
   what runs on the chip.
 - `tools/chip/render/` holds the sources generated from the facts (the
   layouts, linker scripts, vector tables, entries, stacks and the boot
@@ -125,7 +125,7 @@ crate's module tree:
   a crate of its own for the dependency's direction: it depends on the
   model (`tools/chip/facts`), never the reverse, so the readers of the
   model alone (the image tools, the lab, the pins, Blobray) build no
-  render. Its readers are the build scripts of `chips/` and `hil/probes/`,
+  render. Its readers are the build scripts of `soc/` and `hil/probes/`,
   each in one line, the image pipeline's link and `cargo registers
   generate`.
 - `tools/link/script/` is the linker scripts' engine: a script as typed
@@ -133,16 +133,16 @@ crate's module tree:
   memory, symbols, assertions), checked and rendered with each row's fact
   and file. It names no chip, family or vendor; the renders give it their
   rows.
-- `chips/esp32s31/facts/` holds chip, module and board facts, partitions,
+- `soc/espressif/esp32s31/facts/` holds chip, module and board facts, partitions,
   ROM functions and stack budgets. `registers/` holds block types, layouts,
   the chip root, evidence and ownership policy, and `vendor/` holds artifact
   pins and generated facts.
-- `chips/family/platform/executor/` contains the executor and its `bind!` macro,
-  without a chip-specific feature or dependency. `chips/esp32s31/platform/runtime/`
+- `soc/espressif/family/platform/executor/` contains the executor and its `bind!` macro,
+  without a chip-specific feature or dependency. `soc/espressif/esp32s31/platform/runtime/`
   declares the `Esp32s31` executor binding over the HAL's platform port,
   alongside the chip's retained fault records and its platform, console and
   SAR/PWDET bindings.
-- `chips/esp32c5/` contains `vendor/artifacts.toml` and `facts/` flash
+- `soc/espressif/esp32c5/` contains `vendor/artifacts.toml` and `facts/` flash
   metadata and partitions for ESP-IDF peers; it contains no Rust package.
 - `tools/lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
   `firmware.toml` entries form the image catalog.
@@ -168,16 +168,16 @@ only for code proved neutral.
 | `platform/` | Startup and execution |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
 
-`chips/<chip>/hal/src/` groups its modules in `system`, `power`, `peripherals`
+`soc/<vendor>/<soc>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.
-`chips/<chip>/radio/` holds the crates above the HAL's radio atoms: the PHY
+`soc/<vendor>/<soc>/radio/` holds the crates above the HAL's radio atoms: the PHY
 driver, and under each protocol its port (`ieee80211/port`).
 
 ## Names
 
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
-`oer-protocols-ieee80211-wire`, `chips/esp32s31/hal` is
-`oer-chips-esp32s31-hal`, `tools/image/cli` is `oer-tools-image-cli` and
+`oer-protocols-ieee80211-wire`, `soc/espressif/esp32s31/hal` is
+`oer-soc-espressif-esp32s31-hal`, `tools/image/cli` is `oer-tools-image-cli` and
 `hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
 application entry (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker, sets its
@@ -187,7 +187,7 @@ image as `hil-<directory>` (`hil-aes`).
 
 ## Layer roles
 
-Each package under `chips/`, `protocols/hil/` and `hil/` (but `hil/probes/`) has one
+Each package under `soc/`, `protocols/hil/` and `hil/` (but `hil/probes/`) has one
 role in `oer-tools-test-layers` that names its level
 ([architecture](architecture.md#layers)); a directory name grants nothing.
 A protocol leaf named `hil` takes its role from the list. A package under a protocol's
@@ -207,7 +207,7 @@ depend on it. A package `ip/<vendor>/<unit>/block` is a unit's block: it stands
 on `portable/` alone, its MMIO among it, and names no chip; the PAC depends on
 it, which makes its instances and claims their words, and so do the HAL and the
 chip's drivers on blocks. A unit's model (`devices/<device>/model`,
-`chips/<chip>/ip/<block>/model`) is given its role by the path's
+`soc/<vendor>/<soc>/ip/<block>/model`) is given its role by the path's
 component: a device's model stands on its device and `portable/` alone,
 a block's on the PAC, its block and the register journal; a product
 package takes either only as a dev-dependency.
@@ -215,8 +215,8 @@ package takes either only as a dev-dependency.
 ## Known deviations
 
 - `protocols/ieee80211/runtime` and `protocols/network/testing/model` have a
-  dev-dependency on `chips/family/radio/ieee80211/policy`.
-- A normal dependency outside its role: `chips/esp32s31/hal` depends on
+  dev-dependency on `soc/espressif/family/radio/ieee80211/policy`.
+- A normal dependency outside its role: `soc/espressif/esp32s31/hal` depends on
   `protocols/radio/coex`.
 - HAL production files that wait or poll are listed with exact counts:
   modules of `system::boot`, `radio::ieee80211` and `radio::phy`.
