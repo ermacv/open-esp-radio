@@ -500,8 +500,8 @@ impl He20MuSigBRuAllocation {
 pub const HE20_MU_SIG_B_COMMON_BITS: u16 = 18;
 /// Number of bits in one HE-SIG-B user field.
 ///
-/// SOURCE: IEEE Std 802.11-2020 (802.11ax amendment), 27.3.11.8.4 and
-/// 27.3.11.8.5 (User field: 21 bits).
+/// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8.4, Table 27-28 and Table 27-29
+/// (User field format: B0 to B20).
 pub const HE_MU_SIG_B_USER_BITS: u16 = 21;
 /// Number of bits occupied by a complete pair of user fields and its
 /// intervening CRC/tail.

@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
@@ -118,13 +119,12 @@ pub(super) fn link_protected<'id, const POOL: usize, const P: usize, const W: us
 ) {
     let mut data = station_flowing(&mut *engine);
     let mut link = station_link(2, HOUR);
-    link.data.header = StaDataHeaderTemplate::new(
+    link.data.peer.header = DataHeaderTemplate::to_access_point(
         OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
         Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
         PeerQos::Qos,
         LinkProtection::Ccmp,
-    )
-    .unwrap();
+    );
     let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
         panic!("the access point is free");
     };
@@ -1307,7 +1307,6 @@ fn action_frame(
     protection: oer_protocols_ieee80211_wire::frame::FrameProtection,
     body: &[u8],
 ) -> Vec<u8> {
-    use oer_protocols_ieee80211_wire::frame::FrameProtection;
     let protected = match protection {
         FrameProtection::Protected => 0x40,
         FrameProtection::Unprotected => 0,
@@ -1348,7 +1347,7 @@ fn protecting<'e, 'id>(
         panic!("the peer is free");
     };
     let mut link = station_link(2, HOUR);
-    link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
+    link.data.peer.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
     (engine, around)
 }
@@ -1390,7 +1389,6 @@ fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
 #[test]
 fn an_open_delba_on_a_protected_link_ends_no_agreement() {
     use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
-    use oer_protocols_ieee80211_wire::frame::FrameProtection;
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = protecting(run, &mut slot);
@@ -1414,7 +1412,6 @@ fn an_open_delba_on_a_protected_link_ends_no_agreement() {
 #[test]
 fn a_protected_actions_packet_number_is_no_block_ack_category() {
     use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
-    use oer_protocols_ieee80211_wire::frame::FrameProtection;
     for link in [FrameProtection::Protected, FrameProtection::Unprotected] {
         for number in [[3, 0], [3, 2]] {
             running::<StationModel, _>(|run| {
@@ -1479,7 +1476,6 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
     use oer_protocols_ieee80211_wire::block_ack::frame::{
         BlockAckWindow, BufferSize, DelbaInitiator,
     };
-    use oer_protocols_ieee80211_wire::frame::FrameProtection;
     let response = AddbaResponse {
         dialog_token: DialogToken::new(5),
         status: AddbaStatus::Success,
@@ -3304,10 +3300,13 @@ fn a_client_without_qos_is_declined() {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
         unlink(engine, &mut around);
-        let plain = ClientLink {
-            qos: PeerQos::NonQos,
-            ..client_link(CLIENT_A)
-        };
+        let mut plain = client_link(CLIENT_A);
+        plain.data.header = DataHeaderTemplate::to_client(
+            IndividualAddress::new(Eui48::new(CLIENT_A)).unwrap(),
+            access_point_address(),
+            PeerQos::NonQos,
+            LinkProtection::Open,
+        );
         relink(engine, &mut around, plain);
         around.port.land(&asks(CLIENT_A, 0), meta());
         let _ = engine.received(&mut around.turn());

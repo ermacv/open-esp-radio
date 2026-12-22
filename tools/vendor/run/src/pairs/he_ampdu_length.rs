@@ -204,7 +204,7 @@ fn symbols(case: Case, octets: u32) -> Option<u32> {
 /// vendor's last symbol had free with octets, up to the 65 535 the queue's
 /// length holds. Why the vendor stops there is not known: a choice of its
 /// own, or a limit of the MAC. SOURCE: aPPDUMaxTime of IEEE Std
-/// 802.11ax-2021, Table 27-53, as `HE_SU_MAX_TXTIME` cites it; the owner's
+/// 802.11ax-2021, Table 27-54; the owner's
 /// word, 2026-12-22 (oer-notes `tasks/712`).
 ///
 /// An answer whose PPDU does not last that long is not the table read as

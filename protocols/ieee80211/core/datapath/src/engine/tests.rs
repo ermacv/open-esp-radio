@@ -28,15 +28,16 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelLink, ModelPort, Went,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
-use oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
+mod clients;
 mod lists;
 mod receive;
 mod search;
@@ -306,33 +307,29 @@ pub(super) struct Fixed<'id> {
     pub plan: RetryPlan<PortRate<'id, ModelCaps>>,
     pub aggregate: AggregateRates<'id, ModelCaps>,
     pub lessons: usize,
+    /// The peer and TID of each plan it was asked for.
+    pub asked: Vec<(u8, WmmUserPriority)>,
 }
 
 impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
-    fn planned_single<const PEERS: usize>(
+    fn single<const PEERS: usize>(
         &mut self,
-        _peer: Peer<PEERS>,
-        _plan: PpduPlan,
+        plan: PpduPlan<PEERS>,
     ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
+        self.asked
+            .push((plan.queue.peer().to_u8(), plan.queue.tid()));
         Some(self.plan)
     }
 
-    fn planned_aggregate<const PEERS: usize>(
+    fn aggregate<const PEERS: usize>(
         &mut self,
-        _peer: Peer<PEERS>,
-        _plan: PpduPlan,
+        plan: PpduPlan<PEERS>,
     ) -> Option<AggregateRates<'id, ModelCaps>> {
+        self.asked
+            .push((plan.queue.peer().to_u8(), plan.queue.tid()));
         Some(AggregateRates {
             rate: self.aggregate.rate,
         })
-    }
-
-    fn single<const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _tid: WmmUserPriority,
-    ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
-        Some(self.plan)
     }
 
     fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
@@ -507,6 +504,15 @@ pub(super) fn fixed<'id, L: Queues, const P: usize>(
         plan: once(single),
         aggregate: AggregateRates { rate: aggregate },
         lessons: 0,
+        asked: Vec::new(),
+    }
+}
+
+/// What an HT peer that restricts nothing asks of its aggregates.
+fn ht_limits() -> HtLimits {
+    HtLimits {
+        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
+        max_length: 65_535,
     }
 }
 
@@ -515,24 +521,23 @@ pub(super) fn fixed<'id, L: Queues, const P: usize>(
 pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelCaps, ModelLink> {
     StationLink {
         data: DataLink {
-            header: StaDataHeaderTemplate::new(
-                OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
-                Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap())
-                    .unwrap(),
-                PeerQos::Qos,
-                LinkProtection::Open,
-            )
-            .unwrap(),
-            edca: lives(lifetime),
-            retry: Some(AggregateRetry { attempts }),
-            ht: Some(HtLimits {
-                spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
-                max_length: 65_535,
-            }),
-            windows: [None; 8],
-            protection: Default::default(),
-            management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-            color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
+            bss: BssData {
+                edca: lives(lifetime),
+                ..BssData::unknown()
+            },
+            peer: PeerLink {
+                header: DataHeaderTemplate::to_access_point(
+                    OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
+                    Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap())
+                        .unwrap(),
+                    PeerQos::Qos,
+                    LinkProtection::Open,
+                ),
+                retry: Some(AggregateRetry { attempts }),
+                ht: Some(ht_limits()),
+                windows: [None; 8],
+                management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+            },
         },
         // Protected: the model counts a key written while its chain is on
         // the air.
@@ -568,8 +573,18 @@ fn fresh_numbers() -> TxNumbers {
 /// An access point's open link to `client`.
 pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
     ClientLink {
-        client: IndividualAddress::new(Eui48::new(client)).unwrap(),
-        qos: PeerQos::Qos,
+        data: PeerLink {
+            header: DataHeaderTemplate::to_client(
+                IndividualAddress::new(Eui48::new(client)).unwrap(),
+                IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
+                PeerQos::Qos,
+                LinkProtection::Open,
+            ),
+            retry: Some(AggregateRetry { attempts: 3 }),
+            ht: Some(ht_limits()),
+            windows: [None; 8],
+            management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+        },
         port: ModelLink { protected: false },
         numbers: fresh_numbers(),
     }
@@ -833,7 +848,7 @@ fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
     match &engine.data {
         Data::Flowing(()) => {
             engine.places.keys.place.is() == KeyIs::Installed
-                && engine.places.keys.write_is() == KeyWriteIs::Quiet
+                && engine.places.keys.write_is(ACCESS_POINT) == KeyWriteIs::Quiet
         }
         Data::Stopped | Data::Rested => false,
     }
@@ -875,6 +890,33 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(engine.queued(), 0);
         assert!(transmit_key(engine), "the key is the link's");
+        assert_eq!(around.port.counts().keys_under_air, 0);
+    });
+}
+
+/// A key's write waits for every category's chain. What was laid behind a
+/// chain that ended does not go meanwhile: it would keep the air busy, and
+/// the write waiting.
+#[test]
+fn nothing_laid_goes_while_a_keys_write_waits_for_another_categorys_chain() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        around.net.offer(2, WmmUserPriority::UP5, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(laid(&around).len(), 3, "3 waits behind 1");
+        let _ = remove_key(&mut *engine, &mut around);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert!(key_waits(&mut *engine), "2 is on the air");
+        assert_eq!(around.port.published().len(), 2, "3 stays");
+        around.port.set_air(WmmAccessCategory::Video, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
@@ -1371,13 +1413,12 @@ fn a_link_without_qos_names_no_tid() {
             let _ = peer.unlink(&mut around.turn());
         }
         let mut link = station_link(2, HOUR);
-        link.data.header = StaDataHeaderTemplate::new(
+        link.data.peer.header = DataHeaderTemplate::to_access_point(
             OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
             Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
             PeerQos::NonQos,
             LinkProtection::Open,
-        )
-        .unwrap();
+        );
         link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
         {
             let mut data = station_flowing(&mut *engine);
@@ -1710,7 +1751,7 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
             };
             let _ = unnamed.name(WmmUserPriority::UP0, &mut around.turn());
         });
-        // Nothing of UP0 was in the arenas: its number is told at once.
+        // Nothing of UP0 was in the port: its number is told at once.
         assert_eq!(
             around.told.named,
             [(WmmUserPriority::UP0, SequenceNumber::ZERO)]
@@ -2588,17 +2629,16 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         MODEL_WINDOW,
     >;
     std::println!(
-        "copies: DataLink {}, StationLink {}, StationEntry {}, ClientLink {}; places: \
+        "copies: DataLink {}, StationLink {}, ClientLink {}; places: \
          DataPlane {}, station {}, access point {}",
         size_of::<DataLink<ModelCaps>>(),
         size_of::<StationLink<ModelCaps, ModelLink>>(),
-        size_of::<StationEntry<ModelLink>>(),
         size_of::<ClientLink<ModelLink>>(),
-        size_of::<DataPlane<ModelCaps>>(),
+        size_of::<DataPlane<ModelCaps, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(size_of::<DataPlane<ModelCaps>>() <= size_of::<Station>());
+    assert!(size_of::<DataPlane<ModelCaps, 1>>() <= size_of::<Station>());
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the
@@ -2804,7 +2844,7 @@ fn an_access_points_fill_with_every_queue_blocked_ends_with_each_queue_blocked()
         // Every queue ready again, then one pass.
         engine.queues.unblock();
         let mut taken = 0;
-        let moved = engine.fill(Seal(()), &mut around.turn(), &mut taken);
+        let moved = engine.fill(&mut around.turn(), &mut taken);
         assert_eq!((moved, taken), (0, 0), "nothing goes");
         for peer in [0, 1] {
             for tid in WmmUserPriority::ALL {

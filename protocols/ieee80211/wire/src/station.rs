@@ -68,8 +68,8 @@ pub use association::{
     ResponseHeElements, StaPowerCapability, StaPowerCapabilityError, parse_association_response,
 };
 pub use data::{
-    StaDataFrame, StaDataHeaderFields, StaDataHeaderTemplate, StaOpenDataFrame,
-    StaProtectedAmsduFrame, StaProtectedDataFrame, sta_protected_amsdu_frame_length,
+    StaDataFrame, StaOpenDataFrame, StaProtectedAmsduFrame, StaProtectedDataFrame,
+    sta_protected_amsdu_frame_length,
 };
 pub use management::{
     OpenAuthenticationRequest, OpenAuthenticationResponse, SaeAuthentication,

@@ -26,8 +26,8 @@ use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::numbers::{PacketNumbersSpent, TxKey, TxNumbers};
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, DataLink, DataPlane, HtLimits, Intake, Offered, PlanRates, PpduPlan,
-    Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataLink, DataPlane, HtLimits, Intake, Offered, PeerLink, PlanRates,
+    PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
@@ -35,13 +35,12 @@ use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
-use oer_protocols_ieee80211_wire::data::PeerQos;
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::{NoDenial, TxLink, TxSent};
 use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::MacAckSnr;
@@ -223,10 +222,10 @@ impl<'id, K: SettleCounter>
 /// What a stream's MSDUs are laid with: the plane that takes them, the
 /// link they go on and its numbers.
 struct Laying<'f> {
-    plane: DataPlane<Caps>,
+    plane: DataPlane<Caps, 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
-    tid: WmmUserPriority,
+    queue: QueueId<1>,
     link: &'static TxLink<Station>,
     numbers: TxNumbers,
     key: Option<PacketNumbers>,
@@ -239,8 +238,8 @@ struct Rates<'id> {
     aggregate: Option<AmpduRate<'id, Caps>>,
 }
 
-impl<'id> PlanRates<'id, Caps> for Rates<'id> {
-    fn single(&mut self, _plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, Caps>>> {
+impl<'id> PlanRates<'id, Caps, 1> for Rates<'id> {
+    fn single(&mut self, _plan: PpduPlan<1>) -> Option<RetryPlan<PortRate<'id, Caps>>> {
         Some(RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: ATTEMPTS,
@@ -248,7 +247,7 @@ impl<'id> PlanRates<'id, Caps> for Rates<'id> {
         }))
     }
 
-    fn aggregate(&mut self, _plan: PpduPlan) -> Option<AggregateRates<'id, Caps>> {
+    fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, Caps>> {
         self.aggregate.map(|rate| AggregateRates { rate })
     }
 }
@@ -327,8 +326,8 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
     let individual = |address: [u8; 6]| IndividualAddress::new(Eui48::new(address));
     let header = individual(to.transmitter)
         .zip(individual(to.bssid).and_then(Bssid::new))
-        .and_then(|(own, bssid)| {
-            StaDataHeaderTemplate::new(
+        .map(|(own, bssid)| {
+            DataHeaderTemplate::to_access_point(
                 OwnAddress::new(own),
                 bssid,
                 PeerQos::Qos,
@@ -342,27 +341,31 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
         .zip(WmmUserPriority::new(request.category.tid()))
         .map(|(header, tid)| Linked {
             link: DataLink {
-                header,
-                edca: EDCA,
-                retry: window.map(|_| AggregateRetry {
-                    attempts: ATTEMPTS.get(),
-                }),
-                ht: window.map(|_| HtLimits {
-                    spacing,
-                    max_length: 65_535,
-                }),
-                windows: [None; 8],
-                management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-                protection: BssProtection {
-                    he_txop_rts_threshold: match request.bss.threshold {
-                        service::RtsThreshold::Off => None,
-                        // One unit: the plane estimates no duration, and
-                        // any threshold protects every HE PPDU.
-                        service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
+                bss: BssData {
+                    edca: EDCA,
+                    protection: BssProtection {
+                        he_txop_rts_threshold: match request.bss.threshold {
+                            service::RtsThreshold::Off => None,
+                            // One unit: the plane estimates no duration, and
+                            // any threshold protects every HE PPDU.
+                            service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
+                        },
+                        ..BssProtection::UNPROTECTED
                     },
-                    ..BssProtection::UNPROTECTED
+                    color,
                 },
-                color,
+                peer: PeerLink {
+                    header,
+                    retry: window.map(|_| AggregateRetry {
+                        attempts: ATTEMPTS.get(),
+                    }),
+                    ht: window.map(|_| HtLimits {
+                        spacing,
+                        max_length: 65_535,
+                    }),
+                    windows: [None; 8],
+                    management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                },
             },
             tid,
             start,
@@ -526,16 +529,18 @@ impl<'id> Sender<'_, 'id> {
             block_ack: None,
         };
         let mut laying = Laying {
-            plane: DataPlane::new(),
+            plane: DataPlane::new(link.bss),
             frame,
-            tid,
+            queue,
             link: tx_link,
             numbers: TxNumbers::new(counter, Some([counter; 8])),
             key,
             cycles: intake,
         };
-        laying.plane.link(link, ampdu(MOST_SUBFRAMES));
-        laying.plane.agreement(tid, window);
+        laying
+            .plane
+            .link(queue.peer(), link.peer, ampdu(MOST_SUBFRAMES));
+        laying.plane.agreement(queue, window);
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
         loop {
@@ -553,7 +558,7 @@ impl<'id> Sender<'_, 'id> {
                 }
                 return Err((tx_phase::STREAM, 5));
             }
-            let head = laying.plane.window(tid).map(|window| window.head);
+            let head = laying.plane.window(queue).map(|window| window.head);
             let newest = start.wrapping_add(seen.tally.laid.saturating_sub(1));
             let mut told = Told::default();
             let now = timer.now();
@@ -562,6 +567,7 @@ impl<'id> Sender<'_, 'id> {
                 let went = laying.plane.publish(
                     tx,
                     gate,
+                    |_| true,
                     QueueSet::first,
                     Starting {
                         now,
@@ -651,12 +657,14 @@ impl<'id> Sender<'_, 'id> {
             let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
                 let began = timer.sample();
                 let offered = Offered {
+                    peer: laying.queue.peer(),
                     frame: laying.frame,
-                    priority: laying.tid,
+                    priority: laying.queue.tid(),
                     now,
                 };
-                let took = laying.plane.intake(
+                let took = laying.plane.intake::<Station, _, _, _, _>(
                     tx,
+                    |_| true,
                     laying.link,
                     offered,
                     &mut laying.numbers,

@@ -1113,7 +1113,7 @@ impl<'id, const G: usize> World<'id, G> {
                 data, numbers, ..
             }) => {
                 // The set the link's chains contend by, from its handover on.
-                self.seen.push(Seen::Edca(data.edca.get().wmm()));
+                self.seen.push(Seen::Edca(data.bss.edca.get().wmm()));
                 let link = TestLink {
                     data,
                     numbers,
@@ -1126,11 +1126,11 @@ impl<'id, const G: usize> World<'id, G> {
                 self.link.as_mut().unwrap().carrying = Carrying::Carrying
             }
             crate::link::LinkAction::Agreement { tid, window } => {
-                *tid.select_mut(&mut self.link.as_mut().unwrap().data.windows) = window;
+                *tid.select_mut(&mut self.link.as_mut().unwrap().data.peer.windows) = window;
             }
             crate::link::LinkAction::Edca(edca) => {
                 self.seen.push(Seen::Edca(edca.get().wmm()));
-                self.link.as_mut().unwrap().data.edca = edca;
+                self.link.as_mut().unwrap().data.bss.edca = edca;
             }
             crate::link::LinkAction::Return if self.switches.has(Switch::HoldLinkReturn) => {
                 self.switches.on(Switch::ReturnOwed)
@@ -1401,7 +1401,7 @@ fn an_association_whose_window_passes_the_interfaces_connects_with_the_largest()
     installed(|mint| {
         let world = answered_with(mint, 4, 15);
         assert!(world.station.is_connected());
-        let edca = world.link.as_ref().unwrap().data.edca;
+        let edca = world.link.as_ref().unwrap().data.bss.edca;
         let best_effort = oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort;
         let mut window = edca.least(best_effort);
         assert_eq!(window.get().get(), 4);
@@ -3031,7 +3031,9 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
         use oer_protocols_ieee80211_contracts_port::{GateNow, PortPools, RadioPort, StartPoll};
-        use oer_protocols_ieee80211_core_datapath::plane::{DataLink, DataPlane, Intake, Offered};
+        use oer_protocols_ieee80211_core_datapath::plane::{
+            BssData, DataPlane, Intake, Offered, PeerLink,
+        };
         use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
@@ -3044,7 +3046,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         beacon.extend_from_slice(&[0xdd, 7, 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00]);
         let (mut world, ptk) = wpa2_connected_by::<2>(mint, &beacon);
         // The frames' protection plays no part in their numbering.
-        let header = oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate::new(
+        let header = oer_protocols_ieee80211_wire::data::DataHeaderTemplate::to_access_point(
             oer_protocols_ieee80211_wire::address::OwnAddress::new(
                 oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
             ),
@@ -3054,8 +3056,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             .unwrap(),
             oer_protocols_ieee80211_wire::data::PeerQos::Qos,
             oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-        )
-        .unwrap();
+        );
         let model = core::pin::pin!(branded(
             async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
                 let install = mint.into_pools();
@@ -3075,22 +3076,22 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 if let GateNow::Shut(shut) = gate.now() {
                     let _open = shut.open(&mut port, &live);
                 }
-                let mut plane = DataPlane::<ModelCaps>::new();
+                let mut plane = DataPlane::<ModelCaps, 1>::new(BssData::unknown());
+                let access_point = QueueId::<1>::of_tid(WmmUserPriority::UP0).peer();
                 let aggregates =
                     oer_protocols_ieee80211_contracts_port::RadioPort::ampdu_capabilities(&port);
-                plane.link(DataLink {
-                    header,
-                    edca: oer_protocols_ieee80211_contracts_port::SupportedEdca::new(
-                        oer_protocols_ieee80211_contracts_port::EdcaParameterSet::STANDARD_DEFAULT,
-                    )
-                    .expect("the model contends by the standard's set"),
-                    retry: None,
-                    ht: None,
-                    windows: [None; 8],
-                    protection: Default::default(),
- management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-                    color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
-                }, aggregates);
+                plane.link(
+                    access_point,
+                    PeerLink {
+                        header,
+                        retry: None,
+                        ht: None,
+                        windows: [None; 8],
+                        management:
+                            oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                    },
+                    aggregates,
+                );
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
                     // The link's holder numbers the data from the link's
                     // spaces, as it numbers the station's own frames.
@@ -3099,17 +3100,20 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
                     let priority = WmmUserPriority::new(priority).unwrap();
-                    let taken = plane.intake(
-                        &mut port,
-                        &ModelLink { protected: false },
-                        Offered {
-                            frame: &ethernet,
-                            priority,
-                            now: Instant::from_micros(0),
-                        },
-                        &mut link.numbers,
-                        world.pairwise.as_mut(),
-                    );
+                    let taken = plane
+                        .intake::<oer_protocols_ieee80211_contracts_port::Station, _, _, _, _>(
+                            &mut port,
+                            |_| true,
+                            &ModelLink { protected: false },
+                            Offered {
+                                peer: access_point,
+                                frame: &ethernet,
+                                priority,
+                                now: Instant::from_micros(0),
+                            },
+                            &mut link.numbers,
+                            world.pairwise.as_mut(),
+                        );
                     assert!(matches!(taken, Intake::Taken(_)));
                     // The MPDU lies in its category's list; withdrawn, the
                     // list is empty for the next.
@@ -3117,7 +3121,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         .mpdus(priority.access_category())
                         .pop()
                         .expect("the port laid the MPDU");
-                    let _ = plane.withdraw_unpublished(&mut port, &mut ());
+                    let _ = plane.withdraw_unpublished(access_point, &mut port, &mut ());
                     tid_and_sequence(&mpdu)
                 };
                 assert_eq!(send(&mut world, 7), (7, 0));

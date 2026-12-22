@@ -1743,7 +1743,7 @@ fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
 /// operational yet.
 fn link_data<M, K: Ieee80211Capabilities>(
-    header: oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate,
+    header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
     peer: &Peer<M>,
     edca: SupportedEdca<K>,
     management: oer_protocols_ieee80211_wire::frame::FrameProtection,
@@ -1754,22 +1754,26 @@ fn link_data<M, K: Ieee80211Capabilities>(
         associated.ht_ampdu_parameters
     ]);
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
-        header,
-        // The access point's contention, the standard's MSDU lifetimes.
-        edca,
-        retry: tx.map(StaTxBlockAck::retry_members),
-        ht: Some(oer_protocols_ieee80211_core_datapath::plane::HtLimits {
-            spacing: parameters.spacing(),
-            max_length: parameters.max_ampdu_length(),
-        }),
-        windows: [None; 8],
-        protection: associated.protection,
-        management,
-        color: associated
-            .he_association
-            .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
-                he.color().transmit_color()
+        bss: oer_protocols_ieee80211_core_datapath::plane::BssData {
+            // The access point's contention, the standard's MSDU lifetimes.
+            edca,
+            protection: associated.protection,
+            color: associated
+                .he_association
+                .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
+                    he.color().transmit_color()
+                }),
+        },
+        peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
+            header,
+            retry: tx.map(StaTxBlockAck::retry_members),
+            ht: Some(oer_protocols_ieee80211_core_datapath::plane::HtLimits {
+                spacing: parameters.spacing(),
+                max_length: parameters.max_ampdu_length(),
             }),
+            windows: [None; 8],
+            management,
+        },
     }
 }
 
@@ -2558,12 +2562,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match self.link {
             LinkCustody::Made(data) => {
                 let epoch = self.epoch?;
-                let qos = data.header.peer_qos() == PeerQos::Qos;
+                let qos = data.peer.header.peer_qos() == PeerQos::Qos;
                 let numbers = TxNumbers::new(self.sequence, qos.then_some(QOS_SEQUENCES));
                 self.link = LinkCustody::Lent {
                     carrying: Carrying::Held,
                     windows: [None; 8],
-                    edca: data.edca,
+                    edca: data.bss.edca,
                 };
                 Some(LinkAction::HandOver(LinkHandover {
                     epoch,
@@ -5961,14 +5965,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
         };
-        let Some(header) = oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate::new(
+        let header = oer_protocols_ieee80211_wire::data::DataHeaderTemplate::to_access_point(
             self.config.address,
             bssid,
             qos,
             protection,
-        ) else {
-            return leave_unkeyed(StaDisconnectReason::AssociationFailed);
-        };
+        );
         let tx = self.config.tx_block_ack.as_ref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk,

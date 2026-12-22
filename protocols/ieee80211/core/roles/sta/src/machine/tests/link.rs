@@ -31,7 +31,7 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
         let mut world = connected_world(mint);
         let link = world.link.as_mut().expect("the holder keeps the link");
         assert!(!link.numbers.qos());
-        let header = link.data.header;
+        let header = link.data.peer.header;
         assert_eq!(header.peer_qos(), PeerQos::NonQos);
     });
     installed(|mint| {
@@ -47,7 +47,7 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
         assert!(world.station.is_connected());
         let link = world.link.as_mut().expect("the holder keeps the link");
         assert!(link.numbers.qos(), "a WMM BSS numbers each TID");
-        let header = link.data.header;
+        let header = link.data.peer.header;
         assert_eq!(header.peer_qos(), PeerQos::Qos);
     });
 }
@@ -69,7 +69,7 @@ fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
             world.station.config.tx_block_ack = agreements;
             let world = connect_open_world(world);
             let link = world.link.as_ref().expect("the holder keeps the link");
-            assert_eq!(link.data.retry, retry);
+            assert_eq!(link.data.peer.retry, retry);
         });
     }
 }
@@ -83,7 +83,7 @@ fn a_protected_link_is_held_from_the_association_until_its_keys_are_confirmed() 
         let (mut world, ptk) = wpa2_associated::<2>(mint);
         assert_eq!(world.link_actions, [LinkSeen::HandOver]);
         let link = world.link.as_ref().unwrap();
-        assert_eq!(link.data.header.protection(), LinkProtection::Ccmp);
+        assert_eq!(link.data.peer.header.protection(), LinkProtection::Ccmp);
         assert_eq!(link.carrying, Carrying::Held);
         assert!(world.pairwise.is_none());
         // Message 2 took the first number of the link's own space, past the

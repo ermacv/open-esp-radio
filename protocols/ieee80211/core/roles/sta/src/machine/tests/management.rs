@@ -267,7 +267,7 @@ fn the_handed_over_link_says_whether_its_management_frames_are_protected() {
     use oer_protocols_ieee80211_wire::frame::FrameProtection;
     let management = |world: &mut World<'_>| {
         let link = world.link.as_mut().expect("the link is handed over");
-        link.data.management
+        link.data.peer.management
     };
     installed(|mint| {
         let (mut world, _, _) = connected(mint);

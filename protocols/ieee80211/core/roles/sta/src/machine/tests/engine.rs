@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, DataLink, PpduPlan, RateLesson,
+    AggregateRates, BssData, DataLink, PpduPlan, RateLesson,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -104,24 +104,15 @@ impl Network<u8, ModelLent> for Net {
 struct OneRate<'m>(PortRate<'m, ModelCaps>);
 
 impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
-    fn planned_single<const PEERS: usize>(
+    fn aggregate<const PEERS: usize>(
         &mut self,
-        peer: At<PEERS>,
-        _plan: PpduPlan,
-    ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
-        self.single(peer, WmmUserPriority::UP0)
-    }
-    fn planned_aggregate<const PEERS: usize>(
-        &mut self,
-        _peer: At<PEERS>,
-        _plan: PpduPlan,
+        _plan: PpduPlan<PEERS>,
     ) -> Option<AggregateRates<'m, ModelCaps>> {
         None
     }
     fn single<const PEERS: usize>(
         &mut self,
-        _peer: At<PEERS>,
-        _tid: WmmUserPriority,
+        _plan: PpduPlan<PEERS>,
     ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
         Some(RetryPlan::new(
             oer_protocols_ieee80211_contracts_port::RetryStage {
@@ -300,18 +291,16 @@ impl DataEngine for Meeting<'_, '_> {
         use crate::link::{LinkAction, LinkHandover};
         match action {
             LinkAction::HandOver(LinkHandover { data, numbers, .. }) => {
-                let protected = data.header.protection() == LinkProtection::Ccmp;
+                let protected = data.peer.header.protection() == LinkProtection::Ccmp;
                 let link = StationLink {
                     // The same link at the model's capabilities.
                     data: DataLink {
-                        header: data.header,
-                        edca: SupportedEdca::new(data.edca.get()).unwrap(),
-                        retry: data.retry,
-                        ht: data.ht,
-                        windows: data.windows,
-                        protection: data.protection,
-                        management: data.management,
-                        color: data.color,
+                        bss: BssData {
+                            edca: SupportedEdca::new(data.bss.edca.get()).unwrap(),
+                            protection: data.bss.protection,
+                            color: data.bss.color,
+                        },
+                        peer: data.peer,
                     },
                     port: ModelLink { protected },
                     numbers,

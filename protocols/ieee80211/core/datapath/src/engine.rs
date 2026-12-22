@@ -5,11 +5,9 @@
 //!
 //! **A state is a sum.** The engine is written where it lives, once, of
 //! its layout's rights (each form's `place`), and holds every place of the
-//! contract for the installation's life: the plane or the access point's
-//! lanes, the gate's, the keys', the groups', the receive
-//! agreements' and the rule's places. The data's state is stopped or
-//! flowing; a peer's entry is
-//! free, or linked with its link. Where a large value is built into a
+//! contract for the installation's life: the data plane, the
+//! gate's, the keys', the groups', the receive agreements' and the rule's
+//! places. The data's state is stopped or flowing; a peer's entry is free, or linked with its link. Where a large value is built into a
 //! variant (a link at an association), the copy is marked at its site for
 //! the audit of copies and frames.
 //!
@@ -28,11 +26,11 @@
 //!   [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`],
-//!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`], and on the
-//!   station's form `LinkedPeer::tx_agreement_ended`;
+//!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`],
+//!   [`LinkedPeer::bar_owed`], [`LinkedPeer::tx_agreement_ended`];
 //! - [`NamePlace`]: [`UnnamedTids::name`]; [`DrainingTid::release`];
-//!   [`NamedTid::release`], and on the station's form
-//!   `NamedTid::tx_agreement`: a TID's agreement begins only on its named
+//!   [`NamedTid::release`],
+//!   [`NamedTid::tx_agreement`]: a TID's agreement begins only on its named
 //!   number;
 //! - the gate's, the contract's own ([`GateNow`]), lent with the port
 //!   inside [`FlowingData::gate`], which makes the intake's pass after it;
@@ -55,12 +53,14 @@
 //! the gate's closing and the key that waits, the intake). The pump makes the installation machine's
 //! `Rest` of the answer.
 //!
-//! An engine's data goes in one of two forms ([`Form`], D1 of the
-//! engine's contract): a station's under its agreements' aggregates
-//! ([`Aggregating`], the [`DataPlane`]), an access point's as single MPDUs
-//! ([`Singles`]). Either lays each MSDU by copy into the port's book
-//! ([`EnginePort`]), the network's memory going home at once, and names
-//! each publication from the records the port shows it.
+//! Data is sent by one code whoever it is for ([`DataPlane`]): a station's
+//! to its access point, an access point's to its clients, aggregated under
+//! each peer's transmit agreements. Each MSDU is laid by copy into the port's
+//! book ([`EnginePort`]), the network's memory going home at once, and each
+//! publication is named from the records the port shows. What differs is the
+//! engine's form ([`Form`]): a station's ([`Aggregating`]) names a frame's
+//! peer by its one link and holds the link's keys; an access point's
+//! ([`Singles`]) names a client by its address, and its clients' data is open.
 //!
 //! An engine has one interface (step 3 of the plan): its form takes its
 //! interface's bundle (`Form::Rights`) for the installation's life.
@@ -68,19 +68,18 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::{NonZeroU8, NonZeroUsize};
-use oer_portable_bounded::{Index, Length};
+use oer_portable_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, BackoffSource, ByCategory, Contention, ControlCommands,
-    EmptyGroup, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, HardwareIs,
-    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow,
-    KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink,
-    Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan,
-    RulePlace, RxHead, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca,
-    TbttEvent, TransmitGate, TxFacts, TxQueue, TxResponse, TxTypes, UnitHandle, WindowExponent,
+    AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, GateIs, GateNow,
+    GroupNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
+    InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, PLACES,
+    PairwiseSlot, PortRate, PortSink, RadioLayout, ReceiveOff, Received, RetryPlan, RulePlace,
+    RxHead, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca, TbttEvent,
+    TransmitGate, TxFacts, TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -97,35 +96,25 @@ use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::ap::PsPoll;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
-use oer_protocols_ieee80211_wire::data::{
-    DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
-};
-use oer_protocols_ieee80211_wire::frame::{FrameProtection, MacHeader, QosAckPolicy};
-use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::data::{MsduHeader, PeerQos};
 use oer_protocols_ieee80211_wire::management::AssociationId;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
+use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use crate::events::{DataEvent, DataLoss};
 use crate::numbers::{LinkSpace, TxKey, TxNumbers};
+use crate::plane::PeerLink;
 use crate::plane::{
-    AggregateRates, Contending, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates,
+    AggregateRates, BssData, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates,
     PpduPlan, Publishing, RateLesson, Starting, TxWindow, Waits, rest_port,
 };
-use crate::queues::{QueueId, TxQueues, rank};
+use crate::queues::{PeerSet, QueueId, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{
-    Attempt, LinkSerial, NextWindow, Settling, expired, publish_chosen, settle_one, waiting,
-    withdraw_waiting,
-};
-
-/// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
-const FCS_LEN: u16 = 4;
 
 /// The network's end of the data path, which the binding implements over
 /// the network's own interface. The network names no IEEE 802.11 type: the
@@ -169,33 +158,23 @@ pub trait Network<M, L> {
 /// The rate policy the engine asks a publication's rates of and teaches
 /// each end. A generic parameter of its sections, so its set is closed.
 pub trait Rates<'id, K> {
-    /// The plan of a single MPDU of a publication's `plan` to `peer`;
-    /// `None` when the policy gives none now, and the list waits.
-    fn planned_single<const PEERS: usize>(
-        &mut self,
-        peer: Peer<PEERS>,
-        plan: PpduPlan,
-    ) -> Option<RetryPlan<PortRate<'id, K>>>;
-
-    /// The rates of an aggregate of a publication's `plan` to `peer`;
-    /// `None` when the policy sends no aggregate now, and the list's head
-    /// goes as a single MPDU. The answer may stay unused, and being asked
-    /// changes nothing in the policy ([`PlanRates::aggregate`]).
-    fn planned_aggregate<const PEERS: usize>(
-        &mut self,
-        peer: Peer<PEERS>,
-        plan: PpduPlan,
-    ) -> Option<AggregateRates<'id, K>>;
-
-    /// The retry plan of a single to `peer` of `tid`, asked at each
+    /// The plan of a single MPDU of a publication's `plan`, asked at each
     /// publication (its stage) and settlement (its transmissions); `None`
-    /// when the policy gives none now, and the frame waits in its list
-    /// until a plan, its lifetime or its link's end.
+    /// when the policy gives none now, and the frame waits in its list until
+    /// a plan, its lifetime or its link's end.
     fn single<const PEERS: usize>(
         &mut self,
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
+        plan: PpduPlan<PEERS>,
     ) -> Option<RetryPlan<PortRate<'id, K>>>;
+
+    /// The rates of an aggregate of a publication's `plan`; `None` when the
+    /// policy sends no aggregate now, and the list's head goes as a single
+    /// MPDU. The answer may stay unused, and being asked changes nothing in
+    /// the policy ([`PlanRates::aggregate`]).
+    fn aggregate<const PEERS: usize>(
+        &mut self,
+        plan: PpduPlan<PEERS>,
+    ) -> Option<AggregateRates<'id, K>>;
 
     /// What an end of `peer`'s data teaches.
     fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
@@ -206,19 +185,16 @@ pub trait Rates<'id, K> {
     );
 }
 
-/// The rates of `peer`'s publications, as the plane asks them.
-struct PeerRates<'a, R, const PEERS: usize> {
-    rates: &'a mut R,
-    peer: Peer<PEERS>,
-}
+/// The policy's rates, as the plane asks them.
+struct Planned<'a, R>(&'a mut R);
 
-impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K> for PeerRates<'_, R, PEERS> {
-    fn single(&mut self, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>> {
-        self.rates.planned_single(self.peer, plan)
+impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for Planned<'_, R> {
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> Option<RetryPlan<PortRate<'id, K>>> {
+        self.0.single(plan)
     }
 
-    fn aggregate(&mut self, plan: PpduPlan) -> Option<AggregateRates<'id, K>> {
-        self.rates.planned_aggregate(self.peer, plan)
+    fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>> {
+        self.0.aggregate(plan)
     }
 }
 
@@ -382,16 +358,11 @@ pub type AccessPointLayout<const PEERS: usize, const GROUPS: usize, const AGREEM
 pub trait Form: sealed::Sealed {
     /// The role of the interface whose data goes so.
     type Role: InterfaceRole;
-    /// The form's transmit state, plain data, built once for the
-    /// installation's life.
-    type Places<K, const PEERS: usize>;
-    /// What a linked peer's entry keeps of its link.
-    type Entry<L, T>;
     /// What an interface of the form has while its data flows.
     type Run: Copy;
     /// The interface's pairwise key places as the form holds them, a place
     /// a peer, built once for the installation's life.
-    type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id>;
+    type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id, T, PEERS>;
     /// The rights of the form's layout, its interface's bundle of a
     /// pairwise place a peer, which the engine's places are built of
     /// ([`Engine::place`]).
@@ -400,11 +371,11 @@ pub trait Form: sealed::Sealed {
     type Layout<const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize>;
 }
 
-/// A station's data, aggregated under its transmit agreements.
+/// A station's data.
 #[derive(Debug)]
 pub struct Aggregating;
 
-/// An access point's data, as single MPDUs.
+/// An access point's data.
 #[derive(Debug)]
 pub struct Singles;
 
@@ -413,8 +384,6 @@ impl sealed::Sealed for Singles {}
 
 impl Form for Aggregating {
     type Role = StationRole;
-    type Places<K, const PEERS: usize> = StationPlaces<K>;
-    type Entry<L, T> = StationEntry<L>;
     type Run = ();
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
@@ -425,8 +394,6 @@ impl Form for Aggregating {
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Places<K, const PEERS: usize> = ApPlaces<K, PEERS>;
-    type Entry<L, T> = ClientEntry<L>;
     /// Its own address, its BSSID.
     type Run = IndividualAddress;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
@@ -445,31 +412,15 @@ pub struct StationLink<K, L> {
     pub numbers: TxNumbers,
 }
 
-/// What a station's linked entry keeps; the plane holds the link's data
-/// state.
-pub struct StationEntry<L> {
-    port: L,
-    numbers: TxNumbers,
-}
-
-/// An access point's link to one client: its address, whether it
-/// negotiated QoS, the port's link its frames are laid for and the link's
-/// transmit numbers. Its data is open: protection comes with the access
-/// point's keys.
+/// An access point's link to one client, as its controller links it: the
+/// plane's data state, the port's link its frames are laid for, and the
+/// link's transmit numbers. Its data is open: protection comes with the
+/// access point's keys, and a link that asks for it has its MSDUs refused
+/// ([`IntakeRefusal::NoKey`]).
 pub struct ClientLink<L> {
-    pub client: IndividualAddress,
-    pub qos: PeerQos,
+    pub data: PeerLink,
     pub port: L,
     pub numbers: TxNumbers,
-}
-
-/// What an access point's entry keeps of a client: its link and what its
-/// frames said.
-pub struct ClientEntry<L> {
-    link: ClientLink<L>,
-    /// When a frame of it last came, or its link was made.
-    heard: Instant,
-    told: PowerTold,
 }
 
 /// What the controller was last told of a client's power state.
@@ -478,31 +429,6 @@ enum PowerTold {
     /// Nothing: no frame of the client's came on this link.
     Nothing,
     Said(StaPowerManagement),
-}
-
-/// A station's transmit state: the plane.
-pub struct StationPlaces<K> {
-    plane: DataPlane<K>,
-}
-
-/// An access point's transmit state: each client's link generation, which
-/// its frames' records carry, the last generation given, its BSS's EDCA
-/// set, which its chains contend by and whose lifetimes its MSDUs live by,
-/// and each access category's contention window, the exponent its next
-/// start draws in (IEEE Std 802.11-2020, 10.23.2.2).
-pub struct ApPlaces<K, const PEERS: usize> {
-    generations: [LinkSerial; PEERS],
-    generation: LinkSerial,
-    edca: SupportedEdca<K>,
-    windows: ByCategory<WindowExponent<K>>,
-}
-
-impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
-    /// `peer` is linked anew: its frames laid before are of an ended link.
-    fn link(&mut self, peer: Peer<PEERS>) {
-        self.generation = self.generation.next();
-        *peer.slot(&mut self.generations) = self.generation;
-    }
 }
 
 /// The station's pairwise key: the contract's place, which holds what the
@@ -544,8 +470,8 @@ pub struct GroupKey {
     receive: CcmpRxReplayState,
 }
 
-/// The station key's air, as the intake reads it.
-enum KeyAir<'a, T> {
+/// A key's air, as the intake reads it.
+pub enum KeyAir<'a, T> {
     /// No write waits: the intake goes, protected with the link's transmit
     /// key while the port's key is installed.
     Quiet(Option<&'a mut T>),
@@ -578,10 +504,14 @@ pub enum KeyWriteIs {
 /// What an interface's pairwise key places are, as its form holds them,
 /// with the write that waits for the air: a closed set. An access point's
 /// places wait for nothing.
-pub trait KeyPlaces<'id>: keys_sealed::Sealed {
-    /// Whether a write waits for the air: the intake stops until it is
-    /// written.
-    fn write_is(&self) -> KeyWriteIs;
+pub trait KeyPlaces<'id, T, const PEERS: usize>: keys_sealed::Sealed {
+    /// `peer`'s key as the intake reads it: with its transmit key while the
+    /// port's is installed, or a write that waits for the air.
+    fn air(&mut self, peer: Peer<PEERS>) -> KeyAir<'_, T>;
+
+    /// Whether a write of `peer`'s key waits for the air: its data waits
+    /// until it is written.
+    fn write_is(&self, peer: Peer<PEERS>) -> KeyWriteIs;
 
     /// The radio stopped: each place rests empty, the link's transmit key
     /// with its installed key, and a write that waited is dropped. The
@@ -596,8 +526,16 @@ pub trait KeyPlaces<'id>: keys_sealed::Sealed {
     fn describe(&self) -> std::string::String;
 }
 
-impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
-    fn write_is(&self) -> KeyWriteIs {
+/// A station has one peer, whose key this is.
+impl<'id, T, const PEERS: usize> KeyPlaces<'id, T, PEERS> for StationKey<'id, T> {
+    fn air(&mut self, _peer: Peer<PEERS>) -> KeyAir<'_, T> {
+        match self.write {
+            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut().map(|key| &mut key.transmit)),
+            KeyWrite::Install(_) | KeyWrite::Removal => KeyAir::Waits,
+        }
+    }
+
+    fn write_is(&self, _peer: Peer<PEERS>) -> KeyWriteIs {
         match self.write {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
             KeyWrite::Install(_) | KeyWrite::Removal => KeyWriteIs::Waits,
@@ -670,15 +608,6 @@ impl<'id, T> StationKey<'id, T> {
         }
     }
 
-    /// The key's air, read: quiet, with the link's transmit key while the
-    /// port's key is installed, or a write waits, which stops the intake.
-    fn air(&mut self) -> KeyAir<'_, T> {
-        match self.write {
-            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut().map(|key| &mut key.transmit)),
-            KeyWrite::Install(_) | KeyWrite::Removal => KeyAir::Waits,
-        }
-    }
-
     /// The receive frontiers of the installed key; none without one, and
     /// none from its removal's asking on: its frames are refused though the
     /// port still decrypts them.
@@ -702,8 +631,12 @@ impl<'id, T> StationKey<'id, T> {
     }
 }
 
-impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
-    fn write_is(&self) -> KeyWriteIs {
+impl<'id, T, const PEERS: usize> KeyPlaces<'id, T, PEERS> for ApKeys<'id, PEERS> {
+    fn air(&mut self, _peer: Peer<PEERS>) -> KeyAir<'_, T> {
+        KeyAir::Quiet(None)
+    }
+
+    fn write_is(&self, _peer: Peer<PEERS>) -> KeyWriteIs {
         KeyWriteIs::Quiet
     }
 
@@ -733,8 +666,8 @@ pub struct EngineAgreements<'id, I, K>(PhantomData<(Brand<'id>, Of<I>, K)>);
 /// The interface a type is of.
 type Of<I> = fn() -> I;
 
-/// What a linked peer's entry of form `F` keeps of its link over port `P`.
-type EntryOf<P, F, T> = <F as Form>::Entry<<P as TxTypes>::Link<<F as Form>::Role>, T>;
+/// The port's link of a peer of form `F` over port `P`.
+type LinkOf<P, F> = <P as TxTypes>::Link<<F as Form>::Role>;
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = fn(&'id ()) -> &'id ();
@@ -765,7 +698,8 @@ struct Places<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Places<P::Caps, PEERS>,
+    /// The data plane: the BSS and each peer's link.
+    plane: DataPlane<P::Caps, PEERS>,
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
@@ -795,11 +729,11 @@ impl<
     const WINDOW: usize,
 > Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>
 {
-    /// The places of the form's `form`, the pairwise key places `keys`, the
+    /// The places of `plane`, the pairwise key places `keys`, the
     /// group slots, the receive agreements, the receive rule, the gate and
     /// the receive half.
     fn new(
-        form: F::Places<P::Caps, PEERS>,
+        plane: DataPlane<P::Caps, PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
         agreements: Agreements<'id, F::Role, P::Caps, PEERS, AGREEMENTS, WINDOW>,
@@ -808,7 +742,7 @@ impl<
         receive: Receive<'id>,
     ) -> Self {
         Self {
-            form,
+            plane,
             gate,
             keys,
             groups: groups.map(GroupPlace::new),
@@ -895,19 +829,26 @@ impl Hold {
 }
 
 /// A linked peer: its link and its state.
-struct Linked<E> {
-    link: E,
+struct Linked<L> {
+    /// The port's link its frames are laid for.
+    port: L,
+    /// The link's transmit numbers.
+    numbers: TxNumbers,
     carriage: Carriage,
     hold: Hold,
     /// The last frame accepted from the peer in each of its sequence
     /// spaces: a link's, so a new link remembers nothing of the last.
     accepted: RxDuplicateFilter,
+    /// When a frame of it last came, or its link was made.
+    heard: Instant,
+    /// What its frames said of its power state.
+    told: PowerTold,
 }
 
 /// One entry of the peer table.
-enum Entry<E> {
+enum Entry<L> {
     Free,
-    Linked(Linked<E>),
+    Linked(Linked<L>),
 }
 
 /// The sooner of two rests: a round before any wake, else the earlier
@@ -1033,7 +974,7 @@ pub struct Engine<
     places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
     data: Data<F::Run>,
     /// Linked only while the data flows: a stop ends every link.
-    entries: [Entry<EntryOf<P, F, T>>; PEERS],
+    entries: [Entry<LinkOf<P, F>>; PEERS],
     queues: TxQueues<M, POOL, PEERS>,
     /// The relations were checked: no engine is built without them.
     _fits: EngineFits,
@@ -1063,119 +1004,40 @@ pub trait Sections<
     /// The role of the engine's one interface.
     type Role: InterfaceRole;
     /// The link's transmit key.
-    type Key;
+    type Key: TxKey;
 
-    /// The radio stopped: the form's places rest, each chain the stop
-    /// ended settled, its frames lost with their fate unknown, and every
-    /// frame left withdrawn, told to `events`.
-    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
-
-    /// The queue an MSDU goes into, or why it is refused.
-    fn route<N: Network<M, P::Lent>>(
+    /// The peer an MSDU goes to, or why it is refused.
+    ///
+    /// # Errors
+    ///
+    /// It names nobody that is linked.
+    fn receiver<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
         network: &N,
         memory: &M,
-    ) -> Result<QueueId<PEERS>, IntakeRefusal>;
-
-    /// Lay queued MSDUs into the port, counting each taken against the
-    /// budget in `taken`: the MSDUs that left their queues (laid or
-    /// refused).
-    fn fill<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-        taken: &mut u8,
-    ) -> u8;
-
-    /// Publish each access category's list whose hardware queue is free:
-    /// whether a chain went.
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Publishing;
-
-    /// The queue the next MSDU would be taken from now.
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>>;
-
-    /// Settle every chain the port ended, and serve the port's transmit
-    /// facts.
-    fn ended<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        facts: TxFacts,
-        tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    );
+    ) -> Result<Peer<PEERS>, IntakeRefusal>;
 
     /// Write the key that waits, once nothing protected is on the air:
     /// what ended, for the controller; `None` while it waits, or when
     /// nothing waits.
-    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd>;
-
-    /// The link's transmit key changed: what the port holds, written under
-    /// the old one, is withdrawn first.
-    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
-
-    /// End the link of `peer`: what the port holds of it on a free
-    /// hardware queue is withdrawn.
-    fn unlink_form<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        peer: Peer<PEERS>,
-        port: &mut P,
-        events: &mut E,
-    );
+    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<(Peer<PEERS>, KeyEnd)>;
 
     /// `peer`'s link ended: its group keys are removed, its pairwise key's
     /// removal is asked for.
     fn end_keys(&mut self, _seal: Seal, peer: Peer<PEERS>, port: &mut P) -> GroupKeys;
 
-    /// `peer` is linked: the frames laid before are of an ended link.
-    fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>);
-
     /// One receive round over the port, the form's links naming a frame's
     /// peer, as `flow` says: a stopping round takes nothing and sends back
-    /// what waits.
+    /// what waits. A Block Ack Action of a peer the controller `verified` is
+    /// offered to the agreements first.
     fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
+        verified: Option<(Peer<PEERS>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded;
-
-    /// Take the next number of `peer`'s link's own space.
-    fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber>;
-
-    /// Name `tid` of `peer`'s link: its access category's intake waits from
-    /// now.
-    ///
-    /// # Errors
-    ///
-    /// The link has no sequence space per TID; nothing changed.
-    fn name_tid(
-        &mut self,
-        _seal: Seal,
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
-    ) -> Result<(), NoSpace>;
-
-    /// Tell each draining TID whose access category's list in the port is
-    /// empty its number ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C);
 }
 
 /// The engine type of a handle's methods.
@@ -1270,7 +1132,7 @@ impl<
     /// the engine, a split of the engine's place the methods do not admit.
     /// A free entry here is a contract between this module's views and
     /// its table, not a refusal: its callers do nothing.
-    fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<EntryOf<P, F, T>>> {
+    fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<LinkOf<P, F>>> {
         match peer.slot(&mut self.entries) {
             Entry::Linked(linked) => Some(linked),
             Entry::Free => None,
@@ -1323,7 +1185,7 @@ pub enum GroupKeys {
 pub enum KeyEnd {
     /// The key is installed: protected data goes under it.
     Installed,
-    /// The installed key is removed ([`IdleKey::remove`]): the slot is
+    /// The installed key is removed ([`InstalledKey::remove`]): the slot is
     /// empty.
     Removed,
 }
@@ -1332,7 +1194,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -1353,6 +1215,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The network has MSDUs.
@@ -1398,7 +1261,7 @@ where
         tbtt: Signal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.ended(Seal(()), facts, tbtt, turn);
+        self.ended(facts, tbtt, turn);
         let places = self.advance_places(turn);
         earliest(places, self.intake(turn))
     }
@@ -1465,13 +1328,17 @@ where
         }
         // Its accounts start anew at its next link (`link`): what is still
         // on the air charges them after this.
-        self.unlink_form(Seal(()), peer, turn.port, turn.events);
+        self.forget_fragments(peer);
+        // A chain on the air settles at its end, its frames leaving without
+        // a lesson.
+        self.places.plane.stop(peer, turn.port, turn.events);
         *peer.slot(&mut self.entries) = Entry::Free;
         // What it had in the port gave its places.
         self.queues.unblock();
     }
 
-    /// Link the free `peer`: its entry holds `link`.
+    /// Link the free `peer`: the plane holds `data`, a copy once an
+    /// association, its entry the port's link and the numbers.
     fn link<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1481,16 +1348,22 @@ where
     >(
         &mut self,
         peer: Peer<PEERS>,
-        link: EntryOf<P, F, T>,
+        data: PeerLink,
+        port: LinkOf<P, F>,
+        numbers: TxNumbers,
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.link_form(Seal(()), peer);
+        let ampdu = turn.port.ampdu_capabilities();
+        self.places.plane.link(peer, data, ampdu);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
-            link,
+            port,
+            numbers,
             carriage: Carriage::new(carrying, turn.now),
             hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
+            heard: turn.now,
+            told: PowerTold::Nothing,
         });
         // The peer's accounts start anew: what was on the air when its last
         // link ended charged them after the unlink.
@@ -1533,7 +1406,7 @@ where
             };
             *drawn = drawn.saturating_add(1);
             moved = true;
-            match self.route(Seal(()), turn.network, &memory) {
+            match self.route(turn.network, &memory) {
                 Ok(queue) => {
                     let length = turn.network.length(&memory);
                     let priority = turn.network.priority(&memory);
@@ -1552,6 +1425,36 @@ where
         moved
     }
 
+    /// The queue an MSDU goes into, or why it is refused.
+    fn route<N: Network<M, P::Lent>>(
+        &self,
+        network: &N,
+        memory: &M,
+    ) -> Result<QueueId<PEERS>, IntakeRefusal> {
+        let Data::Flowing(_) = self.data else {
+            return Err(IntakeRefusal::NoLink);
+        };
+        let peer = self.receiver(Seal(()), network, memory)?;
+        let plane = &self.places.plane;
+        if plane.link_of(peer).is_none() {
+            return Err(IntakeRefusal::NoLink);
+        }
+        plane
+            .tid(peer, network.priority(memory))
+            .map(|tid| QueueId::new(peer, tid))
+            .ok_or(IntakeRefusal::NoAdmittedAccessCategory)
+    }
+
+    /// What `peer` began in fragments goes on with nothing: its link ends, or
+    /// its key is removed. An installation needs no such call: what began
+    /// while no key was installed has unprotected parts alone, with which no
+    /// protected one goes on.
+    fn forget_fragments(&mut self, peer: Peer<PEERS>) {
+        if let Some(link) = self.places.plane.link_of(peer) {
+            self.places.receive.forget_fragments(link.header.receiver());
+        }
+    }
+
     /// A receive round of flowing data; stopped data reads nothing, the
     /// ring's units being the port's until its stop.
     fn receive_flowing<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
@@ -1559,7 +1462,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         match self.data {
-            Data::Flowing(_) => self.receive_round(Seal(()), Flow::Flowing, turn).rest,
+            Data::Flowing(_) => self.receive_round(Seal(()), Flow::Flowing, None, turn).rest,
             Data::Stopped | Data::Rested => Rest::Wake(None),
         }
     }
@@ -1578,7 +1481,7 @@ where
     ) -> Rest {
         let mut backlog = Backlog::of(self.ring);
         loop {
-            let round = self.receive_round(Seal(()), Flow::Flowing, turn);
+            let round = self.receive_round(Seal(()), Flow::Flowing, None, turn);
             match backlog.after(round.staged, round.ring) {
                 Some(left) => backlog = left,
                 None => return round.rest,
@@ -1623,10 +1526,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
-        if let Some(end) = self.write_key(Seal(()), turn.port) {
+        if let Some((peer, end)) = self.write_key(Seal(()), turn.port) {
             // What the port holds unpublished was written under the old
             // key: it is withdrawn, its numbers back.
-            self.keyed(Seal(()), turn.port, turn.events);
+            self.keyed(peer, turn.port, turn.events);
             let rest = match end {
                 KeyEnd::Removed => self.read_out(turn),
                 KeyEnd::Installed => Rest::Wake(None),
@@ -1662,13 +1565,13 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.tell_drained(Seal(()), turn.port, turn.told);
+        self.tell_drained(turn.port, turn.told);
         let mut taken = 0;
         let mut drawn = 0;
         loop {
             let drained = self.drain(turn, &mut drawn);
-            let filled = self.fill(Seal(()), turn, &mut taken);
-            let published = self.publish(Seal(()), turn);
+            let filled = self.fill(turn, &mut taken);
+            let published = self.publish(turn);
             if published != Publishing::Nothing {
                 self.queues.unblock();
             }
@@ -1676,10 +1579,272 @@ where
                 break;
             }
         }
-        if (taken >= self.budget && self.next_queue(Seal(())).is_some()) || drawn >= POOL {
+        if (taken >= self.budget && self.owes_intake()) || drawn >= POOL {
             Rest::Round
         } else {
             Rest::Wake(None)
+        }
+    }
+
+    /// The peers whose data goes: linked, not held, no write of their key
+    /// waiting for the air.
+    fn going(&self) -> PeerSet<PEERS> {
+        let mut going = PeerSet::EMPTY;
+        for peer in Peer::every() {
+            if let Entry::Linked(linked) = peer.entry(&self.entries)
+                && linked.carriage == Carriage::Carrying
+                && self.places.keys.write_is(peer) == KeyWriteIs::Quiet
+            {
+                going.insert(peer);
+            }
+        }
+        going
+    }
+
+    /// Whether `queue`'s intake waits for a number the controller names.
+    fn named(&self, queue: QueueId<PEERS>) -> bool {
+        match queue.peer().entry(&self.entries) {
+            Entry::Linked(linked) => linked.hold.tid() == Some(queue.tid()),
+            Entry::Free => false,
+        }
+    }
+
+    /// Lay queued MSDUs into the port, counting each taken against the
+    /// budget in `taken`: the MSDUs that left their queues (laid or
+    /// refused).
+    fn fill<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        taken: &mut u8,
+    ) -> u8 {
+        // Stopped data lays nothing, and the gate's closing stops the
+        // intake.
+        if !matches!(self.data, Data::Flowing(_)) || self.places.gate.is() == GateIs::Closing {
+            return 0;
+        }
+        let going = self.going();
+        let mut moved: u8 = 0;
+        // Each pass takes an MSDU against the budget or blocks a queue. The
+        // one after a held peer's buffer was taken lays into it.
+        let passes = usize::from(self.budget).saturating_add(QueueId::<PEERS>::COUNT);
+        for _ in 0..passes.saturating_mul(2) {
+            if *taken >= self.budget {
+                break;
+            }
+            let Some(queue) = self.queues.select(None) else {
+                break;
+            };
+            let peer = queue.peer();
+            // A peer whose data waits lays nothing, nor a TID that is named:
+            // its list empties.
+            if !going.has(peer) || self.named(queue) {
+                self.queues.block(queue);
+                continue;
+            }
+            let Some(msdu) = self.queues.oldest(queue) else {
+                break;
+            };
+            let (Entry::Linked(linked), KeyAir::Quiet(key)) =
+                (peer.slot(&mut self.entries), self.places.keys.air(peer))
+            else {
+                self.queues.block(queue);
+                continue;
+            };
+            let intake = self.places.plane.intake(
+                turn.port,
+                |peer| going.has(peer),
+                &linked.port,
+                Offered {
+                    peer,
+                    frame: turn.network.frame(&msdu.memory, msdu.length),
+                    priority: msdu.priority,
+                    now: turn.now,
+                },
+                &mut linked.numbers,
+                key,
+            );
+            let refusal = match intake {
+                Intake::Taken(_) => None,
+                Intake::Refused(reason) => Some(reason),
+                // This TID waits for its window, or its access category for
+                // its hardware queue: its next MSDU stays at the head.
+                Intake::Wait(Waits::Queue | Waits::Window) => {
+                    self.queues.block(queue);
+                    continue;
+                }
+                // Its MSDU is laid in the next pass, or waits.
+                Intake::Wait(Waits::Buffers) => {
+                    if give_up_held(turn.port, &self.entries, turn.events) {
+                        continue;
+                    }
+                    break;
+                }
+            };
+            let Some(msdu) = self.queues.pop(queue) else {
+                break;
+            };
+            *taken = taken.saturating_add(1);
+            moved = moved.saturating_add(1);
+            if let Some(reason) = refusal {
+                report(turn.events, || DataEvent::MsduRefused(reason));
+            }
+            // Copied into the port's buffer, or refused: the memory goes
+            // home either way.
+            turn.network.home(msdu.memory);
+        }
+        moved
+    }
+
+    /// Publish each access category's lists whose hardware queue is free:
+    /// what it did.
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Publishing {
+        if !matches!(self.data, Data::Flowing(_)) {
+            return Publishing::Nothing;
+        }
+        let going = self.going();
+        let Places { plane, gate, .. } = &mut self.places;
+        let GateNow::Open(gate) = gate.now() else {
+            return Publishing::Nothing;
+        };
+        let queues = &self.queues;
+        plane.publish(
+            turn.port,
+            &gate,
+            |peer| going.has(peer),
+            |among| queues.least_air(among),
+            Starting {
+                now: turn.now,
+                rates: &mut Planned(&mut *turn.rates),
+                draws: turn.draws,
+            },
+            turn.events,
+        )
+    }
+
+    /// Whether an MSDU waits that would be taken now.
+    fn owes_intake(&self) -> bool {
+        matches!(self.data, Data::Flowing(_))
+            && Peer::every().any(|peer| {
+                WmmUserPriority::ALL
+                    .into_iter()
+                    .map(|tid| QueueId::new(peer, tid))
+                    .any(|queue| self.queues.ready(queue) && !self.named(queue))
+            })
+    }
+
+    /// Settle every chain the port ended, and serve the port's transmit
+    /// facts.
+    fn ended<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        facts: TxFacts,
+        tbtt: Signal,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        // Stopped data reads no end: what was on the air at its stop is the
+        // port's, settled at the radio's stop.
+        if !matches!(self.data, Data::Flowing(_)) {
+            return;
+        }
+        let plane = &mut self.places.plane;
+        // A chain a hardware queue at most.
+        for _ in WmmAccessCategory::ALL {
+            let mut rates = Planned(&mut *turn.rates);
+            let Some(ended) = plane.completed(turn.port, turn.now, &mut rates, turn.events) else {
+                break;
+            };
+            if let Some(lesson) = ended.lesson {
+                turn.rates.learn(ended.queue.peer(), lesson, turn.now);
+            }
+            self.queues.charge(ended.queue, ended.cost);
+        }
+        // A hardware queue may be free again.
+        self.queues.unblock();
+        turn.port
+            .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
+    }
+
+    /// The transmit key of `peer`'s link changed: what the port holds,
+    /// written under the old one, is withdrawn, no chain of it on the air
+    /// since the write waited.
+    fn keyed<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
+        let plane = &mut self.places.plane;
+        let withdrawn = plane.withdraw_unpublished(peer, port, events);
+        let Entry::Linked(linked) = peer.slot(&mut self.entries) else {
+            return;
+        };
+        for tid in WmmUserPriority::ALL {
+            let queue = QueueId::new(peer, tid);
+            let went = tid.select(&withdrawn);
+            // A number never transmitted named nothing to anyone: the
+            // TID's counter goes back to the oldest of them, when they are
+            // its last draws. A named TID's list holds nothing of it, so
+            // nothing sets it back below its told number.
+            if let Some(next) = went.rewind_to(linked.numbers.next(tid)) {
+                linked.numbers.rewind(tid, next);
+            }
+            // A number that was transmitted was seen: the window moves past
+            // it and a BlockAckReq to its new head is owed.
+            if went.transmitted {
+                plane.rehead(queue, linked.numbers.next(tid));
+            }
+        }
+    }
+
+    /// Take the next number of `peer`'s link's own space.
+    fn own_number(&mut self, peer: Peer<PEERS>) -> Option<SequenceNumber> {
+        self.linked_mut(peer)?.numbers.take(LinkSpace::Station)
+    }
+
+    /// Name `tid` of `peer`'s link: its intake waits from now.
+    ///
+    /// # Errors
+    ///
+    /// The link has no sequence space per TID; nothing changed.
+    fn name_tid(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority) -> Result<(), NoSpace> {
+        match self.linked_mut(peer) {
+            Some(linked) if linked.numbers.qos() => {
+                linked.hold = Hold::Draining(tid);
+                Ok(())
+            }
+            _ => Err(NoSpace),
+        }
+    }
+
+    /// Tell each draining TID whose list in the port is empty its number
+    /// ([`Told::tid_named`]).
+    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
+        if !matches!(self.data, Data::Flowing(_)) {
+            return;
+        }
+        for peer in Peer::<PEERS>::every() {
+            let Entry::Linked(linked) = peer.slot(&mut self.entries) else {
+                continue;
+            };
+            let Hold::Draining(tid) = linked.hold else {
+                continue;
+            };
+            // None of its numbers waits in the port or is on the air.
+            if port.queue(QueueId::new(peer, tid)).laid.get() != 0 {
+                continue;
+            }
+            let number = linked.numbers.next(tid);
+            linked.hold = Hold::Named(tid, number);
+            told.tid_named(peer, tid, number);
         }
     }
 }
@@ -1839,7 +2004,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -1860,6 +2025,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The receive refusals counted so far, by reason.
@@ -1925,7 +2091,7 @@ where
         }
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
-        let _: Rounded = engine.receive_round(Seal(()), Flow::Stopping, turn);
+        let _: Rounded = engine.receive_round(Seal(()), Flow::Stopping, None, turn);
         // With no link, what the network still offers goes back, up to
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
@@ -1939,7 +2105,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -1960,6 +2126,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// End the link: its queued data goes home, and its keys end with it.
@@ -2008,7 +2175,7 @@ where
     >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-        change: impl FnOnce(&mut Linked<EntryOf<P, F, T>>),
+        change: impl FnOnce(&mut Linked<LinkOf<P, F>>),
     ) -> Rest {
         if let Some(linked) = self.engine.linked_mut(self.peer) {
             change(linked);
@@ -2061,11 +2228,43 @@ where
         }
     }
 
+    /// The BlockAckReq owed for `tid`, to its window's head: the plane's
+    /// window holds the debt.
+    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        let queue = QueueId::new(self.peer, tid);
+        self.engine.places.plane.bar_owed(queue)
+    }
+
+    /// The BlockAckReq owed for `tid` went: it is owed no more.
+    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
+        let queue = QueueId::new(self.peer, tid);
+        self.engine.places.plane.bar_sent(queue);
+    }
+
+    /// The TID's transmit agreement ended.
+    pub fn tx_agreement_ended<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        tid: WmmUserPriority,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let engine = &mut *self.engine;
+        let queue = QueueId::new(self.peer, tid);
+        engine.places.plane.agreement(queue, None);
+        engine.queues.unblock();
+        engine.intake(turn)
+    }
+
     /// Take the next number of the link's own space, for a frame of the
     /// controller that carries it (management, EAPOL, a non-QoS BSS's data).
     /// `None` never for a linked peer's handle, which borrows the engine.
     pub fn own_number(&mut self) -> Option<SequenceNumber> {
-        self.engine.own_number(Seal(()), self.peer)
+        self.engine.own_number(self.peer)
     }
 
     /// The place of the link's named TID.
@@ -2113,7 +2312,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -2134,6 +2333,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// Name `tid`: its intake waits from now, and its number is told
@@ -2157,7 +2357,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Result<Rest, NoSpace> {
         let Self { engine, peer } = self;
-        engine.name_tid(Seal(()), peer, tid)?;
+        engine.name_tid(peer, tid)?;
         Ok(engine.intake(turn))
     }
 }
@@ -2166,7 +2366,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -2187,6 +2387,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The named TID.
@@ -2214,7 +2415,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -2235,6 +2436,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The named TID.
@@ -2262,6 +2464,35 @@ where
     ) -> Rest {
         unhold(self.engine, self.peer, turn)
     }
+
+    /// The named TID's transmit agreement is operational with a window of
+    /// `size`, 1 to 64. Its head is the number told: the ADDBA Request's
+    /// Starting Sequence Number, which the peer counts from (IEEE Std
+    /// 802.11-2020, 10.25.2). The name's hold ends.
+    pub fn tx_agreement<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        self,
+        size: u16,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let Self {
+            engine,
+            peer,
+            tid,
+            number,
+        } = self;
+        let window = TxWindow::new(number, size);
+        engine
+            .places
+            .plane
+            .agreement(QueueId::new(peer, tid), Some(window));
+        unhold(engine, peer, turn)
+    }
 }
 
 /// A name's hold ends: the TID's intake goes on.
@@ -2269,7 +2500,7 @@ fn unhold<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     N: Network<M, P::Lent>,
     R: Rates<'id, P::Caps>,
     E: EventSink<DataEvent>,
@@ -2299,6 +2530,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     if let Some(linked) = engine.linked_mut(peer) {
@@ -2359,7 +2591,7 @@ impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
-    T,
+    T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
@@ -2380,6 +2612,7 @@ where
             Role = F::Role,
         >,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The radio stopped: every place rests by the radio's `Stopped`,
@@ -2394,7 +2627,7 @@ where
         events: &mut E,
     ) {
         let engine = self.0;
-        engine.rest_form(Seal(()), port, events);
+        rest_port::<P, E, PEERS, BYTES, FRAMES>(port, events);
         let places = &mut engine.places;
         places.keys.rest(stopped);
         for group in &mut places.groups {
@@ -2447,16 +2680,9 @@ where
             port,
             numbers,
         } = link;
-        {
-            let running = &mut engine.places;
-            // The link's data state into the plane's variant: a copy, once
-            // an association.
-            running
-                .form
-                .plane
-                .link(data, turn.port.ampdu_capabilities());
-        }
-        engine.link(peer, StationEntry { port, numbers }, carrying, turn)
+        let DataLink { bss, peer: link } = data;
+        engine.places.plane.join(bss);
+        engine.link(peer, link, port, numbers, carrying, turn)
     }
 }
 
@@ -2495,12 +2721,12 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        let entry = ClientEntry {
-            link,
-            heard: turn.now,
-            told: PowerTold::Nothing,
-        };
-        engine.link(peer, entry, carrying, turn)
+        let ClientLink {
+            data,
+            port,
+            numbers,
+        } = link;
+        engine.link(peer, data, port, numbers, carrying, turn)
     }
 }
 
@@ -2529,7 +2755,7 @@ where
     pub fn key(&mut self) -> KeyPlace<'_, station!()> {
         let engine = &mut *self.engine;
         let keys = &engine.places.keys;
-        match (keys.write_is(), keys.place.is()) {
+        match (keys.write_is(ACCESS_POINT), keys.place.is()) {
             (KeyWriteIs::Waits, _) => KeyPlace::Writing(WritingKey(PhantomData)),
             (KeyWriteIs::Quiet, KeyIs::Empty) => KeyPlace::Empty(EmptyKey(engine)),
             (KeyWriteIs::Quiet, KeyIs::Installed) => KeyPlace::Installed(InstalledKey(engine)),
@@ -2559,17 +2785,6 @@ where
             None => GroupKeyPlace::Full,
         }
     }
-
-    /// The BlockAckReq owed for `tid`, to its window's head: the plane's
-    /// window holds the debt.
-    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        self.engine.places.form.plane.bar_owed(tid)
-    }
-
-    /// The BlockAckReq owed for `tid` went: it is owed no more.
-    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
-        self.engine.places.form.plane.bar_sent(tid);
-    }
 }
 
 impl<
@@ -2592,7 +2807,7 @@ where
     P::Denial: Copy,
 {
     /// Install `key` as the link's: the intake stands, and once nothing is
-    /// on the air it is written; then what the arenas hold unpublished goes
+    /// on the air it is written; then what the port holds unpublished goes
     /// home and the key is the link's ([`Told::key_ended`]).
     ///
     /// Its frames are counted from the first. The place was empty, and what
@@ -2642,7 +2857,7 @@ where
     /// Remove the link's key: the intake stands, its frames are refused from
     /// now on, its receive agreements end, what they retained goes back
     /// undelivered, and once nothing protected is on the air the key is
-    /// removed; then what the arenas hold unpublished goes home, and the
+    /// removed; then what the port holds unpublished goes home, and the
     /// slot is empty
     /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). What the ring held of
     /// the key is read before that, and refused: protected data finds
@@ -2664,7 +2879,7 @@ where
         // What the agreements retain was received under the key, and what
         // the fragments' contexts hold.
         engine.end_agreements(ACCESS_POINT, turn);
-        engine.forget_fragments();
+        engine.forget_fragments(ACCESS_POINT);
         let received = match engine.write_waiting(turn) {
             Some(rest) => rest,
             None => engine.receive_flowing(turn),
@@ -2694,7 +2909,7 @@ impl<
     /// `None` never for a linked peer's handle, which borrows the engine.
     pub fn last_heard(&self) -> Option<Instant> {
         match self.peer.entry(&self.engine.entries) {
-            Entry::Linked(linked) => Some(linked.link.heard),
+            Entry::Linked(linked) => Some(linked.heard),
             Entry::Free => None,
         }
     }
@@ -2767,60 +2982,7 @@ where
     }
 }
 
-/// A station's named TID begins its transmit agreement: the arenas' form
-/// alone aggregates.
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, 1, BYTES, FRAMES>,
-    T: TxKey,
-    const POOL: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    M,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> NamedTid<'a, station!(), 1>
-where
-    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// The named TID's transmit agreement is operational with a window of
-    /// `size`, 1 to 64. Its head is the number told: the ADDBA Request's
-    /// Starting Sequence Number, which the peer counts from (IEEE Std
-    /// 802.11-2020, 10.25.2). The name's hold ends.
-    pub fn tx_agreement<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        size: u16,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self {
-            engine,
-            peer,
-            tid,
-            number,
-        } = self;
-        {
-            let running = &mut engine.places;
-            running
-                .form
-                .plane
-                .agreement(tid, Some(TxWindow::new(number, size)));
-        }
-        unhold(engine, peer, turn)
-    }
-}
-
-/// The station's transmit agreements: the arenas' form alone aggregates.
+/// What the station's controller hands back to it.
 impl<
     'a,
     'id,
@@ -2844,7 +3006,7 @@ where
     /// protected frame ([`Told::frame`]) and verified: the agreements take
     /// it in one receive round, in which what it released is delivered. The
     /// engine has no key of management frames, so on a link that protects
-    /// them ([`DataLink::management`](crate::plane::DataLink::management))
+    /// them ([`PeerLink::management`](crate::plane::PeerLink::management))
     /// this is an Action's one way to the agreements.
     pub fn verified_action<
         N: Network<M, P::Lent>,
@@ -2857,30 +3019,11 @@ where
         action: BlockAckAction,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Rounded { rest, .. } = self.engine.station_round(Flow::Flowing, Some(action), turn);
+        let Rounded { rest, .. } =
+            self.engine
+                .receive_round(Seal(()), Flow::Flowing, Some((self.peer, action)), turn);
         // A wait the round ended (the air quiet for a key) advances.
         earliest(rest, self.engine.advance_places(turn))
-    }
-
-    /// The TID's transmit agreement ended.
-    pub fn tx_agreement_ended<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        tid: WmmUserPriority,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let engine = &mut *self.engine;
-        {
-            let running = &mut engine.places;
-            running.form.plane.agreement(tid, None);
-        }
-        engine.queues.unblock();
-        engine.intake(turn)
     }
 }
 
@@ -2901,9 +3044,10 @@ where
 {
     /// The station's engine of stopped data, written into `slot` and built
     /// once of its interface's `rights` and the installation's `gate`, which
-    /// it holds for the installation's life: the plane, its pairwise key place, its group slots, its receive agreements and its
-    /// rule. It takes at most `budget` MSDUs a section (at least one), its
-    /// receive half under `policy`, the composition's.
+    /// it holds for the installation's life: the plane, its pairwise key
+    /// place, its group slots, its receive agreements and its rule. It takes
+    /// at most `budget` MSDUs a section (at least one), its receive half
+    /// under `policy`, the composition's.
     pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
@@ -2919,9 +3063,8 @@ where
             receive: rule,
         } = rights;
         let places = Places::new(
-            StationPlaces {
-                plane: DataPlane::new(),
-            },
+            // Its BSS is known at its link.
+            DataPlane::new(BssData::unknown()),
             StationKey::new(pairwise),
             groups,
             RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
@@ -2930,87 +3073,6 @@ where
             Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
         );
         Self::assemble(slot, budget, policy.ring, places)
-    }
-}
-
-impl<
-    'id,
-    P: EnginePort<'id, 1, BYTES, FRAMES>,
-    T: TxKey,
-    const POOL: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    M,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> station!()
-where
-    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// What the access point began in fragments goes on with nothing: its
-    /// link ends, or its key is removed. An installation needs no such call:
-    /// what began while no key was installed has unprotected parts alone,
-    /// with which no protected one goes on.
-    fn forget_fragments(&mut self) {
-        let Places { form, receive, .. } = &mut self.places;
-        if let Some(link) = form.plane.current() {
-            receive.forget_fragments(link.header.bssid());
-        }
-    }
-
-    /// One receive round of the station's, a Block Ack Action the controller
-    /// `verified` offered to the agreements first.
-    fn station_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
-        &mut self,
-        flow: Flow,
-        verified: Option<BlockAckAction>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rounded {
-        let Places {
-            form: StationPlaces { plane, .. },
-            receive,
-            agreements,
-            keys,
-            groups,
-            ..
-        } = &mut self.places;
-        // The access point's frames to the station or to a group, while it
-        // is linked at an individual address.
-        let senders = match (plane.current(), &mut self.entries) {
-            (Some(link), [Entry::Linked(linked)]) => IndividualAddress::new(link.header.bssid())
-                .map(|address| FromAccessPoint {
-                    peer: RxPeer {
-                        peer: ACCESS_POINT,
-                        address,
-                        own: link.header.source(),
-                        protection: link.header.protection(),
-                        management: link.management,
-                        carrying: linked.carriage.is(),
-                        agreements: admitted(link.header.peer_qos()),
-                    },
-                    pairwise: keys.received(),
-                    groups,
-                    accepted: &mut linked.accepted,
-                }),
-            _ => None,
-        };
-        let from = senders.as_ref().map(|from| from.peer);
-        receive.round(
-            turn.port,
-            turn.network,
-            turn.told,
-            turn.now,
-            Links {
-                flow,
-                verified: from.zip(verified),
-                senders,
-                agreements,
-            },
-        )
     }
 }
 
@@ -3070,51 +3132,52 @@ impl<const GROUPS: usize> Senders<1> for Option<FromAccessPoint<'_, '_, GROUPS>>
 
 /// The senders of an access point at `bssid`, its linked clients: their frames
 /// to it.
-struct Clients<'a, L, const PEERS: usize> {
-    entries: &'a mut [Entry<ClientEntry<L>>; PEERS],
+struct Clients<'a, K, L, const PEERS: usize> {
+    entries: &'a mut [Entry<L>; PEERS],
+    plane: &'a DataPlane<K, PEERS>,
     /// None while the data does not flow: then nothing is anyone's.
     bssid: Option<IndividualAddress>,
 }
 
-impl<L, const PEERS: usize> Clients<'_, L, PEERS> {
-    /// The linked client at `transmitter`.
-    fn at(&self, transmitter: Eui48) -> Option<(Peer<PEERS>, &Linked<ClientEntry<L>>)> {
-        Peer::<PEERS>::every().find_map(|peer| match peer.entry(self.entries) {
-            Entry::Linked(linked) if transmitter == linked.link.link.client.get() => {
-                Some((peer, linked))
-            }
-            Entry::Linked(_) | Entry::Free => None,
-        })
+impl<K: Ieee80211Capabilities, L, const PEERS: usize> Clients<'_, K, L, PEERS> {
+    /// The client at `transmitter`, with its link.
+    fn at(&self, transmitter: Eui48) -> Option<(Peer<PEERS>, &PeerLink)> {
+        self.plane.at(transmitter)
     }
 
-    /// The same, lent.
-    fn at_mut(&mut self, transmitter: Eui48) -> Option<(Peer<PEERS>, &mut Linked<ClientEntry<L>>)> {
-        Peer::<PEERS>::every()
-            .zip(self.entries.iter_mut())
-            .find_map(|(peer, entry)| match entry {
-                Entry::Linked(linked) if transmitter == linked.link.link.client.get() => {
-                    Some((peer, linked))
-                }
-                Entry::Linked(_) | Entry::Free => None,
-            })
+    /// The same client's entry, lent.
+    fn at_mut(&mut self, transmitter: Eui48) -> Option<(Peer<PEERS>, &mut Linked<L>)> {
+        let (peer, _) = self.plane.at(transmitter)?;
+        match peer.slot(self.entries) {
+            Entry::Linked(linked) => Some((peer, linked)),
+            Entry::Free => None,
+        }
+    }
+
+    /// Whether the client at `transmitter` carries.
+    fn carriage(&self, peer: Peer<PEERS>) -> Option<Carrying> {
+        match peer.entry(self.entries) {
+            Entry::Linked(linked) => Some(linked.carriage.is()),
+            Entry::Free => None,
+        }
     }
 }
 
-impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
+impl<K: Ieee80211Capabilities, L, const PEERS: usize> Senders<PEERS> for Clients<'_, K, L, PEERS> {
     fn of(&self, receiver: Eui48, transmitter: Eui48) -> Option<RxPeer<PEERS>> {
         let own = self.bssid?.get();
         if receiver != own {
             return None;
         }
-        let (peer, linked) = self.at(transmitter)?;
+        let (peer, link) = self.at(transmitter)?;
         Some(RxPeer {
             peer,
-            address: linked.link.link.client,
-            agreements: admitted(linked.link.link.qos),
+            address: IndividualAddress::new(transmitter)?,
+            agreements: admitted(link.header.peer_qos()),
             own,
-            protection: LinkProtection::Open,
-            management: FrameProtection::Unprotected,
-            carrying: linked.carriage.is(),
+            protection: link.header.protection(),
+            management: link.management,
+            carrying: self.carriage(peer)?,
         })
     }
 
@@ -3126,7 +3189,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
                 let poll = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)?;
                 return match self.at_mut(poll.transmitter) {
                     Some((peer, linked)) => {
-                        linked.link.heard = now;
+                        linked.heard = now;
                         Some(ClientEvent::Polled(peer, poll.association))
                     }
                     None => IndividualAddress::new(poll.transmitter).map(ClientEvent::Stranger),
@@ -3144,7 +3207,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
                 .filter(|_| data)
                 .map(ClientEvent::Stranger);
         };
-        linked.link.heard = now;
+        linked.heard = now;
         let said = if header.control.fields().power_management() {
             StaPowerManagement::PowerSave
         } else {
@@ -3152,15 +3215,15 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
         };
         // It holds from the end of a frame exchange on: not while more
         // fragments follow (IEEE Std 802.11-2020, 11.2.3.2).
-        if header.control.more_fragments() || linked.link.told == PowerTold::Said(said) {
+        if header.control.more_fragments() || linked.told == PowerTold::Said(said) {
             return None;
         }
-        linked.link.told = PowerTold::Said(said);
+        linked.told = PowerTold::Said(said);
         Some(ClientEvent::Power(peer, said))
     }
-
     fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
-        self.at(transmitter).map(|(_, linked)| linked.carriage.is())
+        let (peer, _) = self.at(transmitter)?;
+        self.carriage(peer)
     }
 
     /// A client's key is not the engine's yet: its protected frames are
@@ -3176,7 +3239,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
     }
 }
 
-/// A station: its access point's link in the plane.
+/// A station: its access point's link, its pairwise and its group keys.
 impl<
     'id,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
@@ -3199,241 +3262,17 @@ where
     type Role = StationRole;
     type Key = T;
 
-    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
-        rest_port::<P, E, 1, BYTES, FRAMES>(port, events);
-    }
-
-    fn route<N: Network<M, P::Lent>>(
+    /// Everything goes to its access point.
+    fn receiver<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
-        network: &N,
-        memory: &M,
-    ) -> Result<QueueId<1>, IntakeRefusal> {
-        let (Data::Flowing(()), [Entry::Linked(_)]) = (&self.data, &self.entries) else {
-            return Err(IntakeRefusal::NoLink);
-        };
-        self.places
-            .form
-            .plane
-            .tid(network.priority(memory))
-            .map(QueueId::of_tid)
-            .ok_or(IntakeRefusal::NoAdmittedAccessCategory)
+        _network: &N,
+        _memory: &M,
+    ) -> Result<Peer<1>, IntakeRefusal> {
+        Ok(ACCESS_POINT)
     }
 
-    fn fill<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-        taken: &mut u8,
-    ) -> u8 {
-        let Self {
-            data: Data::Flowing(_),
-            places:
-                Places {
-                    form: StationPlaces { plane },
-                    keys,
-                    gate,
-                    ..
-                },
-            entries:
-                [
-                    Entry::Linked(Linked {
-                        link,
-                        carriage: Carriage::Carrying,
-                        hold,
-                        ..
-                    }),
-                ],
-            queues,
-            budget,
-            ring: _,
-            _fits: _,
-        } = self
-        else {
-            return 0;
-        };
-        // The gate's closing and a key's write that waits for the air stop
-        // the intake; the link's transmit key exists while the port's key
-        // is installed.
-        if gate.is() == GateIs::Closing {
-            return 0;
-        }
-        let KeyAir::Quiet(mut key) = keys.air() else {
-            return 0;
-        };
-        // A TID that is named waits: its list empties.
-        let hold = hold.tid().map(QueueId::of_tid);
-        let mut moved: u8 = 0;
-        // Each pass takes an MSDU against the budget or blocks a queue.
-        for _ in 0..usize::from(*budget).saturating_add(QueueId::<1>::COUNT) {
-            if *taken >= *budget {
-                break;
-            }
-            let Some(queue) = queues.select(hold) else {
-                break;
-            };
-            let Some(msdu) = queues.oldest(queue) else {
-                break;
-            };
-            let offered = Offered {
-                frame: turn.network.frame(&msdu.memory, msdu.length),
-                priority: msdu.priority,
-                now: turn.now,
-            };
-            let intake = plane.intake(
-                turn.port,
-                &link.port,
-                offered,
-                &mut link.numbers,
-                key.as_deref_mut(),
-            );
-            let refusal = match intake {
-                Intake::Taken(_) => None,
-                Intake::Refused(reason) => Some(reason),
-                // This TID waits for its window, or its access category for
-                // its hardware queue: its next MSDU stays at the head.
-                Intake::Wait(Waits::Queue | Waits::Window) => {
-                    queues.block(queue);
-                    continue;
-                }
-                Intake::Wait(Waits::Buffers) => break,
-            };
-            let Some(msdu) = queues.pop(queue) else {
-                break;
-            };
-            *taken = taken.saturating_add(1);
-            moved = moved.saturating_add(1);
-            if let Some(reason) = refusal {
-                report(turn.events, || DataEvent::MsduRefused(reason));
-            }
-            // Copied into the port's buffer, or refused: the memory goes
-            // home either way.
-            turn.network.home(msdu.memory);
-        }
-        moved
-    }
-
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Publishing {
-        let Self {
-            data: Data::Flowing(_),
-            places:
-                Places {
-                    form: StationPlaces { plane },
-                    gate,
-                    keys,
-                    ..
-                },
-            entries,
-            queues,
-            ..
-        } = self
-        else {
-            return Publishing::Nothing;
-        };
-        // A held link's data stays.
-        if let [
-            Entry::Linked(Linked {
-                carriage: Carriage::Held { .. },
-                ..
-            }),
-        ] = entries
-        {
-            return Publishing::Nothing;
-        }
-        // Nothing goes while a key's write waits for the air.
-        if keys.write_is() == KeyWriteIs::Waits {
-            return Publishing::Nothing;
-        }
-        let GateNow::Open(gate) = gate.now() else {
-            return Publishing::Nothing;
-        };
-        plane.publish(
-            turn.port,
-            &gate,
-            |among| queues.least_air(among),
-            Starting {
-                now: turn.now,
-                rates: &mut PeerRates {
-                    rates: &mut *turn.rates,
-                    peer: ACCESS_POINT,
-                },
-                draws: turn.draws,
-            },
-            turn.events,
-        )
-    }
-
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId<1>> {
-        // A named TID's queue waits for its name's end.
-        let hold = match &self.entries {
-            [Entry::Linked(linked)] => linked.hold.tid().map(QueueId::of_tid),
-            [Entry::Free] => None,
-        };
-        match self.data {
-            Data::Flowing(()) => self.queues.select(hold),
-            Data::Stopped | Data::Rested => None,
-        }
-    }
-
-    fn ended<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        facts: TxFacts,
-        tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        let Self {
-            data: Data::Flowing(_),
-            places:
-                Places {
-                    form: StationPlaces { plane },
-                    ..
-                },
-            queues,
-            ..
-        } = self
-        else {
-            // Stopped data reads no end: what was on the air at its stop is
-            // the port's, settled at the radio's stop.
-            return;
-        };
-        // A chain a hardware queue at most.
-        for _ in WmmAccessCategory::ALL {
-            let mut rates = PeerRates {
-                rates: &mut *turn.rates,
-                peer: ACCESS_POINT,
-            };
-            let Some(ended) = plane.completed(turn.port, turn.now, &mut rates, turn.events) else {
-                break;
-            };
-            if let Some(lesson) = ended.lesson {
-                turn.rates.learn(ACCESS_POINT, lesson, turn.now);
-            }
-            queues.charge(ended.queue, ended.cost);
-        }
-        // A hardware queue may be free again.
-        queues.unblock();
-        turn.port
-            .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
-    }
-
-    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd> {
+    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<(Peer<1>, KeyEnd)> {
         let Data::Flowing(_) = self.data else {
             return None;
         };
@@ -3445,46 +3284,7 @@ where
         if !quiet {
             return None;
         }
-        self.places.keys.write(port)
-    }
-
-    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
-        // What the port holds was written under the old key: it is
-        // withdrawn, every hardware queue free since the write waited.
-        let plane = &mut self.places.form.plane;
-        let withdrawn = plane.withdraw_unpublished(port, events);
-        let [Entry::Linked(linked)] = &mut self.entries else {
-            return;
-        };
-        for tid in WmmUserPriority::ALL {
-            let went = tid.select(&withdrawn);
-            // A number never transmitted named nothing to anyone: the
-            // TID's counter goes back to the oldest of them, when they are
-            // its last draws. A named TID's category holds nothing of it,
-            // so nothing sets it back below its told number.
-            if let Some(next) = went.rewind_to(linked.link.numbers.next(tid)) {
-                linked.link.numbers.rewind(tid, next);
-                plane.rewound(tid, next);
-            }
-            // A number that was transmitted was seen: the window moves past
-            // it and a BlockAckReq to its new head is owed.
-            if went.transmitted {
-                plane.rehead(tid);
-            }
-        }
-    }
-
-    fn unlink_form<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        _peer: Peer<1>,
-        port: &mut P,
-        events: &mut E,
-    ) {
-        self.forget_fragments();
-        // A chain on the air settles at its end, its frames leaving
-        // without a lesson.
-        self.places.form.plane.stop(port, events);
+        self.places.keys.write(port).map(|end| (ACCESS_POINT, end))
     }
 
     fn end_keys(&mut self, _seal: Seal, _peer: Peer<1>, port: &mut P) -> GroupKeys {
@@ -3500,60 +3300,58 @@ where
         ended
     }
 
-    fn link_form(&mut self, _seal: Seal, _peer: Peer<1>) {
-        // The plane's link brings its own generation ([`DataPlane::link`]).
-    }
-
     fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
+        verified: Option<(Peer<1>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded {
-        self.station_round(flow, None, turn)
-    }
-
-    fn own_number(&mut self, _seal: Seal, _peer: Peer<1>) -> Option<SequenceNumber> {
-        match &mut self.entries {
-            [Entry::Linked(linked)] => linked.link.numbers.take(LinkSpace::Station),
-            [Entry::Free] => None,
-        }
-    }
-
-    fn name_tid(
-        &mut self,
-        _seal: Seal,
-        _peer: Peer<1>,
-        tid: WmmUserPriority,
-    ) -> Result<(), NoSpace> {
-        match &mut self.entries {
-            [Entry::Linked(linked)] if linked.link.numbers.qos() => {
-                linked.hold = Hold::Draining(tid);
-                Ok(())
-            }
-            _ => Err(NoSpace),
-        }
-    }
-
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
-        let (Data::Flowing(()), [Entry::Linked(linked)]) = (&self.data, &mut self.entries) else {
-            return;
+        let Places {
+            plane,
+            receive,
+            agreements,
+            keys,
+            groups,
+            ..
+        } = &mut self.places;
+        // The access point's frames to the station or to a group, while it
+        // is linked at an individual address.
+        let senders = match (plane.link_of(ACCESS_POINT), &mut self.entries) {
+            (Some(link), [Entry::Linked(linked)]) => IndividualAddress::new(link.header.receiver())
+                .map(|address| FromAccessPoint {
+                    peer: RxPeer {
+                        peer: ACCESS_POINT,
+                        address,
+                        own: link.header.transmitter(),
+                        protection: link.header.protection(),
+                        management: link.management,
+                        carrying: linked.carriage.is(),
+                        agreements: admitted(link.header.peer_qos()),
+                    },
+                    pairwise: keys.received(),
+                    groups,
+                    accepted: &mut linked.accepted,
+                }),
+            _ => None,
         };
-        let Hold::Draining(tid) = linked.hold else {
-            return;
-        };
-        // None of its numbers waits in the port or is on the air.
-        if port.queue(QueueId::of_tid(tid)).laid.get() != 0 {
-            return;
-        }
-        let number = linked.link.numbers.next(tid);
-        linked.hold = Hold::Named(tid, number);
-        told.tid_named(ACCESS_POINT, tid, number);
+        let from = senders.as_ref().map(|from| from.peer);
+        receive.round(
+            turn.port,
+            turn.network,
+            turn.told,
+            turn.now,
+            Links {
+                flow,
+                verified: from.zip(verified.map(|(_, action)| action)),
+                senders,
+                agreements,
+            },
+        )
     }
 }
 
-/// An access point: its clients' data as single MPDUs, a lane's at a
-/// time, by their memory's handle.
+/// An access point: its clients by their addresses.
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -3577,288 +3375,22 @@ where
     type Role = AccessPointRole;
     type Key = T;
 
-    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
-        rest_port::<P, E, PEERS, BYTES, FRAMES>(port, events);
-    }
-
-    fn route<N: Network<M, P::Lent>>(
+    /// The client at the MSDU's destination.
+    fn receiver<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
         network: &N,
         memory: &M,
-    ) -> Result<QueueId<PEERS>, IntakeRefusal> {
-        let Data::Flowing(_) = self.data else {
-            return Err(IntakeRefusal::NoLink);
-        };
+    ) -> Result<Peer<PEERS>, IntakeRefusal> {
         let frame = network.frame(memory, network.length(memory));
-        let (header, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
-        let found = Peer::<PEERS>::every().find_map(|peer| match peer.entry(&self.entries) {
-            Entry::Linked(linked) if linked.link.link.client.get() == header.destination => {
-                Some((peer, linked.link.link.qos))
-            }
-            _ => None,
-        });
-        let Some((peer, qos)) = found else {
-            return Err(IntakeRefusal::NoLink);
-        };
-        let tid = match qos {
-            PeerQos::Qos => network.priority(memory),
-            PeerQos::NonQos => WmmUserPriority::UP0,
-        };
-        Ok(QueueId::new(peer, tid))
+        let (msdu, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
+        let client = self.places.plane.at(msdu.destination);
+        client.map(|(peer, _)| peer).ok_or(IntakeRefusal::NoLink)
     }
 
-    fn fill<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-        taken: &mut u8,
-    ) -> u8 {
-        let Self {
-            data: Data::Flowing(own),
-            places: Places { form, gate, .. },
-            entries,
-            queues,
-            budget,
-            ..
-        } = self
-        else {
-            return 0;
-        };
-        if gate.is() == GateIs::Closing {
-            return 0;
-        }
-        let mut moved: u8 = 0;
-        // Each pass takes an MSDU against the budget or blocks a queue.
-        // The one after a held client's buffer was taken lays into it.
-        let passes = usize::from(*budget).saturating_add(QueueId::<PEERS>::COUNT);
-        for _ in 0..passes.saturating_mul(2) {
-            if *taken >= *budget {
-                break;
-            }
-            let Some(queue) = queues.select(None) else {
-                break;
-            };
-            let tid = queue.tid();
-            let Entry::Linked(linked) = queue.peer().entry(entries) else {
-                queues.block(queue);
-                continue;
-            };
-            if linked.carriage != Carriage::Carrying || linked.hold.tid() == Some(tid) {
-                // Its link carries nothing of it now.
-                queues.block(queue);
-                continue;
-            }
-            // A publication takes a single: one is laid while none of the
-            // category that may go waits beside the chain out, which may be
-            // on the air. A held client's frames hold nobody.
-            if !waiting(turn.port, queue.category(), |peer| goes(entries, peer)).is_empty() {
-                queues.block(queue);
-                continue;
-            }
-            let Entry::Linked(linked) = queue.peer().slot(entries) else {
-                break;
-            };
-            let Some(msdu) = queues.oldest(queue) else {
-                break;
-            };
-            let frame = turn.network.frame(&msdu.memory, msdu.length);
-            let record = Frame {
-                sequence: linked.link.link.numbers.next(tid),
-                link: *queue.peer().entry(&form.generations),
-                psdu: 0,
-                admitted: turn.now,
-                attempts: 0,
-                singles: 0,
-            };
-            let refusal = match Self::lay(turn.port, *own, &linked.link.link, queue, record, frame)
-            {
-                Ok(()) => {
-                    // The number the MPDU carries is drawn now that it is
-                    // laid.
-                    let _number: SequenceNumber = linked.link.link.numbers.counter(tid).take();
-                    None
-                }
-                Err(Laying::Refused(reason)) => Some(reason),
-                Err(Laying::NoBuffer) => {
-                    // Its MSDU is laid in the next pass, or waits.
-                    if Self::give_up_held(turn.port, entries, turn.events) {
-                        continue;
-                    }
-                    break;
-                }
-            };
-            let Some(msdu) = queues.pop(queue) else {
-                break;
-            };
-            *taken = taken.saturating_add(1);
-            moved = moved.saturating_add(1);
-            if let Some(reason) = refusal {
-                report(turn.events, || DataEvent::MsduRefused(reason));
-            }
-            turn.network.home(msdu.memory);
-        }
-        moved
-    }
-
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Publishing {
-        let Self {
-            data: Data::Flowing(_),
-            places: Places { form, gate, .. },
-            entries,
-            queues,
-            ..
-        } = self
-        else {
-            return Publishing::Nothing;
-        };
-        if gate.is() != GateIs::Open {
-            return Publishing::Nothing;
-        }
-        let entries = &*entries;
-        publish_chosen(
-            turn.port,
-            |peer| goes(entries, peer),
-            |among| queues.least_air(among),
-            |port, queue| {
-                let category = queue.category();
-                let mut publication = Singling {
-                    edca: &form.edca,
-                    queue,
-                    rates: &mut *turn.rates,
-                    now: turn.now,
-                    head: Head::Asked,
-                    contention: Contending {
-                        edca: &form.edca,
-                        category,
-                        window: *form.windows.at(category),
-                    },
-                    draws: &mut *turn.draws,
-                };
-                match port.publish(queue, &mut publication) {
-                    Published::Sent => return Attempt::Went,
-                    Published::Busy => return Attempt::Busy,
-                    Published::Nothing => {}
-                }
-                let loss = match publication.head {
-                    Head::Expired => DataLoss::Expired,
-                    Head::RetryLimit => DataLoss::RetryLimit,
-                    Head::Asked => return Attempt::Waits,
-                };
-                // No chain of the category is out: the head is the oldest
-                // that waits.
-                if port.withdraw(queue).is_some() {
-                    report(turn.events, || DataEvent::DataLost(loss));
-                }
-                Attempt::Dropped
-            },
-        )
-    }
-
-    fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
-        let Data::Flowing(_) = self.data else {
-            return None;
-        };
-        self.queues.select(None)
-    }
-
-    fn ended<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        _seal: Seal,
-        facts: TxFacts,
-        tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        let Self {
-            data: Data::Flowing(_),
-            places: Places { form, .. },
-            entries,
-            queues,
-            ..
-        } = self
-        else {
-            // Stopped data reads no end: what was on the air at its stop is
-            // the port's, settled at the radio's stop.
-            return;
-        };
-        // A chain a hardware queue at most.
-        for _ in WmmAccessCategory::ALL {
-            let current =
-                |queue: QueueId<PEERS>, record: &Frame| form.holds(&*entries, queue, record);
-            let settling = Settling::Running {
-                now: turn.now,
-                retry: None,
-                edca: &form.edca,
-            };
-            let rates = &mut *turn.rates;
-            let budget = |queue: QueueId<PEERS>| {
-                rates
-                    .single(queue.peer(), queue.tid())
-                    .map(|plan| plan.transmissions())
-            };
-            let Some(ended) = settle_one(turn.port, settling, &current, budget, turn.events) else {
-                break;
-            };
-            // The category's window moves at its chain's end.
-            let category = ended.queue.category();
-            let window = form.windows.at_mut(category);
-            *window = match ended.window {
-                NextWindow::Least => form.edca.least(category),
-                NextWindow::Widened => form.edca.widened(category, *window),
-            };
-            queues.charge(ended.queue, ended.cost);
-            if let Some(lesson) = ended.lesson {
-                turn.rates.learn(ended.queue.peer(), lesson, turn.now);
-            }
-        }
-        // A hardware queue may be free again.
-        queues.unblock();
-        turn.port
-            .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
-    }
-
-    fn write_key(&mut self, _seal: Seal, _port: &mut P) -> Option<KeyEnd> {
+    fn write_key(&mut self, _seal: Seal, _port: &mut P) -> Option<(Peer<PEERS>, KeyEnd)> {
         // The access point's data writes no key in this half.
         None
-    }
-
-    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, _port: &mut P, _events: &mut E) {
-        // The access point's data writes no key in this half.
-    }
-
-    fn unlink_form<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        peer: Peer<PEERS>,
-        port: &mut P,
-        events: &mut E,
-    ) {
-        if let Entry::Linked(linked) = peer.entry(&self.entries) {
-            self.places
-                .receive
-                .forget_fragments(linked.link.link.client.get());
-        }
-        // What waits in the port of the client is withdrawn; a single on the
-        // air settles at its end without a lesson, its link ended.
-        for tid in WmmUserPriority::ALL {
-            withdraw_waiting(port, QueueId::new(peer, tid), events, |_| {});
-        }
     }
 
     /// A client's key is not the engine's yet, and the group's outlives a
@@ -3867,19 +3399,21 @@ where
         GroupKeys::None
     }
 
-    fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>) {
-        self.places.form.link(peer);
-    }
-
     fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
+        _verified: Option<(Peer<PEERS>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded {
-        let running = &mut self.places;
+        let Places {
+            plane,
+            receive,
+            agreements,
+            ..
+        } = &mut self.places;
         // A client's frames to the access point.
-        running.receive.round(
+        receive.round(
             turn.port,
             turn.network,
             turn.told,
@@ -3887,9 +3421,10 @@ where
             Links {
                 flow,
                 verified: None,
-                agreements: &mut running.agreements,
+                agreements,
                 senders: Clients {
                     entries: &mut self.entries,
+                    plane,
                     bssid: match self.data {
                         Data::Flowing(own) => Some(own),
                         Data::Stopped | Data::Rested => None,
@@ -3898,51 +3433,8 @@ where
             },
         )
     }
-
-    fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber> {
-        match peer.slot(&mut self.entries) {
-            Entry::Linked(linked) => linked.link.link.numbers.take(LinkSpace::Station),
-            Entry::Free => None,
-        }
-    }
-
-    fn name_tid(
-        &mut self,
-        _seal: Seal,
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
-    ) -> Result<(), NoSpace> {
-        match peer.slot(&mut self.entries) {
-            Entry::Linked(linked) if linked.link.link.numbers.qos() => {
-                linked.hold = Hold::Draining(tid);
-                Ok(())
-            }
-            _ => Err(NoSpace),
-        }
-    }
-
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
-        let Data::Flowing(_) = self.data else {
-            return;
-        };
-        for peer in Peer::<PEERS>::every() {
-            let entry = peer.slot(&mut self.entries);
-            let Entry::Linked(linked) = entry else {
-                continue;
-            };
-            let Hold::Draining(tid) = linked.hold else {
-                continue;
-            };
-            // None of its numbers waits in the port or is on the air.
-            if port.queue(QueueId::new(peer, tid)).laid.get() != 0 {
-                continue;
-            }
-            let number = linked.link.link.numbers.next(tid);
-            linked.hold = Hold::Named(tid, number);
-            told.tid_named(peer, tid, number);
-        }
-    }
 }
+
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -3961,12 +3453,12 @@ where
 {
     /// The access point's engine of stopped data, written into `slot` and
     /// built once of its interface's `rights` and the installation's `gate`,
-    /// which it holds for the installation's life: its clients' pairwise key places, its group
-    /// slots, its receive agreements and its rule. It takes at most
-    /// `budget` MSDUs a section (at least one), its receive half under
-    /// `policy`, the composition's; its chains contend by `edca`, its BSS's
-    /// EDCA set, and its MSDUs live by it. Each access category's window
-    /// starts at its ECWmin.
+    /// which it holds for the installation's life: its clients' pairwise key
+    /// places, its group slots, its receive agreements and its rule. It
+    /// takes at most `budget` MSDUs a section (at least one), its receive
+    /// half under `policy`, the composition's; its chains contend by `edca`,
+    /// its BSS's EDCA set, and its MSDUs live by it. Each access category's
+    /// window starts at its ECWmin.
     pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
@@ -3983,12 +3475,12 @@ where
             receive: rule,
         } = rights;
         let places = Places::new(
-            ApPlaces {
-                generations: [LinkSerial::BEFORE_ANY; PEERS],
-                generation: LinkSerial::BEFORE_ANY,
+            // The access point's BSS is no HE BSS: it has no color, and no
+            // frame of its links goes in an HE PPDU.
+            DataPlane::new(BssData {
                 edca,
-                windows: ByCategory::from_fn(|category| edca.least(category)),
-            },
+                ..BssData::unknown()
+            }),
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
             // through it.
@@ -4001,216 +3493,60 @@ where
         );
         Self::assemble(slot, budget, policy.ring, places)
     }
-
-    /// Lay `frame`, a client's MSDU of `record`'s TID, by copy into the
-    /// port as one open MPDU of `link`: its MAC header with `record`'s
-    /// number, its TID's next, and LLC/SNAP in front of its payload. Its
-    /// caller draws the number once the port took it.
-    fn lay(
-        port: &mut P,
-        own: IndividualAddress,
-        link: &ClientLink<P::Link<AccessPointRole>>,
-        queue: QueueId<PEERS>,
-        mut record: Frame,
-        frame: &[u8],
-    ) -> Result<(), Laying> {
-        let tid = queue.tid();
-        let Ok((msdu_header, payload)) = MsduHeader::parse(frame) else {
-            return Err(Laying::Refused(IntakeRefusal::ShortFrame));
-        };
-        let encapsulation = plan_data_encapsulation(
-            DataInterfaceRole::AccessPoint,
-            own.get(),
-            own.get(),
-            msdu_header,
-            tid,
-            link.qos,
-            QosAckPolicy::Normal,
-        );
-        let header_len = usize::from(encapsulation.header_len);
-        let mpdu = header_len
-            .checked_add(LLC_SNAP_HEADER_LEN)
-            .and_then(|front| front.checked_add(payload.len()));
-        let (Some(_), Some(length), Some(psdu)) = (
-            mpdu.and_then(MpduLength::<P::Caps>::new),
-            mpdu.and_then(|mpdu| Length::<BYTES>::new(mpdu).ok()),
-            mpdu.and_then(|mpdu| u16::try_from(mpdu).ok())
-                .and_then(|mpdu| mpdu.checked_add(FCS_LEN)),
-        ) else {
-            return Err(Laying::Refused(IntakeRefusal::TooLong));
-        };
-        let Some(header) = MacHeader::decode(&encapsulation.header)
-            .map(|mac| mac.with_sequence_control(record.sequence.sequence_control()))
-        else {
-            return Err(Laying::Refused(IntakeRefusal::TooLong));
-        };
-        record.psdu = psdu;
-        let llc_snap = encapsulation.llc_snap;
-        let laid = port.lay::<AccessPointRole>(queue, &link.port, record, |buffer| {
-            crate::mpdu::lay(buffer, header.octets().chain(llc_snap), payload);
-            length
-        });
-        laid.map_err(|_| Laying::NoBuffer)
-    }
-
-    /// No buffer is free: of the clients that are held the one held longest
-    /// gives one, its oldest frame of the lowest access category it has laid.
-    /// The frame is lost, as told; whether one was taken.
-    ///
-    /// A held client's frames stay in the port, since their memory went home
-    /// as they were laid: without this, enough sleepers would leave no buffer
-    /// to anyone.
-    ///
-    /// SOURCE: IEEE Std 802.11-2020, 11.2.3.6, k) (an access point may
-    /// delete what it buffers when buffers are short). The bound of
-    /// 11.2.3.10, the station's Listen Interval, is of a deletion for age;
-    /// the time here only orders the clients.
-    fn give_up_held<L, E: EventSink<DataEvent>>(
-        port: &mut P,
-        entries: &[Entry<ClientEntry<L>>; PEERS],
-        events: &mut E,
-    ) -> bool {
-        let laid = |peer: Peer<PEERS>| {
-            WmmUserPriority::ALL
-                .into_iter()
-                .map(move |tid| QueueId::new(peer, tid))
-                .filter(|queue| port.queue(*queue).waiting().get() != 0)
-                .min_by_key(|queue| rank(queue.tid()))
-        };
-        let longest = Peer::<PEERS>::every()
-            .filter_map(|peer| match peer.entry(entries) {
-                Entry::Linked(Linked {
-                    carriage: Carriage::Held { since },
-                    ..
-                }) => Some((*since, laid(peer)?)),
-                Entry::Linked(_) | Entry::Free => None,
-            })
-            .min_by_key(|(since, _)| *since);
-        let Some((_, queue)) = longest else {
-            return false;
-        };
-        let taken = port.withdraw(queue).is_some();
-        if taken {
-            report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));
-        }
-        taken
-    }
 }
 
-/// Why an access point's MSDU was not laid.
-enum Laying {
-    /// It can never go.
-    Refused(IntakeRefusal),
-    /// The port has no buffer now: it waits for a settlement.
-    NoBuffer,
-}
-
-impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
-    /// `record`, of `queue`, is of its client's current link.
-    fn holds<L>(
-        &self,
-        entries: &[Entry<ClientEntry<L>>; PEERS],
-        queue: QueueId<PEERS>,
-        record: &Frame,
-    ) -> bool {
-        matches!(queue.peer().entry(entries), Entry::Linked(_))
-            && *queue.peer().entry(&self.generations) == record.link
-    }
-}
-
-/// Whether `peer`'s data goes: it is linked, and not held.
-fn goes<L, const PEERS: usize>(entries: &[Entry<L>; PEERS], peer: Peer<PEERS>) -> bool {
-    matches!(
-        peer.entry(entries),
-        Entry::Linked(Linked {
-            carriage: Carriage::Carrying,
-            ..
-        })
-    )
-}
-
-/// What a publication's head turned out to be.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Head {
-    /// The port has not asked yet, or the head goes or waits.
-    Asked,
-    /// The head's MSDU outlived its lifetime: nothing goes, and it is
-    /// withdrawn.
-    Expired,
-    /// The head's single plan is shorter now than its single transmissions:
-    /// nothing goes, and it is withdrawn.
-    RetryLimit,
-}
-
-/// The publication of one client's TID: its head alone, at its client's
-/// single rate.
-struct Singling<'a, 'r, K, R, D, const PEERS: usize> {
-    edca: &'a SupportedEdca<K>,
-    queue: QueueId<PEERS>,
-    rates: &'r mut R,
-    now: Instant,
-    head: Head,
-    /// What a chain of the category contends by.
-    contention: Contending<'a, K>,
-    /// The source the start's backoff is drawn of.
-    draws: &'r mut D,
-}
-
-impl<'id, K, R, D, const PEERS: usize> Publish<Frame, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
-    for Singling<'_, '_, K, R, D, PEERS>
+/// No buffer is free: of the peers that are held the one held longest
+/// gives one, its oldest frame of the lowest access category it has laid.
+/// The frame is lost, as told; whether one was taken.
+///
+/// A held peer's frames stay in the port, since their memory went home
+/// as they were laid: without this, enough sleepers would leave no buffer
+/// to anyone.
+///
+/// SOURCE: IEEE Std 802.11-2020, 11.2.3.6, k) (an access point may
+/// delete what it buffers when buffers are short). The bound of
+/// 11.2.3.10, the station's Listen Interval, is of a deletion for age;
+/// the time here only orders the clients.
+fn give_up_held<
+    'id,
+    P,
+    L,
+    E: EventSink<DataEvent>,
+    const PEERS: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    port: &mut P,
+    entries: &[Entry<L>; PEERS],
+    events: &mut E,
+) -> bool
 where
-    K: Ieee80211Capabilities,
-    D: BackoffSource,
-    R: Rates<'id, K>,
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    fn contention(&mut self) -> Contention<K> {
-        self.contention.start(self.draws)
+    let laid = |peer: Peer<PEERS>| {
+        WmmUserPriority::ALL
+            .into_iter()
+            .map(move |tid| QueueId::new(peer, tid))
+            .filter(|queue| port.queue(*queue).waiting().get() != 0)
+            .min_by_key(|queue| rank(queue.tid()))
+    };
+    let longest = Peer::<PEERS>::every()
+        .filter_map(|peer| match peer.entry(entries) {
+            Entry::Linked(Linked {
+                carriage: Carriage::Held { since },
+                ..
+            }) => Some((*since, laid(peer)?)),
+            Entry::Linked(_) | Entry::Free => None,
+        })
+        .min_by_key(|(since, _)| *since);
+    let Some((_, queue)) = longest else {
+        return false;
+    };
+    let taken = port.withdraw(queue).is_some();
+    if taken {
+        report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));
     }
-
-    fn lifetime<'f>(
-        &mut self,
-        head: &'f Frame,
-        rest: impl Iterator<Item = &'f Frame>,
-    ) -> RemainingLifetime {
-        self.contention.lifetime(self.now, head, rest)
-    }
-
-    fn first(
-        &mut self,
-        head: &Frame,
-        _next: Option<&Frame>,
-    ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
-        if expired(
-            head,
-            self.now,
-            self.edca.msdu_lifetime(self.queue.category()),
-        ) {
-            self.head = Head::Expired;
-            return None;
-        }
-        // The plan is asked at each publication: the head's singles pick
-        // its stage of the plan as it is now. No plan sends nothing and the
-        // head waits; a plan shorter now than the head's single
-        // transmissions has spent them, and the head is withdrawn.
-        let Some(stage) = self
-            .rates
-            .single(self.queue.peer(), self.queue.tid())?
-            // A queue is a linked peer's, an individual address: each of
-            // its frames solicits an Ack.
-            .stage_at(head.singles, TxResponse::Ack)
-        else {
-            self.head = Head::RetryLimit;
-            return None;
-        };
-        // The access point's BSS is no HE BSS: it has no color, and no
-        // frame of its links goes in an HE PPDU.
-        Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
-    }
-
-    fn joins(&mut self, _record: &Frame) -> Joins {
-        // An access point's data goes as singles until its aggregation.
-        Joins::No
-    }
+    taken
 }
 
 /// The lanes of `receive` that took a number, for the search's key: the
@@ -4234,49 +3570,6 @@ impl GroupKey {
     }
 }
 
-/// What a search reads of a form's running part and of a link.
-#[cfg(test)]
-pub trait Keyed {
-    fn key(&self) -> std::string::String;
-}
-
-#[cfg(test)]
-impl<K: Ieee80211Capabilities> Keyed for StationPlaces<K> {
-    fn key(&self) -> std::string::String {
-        self.plane.key()
-    }
-}
-
-#[cfg(test)]
-impl<K, const PEERS: usize> Keyed for ApPlaces<K, PEERS> {
-    fn key(&self) -> std::string::String {
-        std::format!("{:?}|{:?}", self.generations, self.generation)
-    }
-}
-
-#[cfg(test)]
-impl<L: core::fmt::Debug> Keyed for StationEntry<L> {
-    fn key(&self) -> std::string::String {
-        std::format!("{:?}|{:?}", self.port, self.numbers.state_key())
-    }
-}
-
-#[cfg(test)]
-impl<L: core::fmt::Debug> Keyed for ClientEntry<L> {
-    fn key(&self) -> std::string::String {
-        let link = &self.link;
-        std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
-            link.client,
-            link.qos,
-            link.port,
-            link.numbers.state_key(),
-            self.heard,
-            self.told
-        )
-    }
-}
-
 #[cfg(test)]
 impl<
     'id,
@@ -4293,8 +3586,7 @@ impl<
     const WINDOW: usize,
 > engine!()
 where
-    F::Places<P::Caps, PEERS>: Keyed,
-    EntryOf<P, F, T>: Keyed,
+    LinkOf<P, F>: core::fmt::Debug,
     M: core::fmt::Debug,
 {
     /// The engine's whole state, read from its private fields, for the
@@ -4313,7 +3605,7 @@ where
                         .iter()
                         .map(|group| group.live().map(GroupKey::key))
                         .collect::<std::vec::Vec<_>>(),
-                    running.form.key()
+                    running.plane.key()
                 )
             };
         let mut key = std::format!(
@@ -4333,8 +3625,11 @@ where
                 Entry::Free => write!(key, "free;"),
                 Entry::Linked(linked) => write!(
                     key,
-                    "{}|{:?}|{:?}|{:?};",
-                    linked.link.key(),
+                    "{:?}|{:?}|{:?}|{:?}|{:?}|{:?};",
+                    linked.port,
+                    linked.numbers.state_key(),
+                    // A station is told of no client's state.
+                    (PEERS > 1).then_some((linked.heard, linked.told)),
                     // Of one peer no other is held before it.
                     (linked.carriage.is(), (PEERS > 1).then_some(linked.carriage)),
                     linked.hold,
