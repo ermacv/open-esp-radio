@@ -589,7 +589,10 @@ fn a_channel_tuned_is_every_later_view_s() {
         assert_eq!(tuned.channel(), FOURTEEN);
         assert_eq!(tuned.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
         assert_eq!(number(tuned.calibration_snapshot()), 14);
-        let closed = tuned.close(sensor).expect("the close ends");
+        // The place's word, not the view's alone.
+        let lent_again = open(&mut phy);
+        assert_eq!(lent_again.channel(), FOURTEEN);
+        let closed = lent_again.close(sensor).expect("the close ends");
         assert_eq!(closed.channel(), FOURTEEN);
         assert_eq!(closed.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
         let woken = run(closed.wake()).expect("the wake ends");
