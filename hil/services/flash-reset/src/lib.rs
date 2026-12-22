@@ -24,7 +24,9 @@
 //! And (tasks/711, Q3) whether a load reads the flash while core 0's
 //! instruction bus to the cache is shut, as the bootstrap's timing sweep
 //! would with one suspension for all its pages: [`ReadShut`] runs the
-//! reads, [`ReadPage`] gives each one's words.
+//! reads into a record that outlives a reset, [`ReadShutRecord`] and
+//! [`ReadPage`] give it back, also to the boot after one the fetch's
+//! resumption ended.
 //!
 //! The take and the shut reads keep the controllers' parts for good: the
 //! requests that read or reset them answer `Driven` from then on.
@@ -55,6 +57,7 @@ oer_protocols_hil_protocol::messages! {
     endpoint ReadFlash = "flash-reset/read-flash" => FlashRead;
     endpoint Take = "flash-reset/take" => Taken;
     endpoint ReadShut = "flash-reset/read-shut" => ShutRead;
+    endpoint ReadShutRecord = "flash-reset/read-shut-record" => ShutRecordRead;
     endpoint ReadPage = "flash-reset/read-page" => PageRead;
     topic WordsRead = "flash-reset/words";
     topic RecordRead = "flash-reset/record";
@@ -63,6 +66,7 @@ oer_protocols_hil_protocol::messages! {
     topic MmuEntries = "flash-reset/mmu-entries";
     topic FlashRead = "flash-reset/flash-read";
     topic ShutRead = "flash-reset/shut-read";
+    topic ShutRecordRead = "flash-reset/shut-record";
     topic PageRead = "flash-reset/page-read";
 }
 
@@ -121,6 +125,11 @@ pub struct ReadFlash {
 /// answers with other words than `second` holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadShut {
+    /// The host's number of this request, which the record repeats: a
+    /// record of an earlier one is told by it.
+    pub run: u32,
+    /// How the instruction bus is opened after the loads.
+    pub opening: Opening,
     /// An entry of the flash MMU that maps nothing.
     pub entry: u16,
     /// Two pages of the flash, in the MMU's pages.
@@ -130,7 +139,23 @@ pub struct ReadShut {
     pub offset: u32,
 }
 
-/// The words `read` answered in the last [`ReadShut`]; zeros before one.
+/// What the instruction bus's opening does after the bootstrap's own
+/// resumption, which ends with the store that opens it, before the
+/// function in SRAM returns to code fetched over that bus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Opening {
+    /// The bus's word is read back.
+    ReadBack,
+    /// The bus's word is read back, then 20 us pass.
+    ReadBackAndSettle,
+}
+
+/// Read the record of the last [`ReadShut`], of this boot or an earlier one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadShutRecord;
+
+/// The words `read` answered in the recorded [`ReadShut`]; zeros for a read
+/// it did not reach.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadPage {
     pub read: Read,
@@ -285,8 +310,8 @@ pub enum Taken {
 /// The shut reads' answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum ShutRead {
-    /// Every read ended: the cycles of each one's loads.
-    Done(LoadCycles),
+    /// Every read ended: the record holds what each answered.
+    Done,
     /// The entry, a page or the offset is outside the MMU's window.
     OutOfWindow,
     /// The entry maps a page already: nothing was written.
@@ -294,6 +319,8 @@ pub enum ShutRead {
     /// A command, a wait or an entry's write failed; the entry may be
     /// left mapped.
     Failed(ShutFailure),
+    /// The record is held: no request leaves it so.
+    RecordHeld,
     /// The driver holds the controllers.
     Driven,
 }
@@ -305,6 +332,76 @@ pub struct LoadCycles {
     pub kept: u32,
     pub shut: u32,
     pub reopened: u32,
+}
+
+/// The record's answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ShutRecordRead {
+    Read(ShutRecord),
+    /// The memory holds no record: a step or a bus's state in it is none of
+    /// the names.
+    None,
+}
+
+/// What the shut reads wrote as they went, each word before the step that
+/// names it, in memory a reset keeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ShutRecord {
+    pub run: u32,
+    /// The last step reached.
+    pub step: ShutStep,
+    /// The instruction bus as read back after the suspension, before the
+    /// loads: from [`ShutStep::Suspended`] on.
+    pub while_loading: Option<Bus>,
+    /// And after the store that opens it: from [`ShutStep::Opened`] on.
+    pub after_opening: Option<Bus>,
+    /// A bit a word of the page, the first the lowest of the first: the
+    /// loaded word is the command port's.
+    pub equal: [u32; 2],
+    /// The first word that is not: the loaded one, and the command port's.
+    pub differs: Option<Differs>,
+    /// The loads' cycles; zero for a read not reached.
+    pub cycles: LoadCycles,
+}
+
+/// A word that is not the wanted one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Differs {
+    /// Its number in the page.
+    pub word: u32,
+    pub loaded: u32,
+    pub wanted: u32,
+}
+
+/// Core 0's instruction bus to the cache.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Bus {
+    Open,
+    Shut,
+}
+
+/// The steps of [`ReadShut`], in their order. From [`Self::Suspending`] to
+/// [`Self::Opened`] each is written from SRAM.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, Schema)]
+pub enum ShutStep {
+    /// The request came; the record is cleared.
+    Begun,
+    /// The reads before the suspension ended.
+    Suspending,
+    /// A wait of the suspension failed: no load ran, the bus was opened.
+    Refused,
+    /// The fetch is suspended.
+    Suspended,
+    /// The loads ended, the bus still shut.
+    Loaded,
+    /// The words were compared, the bus still shut.
+    Compared,
+    /// The bus was opened, as [`Opening`] says; the function is to return.
+    Opened,
+    /// The code fetched over the bus runs again.
+    Returned,
+    /// The loads after it ended.
+    Ended,
 }
 
 /// Where the shut reads ended early.
@@ -361,6 +458,7 @@ oer_protocols_hil_agent::service! {
         ReadFlash(ReadFlash) => command read_flash,
         Take(Take) => command take,
         ReadShut(ReadShut) => command read_shut,
+        ReadShutRecord(ReadShutRecord) => command read_shut_record,
         ReadPage(ReadPage) => command read_page,
     }
 }

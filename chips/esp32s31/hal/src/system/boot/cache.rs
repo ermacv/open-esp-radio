@@ -1,5 +1,7 @@
 //! The L1 cache owner: core 0's fetch suspension and the sync engine.
 
+/// The model's name of an instruction bus's access to the cache.
+pub use oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess;
 use oer_chips_family_boot::{
     Access, Busy,
     cache::{
@@ -50,6 +52,12 @@ impl CacheRegisters {
     pub(crate) fn new(cache: CacheBoot) -> Self {
         Self(cache)
     }
+
+    /// Instruction bus 0's access to the cache, as the word reads now.
+    #[inline(always)]
+    pub fn instruction_bus(&self) -> IbusAccess {
+        self.0.read_l1_icache_ctrl().l1_icache_shut_ibus0()
+    }
 }
 
 /// Core 0's instruction-fetch suspension on the L1 cache: instruction bus
@@ -67,9 +75,9 @@ impl<P: Placement> FetchSuspendRegisters for CacheRegisters<P> {
     fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
         // The family's cache contract says the bus's state as a `bool`.
         let access = if shut {
-            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled
+            IbusAccess::Disabled
         } else {
-            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled
+            IbusAccess::Enabled
         };
         self.0.modify_l1_icache_ctrl(|w| {
             w.set_l1_icache_shut_ibus0(access);
@@ -155,9 +163,9 @@ impl<P: Placement> SecondaryFetchRegisters for CacheRegisters<P> {
     ) {
         // The family's cache contract says the bus's state as a `bool`.
         let access = if shut {
-            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled
+            IbusAccess::Disabled
         } else {
-            oer_chips_esp32s31_pac::cache::dictionaries::IbusAccess::Enabled
+            IbusAccess::Enabled
         };
         match hart {
             crate::system::platform::SecondaryHart::H1 => self.0.modify_l1_icache_ctrl(|w| {

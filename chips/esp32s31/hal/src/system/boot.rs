@@ -18,7 +18,7 @@ mod soc;
 pub use analog_clock::{
     AnalogBus, AnalogBusOn, AnalogFault, AnalogMasterClock, AnalogMasterClockOn,
 };
-pub use cache::{CacheMap, CacheRegisters};
+pub use cache::{CacheMap, CacheRegisters, IbusAccess};
 pub use clock::{
     CPU_RATES, FASTEST_CPU, LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock,
     SLOWEST_CPU, XTAL_HZ,

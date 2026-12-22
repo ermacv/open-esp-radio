@@ -8,25 +8,32 @@
 //! follow with no line dropped show whether such a line answers; the lines
 //! are dropped before the loads under the suspension, whose words are then
 //! the second page's only if they came from the flash.
+//!
+//! What was read is written to a record in memory a reset keeps, step by
+//! step, before the bus opens again: the return into code fetched over it
+//! may fault, and the host then asks the next boot for the record.
 
 use oer_chips_esp32s31_drivers_flash::{BootReader, WINDOW};
 use oer_chips_esp32s31_hal::system::boot::{
-    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, FlashGeometry, SUSPEND_WAITS,
+    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, FlashGeometry, IbusAccess,
+    SUSPEND_WAITS,
 };
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_chips_family_boot::Access;
-use oer_chips_family_boot::cache::{invalidate_data, with_fetch_suspended};
+use oer_chips_family_boot::cache::{invalidate_data, resume_fetch, suspend_fetch};
 use oer_chips_family_boot::flash::{self, FlashPort};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
 use oer_hil_services_flash_reset::{
-    FlashPage, HALF_WORDS, LoadCycles, Read, ReadShut, ShutFailure, ShutRead,
+    Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
+    ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
 use oer_portable_bounded::bits::U32;
+use oer_portable_mmio::{read_volatile, write_volatile};
 use oer_portable_time::Duration;
 
-use crate::words::Cycles;
+use crate::words::{CYCLES_A_MICROSECOND, Cycles};
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -40,9 +47,42 @@ const BUDGET: BootBudget = const {
     }
 };
 
-/// Each read's words, zeros until it ran.
-#[derive(Default)]
-pub struct Pages {
+/// The settle of [`Opening::ReadBackAndSettle`]: 20 us, the longest a level
+/// is held by a spin.
+const SETTLE_CYCLES: u32 = 20 * CYCLES_A_MICROSECOND;
+
+/// The record's step before any: what a cleared record holds.
+const NO_STEP: u32 = 0;
+/// The record's bus not read yet, open and shut.
+const NOT_READ: u32 = 0;
+const OPEN: u32 = 1;
+const SHUT: u32 = 2;
+/// The record's number of the first differing word when none does.
+const NONE_DIFFERS: u32 = u32::MAX;
+
+oer_chips_family_platform_runtime::retained_static! {
+    /// The last request's record. One task runs the requests, so the claim
+    /// is always free; a boot frees it.
+    static RECORD: Record;
+}
+
+/// What the reads wrote as they went. Every field is a word, since the memory
+/// holds whatever an earlier boot, or none, left.
+#[derive(Clone, Copy, bytemuck::AnyBitPattern)]
+#[repr(C)]
+struct Record {
+    run: u32,
+    step: u32,
+    while_loading: u32,
+    after_opening: u32,
+    equal: [u32; 2],
+    differs_at: u32,
+    differs_loaded: u32,
+    differs_wanted: u32,
+    open_cycles: u32,
+    kept_cycles: u32,
+    shut_cycles: u32,
+    reopened_cycles: u32,
     first_by_command: FlashPage,
     second_by_command: FlashPage,
     open: FlashPage,
@@ -51,17 +91,132 @@ pub struct Pages {
     reopened: FlashPage,
 }
 
-impl Pages {
-    /// The words of `read`.
-    pub const fn of(&self, read: Read) -> &FlashPage {
-        match read {
-            Read::FirstByCommand => &self.first_by_command,
-            Read::SecondByCommand => &self.second_by_command,
-            Read::Open => &self.open,
-            Read::Kept => &self.kept,
-            Read::Shut => &self.shut,
-            Read::Reopened => &self.reopened,
+impl Record {
+    /// The record of `run` before its first step. No field is left from an
+    /// earlier request.
+    const fn cleared(run: u32) -> Self {
+        const PAGE: FlashPage = [[0; HALF_WORDS]; 2];
+        Self {
+            run,
+            step: NO_STEP,
+            while_loading: NOT_READ,
+            after_opening: NOT_READ,
+            equal: [0; 2],
+            differs_at: NONE_DIFFERS,
+            differs_loaded: 0,
+            differs_wanted: 0,
+            open_cycles: 0,
+            kept_cycles: 0,
+            shut_cycles: 0,
+            reopened_cycles: 0,
+            first_by_command: PAGE,
+            second_by_command: PAGE,
+            open: PAGE,
+            kept: PAGE,
+            shut: PAGE,
+            reopened: PAGE,
         }
+    }
+
+    /// The step reached, stored after what it names and read back, so that
+    /// it lies in the memory before the next register's write.
+    #[inline(always)]
+    fn reached(&mut self, step: ShutStep) {
+        write_volatile(&mut self.step, code(step));
+        let _ = read_volatile(&self.step);
+    }
+}
+
+/// The step as the record holds it: never [`NO_STEP`].
+#[inline(always)]
+const fn code(step: ShutStep) -> u32 {
+    match step {
+        ShutStep::Begun => 1,
+        ShutStep::Suspending => 2,
+        ShutStep::Refused => 3,
+        ShutStep::Suspended => 4,
+        ShutStep::Loaded => 5,
+        ShutStep::Compared => 6,
+        ShutStep::Opened => 7,
+        ShutStep::Returned => 8,
+        ShutStep::Ended => 9,
+    }
+}
+
+/// The bus as the record holds it.
+#[inline(always)]
+const fn bus_code(access: IbusAccess) -> u32 {
+    match access {
+        IbusAccess::Enabled => OPEN,
+        IbusAccess::Disabled => SHUT,
+    }
+}
+
+/// The bus a record's word names; `None` for a word that names none.
+const fn bus(word: u32) -> Option<Option<Bus>> {
+    match word {
+        NOT_READ => Some(None),
+        OPEN => Some(Some(Bus::Open)),
+        SHUT => Some(Some(Bus::Shut)),
+        _ => None,
+    }
+}
+
+/// The record as the service carries it.
+pub fn record() -> ShutRecordRead {
+    match RECORD.try_lock().and_then(|record| carried(&record)) {
+        Some(record) => ShutRecordRead::Read(record),
+        None => ShutRecordRead::None,
+    }
+}
+
+fn carried(record: &Record) -> Option<ShutRecord> {
+    let step = [
+        ShutStep::Begun,
+        ShutStep::Suspending,
+        ShutStep::Refused,
+        ShutStep::Suspended,
+        ShutStep::Loaded,
+        ShutStep::Compared,
+        ShutStep::Opened,
+        ShutStep::Returned,
+        ShutStep::Ended,
+    ]
+    .into_iter()
+    .find(|step| code(*step) == record.step)?;
+    Some(ShutRecord {
+        run: record.run,
+        step,
+        while_loading: bus(record.while_loading)?,
+        after_opening: bus(record.after_opening)?,
+        equal: record.equal,
+        differs: (record.differs_at != NONE_DIFFERS).then_some(Differs {
+            word: record.differs_at,
+            loaded: record.differs_loaded,
+            wanted: record.differs_wanted,
+        }),
+        cycles: LoadCycles {
+            open: record.open_cycles,
+            kept: record.kept_cycles,
+            shut: record.shut_cycles,
+            reopened: record.reopened_cycles,
+        },
+    })
+}
+
+/// The recorded words of `read`; zeros if the record is held, which no
+/// request finds.
+pub fn page(read: Read) -> FlashPage {
+    let Some(record) = RECORD.try_lock() else {
+        return FlashPage::default();
+    };
+    match read {
+        Read::FirstByCommand => record.first_by_command,
+        Read::SecondByCommand => record.second_by_command,
+        Read::Open => record.open,
+        Read::Kept => record.kept,
+        Read::Shut => record.shut,
+        Read::Reopened => record.reopened,
     }
 }
 
@@ -73,6 +228,22 @@ impl FlashPort for Port {
 
     fn command_port(&mut self, _: Access<'_>) -> &mut FlashCommandPort {
         &mut self.0
+    }
+}
+
+/// The controllers' blocks the reads go through, made of the parts by the
+/// first request and kept for the next one.
+pub struct Blocks {
+    controller: FlashController,
+    port: Port,
+}
+
+impl Blocks {
+    pub fn new(parts: FlashParts) -> Self {
+        Self {
+            controller: FlashController::new(parts.cache_side),
+            port: Port(FlashCommandPort::new(parts.command_port)),
+        }
     }
 }
 
@@ -116,36 +287,96 @@ impl Place {
 }
 
 /// The words of the flash page at `address` of the window, by loads, and
-/// the hart's cycles they took.
+/// the hart's cycles they took. The words' stores are volatile: they lie in
+/// `words` before the step that names them.
 #[inline(always)]
 fn load(address: u32, words: &mut FlashPage) -> u32 {
     let start = oer_portable_riscv::cycle32();
     let mut at = address;
     for word in words.iter_mut().flatten() {
-        *word = crate::window::read(at);
+        write_volatile(word, crate::window::read(at));
         at = at.wrapping_add(4);
     }
     oer_portable_riscv::cycle32().wrapping_sub(start)
 }
 
-/// A page's words by loads with core 0's instruction fetch suspended, by
-/// the bootstrap's own suspension and waits: its bus to the cache shut, its engines idle, its cache frozen
-/// and thawed; the fetch resumed after the last load. `None` if a wait
-/// failed.
+/// The second page's words by loads with core 0's instruction fetch
+/// suspended, by the bootstrap's own suspension and waits, then compared
+/// with the command port's and recorded, all with the bus still shut; then
+/// the fetch resumed by the bootstrap's own resumption and what `opening`
+/// adds. `None` if a wait failed.
 ///
 /// The runtime's code lies in PSRAM and is fetched over the bus this
 /// shuts, so this function lies in SRAM and reaches nothing outside it
-/// (the image's hot-reach report). Its stack and `words` lie in PSRAM,
-/// which the data bus keeps reaching. It runs with the hart's interrupts
-/// masked.
+/// (the image's hot-reach report). Its stack lies in PSRAM, which the data
+/// bus keeps reaching; the record in the retained memory, which no cache
+/// serves. It runs with the hart's interrupts masked.
 #[oer_portable_hot::hot(1)]
 fn load_shut(
     cache: &mut CacheRegisters,
     address: u32,
-    words: &mut FlashPage,
+    record: &mut Record,
+    opening: Opening,
     deadline: &BootDeadline<'_, Cycles>,
-) -> Option<u32> {
-    with_fetch_suspended(cache, SUSPEND_WAITS, deadline, || load(address, words)).ok()
+) -> Option<()> {
+    record.reached(ShutStep::Suspending);
+    let loaded = match suspend_fetch(cache, SUSPEND_WAITS, deadline) {
+        Ok(suspended) => {
+            write_volatile(&mut record.while_loading, bus_code(cache.instruction_bus()));
+            record.reached(ShutStep::Suspended);
+            let cycles = load(address, &mut record.shut);
+            write_volatile(&mut record.shut_cycles, cycles);
+            record.reached(ShutStep::Loaded);
+            compare(record);
+            record.reached(ShutStep::Compared);
+            resume_fetch(cache, suspended);
+            Some(())
+        }
+        Err(_) => None,
+    };
+    write_volatile(&mut record.after_opening, bus_code(cache.instruction_bus()));
+    match opening {
+        Opening::ReadBack => {}
+        Opening::ReadBackAndSettle => {
+            let opened = oer_portable_riscv::cycle32();
+            while oer_portable_riscv::cycle32().wrapping_sub(opened) < SETTLE_CYCLES {}
+        }
+    }
+    record.reached(match loaded {
+        Some(()) => ShutStep::Opened,
+        None => ShutStep::Refused,
+    });
+    loaded
+}
+
+/// The words loaded under the suspension against the command port's: a bit a
+/// word that is equal, and the first that is not.
+#[inline(always)]
+fn compare(record: &mut Record) {
+    let mut number = 0_u32;
+    let mut differs = false;
+    for ((equal, loaded), wanted) in record
+        .equal
+        .iter_mut()
+        .zip(&record.shut)
+        .zip(&record.second_by_command)
+    {
+        let mut mask = 0_u32;
+        let mut bit = 1_u32;
+        for (loaded, wanted) in loaded.iter().zip(wanted) {
+            if *loaded == *wanted {
+                mask |= bit;
+            } else if !differs {
+                differs = true;
+                write_volatile(&mut record.differs_at, number);
+                write_volatile(&mut record.differs_loaded, *loaded);
+                write_volatile(&mut record.differs_wanted, *wanted);
+            }
+            bit = bit.wrapping_shl(1);
+            number = number.wrapping_add(1);
+        }
+        write_volatile(equal, mask);
+    }
 }
 
 /// The data cache's lines of the flash page at `address` dropped.
@@ -172,44 +403,41 @@ fn map(controller: &mut FlashController, entry: EntryIndex, page: Page) -> Optio
     (controller.read_entry(entry) == Some(page)).then_some(())
 }
 
-/// A request's reads, in the order of [`Read`], into `pages`: the command
+/// A request's reads, in the order of [`Read`], into the record: the command
 /// port's, then the loads with the hart's interrupts masked. The entry is
 /// left free, unless a step failed.
 pub fn read(
-    parts: FlashParts,
+    blocks: &mut Blocks,
     cache: &mut CacheRegisters,
     place: &Place,
-    pages: &mut Pages,
+    request: ReadShut,
 ) -> ShutRead {
-    *pages = Pages::default();
-    let mut controller = FlashController::new(parts.cache_side);
-    if controller.read_entry(place.entry).is_some() {
+    let Some(mut record) = RECORD.try_lock() else {
+        return ShutRead::RecordHeld;
+    };
+    *record = Record::cleared(request.run);
+    record.reached(ShutStep::Begun);
+    if blocks.controller.read_entry(place.entry).is_some() {
         return ShutRead::Occupied;
     }
-    match reads(
-        &mut controller,
-        Port(FlashCommandPort::new(parts.command_port)),
-        cache,
-        place,
-        pages,
-    ) {
-        Ok(cycles) => ShutRead::Done(cycles),
+    match reads(blocks, cache, place, request.opening, &mut record) {
+        Ok(()) => ShutRead::Done,
         Err(failure) => ShutRead::Failed(failure),
     }
 }
 
 fn reads(
-    controller: &mut FlashController,
-    mut port: Port,
+    Blocks { controller, port }: &mut Blocks,
     cache: &mut CacheRegisters,
     place: &Place,
-    pages: &mut Pages,
-) -> Result<LoadCycles, ShutFailure> {
+    opening: Opening,
+    record: &mut Record,
+) -> Result<(), ShutFailure> {
     let clock = Cycles::since(oer_portable_riscv::cycle32());
     let deadline = BootDeadline::start(&clock, BUDGET);
     for (page, words) in [
-        (place.first, &mut pages.first_by_command),
-        (place.second, &mut pages.second_by_command),
+        (place.first, &mut record.first_by_command),
+        (place.second, &mut record.second_by_command),
     ] {
         let mut from = place.flash(page).ok_or(ShutFailure::Command)?;
         // The flash up to the page's end, the bound of its reads: the page is
@@ -218,7 +446,7 @@ fn reads(
             capacity: from.checked_add(PAGE_BYTES).ok_or(ShutFailure::Command)?,
         };
         for half in words {
-            flash::read::<BootReader, _, _>(&mut port, flash, from, half, COMMAND_WAIT, &deadline)
+            flash::read::<BootReader, _, _>(port, flash, from, half, COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
             from = from.wrapping_add(HALF_WORDS as u32 * 4);
         }
@@ -226,20 +454,17 @@ fn reads(
     oer_portable_riscv::interrupt_free(|| {
         map(controller, place.entry, place.first).ok_or(ShutFailure::Entry)?;
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        let open = load(place.address, &mut pages.open);
+        record.open_cycles = load(place.address, &mut record.open);
         map(controller, place.entry, place.second).ok_or(ShutFailure::Entry)?;
-        let kept = load(place.address, &mut pages.kept);
+        record.kept_cycles = load(place.address, &mut record.kept);
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        let shut = load_shut(cache, place.address, &mut pages.shut, &deadline)
+        load_shut(cache, place.address, record, opening, &deadline)
             .ok_or(ShutFailure::Suspension)?;
+        record.reached(ShutStep::Returned);
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        let reopened = load(place.address, &mut pages.reopened);
+        record.reopened_cycles = load(place.address, &mut record.reopened);
         controller.write_entry(place.entry, None);
-        Ok(LoadCycles {
-            open,
-            kept,
-            shut,
-            reopened,
-        })
+        record.reached(ShutStep::Ended);
+        Ok(())
     })
 }

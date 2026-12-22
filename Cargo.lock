@@ -2173,6 +2173,7 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-flash-reset"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-chips-esp32s31-drivers-flash",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
@@ -2194,6 +2195,7 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-hot",
+ "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
  "oer-protocols-hil-agent",

@@ -16,8 +16,8 @@ use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_family_platform_executor::Executor;
 use oer_hil_services_flash_reset::{
-    self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead, Taken,
-    WordsRead,
+    self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
+    ShutRecordRead, Taken, WordsRead,
 };
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
@@ -115,7 +115,6 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
             flash: Controllers::AtRest(flash),
             clocks,
             cache,
-            pages: crate::shut::Pages::default(),
         },
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
@@ -175,16 +174,16 @@ struct Owner {
     flash: Controllers,
     clocks: BootClocks,
     cache: CacheRegisters,
-    /// The words of the last shut reads.
-    pages: crate::shut::Pages,
 }
 
 /// Who holds the flash controllers' parts.
 enum Controllers {
     /// The probe, as the adoption handed them: their words are read.
     AtRest(FlashParts),
-    /// The flash driver since the take, or the blocks the shut reads made
-    /// of the parts, for the rest of the boot.
+    /// The blocks the first shut reads made of the parts, which the next
+    /// ones go through.
+    Blocks(crate::shut::Blocks),
+    /// The flash driver since the take, for the rest of the boot.
     Driven,
 }
 
@@ -192,7 +191,7 @@ impl service::Commander for Owner {
     async fn read_words(&mut self, _: service::ReadWords) -> WordsRead {
         match &self.flash {
             Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash, &self.clocks)),
-            Controllers::Driven => WordsRead::Driven,
+            Controllers::Blocks(_) | Controllers::Driven => WordsRead::Driven,
         }
     }
 
@@ -242,17 +241,26 @@ impl service::Commander for Owner {
         let Some(place) = crate::shut::Place::of(request) else {
             return ShutRead::OutOfWindow;
         };
-        let Controllers::AtRest(parts) = core::mem::replace(&mut self.flash, Controllers::Driven)
-        else {
+        // A block gives no part back: from here on the parts are the
+        // blocks', for the next request too.
+        self.flash = match core::mem::replace(&mut self.flash, Controllers::Driven) {
+            Controllers::AtRest(parts) => Controllers::Blocks(crate::shut::Blocks::new(parts)),
+            held => held,
+        };
+        let Controllers::Blocks(blocks) = &mut self.flash else {
             return ShutRead::Driven;
         };
-        crate::shut::read(parts, &mut self.cache, &place, &mut self.pages)
+        crate::shut::read(blocks, &mut self.cache, &place, request)
+    }
+
+    async fn read_shut_record(&mut self, _: service::ReadShutRecord) -> ShutRecordRead {
+        crate::shut::record()
     }
 
     async fn read_page(&mut self, request: service::ReadPage) -> PageRead {
         PageRead {
             read: request.read,
-            words: *self.pages.of(request.read),
+            words: crate::shut::page(request.read),
         }
     }
 

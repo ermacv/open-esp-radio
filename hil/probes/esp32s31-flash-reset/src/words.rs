@@ -251,7 +251,7 @@ impl Cycles {
 }
 
 /// The CPU's cycles in a microsecond.
-const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
+pub const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
 
 impl oer_portable_clock::Clock for Cycles {
     #[inline(always)]

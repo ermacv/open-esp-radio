@@ -1,3 +1,5 @@
+use oer_hil_services_flash_reset::{Differs, LoadCycles};
+
 use super::*;
 
 #[test]
@@ -31,7 +33,7 @@ fn every_step_has_its_own_stall_verdict() {
         Step::FlashAfter,
         Step::Take,
         Step::FlashTaken,
-        Step::Shut,
+        Step::ShutRecord,
         Step::Page,
     ];
     let names = steps.map(Step::stalled);
@@ -124,69 +126,148 @@ fn the_valid_entries_are_found_by_their_bit_and_keep_their_page() {
     assert_eq!(valid_entries(&entries), (vec![(1, 5), (3, PAGE)], 3));
 }
 
-/// The reads of a board whose loads reach the flash with the bus shut.
-fn reached() -> ShutPages {
+/// The reads of a board whose loads reach the flash with the bus shut and
+/// whose request came back.
+fn reached() -> (ShutRecord, ShutPages) {
     let words = |from: u32| (from..from + 64).collect::<Vec<_>>();
-    ShutPages {
-        first: words(0x100),
-        second: words(0x200),
-        open: words(0x100),
-        kept: words(0x100),
-        shut: words(0x200),
-        reopened: words(0x200),
-    }
+    (
+        ShutRecord {
+            run: 7,
+            step: ShutStep::Ended,
+            while_loading: Some(Bus::Shut),
+            after_opening: Some(Bus::Open),
+            equal: [u32::MAX; 2],
+            differs: None,
+            cycles: LoadCycles {
+                open: 1,
+                kept: 1,
+                shut: 1,
+                reopened: 1,
+            },
+        },
+        ShutPages {
+            first: words(0x100),
+            second: words(0x200),
+            open: words(0x100),
+            kept: words(0x100),
+            shut: words(0x200),
+            reopened: words(0x200),
+        },
+    )
 }
 
-/// The verdict once `change` altered the reads.
-fn verdict_of(change: impl FnOnce(&mut ShutPages)) -> Result<&'static str, &'static str> {
-    let mut pages = reached();
-    change(&mut pages);
-    shut_verdict(&pages)
+/// The loads' verdict once `change` altered the record and its words.
+fn loads_of(
+    change: impl FnOnce(&mut ShutRecord, &mut ShutPages),
+) -> Result<&'static str, &'static str> {
+    let (mut record, mut pages) = reached();
+    change(&mut record, &mut pages);
+    loads_verdict(&record, &pages)
+}
+
+/// The opening's verdict of `ending` once `change` altered them.
+fn opening_of(
+    ending: Ending,
+    change: impl FnOnce(&mut ShutRecord, &mut ShutPages),
+) -> Result<&'static str, &'static str> {
+    let (mut record, mut pages) = reached();
+    change(&mut record, &mut pages);
+    opening_verdict(ending, &record, &pages)
 }
 
 #[test]
 fn loads_with_the_bus_shut_pass_only_with_every_word_of_the_command_port() {
-    assert_eq!(shut_verdict(&reached()), Ok("equal"));
+    assert_eq!(loads_of(|_, _| {}), Ok("equal"));
     assert_eq!(
-        verdict_of(|pages| pages.shut[63] ^= 1),
+        loads_of(|_, pages| pages.shut[63] ^= 1),
         Err("another-word-with-the-bus-shut")
     );
     assert_eq!(
-        verdict_of(|pages| pages.shut.fill(0)),
+        loads_of(|_, pages| pages.shut.fill(0)),
         Err("another-word-with-the-bus-shut")
     );
     assert_eq!(
-        verdict_of(|pages| pages.shut = pages.first.clone()),
+        loads_of(|_, pages| pages.shut = pages.first.clone()),
         Err("answered-from-the-cache")
     );
     // One line kept of the first page is another word, not a pass.
     assert_eq!(
-        verdict_of(|pages| pages.shut[16..32].copy_from_slice(&pages.first[16..32])),
+        loads_of(|_, pages| pages.shut[16..32].copy_from_slice(&pages.first[16..32])),
         Err("another-word-with-the-bus-shut")
     );
 }
 
 #[test]
-fn a_run_whose_controls_do_not_hold_is_no_pass() {
+fn loads_are_judged_by_the_record_whatever_the_opening_did() {
+    // The return faulted: the loads after it never ran.
     assert_eq!(
-        verdict_of(|pages| {
+        loads_of(|record, pages| {
+            record.step = ShutStep::Opened;
+            pages.reopened.fill(0);
+        }),
+        Ok("equal")
+    );
+    assert_eq!(
+        loads_of(|record, _| record.step = ShutStep::Compared),
+        Ok("equal")
+    );
+    // The words are there, and the comparison did not end.
+    assert_eq!(
+        loads_of(|record, _| record.step = ShutStep::Loaded),
+        Err("loads-not-ended")
+    );
+    assert_eq!(
+        loads_of(|record, _| record.step = ShutStep::Refused),
+        Err("suspension-refused")
+    );
+}
+
+#[test]
+fn loads_over_a_bus_not_read_back_shut_are_no_pass() {
+    for bus in [Some(Bus::Open), None] {
+        assert_eq!(
+            loads_of(|record, _| record.while_loading = bus),
+            Err("bus-not-shut")
+        );
+    }
+}
+
+#[test]
+fn the_device_s_own_comparison_has_to_agree() {
+    assert_eq!(
+        loads_of(|record, _| record.equal[1] = u32::MAX >> 1),
+        Err("record-disagrees-with-its-words")
+    );
+    assert_eq!(
+        loads_of(|record, _| record.differs = Some(Differs {
+            word: 3,
+            loaded: 0,
+            wanted: 1
+        })),
+        Err("record-disagrees-with-its-words")
+    );
+}
+
+#[test]
+fn loads_whose_controls_do_not_hold_are_no_pass() {
+    assert_eq!(
+        loads_of(|_, pages| {
             pages.second.fill(0);
             pages.shut.fill(0);
-            pages.reopened.fill(0);
         }),
         Err("no-reference")
     );
     // One erased line of the reference.
     assert_eq!(
-        verdict_of(|pages| {
-            for words in [&mut pages.second, &mut pages.shut, &mut pages.reopened] {
+        loads_of(|_, pages| {
+            for words in [&mut pages.second, &mut pages.shut] {
                 words[48..].fill(u32::MAX);
             }
         }),
         Err("no-reference")
     );
     assert_eq!(
-        verdict_of(|pages| {
+        loads_of(|_, pages| {
             for words in [&mut pages.first, &mut pages.open, &mut pages.kept] {
                 words[..16].copy_from_slice(&(0x200..0x210).collect::<Vec<_>>());
             }
@@ -194,30 +275,85 @@ fn a_run_whose_controls_do_not_hold_is_no_pass() {
         Err("pages-alike")
     );
     assert_eq!(
-        verdict_of(|pages| pages.open[0] = 0),
+        loads_of(|_, pages| pages.open[0] = 0),
         Err("open-loads-read-another-word")
     );
     assert_eq!(
-        verdict_of(|pages| pages.kept = pages.second.clone()),
+        loads_of(|_, pages| pages.kept = pages.second.clone()),
         Err("kept-lines-not-shown")
     );
     assert_eq!(
-        verdict_of(|pages| pages.reopened[0] = 0),
-        Err("reopened-loads-read-another-word")
-    );
-    assert_eq!(
-        verdict_of(|pages| {
+        loads_of(|_, pages| {
             for words in [
                 &mut pages.first,
                 &mut pages.second,
                 &mut pages.open,
                 &mut pages.kept,
                 &mut pages.shut,
-                &mut pages.reopened,
             ] {
                 words.clear();
             }
         }),
         Err("no-reference")
     );
+}
+
+#[test]
+fn an_opening_passes_only_if_the_request_came_back_and_loads_read_on() {
+    let done = Ending::Answered(ShutRead::Done);
+    assert_eq!(opening_of(done, |_, _| {}), Ok("returned"));
+    // What the loads read with the bus shut is not the opening's matter.
+    assert_eq!(
+        opening_of(done, |_, pages| pages.shut.fill(0)),
+        Ok("returned")
+    );
+    assert_eq!(
+        opening_of(done, |record, _| record.after_opening = Some(Bus::Shut)),
+        Err("returned-with-the-bus-reading-shut")
+    );
+    assert_eq!(
+        opening_of(done, |_, pages| pages.reopened[5] = 0),
+        Err("returned-and-read-another-word")
+    );
+    assert_eq!(
+        opening_of(Ending::Answered(ShutRead::Occupied), |_, _| {}),
+        Err("not-asked")
+    );
+}
+
+#[test]
+fn a_request_that_did_not_come_back_names_where_the_record_ends() {
+    for (ending, step, verdict) in [
+        (
+            Ending::Restarted,
+            ShutStep::Suspended,
+            "ended-before-the-opening",
+        ),
+        (
+            Ending::Stalled,
+            ShutStep::Compared,
+            "ended-before-the-opening",
+        ),
+        (Ending::Restarted, ShutStep::Opened, "faulted-at-the-return"),
+        (Ending::Stalled, ShutStep::Opened, "stalled-at-the-return"),
+        (
+            Ending::Restarted,
+            ShutStep::Returned,
+            "ended-after-the-return",
+        ),
+    ] {
+        assert_eq!(
+            opening_of(ending, |record, _| record.step = step),
+            Err(verdict)
+        );
+    }
+}
+
+#[test]
+fn the_reads_of_a_session_have_numbers_and_places_of_their_own() {
+    let boot = 0x1122_3344_ffff_ffff;
+    assert_eq!(run_number(boot, 0), 0xffff_ffff);
+    assert_ne!(run_number(boot, 0), run_number(boot, 1));
+    let [(_, _, first), (_, _, second)] = SHUT_READS;
+    assert!(first.abs_diff(second) >= 256);
 }
