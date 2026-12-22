@@ -218,6 +218,24 @@ operation borrows it for the length of its call (`oer_portable_crypto::rfc3394::
 so no operation outlives the call and no AES service, client or async
 operation exists.
 
+An operation on the curve P-256 (SAE's multiplications, a point's check, an
+addition, and one power modulo the prime) takes longer than a step may hold
+its task, so it has the other form: `oer_portable_crypto::curve` has the types
+of a request and of its completion, and no engine and no trait. A core asks as
+a type of its own, its asker, and has at most one operation out. The request
+lends its operands for the start and carries the one maker of its completion,
+typed by the asker and by the operation and spent by the answer or by
+`EngineStopped`, so a completion of another kind, or one that nobody asked
+for, does not exist. The engine has several askers (an access point's
+exchanges, a network's password token, a station), and its owner orders them.
+A stop ends what was computed: nothing is asked again by itself and nothing is
+computed in software after it. The software engine
+(`portable/curve-software`) is a composition's choice where there is no
+block, and it is where the points of the `p256` crate are;
+`core/security/rsn` keeps that crate's arithmetic modulo the prime and the
+order, and its points for the station's SAE alone, which still computes
+inside its step.
+
 Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They
 never await, so they run under any executor and in host tests with virtual

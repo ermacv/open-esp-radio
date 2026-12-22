@@ -2550,6 +2550,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-portable-curve-software"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto",
+ "p256",
+]
+
+[[package]]
 name = "oer-portable-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -2869,6 +2877,7 @@ dependencies = [
  "oer-portable-aes-software",
  "oer-portable-bounded",
  "oer-portable-crypto",
+ "oer-portable-curve-software",
  "oer-portable-time",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",
