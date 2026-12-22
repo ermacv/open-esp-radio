@@ -29,11 +29,6 @@ class Edits(unittest.TestCase):
 
     def test_generated_files_are_regenerated_not_edited(self):
         for tool, path, command in [
-            ("Edit", "/w/chips/esp32s31/pac/src/generated.rs", "cargo registers generate"),
-            ("Write", "chips/esp32s31/pac/src/generated.rs", "cargo registers generate --chip"),
-            ("Edit", "/w/chips/esp32s31/platform/layout/linker/runtime.x", "cargo registers generate --chip"),
-            ("Write", "chips/esp32s31/platform/layout/linker/bootstrap.x", "cargo registers generate --chip"),
-            ("Edit", "/w/chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x", "cargo registers generate --chip"),
             ("Edit", "/w/chips/esp32s31/vendor/facts/idf-function-signatures.toml", "cargo registers signatures"),
             ("Write", "chips/esp32s31/vendor/facts/idf-function-signatures.provenance.toml", "cargo registers signatures"),
             ("Edit", "/w/chips/esp32s31/vendor/facts/provenance.toml", "re-deriving"),
@@ -59,13 +54,13 @@ class Edits(unittest.TestCase):
 
 class Reads(unittest.TestCase):
     def test_a_generated_file_is_never_read_whole(self):
-        status, stderr = run("Read", file_path="/w/chips/esp32s31/pac/src/generated.rs")
+        status, stderr = run("Read", file_path="/w/chips/esp32s31/vendor/facts/provenance.toml")
         self.assertEqual(status, 2)
         self.assertIn("grep it with an explicit path", stderr)
         for command in [
-            "head -n 50 chips/esp32s31/pac/src/generated.rs",
+            "head -n 50 chips/esp32s31/vendor/facts/names/libble_app.toml",
             "cd x && cat chips/esp32s31/vendor/facts/provenance.toml",
-            "git show HEAD:chips/esp32s31/pac/src/generated.rs",
+            "git show HEAD:chips/esp32s31/vendor/facts/provenance.toml",
             "cat chips/esp32s31/vendor/facts/idf-function-signatures.toml",
         ]:
             status, stderr = run("Bash", command=command)
@@ -79,8 +74,8 @@ class Reads(unittest.TestCase):
             "cargo build -p oer-xtask",
             "pkill -f cargo",
             "sleep 30",
-            "grep -n x chips/esp32s31/pac/src/generated.rs",
-            "cat chips/esp32s31/platform/layout/linker/runtime.x",
+            "grep -n x chips/esp32s31/vendor/facts/provenance.toml",
+            "cat chips/esp32s31/platform/layout/build.rs",
         ]:
             self.assertEqual(run("Bash", command=command), (0, ""), command)
 

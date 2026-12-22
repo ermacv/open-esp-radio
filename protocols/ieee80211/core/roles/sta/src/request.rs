@@ -7,6 +7,7 @@
 
 use core::{fmt, num::NonZeroU16};
 
+use oer_portable_time::{Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 pub use oer_protocols_ieee80211_wire::ssid::{Ssid, SsidError};
 use oer_protocols_radio_regulatory::{Initiate, RegulatoryDomain};
@@ -283,27 +284,24 @@ impl core::error::Error for StationScanChannelsError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StationScanPolicy {
     channels: StationScanChannels,
-    dwell_millis: NonZeroU16,
+    dwell: NonZeroDomainDuration<Monotonic>,
 }
 
 impl StationScanPolicy {
-    pub const fn new(channels: StationScanChannels, dwell_millis: NonZeroU16) -> Self {
-        Self {
-            channels,
-            dwell_millis,
-        }
+    pub const fn new(
+        channels: StationScanChannels,
+        dwell: NonZeroDomainDuration<Monotonic>,
+    ) -> Self {
+        Self { channels, dwell }
     }
 
     pub const fn channels(self) -> StationScanChannels {
         self.channels
     }
 
-    pub const fn dwell_millis(self) -> u16 {
-        self.dwell_millis.get()
-    }
-
-    pub const fn dwell(self) -> NonZeroU16 {
-        self.dwell_millis
+    /// How long the station listens on each channel.
+    pub const fn dwell(self) -> NonZeroDomainDuration<Monotonic> {
+        self.dwell
     }
 }
 

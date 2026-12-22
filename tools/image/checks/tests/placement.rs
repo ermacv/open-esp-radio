@@ -29,18 +29,13 @@ fn regions() -> (Region, Region) {
 }
 
 /// The S31's bootstrap script with the module's part it includes, both
-/// from the checkout at compile time, each a memfd lld reads: the script's
+/// rendered from the facts, each a memfd lld reads: the script's
 /// path, and the memfds, which must live while lld runs.
 fn shared_script() -> (String, [(std::fs::File, String); 2]) {
-    let module = held(
-        "module",
-        include_str!(
-            "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
-        )
-        .as_bytes(),
-    );
+    let (scripts, _) = oer_tools_chip_render::script::tracked("esp32s31").unwrap();
+    let module = held("module", scripts.module.as_bytes());
     let include = "INCLUDE \"module.x\"\n";
-    let entry = include_str!("../../../../chips/esp32s31/platform/layout/linker/bootstrap.x");
+    let entry = scripts.bootstrap;
     assert_eq!(entry.matches(include).count(), 1);
     let entry = held(
         "bootstrap",

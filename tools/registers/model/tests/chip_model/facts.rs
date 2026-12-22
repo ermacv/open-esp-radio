@@ -328,43 +328,6 @@ fn pointers_require_placed_aligned_targets_and_one_address_prefix() -> TestResul
 }
 
 #[test]
-fn dma_low_bits_name_the_narrowest_low_bits_pointer() -> TestResult {
-    assert_eq!(
-        fixture()?.load()?.dma_low_bits(),
-        None,
-        "no low-bits pointer"
-    );
-    let fixture = fixture()?;
-    fixture.edit(
-        "types/timg.toml",
-        "width = 20, shift = 2",
-        "width = 20, shift = 0, low-bits = true",
-    )?;
-    let one = fixture
-        .load()?
-        .dma_low_bits()
-        .ok_or("one low-bits pointer")?;
-    assert_eq!(one.bits, 20);
-    assert!(one.field.ends_with(".DMA.ADDRESS"), "{}", one.field);
-    fixture.edit(
-        "types/timg.toml",
-        "\n\n[[interrupt-pairs]]",
-        "\n\n[[registers]]\nname = \"DMA2\"\noffset = 0xd0\n\n[[registers.fields]]\nname = \"ADDRESS\"\nbits = \"15:0\"\nclass = \"plain\"\npointer = { placement = \"dma-window\", encoding = { width = 16, shift = 0, low-bits = true }, sources = [\"SRC_USE\"] }\n\n[[interrupt-pairs]]",
-    )?;
-    let narrowest = fixture
-        .load()?
-        .dma_low_bits()
-        .ok_or("two low-bits pointers")?;
-    assert_eq!(narrowest.bits, 16);
-    assert!(
-        narrowest.field.ends_with(".DMA2.ADDRESS"),
-        "{}",
-        narrowest.field
-    );
-    Ok(())
-}
-
-#[test]
 fn low_bits_require_a_matching_high_field() -> TestResult {
     for (from, to) in [
         (

@@ -120,6 +120,8 @@ octet_code! { "oer_protocols_network_wire::dhcp";
         REQUESTED_ADDRESS = 50,
         /// SOURCE: RFC 2132, 9.2 (IP Address Lease Time).
         LEASE_TIME = 51,
+        /// SOURCE: RFC 2132, 9.3 (Option Overload).
+        OPTION_OVERLOAD = 52,
         /// SOURCE: RFC 2132, 9.6 (DHCP Message Type).
         MESSAGE_TYPE = 53,
         /// SOURCE: RFC 2132, 9.7 (Server Identifier).

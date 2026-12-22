@@ -136,6 +136,10 @@ pub use block::{
     Block, BlockPlace, BlockTooShort, Claimed, CoreBrand, GROUPS, Group, GroupsFull, Pool, claim,
 };
 pub use brand::{Brand, LocalNetwork, NetworkClaim, with_local_network};
+pub use dhcp::server::{
+    LeasePlace, LeaseTable, LeaseTime, Link, NoServer, Probe, Server, ServerEvent, Serves, Serving,
+    Terms, TermsRefused,
+};
 pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};
 pub use diagnostics::Count;
 pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};

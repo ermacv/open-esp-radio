@@ -277,7 +277,8 @@ it. A disabled sink, `()` among them, hears nothing and builds no event.
 `Service::run` ends at the first look after a stop, or at once when the port
 contradicts itself (`EndCause::PortContract`) or fails after a fill
 (`EndCause::PortFault`), and returns the cause. Nothing is published from then on.
-`Service::retire` returns `Ended`: the cause, the core's `Retired`, a
+`Service::retire` returns `Ended`: the cause, the core's `Retired` (with the
+interface's DHCP server and its leases, if it had one), a
 `LateSocket` per socket and the producer. Every result the service knows goes to its place, the request lane goes to its socket, and only then
 does `stopped` show: what still waits there the service never saw, so those
 observers read `Outcome::Retired`, and `Socket::reclaim` gives back their blocks
@@ -314,7 +315,7 @@ only these:
 | `return_batches`, `blocks_returned`, `credits_restored` | each return batch that took something (`returns_of`, in a turn or a pass of the wait), the blocks it brought home and the receive loans it gave back to the pool's account |
 | `no_credit`, `no_credit_loans`, `no_credit_unreturned` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, the loans out of the account at the refusal, and the lent buffers back with their port whose loans the service had not yet taken back, read right after the refusal's frame |
 | `materialised` | each frame `NetworkOwner::transmit` wrote whole in the port's slot, whatever the port answers |
-| `stage_ticks` | the clock between stage ends: `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Notices`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
+| `stage_ticks` | the clock between stage ends, as spans of its own unit (`Ticks`): `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Notices`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
 
 Off, a turn reads no clock and updates no counter. What it still costs is
 the enable check, one `Diagnostics::on` call per turn and per pass that

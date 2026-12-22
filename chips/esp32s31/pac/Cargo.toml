@@ -18,6 +18,9 @@ oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 
 
+[build-dependencies]
+oer-tools-registers-model = { path = "../../../tools/registers/model" }
+
 [lints]
 workspace = true
 

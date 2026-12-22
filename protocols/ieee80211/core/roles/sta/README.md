@@ -33,7 +33,8 @@ frame to the stopped port. The port's stop is the end of the run's keys,
 its receive rule and its values (HE, EDCA, BSS colour back as before the
 start): the station forgets its keys, an operation out included, which
 has no end, its configuration and its HE association. A frame out at the finish keeps its place until
-its end arrives, across a restart. `Station::poll_output` then gives the requests'
+its end arrives, across a restart; an operation of the curve engine is not
+the port's, and its completion still comes too. `Station::poll_output` then gives the requests'
 ends and the one lifecycle notice, and `Station::take_deferred` the frames
 its RSN deferred. The stopped arbiter consumes the places and the cancelled
 lease returns, then hands out the complete `StationPlaces`;
@@ -67,11 +68,12 @@ If cleanup fails or a deadline required by the connection itself cannot be
 represented (including SA Query), the link ends with the concrete failure
 reason. An overflowing deadline is never replaced by `now` or a wrapped time.
 
-`machine::Station` accepts Open or personal credentials carrying both a
-zeroizing SAE password and a prederived PSK PMK. Selection prefers qualified
+`machine::Station` accepts Open or personal credentials: an SAE credential (the
+password and its token for the network's name) and a PSK PMK, both derived
+before the profile is given. Selection prefers qualified
 SAE, including a transition BSS offering both SAE and PSK. Join performs the
-selected hunting-and-pecking or hash-to-element exchange; two calls to the
-composition's fresh-randomness provider create its commit. Successful peer
+selected hunting-and-pecking or hash-to-element exchange; the composition's
+fresh-randomness provider gives its Commit's two numbers. Successful peer
 confirmation moves the negotiated PMK through association into the four-way
 handshake. The provisioned PMK is used only for a PSK offer.
 
@@ -89,12 +91,31 @@ SSID, so other networks heard on earlier channels never crowd out its own;
 a held record is updated by any frame of its BSSID. A background scan
 records every BSS.
 
-SAE observations consume the exchange and return it only while it continues.
-Commit and confirm have checked absolute deadlines, including time waiting
-for the SAE frame out to end. An anti-clogging token repeats the same commit
-without extending its deadline. RX may advance before the outgoing frame's
-end; that end cannot restart an earlier exchange. Timeout, peer refusal and
-invalid confirmation retain their concrete failure causes.
+**No step of the station computes a point.** Its SAE exchange
+(`join::sae::StaSaeAuthentication`, a sum that changes in the join's place)
+asks a curve engine for one operation at a time: `StaAction::Compute` is
+started, and `StaInput::Computed` brings its completion. Our Commit takes 2
+operations by hash to element and 42 by hunting and pecking, the keys 4. An
+engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which
+is no word about the password, and nothing is asked again.
+
+An access point may send its Confirm with its Commit, or while the station
+computes the keys. The last such Confirm is kept and read once our own went; a
+wrong one ends the attempt then. The station associates right after its own
+Confirm in that case.
+
+An exchange that is given up with its operation on its way (a leave, a stop,
+`Station::finish`) waits for nothing. The station keeps the one fact that a
+completion is still to come, across a restart, and the completion says
+nothing. A join begun before it came sends nothing and asks for nothing until
+then: the engine takes one operation of the station at a time, and this wait
+is bounded by the engine's own limit on an operation.
+
+Two deadlines bound the access point's silence: 4 s from the hand-out of our
+Commit to its, 2 s from the hand-out of our Confirm to its. While the station
+computes, none runs. An anti-clogging token repeats the same Commit without
+extending its deadline. Timeout, peer refusal and invalid confirmation retain
+their concrete failure causes.
 
 The station retains up to ten SAE PMKSAs by BSSID and SSID. A repeat connection
 uses Open System authentication, names the cached PMKID in its association
@@ -335,7 +356,7 @@ crate's checked `IndividualAddress`, so a request cannot swap the local
 transmitter and BSS identities. The test access point admits a request only
 after checking its subtype and all three header addresses.
 
-`StaSecurity::Personal` carries both the SAE password and PSK PMK; AKM
+`StaSecurity::Personal` carries both the SAE credential and PSK PMK; AKM
 selection follows the BSS qualification.
 
 `Station::build` makes the station in the place it is lent, where it stays. It
@@ -648,7 +669,7 @@ and stale configuration ends.
 - **Low:** catch-all `_ =>` / `state => state` arms in `machine.rs`
   (including `_ => AuthenticationFailed`); `machine/management.rs::receive`
   masks raw frame-control bits and silently ignores a frame over 96 bytes;
-  `SaQueryStep::TimedOut` is discarded; raw `u16` reason codes (no reason 17
+  `SaQueryStep::Unanswered` is discarded; raw `u16` reason codes (no reason 17
   for an M3 RSN mismatch; `leave_handshake` derives a local reason from the
   wire code); `pub` fields on `StaTransmit`,
   `StaCommandTerminal`, `StaSaeTransmission`, `StaSaePmk`; `Unsent` mapped

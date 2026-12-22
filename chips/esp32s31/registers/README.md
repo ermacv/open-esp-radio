@@ -2,11 +2,9 @@
 
 The chip's hardware as the repository holds it: block types, their root,
 the memory layouts and the ownership policy, each fact with its sources
-([format](../../../tools/registers/model/README.md)). `cargo registers
-generate --chip esp32s31` renders the [PAC](../pac/README.md)
-(`pac/src/generated.rs`) from it, and the images' linker scripts take the
-low address bits its DMA pointers keep; host tools read it through
-`oer_tools_registers_model::Chip::load`.
+([format](../../../tools/registers/model/README.md)). The
+[PAC](../pac/README.md)'s recipe renders the PAC from it at every build;
+host tools read it through `oer_tools_registers_model::Chip::load`.
 
 | Path | What it holds |
 | --- | --- |
@@ -18,11 +16,11 @@ low address bits its DMA pointers keep; host tools read it through
 
 ```console
 cargo registers validate --chip esp32s31
-cargo registers generate --chip esp32s31 --check
+cargo registers generate --chip esp32s31 --print <dir>
 ```
 
-Omit `--check` to write an intentional model change's outputs. Generated
-outputs are never edited by hand.
+The second writes the PAC and the other build outputs into `<dir>`: print
+both revisions to see what a change of the model does.
 
 ## Intrinsic hardware facts
 

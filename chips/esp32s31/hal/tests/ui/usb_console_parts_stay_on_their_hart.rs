@@ -1,10 +1,10 @@
 #![no_std]
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::{UsbEndpoint, UsbPads};
-use oer_portable_mmio::Placement;
 
 fn other_hart<T: Send>(_: T) {}
 
-pub fn keep<P: Placement>(endpoint: UsbEndpoint<P>, pads: UsbPads<P>) {
+// At the device the registers' place crosses a hart; the parts do not.
+pub fn keep(endpoint: UsbEndpoint, pads: UsbPads) {
     other_hart(());
     let _ = (&endpoint, &pads);
     #[cfg(ui_reject)]

@@ -142,20 +142,6 @@ impl RsnIgtk {
         Ok(Self::new(key_id, [0; RSN_IPN_LEN], &octets))
     }
 
-    /// The same IGTK announced with another IPN: a second owner of its key.
-    pub const fn with_packet_number(&self, packet_number: [u8; RSN_IPN_LEN]) -> Self {
-        Self {
-            key_id: self.key_id,
-            packet_number,
-            key: self.key.second_owner(),
-        }
-    }
-
-    /// Announce this IGTK with another IPN from now on.
-    pub const fn set_packet_number(&mut self, packet_number: [u8; RSN_IPN_LEN]) {
-        self.packet_number = packet_number;
-    }
-
     pub const fn key_id(&self) -> IgtkKeyId {
         self.key_id
     }

@@ -1,10 +1,10 @@
 //! The links of a chip's staged images: what a build script prints for the
 //! binary it links and what the image pipeline hands the image linker.
 //!
-//! Each stage links with its committed entry script (`runtime.x`,
-//! `bootstrap.x`) and its module's part (`modules/<module>/module.x`), all
-//! generated from the facts by `cargo registers generate`
-//! ([`crate::script`]). A runtime's link adds its image's two parts
+//! Each stage links with its entry script (`runtime.x`, `bootstrap.x`) and
+//! its module's part (`module.x`), all rendered from the facts
+//! ([`crate::script`]) where the link is made: a build script's `OUT_DIR`,
+//! or the directory the image pipeline names. A runtime's link adds its image's two parts
 //! (`image.x`, `link.x`, [`crate::parts`]), which the image linker writes
 //! beside its specification before each link: no value enters the link as
 //! a `--defsym`.
@@ -96,29 +96,27 @@ pub fn module_layer(files: &[String]) -> crate::Result<(&str, String)> {
     Ok((file, name.into()))
 }
 
+/// The part of the module's memory both entry scripts include.
+const MODULE_SCRIPT: &str = "module.x";
+
 /// The link of a stage of the tracked chip `id` with its entry script
-/// `script`: the chip's and its module's script directories searched, the
-/// facts' files and the scripts rerun on.
-fn link(id: &str, script: &str) -> LinkResult<Link> {
-    let (_, files) = StagedLayout::tracked(id)?;
-    let (_, module) = module_layer(&files)?;
-    let root = root();
-    let scripts = root.join(format!("chips/{id}/platform/layout/linker"));
-    let modules = scripts.join("modules").join(&module);
-    let mut out = Link::default();
-    for path in [scripts.join(script), modules.join("module.x")] {
-        if !path.is_file() {
-            return Err(format!(
-                "the chip's generated {} is missing; run `cargo registers generate`",
-                path.display()
-            )
-            .into());
-        }
-        out.files.push(path);
+/// `script`: the scripts rendered into `directory`, which is searched for
+/// them, and the files they come from rerun on.
+fn link(id: &str, script: &str, directory: &Path) -> LinkResult<Link> {
+    let (scripts, files) = crate::script::tracked(id)?;
+    let entry = if script == RUNTIME_SCRIPT {
+        scripts.runtime
+    } else {
+        scripts.bootstrap
+    };
+    for (name, text) in [(script, entry), (MODULE_SCRIPT, scripts.module)] {
+        let path = directory.join(name);
+        std::fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
     }
+    let root = root();
+    let mut out = Link::default();
     out.files.extend(files.iter().map(|file| root.join(file)));
-    out.search.push(scripts);
-    out.search.push(modules);
+    out.search.push(directory.to_path_buf());
     // `--emit-relocs` keeps the link's relocations in the ELF: the stack
     // analysis reads jump tables, function addresses and calls from them
     // instead of reconstructing them from machine code. A section no row
@@ -134,28 +132,43 @@ fn link(id: &str, script: &str) -> LinkResult<Link> {
     Ok(out)
 }
 
+/// The build directory Cargo gives the build script that calls.
+fn out_directory() -> LinkResult<PathBuf> {
+    Ok(std::env::var_os("OUT_DIR")
+        .map(PathBuf::from)
+        .ok_or("cargo sets OUT_DIR")?)
+}
+
 /// Link binary `bin` as a stage-two runtime of the tracked chip `id` from
 /// its build script.
 pub fn configure_runtime(id: &str, bin: &str) -> LinkResult<()> {
-    runtime_link(id, &|variable| std::env::var(variable).ok())?.print(bin);
+    runtime_link(id, &out_directory()?, &|variable| {
+        std::env::var(variable).ok()
+    })?
+    .print(bin);
     Ok(())
 }
 
 /// The linker arguments of a stage-two runtime of the tracked chip `id`, for
-/// the image pipeline to hand the image linker; `variable` reads the
-/// image's layout seed.
+/// the image pipeline to hand the image linker, its scripts rendered into
+/// `directory`; `variable` reads the image's layout seed.
 pub fn runtime_link_arguments(
     id: &str,
+    directory: &Path,
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Vec<String>> {
-    Ok(runtime_link(id, variable)?.linker_arguments())
+    Ok(runtime_link(id, directory, variable)?.linker_arguments())
 }
 
 /// The runtime's link: its entry script, the layout seed's shuffle, and
 /// the image's stack variables, which the build reruns on and the image
 /// linker reads ([`first_link_stacks`]).
-fn runtime_link(id: &str, variable: &dyn Fn(&str) -> Option<String>) -> LinkResult<Link> {
-    let mut out = link(id, RUNTIME_SCRIPT)?;
+fn runtime_link(
+    id: &str,
+    directory: &Path,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Link> {
+    let mut out = link(id, RUNTIME_SCRIPT, directory)?;
     let (facts, _) = oer_tools_chip_facts::tracked::facts(id)?;
     for hart in 0..Vectors::of(&facts)?.harts {
         for stack in Stack::ALL {
@@ -301,7 +314,7 @@ pub fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
 /// Link binary `bin` as the Flash-resident bootstrap of the tracked chip
 /// `id` from its build script.
 pub fn configure_bootstrap(id: &str, bin: &str) -> LinkResult<()> {
-    link(id, BOOTSTRAP_SCRIPT)?.print(bin);
+    link(id, BOOTSTRAP_SCRIPT, &out_directory()?)?.print(bin);
     Ok(())
 }
 

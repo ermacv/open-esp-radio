@@ -7,8 +7,7 @@ boot: the `Layout` type, in which each chip's layout crate
 input sections the boot zeroes. It is a `no_std` library without hardware
 access, shared by the bootstrap, the stage-two runtime and the chip
 layouts. The links read the same facts through each chip's rendered
-scripts (`chips/<chip>/platform/layout/linker`,
-[`oer-tools-chip-render`](../../../../tools/chip/render/README.md)'s
+scripts ([`oer-tools-chip-render`](../../../../tools/chip/render/README.md)'s
 `script`), whose sections are the family's link rows
 (`[link]` of [`family.toml`](../../facts/layers/family.toml)).
 

@@ -25,8 +25,9 @@ The second-stage bootloader and the partition table are the vendor SDK's,
 not the chip's: [`chips/esp32s31/vendor/esp-idf/`](../vendor/esp-idf)
 ([`oer-tools-vendor-boot-chain`](../../../tools/vendor/boot-chain/README.md)).
 
-The linker scripts are in `chips/esp32s31/platform/layout/linker` and
-`chips/family/platform/layout/linker`; the boot is described in
+The linker scripts are rendered from these facts and the family's link rows
+where each link is made ([render](../../../tools/chip/render/README.md)); the
+boot is described in
 [staged bootstrap](../../family/platform/bootstrap/README.md) and
 [stage-two runtime](../../family/platform/runtime/README.md).
 

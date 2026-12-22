@@ -7,12 +7,12 @@
 
 /// A number of the core's counter: only [`Serials::next`] gives one.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(crate) struct Serial(u64);
+pub struct Serial(u64);
 
 /// The counter: the last number it gave, or, before its first, a value no
 /// number is made of until the counter has given 2^64.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Serials(u64);
+pub struct Serials(u64);
 
 impl Serials {
     /// A brand's counter before its first number.

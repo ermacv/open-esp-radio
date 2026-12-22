@@ -108,9 +108,7 @@ fn scan(directory: &Path, declarations: &mut Declarations) {
         }
         if path.is_dir() {
             scan(&path, declarations);
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            && name != "generated.rs"
-        {
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
             let source = std::fs::read_to_string(&path).expect("Rust source");
             let file = syn::parse_file(&source).expect("Rust source parses");
             declarations.visit_file(&file);

@@ -14,7 +14,7 @@
 /// One output section the boot zeroes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ZeroedRegion {
-    /// The output section in the runtime's script (`linker/runtime.x`).
+    /// The output section in the runtime's script (`runtime.x`).
     pub output: &'static str,
     /// The symbols bounding the zeroed range.
     pub start: &'static str,
@@ -49,95 +49,7 @@ fn matches_pattern(pattern: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    extern crate std;
-
-    use std::{string::String, vec::Vec};
-
     use super::*;
-
-    /// The runtime's entry script, rendered from the same family rows as
-    /// the regions (`cargo registers generate`).
-    const SCRIPT: &str = include_str!("../../../../esp32s31/platform/layout/linker/runtime.x");
-
-    /// The output section a line opens: `.name <address> [(NOLOAD)] : …`.
-    fn opens(line: &str) -> Option<&str> {
-        let name = line.split_whitespace().next()?;
-        (name.starts_with('.') && line.contains(" :")).then_some(name)
-    }
-
-    /// The body of output section `name` and whether it is `NOLOAD`.
-    fn output_section(name: &str) -> Option<(bool, &'static str)> {
-        let header = SCRIPT.lines().find(|line| opens(line) == Some(name))?;
-        let start = SCRIPT.find(header)? + header.len();
-        let open = start + SCRIPT.get(start..)?.find('{')?;
-        let close = open + SCRIPT.get(open..)?.find('}')?;
-        Some((header.contains("(NOLOAD)"), SCRIPT.get(open + 1..close)?))
-    }
-
-    /// The input patterns of a section body: every name inside `*( … )`.
-    fn patterns(body: &str) -> Vec<String> {
-        let mut patterns = Vec::new();
-        let mut rest = body;
-        while let Some(at) = rest.find("*(") {
-            let inner = rest.get(at + 2..).unwrap();
-            let end = inner.find(')').unwrap();
-            patterns.extend(
-                inner
-                    .get(..end)
-                    .unwrap()
-                    .split_whitespace()
-                    .map(String::from),
-            );
-            rest = inner.get(end..).unwrap();
-        }
-        patterns
-    }
-
-    #[test]
-    fn every_zeroed_region_matches_its_noload_output_section() {
-        for region in RUNTIME_ZEROED_REGIONS {
-            let (noload, body) = output_section(region.output)
-                .unwrap_or_else(|| panic!("{} is not in the linker script", region.output));
-            assert!(noload, "{} must be NOLOAD", region.output);
-            let mut expected: Vec<String> =
-                region.inputs.iter().map(|p| String::from(*p)).collect();
-            let mut found = patterns(body);
-            expected.sort();
-            found.sort();
-            assert_eq!(found, expected, "{}", region.output);
-            assert!(
-                body.contains(&std::format!("{} = ABSOLUTE(.)", region.start)),
-                "{}",
-                region.start
-            );
-            // A range that continues ends in its closing output.
-            let end = std::format!("{} = ABSOLUTE(.)", region.end);
-            let closing = output_section(&std::format!("{}.end", region.output));
-            assert!(
-                body.contains(&end) || closing.is_some_and(|(_, body)| body.contains(&end)),
-                "{}",
-                region.end
-            );
-        }
-    }
-
-    #[test]
-    fn every_noload_section_with_a_bss_range_is_listed() {
-        for line in SCRIPT.lines() {
-            let Some(name) = opens(line).filter(|_| line.contains("(NOLOAD)")) else {
-                continue;
-            };
-            let (_, body) = output_section(name).unwrap();
-            if body.contains("bss_start = ABSOLUTE(.)") {
-                assert!(
-                    RUNTIME_ZEROED_REGIONS
-                        .iter()
-                        .any(|region| region.output == name),
-                    "{name} is a zeroed NOLOAD section missing from RUNTIME_ZEROED_REGIONS"
-                );
-            }
-        }
-    }
 
     #[test]
     fn patterns_match_exact_names_and_dotted_suffixes() {

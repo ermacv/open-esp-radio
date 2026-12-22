@@ -237,8 +237,7 @@ computed in software after it. The software engine
 (`portable/curve-software`) is a composition's choice where there is no
 block, and it is where the points of the `p256` crate are;
 `core/security/rsn` keeps that crate's arithmetic modulo the prime and the
-order, and its points for the station's SAE alone, which still computes
-inside its step.
+order, and its points for a test's second opinion alone.
 
 Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They
@@ -1279,8 +1278,8 @@ defines the scan's scope and limits.
   cited HAL configuration. HAL derives bounds, array lengths and wrapping
   moduli from generated geometry, including sourced block quantities outside
   registers.
-- **PAC and HAL.** The PAC is the exact model, generated whole by `cargo
-  registers generate --chip esp32s31`: typed blocks taken once by its root,
+- **PAC and HAL.** The PAC is the exact model, generated whole by its
+  crate's recipe from the register model: typed blocks taken once by its root,
   field accessors by class, typed value domains and DMA pointers, interrupt
   sources, ownership parts, memory layouts, the analog-I2C dictionary and
   the few policy items accessors cannot express (whole-word images, masked

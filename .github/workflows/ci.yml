@@ -322,6 +322,55 @@ jobs:
             target/fw/probes/*/*.json
           if-no-files-found: warn
 
+  # What a pull request does to what the builds render and no file of the
+  # tree holds: the PAC and the linker scripts, printed for the request and
+  # for its base, and their difference. A report: it fails nothing.
+  build-outputs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge and its first parent, the base.
+          fetch-depth: 2
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The outputs of the request and of its base
+        run: |
+          mkdir -p "$RUNNER_TEMP/base" "$RUNNER_TEMP/request"
+          cargo registers generate --chip esp32s31 --print "$RUNNER_TEMP/request"
+          git worktree add --detach "$RUNNER_TEMP/tree" HEAD^1
+          cd "$RUNNER_TEMP/tree"
+          cargo registers generate --chip esp32s31 --print "$RUNNER_TEMP/base"
+      - name: Their difference
+        run: |
+          cd "$RUNNER_TEMP"
+          diff -ru base request > build-outputs.diff || true
+          {
+            echo "### What the builds render, against the base"
+            if [ -s build-outputs.diff ]; then
+              echo '```text'
+              diffstat() { grep -c "^$1[^$1]" "$2" || true; }
+              for file in request/*; do
+                name=$(basename "$file")
+                diff -u "base/$name" "$file" > one.diff || true
+                echo "$name: +$(diffstat + one.diff) -$(diffstat - one.diff) lines"
+              done
+              echo '```'
+              echo '```diff'
+              head -c 60000 build-outputs.diff
+              echo
+              echo '```'
+            else
+              echo "The same."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-outputs
+          path: ${{ runner.temp }}/build-outputs.diff
+
   vendor-run:
     # Once a day and by hand: every comparison of `cargo vendor-run`
     # (tools/vendor/run), its exit code and counts in one table in the

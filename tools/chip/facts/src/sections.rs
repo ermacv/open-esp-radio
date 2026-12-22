@@ -252,6 +252,10 @@ pub struct Requirement {
     pub present: Vec<Property>,
     #[serde(default)]
     pub absent: Vec<Property>,
+    /// The section does not begin at its region's first address, which its
+    /// consumer reads as no address.
+    #[serde(default)]
+    pub off_origin: bool,
     pub consumer: String,
 }
 

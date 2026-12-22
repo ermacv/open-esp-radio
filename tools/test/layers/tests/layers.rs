@@ -2913,8 +2913,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // engine alone; a host tool may take it as its reference.
         "aes" => path == "portable/aes-software" || role == Role::Tool,
         // The points of P-256 are the software curve engine's. The security
-        // core has the crate for its arithmetic modulo p and n, and for the
-        // station's SAE until that asks a curve engine.
+        // core has the crate for its arithmetic modulo p and n.
         "p256" => {
             path == "portable/curve-software"
                 || path == "protocols/ieee80211/core/security/rsn"
@@ -6627,9 +6626,6 @@ fn scan_hits(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
                 );
-                if file.ends_with("generated.rs") {
-                    return;
-                }
                 match seen {
                     Seen::Unreadable => unreadable.push(file),
                     Seen::Attribute(tokens) => {
@@ -10447,8 +10443,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         "clippy::large_enum_variant",
-        4,
-        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / sub-limit variant initializers stay affine without an allocator / the key-unwrap request owns its bounded buffer by value; the station has no allocator",
+        5,
+        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / sub-limit variant initializers stay affine without an allocator / the key-unwrap request owns its bounded buffer by value; the station has no allocator / an SAE exchange changes in the join's place, sized for it; the station has no allocator",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",

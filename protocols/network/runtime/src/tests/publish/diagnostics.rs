@@ -5,7 +5,7 @@
 
 use super::super::probe::Probe;
 use super::*;
-use crate::{Diagnosis, STAGES, Stage};
+use crate::{Diagnosis, STAGES, Stage, Ticks};
 
 /// What a script decided: every frame the port took, every result, and every
 /// step the sink heard, turns marked.
@@ -118,12 +118,20 @@ fn each_turn_s_stages_take_the_clock_between_their_ends() {
             Stage::Publish,
             Stage::Settle,
         ] {
-            assert_eq!(total.ticks(stage), turns, "{stage:?}");
+            assert_eq!(total.ticks(stage), Ticks::new(turns), "{stage:?}");
         }
-        assert_eq!(total.ticks(Stage::Waiting), 0, "no returns came to a wait");
+        assert_eq!(
+            total.ticks(Stage::Waiting),
+            Ticks::new(0),
+            "no returns came to a wait"
+        );
         assert_eq!(probed.clock, 7 * turns);
         assert_eq!(
-            total.stage_ticks.iter().sum::<u64>(),
+            total
+                .stage_ticks
+                .iter()
+                .map(|ticks| ticks.count())
+                .sum::<u64>(),
             6 * turns,
             "{STAGES} stages"
         );

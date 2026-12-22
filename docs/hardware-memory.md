@@ -213,7 +213,7 @@ The root's `[[ram-regions]]` hold the RAM regions the layouts name
 (`dma-window`); the `dma-window` row names the memory facts' DMA place and
 takes its bounds from them, so the DMA window has one source.
 
-The generator emits, in the chip's PAC (`generated.rs`):
+The PAC's recipe emits, in the chip's PAC:
 
 - a `#[repr(C, align(N))]` type of the layout's words, `Zeroable` by derive
   over `oer-portable-memory`'s volatile cells, with compile-time size and alignment
@@ -247,11 +247,13 @@ A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
 `DmaStatic<T>` in the `.dma.bss.<block>` section of the block it names (the
 macro takes the name from the layout's `section!`, so no other section can
 be written), claimed once as a `Placed<T>`. The runtime's script
-(`platform/layout/linker/runtime.x`, rendered by `cargo registers generate`)
+(`runtime.x`, rendered where the link is made)
 places `.dma.bss` in a region whose facts give it the DMA property, and the
-render refuses a DMA output anywhere else; it asserts on each DMA output
-that it holds no address whose low DMA address bits are zero (the low bits
-the register model's narrowest low-bits pointer keeps). The runtime link
+render refuses a DMA output anywhere else. A pointer that keeps only the low
+bits of an address reads zero there as none: the register model refuses such
+a pointer when its memory crosses the bits it does not keep, so only that
+memory's first address can read so, and the script asserts that each DMA
+output begins past its region's origin. The runtime link
 uses `--orphan-handling=error`, so a mistyped section name cannot leave a
 static unplaced. A storage that publishes its own addresses
 binds from a `Placed` value: the receive ring's descriptor table is
@@ -325,4 +327,4 @@ carries no frames.
 S31 layouts live in `chips/esp32s31/registers/layouts/` and are included by
 `chip.toml`. Host tools load the same register model through
 `oer_tools_registers_model::Chip::load`; generated layout accessors live in the
-PAC's `generated.rs`.
+PAC.

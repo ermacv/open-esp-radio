@@ -1,5 +1,5 @@
-//! The exchanges through their public inputs, against the station's own SAE
-//! (`super::super::SaeCommit`, `SaeKeys`), which computes with whole points
+//! The exchanges through their public inputs, against SAE with whole points
+//! (`super::super::whole`), which computes with whole points
 //! inside one step.
 
 use std::string::{String, ToString};
@@ -10,8 +10,11 @@ use oer_protocols_ieee80211_wire::sae::{
     SAE_COMMIT_LEN, SaeCommitValues, anti_clogging_token, element_coordinates,
 };
 
+use super::super::SaePassword;
 use super::super::token::tests::{Curve, derive};
-use super::super::{SaeCommit, SaeCommitSecret, SaePassword, SaePasswordElement, SaePasswordToken};
+use super::super::whole::{
+    SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, engine_scalar,
+};
 use super::*;
 use oer_portable_crypto::random::RandomRefused;
 
@@ -267,6 +270,15 @@ struct Station {
 impl Station {
     fn new(last: u8, method: SaePwe, password: &[u8]) -> Self {
         let address = [2, 0, 0, 0, 0, last];
+        Self {
+            address,
+            method,
+            commit: Self::with_secrets(address, last, method, password),
+        }
+    }
+
+    /// The Commit of the station `address` with random numbers of `seed`.
+    fn with_secrets(address: [u8; 6], seed: u8, method: SaePwe, password: &[u8]) -> SaeCommit {
         let (local, peer) = (Eui48::new(address), Eui48::new(AP));
         let pwe = match method {
             SaePwe::HashToElement => SaePasswordToken::derive(SSID, password, None)
@@ -277,11 +289,7 @@ impl Station {
             }
         };
         let secret = |octet: u8| SaeCommitSecret::new([octet; 32]);
-        Self {
-            address,
-            method,
-            commit: SaeCommit::new(&pwe, &secret(last | 0x40), &secret(last | 0x60)).unwrap(),
-        }
+        SaeCommit::new(&pwe, &secret(seed | 0x40), &secret(seed | 0x60)).unwrap()
     }
 
     fn keys(&self, body: &[u8]) -> SaeKeys {
@@ -382,13 +390,8 @@ fn a_stop_at_any_operation_ends_the_exchange_with_status_1_and_the_next_one_succ
             while bench.step() {
                 said += &bench.replies();
             }
-            // Our Commit went before the three operations of the keys.
-            let expected = if stop + 3 >= operations.len() {
-                format!("1: commit {}1: commit 1", method_status(method).value())
-            } else {
-                "1: commit 1".to_string()
-            };
-            assert_eq!(said, expected, "{method:?} at {stop}");
+            // Our Commit goes when the keys are there, so none went.
+            assert_eq!(said, "1: commit 1", "{method:?} at {stop}");
             assert_eq!(bench.places(), ["free", "free"]);
             assert_eq!(
                 bench.curve.asked,
@@ -408,13 +411,45 @@ fn a_stop_at_any_operation_ends_the_exchange_with_status_1_and_the_next_one_succ
     }
 }
 
+/// A station that did not hear our Commit repeats its own: ours goes again
+/// and nothing is computed, so its Confirm to the first one finds the keys.
 #[test]
-fn a_repeated_commit_is_answered_by_the_same_one_and_only_the_keys_are_computed() {
+fn a_repeated_commit_is_answered_by_the_same_one_and_nothing_is_computed() {
     for method in METHODS {
         let station = Station::new(1, method, PASSWORD);
+        let mut bench = Bench::new(PASSWORD);
+        bench.commit(&station);
+        bench.compute();
+        let ours = bench.responder.reply().unwrap();
+        let until = bench.responder.deadline();
+        bench.curve = Curve::new(None);
+        bench.now += 1;
+        assert_eq!(bench.commit(&station), "taken");
+        assert_eq!(bench.places(), ["committed", "free"]);
+        assert_eq!(bench.responder.deadline(), until, "nor does it wait longer");
+        bench.compute();
+        assert!(bench.curve.asked.is_empty());
+        let keys = station.keys(ours.body.as_bytes());
+        let received = bench.confirm_word(&station, &keys.own_confirm(1));
+        assert_eq!(received, "accepted");
+        // Our Confirm goes; the Commit is owed to nobody any more.
+        assert_eq!(bench.replies(), "1: confirm 0");
+    }
+}
+
+/// A station that begins anew has another Commit: ours serves again, and only
+/// the keys are computed.
+#[test]
+fn another_commit_of_a_station_is_answered_by_the_same_one() {
+    for method in METHODS {
+        let first = Station::new(1, method, PASSWORD);
+        let mut station = Station::new(9, method, PASSWORD);
+        // Its other random numbers, from the same address.
+        station.address = first.address;
+        station.commit = Station::with_secrets(first.address, 0x29, method, PASSWORD);
         for stop in [None, Some(0), Some(1), Some(2), Some(3)] {
             let mut bench = Bench::new(PASSWORD);
-            bench.commit(&station);
+            bench.commit(&first);
             bench.compute();
             let ours = bench.responder.reply().unwrap();
             bench.curve = Curve::new(stop);
@@ -437,6 +472,53 @@ fn a_repeated_commit_is_answered_by_the_same_one_and_only_the_keys_are_computed(
             }
         }
     }
+}
+
+/// Our Commit goes when the keys are there, by both methods: before that
+/// nothing is said, a Confirm answers nothing, and one that comes in the same
+/// moment as our Commit goes is taken.
+#[test]
+fn our_commit_waits_for_the_keys_and_a_confirm_at_any_point_harms_nothing() {
+    for method in METHODS {
+        let station = Station::new(1, method, PASSWORD);
+        let operations = sequence(method).len();
+        let mut bench = Bench::new(PASSWORD);
+        bench.commit(&station);
+        for operation in 0..operations {
+            assert!(bench.responder.reply().is_none(), "{operation}");
+            assert_eq!(bench.confirm_word(&station, &[7; SAE_CONFIRM_LEN]), "State");
+            // While the operation is out too.
+            let asked = bench.responder.operation(&bench.credential).unwrap();
+            let completion = bench.curve.run(asked);
+            assert_eq!(bench.confirm_word(&station, &[7; SAE_CONFIRM_LEN]), "State");
+            assert!(bench.responder.reply().is_none(), "{operation}");
+            bench.complete(completion);
+        }
+        assert_eq!(bench.places(), ["committed", "free"]);
+        // The station computes in no time: nothing of ours comes between.
+        let ours = bench.responder.reply().expect("our Commit goes now");
+        let keys = station.keys(ours.body.as_bytes());
+        assert_eq!(
+            bench.confirm_word(&station, &keys.own_confirm(1)),
+            "accepted"
+        );
+        // Another one takes nearly all the time an exchange is kept.
+        let mut bench = Bench::new(PASSWORD);
+        bench.commit(&station);
+        bench.compute();
+        let ours = bench.responder.reply().unwrap();
+        bench.now += POLICY.kept.as_micros() - 1;
+        bench.responder.settle(at(bench.now));
+        let keys = station.keys(ours.body.as_bytes());
+        assert_eq!(
+            bench.confirm_word(&station, &keys.own_confirm(1)),
+            "accepted"
+        );
+    }
+}
+
+#[test]
+fn by_the_other_method_our_commit_is_computed_anew() {
     // By the other method it is another exchange: ours is computed anew.
     let mut bench = Bench::new(PASSWORD);
     bench.commit(&Station::new(1, SaePwe::HashToElement, PASSWORD));
@@ -446,6 +528,21 @@ fn a_repeated_commit_is_answered_by_the_same_one_and_only_the_keys_are_computed(
     bench.curve = Curve::new(None);
     bench.authenticate(&other);
     assert_eq!(bench.curve.asked, sequence(SaePwe::HuntingAndPecking));
+    // The same numbers by the other method are another exchange as well, and
+    // no repeat of this one.
+    let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
+    let mut bench = Bench::new(PASSWORD);
+    bench.commit(&station);
+    bench.compute();
+    bench.replies();
+    let received = bench.receive(
+        station.address,
+        AuthenticationTransaction::SAE_COMMIT,
+        method_status(SaePwe::HuntingAndPecking),
+        SaeBody::commit(&station.commit.values()).as_bytes(),
+    );
+    assert_eq!(words(received), "taken");
+    assert_eq!(bench.places(), ["waiting", "free"]);
 }
 
 /// Given up at each operation in turn: the place takes no other exchange
@@ -622,8 +719,8 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         // The station's side, written out: its secret, and HKDF-Extract under
         // the groups.
         let theirs = SaeCommitValues::parse(ours.body.as_bytes(), SaePwe::HashToElement).unwrap();
-        let scalar = super::super::scalar_from(&theirs.scalar).unwrap();
-        let element = super::super::peer_element(&theirs.element).unwrap();
+        let scalar = super::super::whole::scalar_from(&theirs.scalar).unwrap();
+        let element = super::super::whole::peer_element(&theirs.element).unwrap();
         let secret = ((station.commit.pwe.0 * scalar) + element) * station.commit.rand;
         let mut salt = [0; 64];
         if groups.len() > 64 {
@@ -636,8 +733,8 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         let keys = SaeKeys::derive(
             &super::super::KeyseedSalt(salt),
             &k,
-            station.commit.own_scalar,
-            scalar,
+            &engine_scalar(station.commit.own_scalar),
+            &engine_scalar(scalar),
             station.commit.values(),
             theirs,
         );
@@ -709,17 +806,11 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
     let mut bench = Bench::new(PASSWORD);
     let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
     bench.commit(&station);
-    // Ours exists from the third operation on.
-    for _ in 0..3 {
-        bench.step();
-    }
-    let ours = bench.responder.reply().unwrap();
-    assert_eq!(
-        bench.commit_body(&station, ours.body.as_bytes()),
-        "Reflected"
-    );
-    assert_eq!(bench.commit(&station), "State", "its keys are computed");
+    // While it computes nothing of ours is said, and nothing begins.
+    bench.step();
+    assert_eq!(bench.commit(&station), "State", "it is computed");
     bench.compute();
+    let ours = bench.responder.reply().unwrap();
     assert_eq!(
         bench.commit_body(&station, ours.body.as_bytes()),
         "Reflected"
@@ -1004,5 +1095,6 @@ fn the_sizes_of_an_exchange() {
         size_of::<OwnCommit>(),
         size_of::<SaeResponder<4>>(),
     );
-    assert!(size_of::<Exchange>() <= size_of::<Computing>() + 16);
+    let largest = size_of::<Computing>().max(size_of::<SaeKeys>() + size_of::<OwnCommit>());
+    assert!(size_of::<Exchange>() <= largest + 40);
 }
