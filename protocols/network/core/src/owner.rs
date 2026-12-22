@@ -13,9 +13,9 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    CommandId, CommandState, Configuration, Core, Datagram, Declined, Demand, Ends, Evicted,
+    Arrival, CommandId, CommandState, Configuration, Core, Declined, Demand, Ends, Evicted,
     Eviction, FillFailed, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote, RetiredResults,
-    SendRefusal, SendRefused, SocketId, StaleSocket, WorkId,
+    SendRefusal, SendRefused, SocketId, StaleSocket, Undelivered, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -571,8 +571,13 @@ impl<
     pub fn receive(
         &mut self,
         socket: &SocketId<B>,
-    ) -> Result<Option<Datagram<'m, B, SIZE>>, StaleSocket> {
+    ) -> Result<Option<Arrival<'m, B, SIZE>>, StaleSocket> {
         self.core.receive(socket)
+    }
+
+    /// See [`Core::next_undelivered`].
+    pub fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
+        self.core.next_undelivered(socket)
     }
 
     /// See [`Core::close`].

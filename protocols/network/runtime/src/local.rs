@@ -16,7 +16,7 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
-    SendRefusal, Serves, SocketId, Streams, WorkId,
+    SendRefusal, Serves, SocketId, Streams, Undelivered, WorkId,
 };
 use oer_protocols_network_port::FramePort;
 
@@ -92,6 +92,11 @@ pub trait Produce {
     /// producer here; an [`Outcome::Unknown`] is never sent again by the
     /// service.
     fn ended(&mut self, work: Work<Self::Tag>, outcome: Outcome);
+
+    /// A datagram this producer's socket sent did not arrive, as somebody on the way
+    /// says: a hint, of which [`Undelivered`] says how far it goes. No work is
+    /// named, as its work ended before.
+    fn undelivered(&mut self, word: Undelivered);
 
     /// Make `cx` the one the source's next change wakes, as `interest`
     /// names: with [`Interest::Offers`] new data too; with
@@ -286,7 +291,7 @@ impl<'a, B, P: Produce, const CREDITS: usize> Producer<'a, B, P, CREDITS> {
 pub(crate) mod sealed {
     use super::{
         Context, Count, Declined, Ends, EventSink, Instant, Outcome, Payload, Remote,
-        RetiredResults, SendRefusal, ServiceEvent, SocketId, WorkId,
+        RetiredResults, SendRefusal, ServiceEvent, SocketId, Undelivered, WorkId,
     };
 
     /// What a producer's part of the service asks of the core, whose place
@@ -310,6 +315,7 @@ pub(crate) mod sealed {
             ends: &Ends<B>,
             count: &impl Count,
         ) -> Option<(WorkId, T, Outcome)>;
+        fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered>;
         fn neighbors_changed(&self) -> u32;
         fn address_version(&self) -> u32;
     }
@@ -439,6 +445,10 @@ impl<
         count: &impl Count,
     ) -> Option<(WorkId, T, Outcome)> {
         Self::next_declared_end(self, ends, count)
+    }
+
+    fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
+        Self::next_undelivered(self, socket)
     }
 
     fn neighbors_changed(&self) -> u32 {
@@ -669,6 +679,14 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         while let Some((id, tag, outcome)) = owner.next_declared_end(&ends, count) {
             self.open = self.open.saturating_sub(1);
             self.producer.ended(Work { id, tag }, outcome);
+            moved = true;
+        }
+        while let Some(word) = self
+            .socket
+            .as_ref()
+            .and_then(|socket| owner.next_undelivered(socket))
+        {
+            self.producer.undelivered(word);
             moved = true;
         }
         moved

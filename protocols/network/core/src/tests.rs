@@ -260,6 +260,16 @@ fn interface(address: [u8; 4], prefix: u8, gateway: Option<[u8; 4]>) -> Interfac
     .unwrap()
 }
 
+/// The datagram that arrived.
+pub(crate) fn datagram<B, const SIZE: usize>(
+    arrival: crate::Arrival<'_, B, SIZE>,
+) -> crate::Datagram<'_, B, SIZE> {
+    match arrival {
+        crate::Arrival::Datagram(datagram) => datagram,
+        crate::Arrival::Undelivered(word) => panic!("a word came: {word:?}"),
+    }
+}
+
 fn best_effort() -> Dscp {
     Dscp::default()
 }
@@ -1404,7 +1414,7 @@ fn a_datagram_reaches_its_socket_and_its_block_is_the_applications() {
     world!(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
         stack.input(at(0), &udp_frame(7, 5000, b"payload"), &mut ());
-        let received = stack.receive(&socket).unwrap().unwrap();
+        let received = datagram(stack.receive(&socket).unwrap().unwrap());
         assert_eq!(received.block.octets(), b"payload");
         assert_eq!(received.remote, peer());
         assert_eq!(stack.pool().free(), BLOCKS - 1);
@@ -1884,7 +1894,8 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
             }
             5 => {
                 let id = sockets[socket].as_ref().unwrap();
-                if let Some(datagram) = stack.receive(id).unwrap() {
+                if let Some(arrival) = stack.receive(id).unwrap() {
+                    let datagram = datagram(arrival);
                     let group = ledger.received[socket].remove(0);
                     ledger.held.push((datagram.block, group));
                 }
@@ -2131,6 +2142,7 @@ mod prepared;
 mod produced;
 mod serving;
 mod streams;
+mod undelivered;
 
 /// A handle of a retired core sends nothing through the next core's socket
 /// in the same slot, and reads nothing of its results.

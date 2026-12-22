@@ -1881,11 +1881,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             self.delivery = Delivery::Flowing;
         }
         if let Some(Open { id: socket, .. }) = &self.open {
-            while let Some(permit) = self.end.datagrams.try_reserve() {
-                let Ok(Some(datagram)) = owner.receive(socket) else {
+            while let Some(permit) = self.end.arrivals.try_reserve() {
+                let Ok(Some(arrival)) = owner.receive(socket) else {
                     return moved;
                 };
-                permit.send(datagram);
+                permit.send(arrival);
                 moved = true;
             }
             self.delivery = Delivery::Blocked;
@@ -1900,7 +1900,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             ready |= pin!(self.end.abandon.ready()).poll(cx).is_ready();
         }
         if self.delivery == Delivery::Blocked {
-            ready |= pin!(self.end.datagrams.ready()).poll(cx).is_ready();
+            ready |= pin!(self.end.arrivals.ready()).poll(cx).is_ready();
         }
         ready
     }

@@ -12,7 +12,7 @@ use super::*;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
-use oer_protocols_network_core::{BlockPlace, Declined, Payload, SendRefusal};
+use oer_protocols_network_core::{BlockPlace, Declined, Payload, SendRefusal, Undelivered};
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
 };
@@ -118,6 +118,10 @@ impl Produce for Load {
 
     fn ended(&mut self, _work: Work<u64>, _outcome: Outcome) {
         self.asked.borrow_mut().ended += 1;
+    }
+
+    fn undelivered(&mut self, word: Undelivered) {
+        panic!("every peer is there: {word:?}");
     }
 
     fn register(&mut self, _cx: &mut Context<'_>, _interest: Interest) -> bool {

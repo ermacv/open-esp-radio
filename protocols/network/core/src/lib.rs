@@ -148,9 +148,10 @@ pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
 pub use interface::{Interface, InterfaceError, Ipv4};
 pub use loans::{Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
-    AddressState, CommandId, CommandState, Configuration, Core, Datagram, Declined, Demand, Ends,
-    Evicted, Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused, Outcome, Queued, Remote,
-    RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket, WorkId,
+    AddressState, Arrival, CommandId, CommandState, Configuration, Core, Datagram, DatagramSize,
+    Declined, Demand, Ends, Evicted, Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused,
+    Outcome, Queued, Remote, RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket,
+    Undelivered, WhyUndelivered, WorkId,
 };
 pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};

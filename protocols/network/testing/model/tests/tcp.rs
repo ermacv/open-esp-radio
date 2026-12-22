@@ -40,6 +40,9 @@ use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp;
 use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr};
 
+#[path = "tcp/datagrams.rs"]
+mod datagrams;
+
 const SIZE: usize = 1536;
 const POOL: usize = 24;
 const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];

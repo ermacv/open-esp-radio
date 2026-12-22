@@ -724,6 +724,89 @@ pub struct Datagram<'m, B, const SIZE: usize> {
     pub block: Block<'m, B, SIZE>,
 }
 
+/// What a socket receives.
+#[derive(Debug)]
+pub enum Arrival<'m, B, const SIZE: usize> {
+    Datagram(Datagram<'m, B, SIZE>),
+    /// A datagram this socket sent did not arrive.
+    Undelivered(Undelivered),
+}
+
+/// The word of a router or a host, by ICMP, that a datagram did not arrive (RFC
+/// 1122, 4.1.3.3).
+///
+/// It is a hint: anyone on the way can write one, and the core keeps no list of
+/// what it sent. So the core changes nothing by it, and whoever reads it compares
+/// `remote` with whom it asked (RFC 8085, 5.2). It comes after the datagram's
+/// command ended, or never.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Undelivered {
+    /// Where the datagram was sent.
+    pub remote: Remote,
+    pub why: WhyUndelivered,
+}
+
+/// What the word says of the datagram.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WhyUndelivered {
+    /// The host is there, and nobody has the port, or it has no UDP.
+    PortUnreachable,
+    /// It was lost on the way. That is no proof that the next will be (RFC 1122,
+    /// 3.2.2.1), nor that it will not: a prohibition is among these.
+    Unreachable,
+    /// The way takes no more than this in one datagram.
+    TooLarge(DatagramSize),
+}
+
+/// The octets of data in a datagram.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DatagramSize(u16);
+
+impl DatagramSize {
+    /// What a packet of 68 octets carries, the least a link takes. SOURCE: RFC
+    /// 1191, 3: no estimate of a path below 68.
+    pub const LEAST: Self = Self::within(68);
+
+    /// The most in a packet of `mtu` octets: less the two headers.
+    const fn within(mtu: u16) -> Self {
+        Self(mtu.saturating_sub(28))
+    }
+
+    /// The octets.
+    #[must_use]
+    pub const fn octets(self) -> u16 {
+        self.0
+    }
+}
+
+/// What `notice` says of a datagram of `length` octets with its header. SOURCE:
+/// RFC 1191, 3 and 5: a router that names no size is taken to mean 576 octets. A
+/// size the datagram had already says only that it was lost.
+fn why_undelivered(notice: &Notice<'_>, length: u16) -> WhyUndelivered {
+    if notice.kind != icmp::MessageType::DestinationUnreachable {
+        return WhyUndelivered::Unreachable;
+    }
+    match notice.code {
+        icmp::IcmpCode::PROTOCOL_UNREACHABLE | icmp::IcmpCode::PORT_UNREACHABLE => {
+            WhyUndelivered::PortUnreachable
+        }
+        icmp::IcmpCode::FRAGMENTATION_NEEDED => {
+            let mtu = if notice.next_hop_mtu == 0 {
+                576
+            } else {
+                notice.next_hop_mtu
+            };
+            let size = DatagramSize::within(mtu).max(DatagramSize::LEAST);
+            if size.octets() < length.saturating_sub(8) {
+                WhyUndelivered::TooLarge(size)
+            } else {
+                WhyUndelivered::Unreachable
+            }
+        }
+        _ => WhyUndelivered::Unreachable,
+    }
+}
+
 /// Why a socket did not open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OpenRefused {
@@ -856,7 +939,8 @@ pub enum NetEvent {
     Checksum,
     /// No socket holds the port.
     NoSocket,
-    /// The socket's receive queue is full.
+    /// The socket's receive queue is full: a datagram was dropped, or a word
+    /// that would have taken the place of one.
     ReceiveFull,
     /// No block for a received datagram.
     NoBlock,
@@ -1073,7 +1157,7 @@ struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: us
     /// Its commands' places, the close's among them: held from the
     /// socket's creation, so a close always has a place.
     places: Places<'m, B, SIZE, CREDITS, T>,
-    received: heapless::Deque<Datagram<'m, B, SIZE>, RECEIVED>,
+    received: heapless::Deque<Arrival<'m, B, SIZE>, RECEIVED>,
 }
 
 impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>
@@ -1094,12 +1178,42 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
         matches!(self.opened, Opened::Open { .. }) || !self.places.idle()
     }
 
+    /// Lay `word` behind what waits. A word is a hint and a datagram is data, so
+    /// it goes into an empty queue, or where another place stays free beside it;
+    /// and one equal to a word that waits is not laid twice.
+    fn tell(&mut self, word: Undelivered) -> Laid {
+        if self
+            .received
+            .iter()
+            .any(|waits| matches!(waits, Arrival::Undelivered(waits) if *waits == word))
+        {
+            return Laid::Waits;
+        }
+        let free = RECEIVED.saturating_sub(self.received.len());
+        if free < 2 && !self.received.is_empty() {
+            return Laid::NoRoom;
+        }
+        match self.received.push_back(Arrival::Undelivered(word)) {
+            Ok(()) => Laid::Waits,
+            Err(_) => Laid::NoRoom,
+        }
+    }
+
     /// Whether running work here goes through `address`.
     fn needs(&self, address: Ipv4Address) -> bool {
         self.places
             .running()
             .any(|(_, place)| place.run().and_then(Run::hop) == Some(address))
     }
+}
+
+/// Whether a word lies where its reader finds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Laid {
+    /// It does, or an equal one did before.
+    Waits,
+    /// It would have cost a datagram its place.
+    NoRoom,
 }
 
 /// A free place a datagram may run in, and the neighbor it goes through.
@@ -1852,19 +1966,31 @@ impl<
         }
     }
 
-    /// The next received datagram of `socket`. The block is the caller's;
-    /// it goes back to the pool by [`Pool::give`].
+    /// The next arrival of `socket`: a datagram, whose block is the caller's and
+    /// goes back to the pool by [`Pool::give`], or a word of one that it sent.
     ///
     /// # Errors
     /// [`StaleSocket`]: a final refusal.
     pub fn receive(
         &mut self,
         socket: &SocketId<B>,
-    ) -> Result<Option<Datagram<'m, B, SIZE>>, StaleSocket> {
+    ) -> Result<Option<Arrival<'m, B, SIZE>>, StaleSocket> {
         let open = self
             .socket_mut(socket.index, socket.serial)
             .ok_or(StaleSocket)?;
         Ok(open.received.pop_front())
+    }
+
+    /// The next word for `socket`, which receives no datagrams: a local
+    /// producer's. Another's datagram stays where it is.
+    pub fn next_undelivered(&mut self, socket: &SocketId<B>) -> Option<Undelivered> {
+        let received = &mut self.socket_mut(socket.index, socket.serial)?.received;
+        let Some(Arrival::Undelivered(word)) = received.front() else {
+            return None;
+        };
+        let word = *word;
+        received.pop_front();
+        Some(word)
     }
 
     /// Close `socket`, from a place held for this since its creation: a full
@@ -1887,8 +2013,10 @@ impl<
         if was.mode() == Some(Mode::Lend) {
             pool.loans().revoke(socket.index.slot());
         }
-        while let Some(datagram) = open.received.pop_front() {
-            pool.give(datagram.block);
+        while let Some(arrival) = open.received.pop_front() {
+            if let Arrival::Datagram(datagram) = arrival {
+                pool.give(datagram.block);
+            }
         }
         let released = open.places.protects();
         open.places.end_all(Outcome::Closed, pool);
@@ -2286,7 +2414,9 @@ impl<
             remote: arrived.remote,
             block,
         };
-        if let Err(datagram) = socket.received.push_back(datagram) {
+        if let Err(Arrival::Datagram(datagram)) =
+            socket.received.push_back(Arrival::Datagram(datagram))
+        {
             pool.give(datagram.block);
             report(events, || NetEvent::ReceiveFull);
         }
@@ -2336,7 +2466,7 @@ impl<
                 icmp::MessageType::DestinationUnreachable
                 | icmp::MessageType::TimeExceeded
                 | icmp::MessageType::ParameterProblem,
-            ) if self.tcp.places() != 0 => self.told_of_trouble(now, message, pool),
+            ) => self.told_of_trouble(now, message, pool, events),
             _ => self.owe_echo(now, source, destination, message, pool),
         };
         if let Err(drop) = done {
@@ -2344,22 +2474,26 @@ impl<
         }
     }
 
-    /// `message` is about a packet of ours that did not arrive: the connection
-    /// it is of hears so (RFC 9293, 3.9.2.2, MUST-54). Whoever sent it may be
-    /// anyone on the way, so what it quotes is all there is to judge it by.
+    /// `message` is about a packet of ours that did not arrive: the socket (RFC
+    /// 1122, 4.1.3.3) or the connection (RFC 9293, 3.9.2.2, MUST-54) it is of
+    /// hears so. Whoever sent it may be anyone on the way, so what it quotes is
+    /// all there is to judge it by.
     fn told_of_trouble<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         message: &[u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
     ) -> Result<(), IcmpDrop> {
         if !Checksum::new().with(message).verifies() {
             return Err(IcmpDrop::Checksum);
         }
         let notice = Notice::parse(message).map_err(|_| IcmpDrop::Malformed)?;
         let quote = notice.quote;
-        if quote.protocol != IpProtocol::TCP {
-            return Err(IcmpDrop::Stray);
+        match quote.protocol {
+            IpProtocol::UDP => return self.told_of_datagram(now, &notice, events),
+            IpProtocol::TCP if self.tcp.places() != 0 => {}
+            _ => return Err(IcmpDrop::Stray),
         }
         let segment = QuotedSegment::parse(quote.payload).ok_or(IcmpDrop::Malformed)?;
         let pair = Pair {
@@ -2379,6 +2513,39 @@ impl<
             self.forget_unneeded();
         }
         told.map_err(|Stray| IcmpDrop::Stray)
+    }
+
+    /// `notice` is about a datagram: the socket whose port sent it hears so.
+    fn told_of_datagram(
+        &mut self,
+        now: Instant,
+        notice: &Notice<'_>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Result<(), IcmpDrop> {
+        let quote = notice.quote;
+        let header = UdpHeader::parse_quoted(quote.payload).ok_or(IcmpDrop::Malformed)?;
+        let ours = self
+            .usable(now)
+            .is_some_and(|ipv4| ipv4.address() == quote.source);
+        // Nobody may send an error about what went to many (RFC 1122, 3.2.2).
+        let to_one = is_unicast(quote.destination) && !self.is_broadcast(quote.destination);
+        let socket = self
+            .sockets
+            .iter_mut()
+            .find(|socket| socket.opened.port() == Some(header.ports.source))
+            .filter(|_| ours && to_one)
+            .ok_or(IcmpDrop::Stray)?;
+        let word = Undelivered {
+            remote: Remote {
+                address: quote.destination,
+                port: header.ports.destination,
+            },
+            why: why_undelivered(notice, header.length),
+        };
+        if socket.tell(word) == Laid::NoRoom {
+            report(events, || NetEvent::ReceiveFull);
+        }
+        Ok(())
     }
 
     fn owe_echo<const BLOCKS: usize>(
@@ -3419,9 +3586,11 @@ impl<
             if let Some(slot) = generations.get_mut(index) {
                 *slot = socket.serial;
             }
-            while let Some(datagram) = socket.received.pop_front() {
-                pool.give(datagram.block);
-                received_dropped = received_dropped.saturating_add(1);
+            while let Some(arrival) = socket.received.pop_front() {
+                if let Arrival::Datagram(datagram) = arrival {
+                    pool.give(datagram.block);
+                    received_dropped = received_dropped.saturating_add(1);
+                }
             }
             let (places, close) = socket.places.into_places();
             let close = Kept::of(close);

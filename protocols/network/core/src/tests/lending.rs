@@ -4,7 +4,8 @@ use oer_protocols_network_port::{CopyReason, EthernetFrame, Holding};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::{
-    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, interface, run, udp_frame,
+    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, datagram, interface, run,
+    udp_frame,
 };
 use crate::{Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote};
 
@@ -109,7 +110,7 @@ fn a_pressure_copy_is_dropped_and_a_format_copy_goes_into_the_socket_s_group() {
         ));
         assert_eq!(dropped.0, [NetEvent::PressureCopy], "a format copy is kept");
         assert_eq!(stack.pool().held(group), 1);
-        let datagram = stack.receive(&socket).unwrap().unwrap();
+        let datagram = datagram(stack.receive(&socket).unwrap().unwrap());
         assert_eq!(datagram.block.octets(), b"formed");
         assert!(stack.pool().loans().released(), "a copy takes no loan");
         stack.pool().give(datagram.block);
@@ -128,7 +129,7 @@ fn a_copying_socket_copies_a_lendable_frame_without_a_loan() {
             stack.take_frame(at(0), &mut dropped, &()),
             Intake::Read
         ));
-        let datagram = stack.receive(&socket).unwrap().unwrap();
+        let datagram = datagram(stack.receive(&socket).unwrap().unwrap());
         assert_eq!(datagram.block.octets(), b"copied");
         assert!(stack.pool().loans().released());
         stack.pool().give(datagram.block);

@@ -114,7 +114,7 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
                             lent += 1;
                             drop(datagram);
                         }
-                        Received::Copied(_) => panic!("lent, not copied"),
+                        Received::Copied(_) | Received::Undelivered(_) => panic!("not lent"),
                     }
                 }
                 settle().await;
