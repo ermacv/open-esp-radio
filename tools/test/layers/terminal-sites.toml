@@ -254,7 +254,7 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"] }
 
 # Facade/platform terminal bindings.
-"soc/espressif/esp32s31/platform/runtime/src/sampler.rs:crate::sampler::chip::impl Storage < I , O , T >::init:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"soc/espressif/esp32s31/platform/runtime/src/sampler.rs:crate::sampler::chip::impl Storage < I , N , T >::init:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
 
 "soc/espressif/esp32s31/platform/runtime/src/console.rs:crate::console::impl Binding::open:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
 

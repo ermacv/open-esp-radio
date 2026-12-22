@@ -80,6 +80,7 @@ members = [
     "tools/repository/toolchain",
     "analysis/elf",
     "analysis/function-identity",
+    "analysis/profile",
     "analysis/riscv-analysis",
     "analysis/riscv-decode",
     "analysis/riscv-execute",
@@ -254,6 +255,7 @@ default-members = [
     "tools/repository/toolchain",
     "analysis/elf",
     "analysis/function-identity",
+    "analysis/profile",
     "analysis/riscv-analysis",
     "analysis/riscv-decode",
     "analysis/riscv-execute",
@@ -472,7 +474,8 @@ unsafe_op_in_unsafe_fn = "deny"
 # events and execution cost collected by the image) and
 # `oer_debug_control` (knobs that force execution paths) and
 # `oer_fault_injection` (a one-shot fault on a real path, nothing else) and
-# `oer_cpu_load` (each hart's idle account: two clock reads a wake) are set by
+# `oer_cpu_load` (each hart's idle account: two clock reads a wake) and
+# `oer_profile` (the caller of what a sampler interrupted) are set by
 # `cargo fw` for an image that declares the class in its manifest
 # (`[package.metadata.open-radio] instrumentation`), also in a target
 # directory of their own.
@@ -482,6 +485,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(oer_debug_control)",
     "cfg(oer_fault_injection)",
     "cfg(oer_cpu_load)",
+    "cfg(oer_profile)",
 ] }
 # State stays in its place: every lifetime is used, none is a second name of
 # another, and none is hidden in a path, so a borrow is seen where it is.

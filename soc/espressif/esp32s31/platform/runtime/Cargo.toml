@@ -25,7 +25,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../hal" }
 oer-soc-espressif-family-platform-runtime.workspace = true
 oer-portable-memory = { path = "../../../../../portable/memory" }
 oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
-oer-portable-trace = { path = "../../../../../portable/trace" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
 
 # The executor runs on the chip target only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]

@@ -1392,6 +1392,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-analysis-profile"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "oer-analysis-elf",
+ "oer-portable-address-space",
+]
+
+[[package]]
 name = "oer-analysis-riscv-analysis"
 version = "0.1.0"
 dependencies = [
@@ -2143,7 +2152,6 @@ dependencies = [
 name = "oer-portable-trace"
 version = "0.1.0"
 dependencies = [
- "oer-portable-bounded",
  "tempfile",
 ]
 
@@ -3153,6 +3161,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "embedded-io-async",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
@@ -3160,7 +3169,6 @@ dependencies = [
  "oer-portable-memory",
  "oer-portable-riscv",
  "oer-portable-time",
- "oer-portable-trace",
  "oer-soc-espressif-esp32s31-drivers-aes",
  "oer-soc-espressif-esp32s31-drivers-ecc",
  "oer-soc-espressif-esp32s31-drivers-watchdog",

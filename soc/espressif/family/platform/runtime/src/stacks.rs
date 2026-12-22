@@ -30,7 +30,7 @@
 //! interrupt stack from its bound or its image's declared size; this module finds them by
 //! their bounding symbols.
 
-#[cfg(all(target_arch = "riscv32", oer_trace))]
+#[cfg(all(target_arch = "riscv32", oer_profile))]
 use core::sync::atomic::AtomicU32;
 #[cfg(target_arch = "riscv32")]
 use core::{
@@ -293,7 +293,7 @@ pub fn current_hart_interrupt_stack_free_bytes() -> usize {
     })
 }
 
-#[cfg(all(target_arch = "riscv32", oer_trace))]
+#[cfg(all(target_arch = "riscv32", oer_profile))]
 oer_portable_memory::zeroed_static! {
     /// Each hart's interrupted `ra` at its most recent interrupt entry,
     /// which every entry stores right after it saved the interrupted
@@ -304,7 +304,8 @@ oer_portable_memory::zeroed_static! {
 
 /// The return address register of the code this hart's most recent
 /// interrupt entry interrupted, as the entry saved it; `None` on a hart
-/// outside the chip facts' harts. Only a trace build records it.
+/// outside the chip facts' harts. Only an image of the class `profile`
+/// records it.
 ///
 /// A handler at the hart's highest bound level (the PC sampler's) reads
 /// the `ra` of the code it interrupted: no other entry runs on this hart
@@ -312,7 +313,7 @@ oer_portable_memory::zeroed_static! {
 /// may have overwritten the word in between. In a leaf function (a memory
 /// copy) the value names its caller's return address; elsewhere it may be
 /// stale, the return address of the function's last call.
-#[cfg(all(target_arch = "riscv32", oer_trace))]
+#[cfg(all(target_arch = "riscv32", oer_profile))]
 pub fn interrupted_ra() -> Option<u32> {
     INTERRUPTED_RA
         .get(oer_portable_riscv::hart_id())
@@ -327,12 +328,12 @@ include!(concat!(env!("OUT_DIR"), "/vector-tables.rs"));
 #[cfg(target_arch = "riscv32")]
 core::arch::global_asm!(
     // `RECORD_RA hart`, which every interrupt entry runs right after
-    // `TRAP_ENTER` (`vectors.s`): in a trace build it stores the
+    // `TRAP_ENTER` (`vectors.s`): in an image of the class `profile` it stores the
     // interrupted `ra` into the hart's word of `INTERRUPTED_RA`, through
     // `t1`, which `TRAP_ENTER` saved; otherwise it assembles to nothing.
     // The words carry a stable name, which the stack analysis' entry check
     // allows the entries' stores into (`ENTRY_RECORD`).
-    #[cfg(oer_trace)]
+    #[cfg(oer_profile)]
     ".global _runtime_interrupted_ra
     .type _runtime_interrupted_ra, @object
     .set _runtime_interrupted_ra, {interrupted_ra}
@@ -341,18 +342,18 @@ core::arch::global_asm!(
     la t1, _runtime_interrupted_ra
     sw ra, \\hart*{ra_word}(t1)
     .endm",
-    #[cfg(not(oer_trace))]
+    #[cfg(not(oer_profile))]
     ".macro RECORD_RA hart
     .endm",
     include_str!(concat!(env!("OUT_DIR"), "/vectors.s")),
     include_str!("vectors.s"),
     mtvt = sym MTVT,
     mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
-    #[cfg(oer_trace)]
+    #[cfg(oer_profile)]
     interrupted_ra = sym INTERRUPTED_RA,
-    #[cfg(oer_trace)]
+    #[cfg(oer_profile)]
     ra_word = const core::mem::size_of::<AtomicU32>(),
-    #[cfg(oer_trace)]
+    #[cfg(oer_profile)]
     ra_bytes = const core::mem::size_of::<[AtomicU32; HARTS]>(),
     frame_bytes = const crate::trap::TRAP_FRAME_BYTES,
     exception_frames = const crate::trap::MAX_EXCEPTION_FRAMES,

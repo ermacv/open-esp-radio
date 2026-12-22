@@ -26,7 +26,6 @@
 mod decode;
 mod event;
 mod observe;
-pub mod profile;
 mod store;
 pub mod tune;
 

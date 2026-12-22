@@ -28,7 +28,7 @@ folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
 analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
-    blobray-domain, cli, elf, function-identity,
+    blobray-domain, cli, elf, function-identity, profile,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
 board/{device, identity}/

@@ -44,26 +44,36 @@ executor entries. The nominal `Console` implements async Read/Write, and `Pads`
 retains the independent right to disconnect USB. Early output and lost-record
 accounting keep the HAL's existing exclusive writer protocol.
 
-`sampler::Storage<I, O, T>` is a program-counter sampler on a TIMG1 timer
+`sampler::Storage<I, N, T>` is a sampler of the program counter on a TIMG1 timer
 `T` (`Timer0` on hart 0, `Timer1` on hart 1) for an image that binds its
-entry `I` above the levels it wants to see and names the observer `O` of
-its `oer_portable_trace::profile::PcSample`s. T1's handler takes its entry
+entry `I` above the levels it wants to see. T1's handler takes its entry
 as the event: its interrupt part strobes T1's acknowledgement and cannot
 read the group's status words. Between `start`
-and `stop` the timer runs an absolute schedule: tick `k` is due
+and the tick after `stop` the timer runs an absolute schedule: tick `k` is due
 `(k + 1) * period` after the start on the timer's own counter, and each
 tick moves the alarm one period on without a reload, so handler latency
 shifts no later tick; a tick due under masked interrupts fires where they
-open. Each scheduled tick reports one sample of the interrupted `mepc` and
-`mcause.mpil` and, in an `oer_trace` build, right after it an
-`oer_portable_trace::profile::ReturnSample` of the interrupted `ra` that the staged
-runtime's interrupt entry recorded (`stacks::interrupted_ra`; the sampler's
-level is the hart's highest, so no entry runs between); in a leaf function
-such as a memory copy it names the caller. A tick that finds a stop request
-reports none, stops the timer and hands the session back. Starting hands the timer's program part
-and binding to the handler through a one-slot queue with the hart's
-interrupts masked; the task and the handler share only the queues, a stop
-flag and a stray count. Idle, the timer is stopped and masked.
+open. Each tick sends one `Sample`, three words: the interrupted `mepc`, the
+tick with `mcause.mpil`, and in an image of the class `profile` the
+interrupted `ra`, which the staged runtime's interrupt entry recorded
+(`stacks::interrupted_ra`; the sampler's level is the hart's highest, so no
+entry runs between); in a function that calls nothing it names the caller.
+
+The handler and the task share four queues of `portable/hand-over` and no
+flag: the session (the timer's program with the schedule and the account)
+goes to the handler at the start and back at its end; a stop is found at the
+next tick; and the samples, `N` of 12 octets each, are taken by the task
+(`Sampler::sample`). A sample that finds its queue full is left out, and the
+session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
+stretches, so a reader with many missed gives no shares. A tick that finds a
+stop sends none, stops the timer and hands the session back. The right to
+start is a value (`Idle`), which a start takes and the end gives back, so one
+session runs at a time. A start gives `Runs`, with which the session is
+stopped and its account asked for. A stop names its session: one that comes
+after its session ran out by itself waits for a tick of the next and stops
+nothing, and beside it there is room for the next one's own. The start runs
+with the hart's interrupts masked, so that the first tick finds the session.
+Idle, the timer stands still.
 
 The composition has no HIL dependency, credentials, reconnect policy or test
 verdict. Instrumentation remains an image cfg, with no diagnostic counters in
