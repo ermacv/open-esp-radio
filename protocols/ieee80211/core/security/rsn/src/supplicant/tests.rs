@@ -409,7 +409,7 @@ fn connected_duplicate_message3_rejects_bad_mic_and_changed_commitment() {
 }
 
 #[test]
-fn a_newer_completed_group_request_cannot_be_rolled_back_by_an_older_owner() {
+fn an_older_request_installed_late_does_not_move_the_frontier_back() {
     let pmk = {
         let mut derivation = crate::PmkDerivation::new(b"password", b"ssid").unwrap();
         loop {
@@ -440,13 +440,17 @@ fn a_newer_completed_group_request_cannot_be_rolled_back_by_an_older_owner() {
     else {
         panic!()
     };
-    let response = connected.complete_group_key_install(newer).unwrap();
+    let response = newer.installed();
     assert_eq!(response.key_frame().unwrap().replay_counter().get(), 4);
-    assert!(matches!(
-        connected.complete_group_key_install(older),
-        Err(RsnConnectedSupplicantError::StaleCompletion)
-    ));
+    let response = older.installed();
+    assert_eq!(response.key_frame().unwrap().replay_counter().get(), 3);
     assert_eq!(connected.replay_counter().get(), 4);
+    assert!(matches!(
+        group_message1(&mut connected, owned(&frame(3))),
+        Err(RsnConnectedProcessError::Supplicant(
+            RsnConnectedSupplicantError::StaleReplayCounter
+        ))
+    ));
 }
 
 #[test]
@@ -483,7 +487,7 @@ fn connected_group_rekey_installs_once_and_retransmits_idempotently() {
         }
     );
     assert_eq!(request.group().key().as_bytes(), &[0x6a; 16]);
-    let response = connected.complete_group_key_install(request).unwrap();
+    let response = request.installed();
     assert_eq!(
         response.key_frame().unwrap().message(),
         crate::EapolKeyMessage::GroupMessage2
@@ -535,7 +539,7 @@ fn connected_group_rekey_authenticates_duplicate_before_cached_response() {
     let GroupStep::Install(request) = group_message1(&mut connected, owned(&frame)).unwrap() else {
         panic!("new Group Message 1 must request one GTK replacement")
     };
-    connected.complete_group_key_install(request).unwrap();
+    let _response = request.installed();
 
     let mut bytes = [0; 512];
     let length = frame.as_bytes().len();
@@ -582,7 +586,7 @@ fn connected_group_rekey_rejects_authenticated_changed_same_replay() {
     else {
         panic!("new Group Message 1 must request one GTK replacement")
     };
-    connected.complete_group_key_install(request).unwrap();
+    let _response = request.installed();
 
     let changed_rsc = resign_eapol_key_variant(&original, &ptk, Mic::Resigned, |bytes| {
         bytes[65] ^= 1;
@@ -630,17 +634,13 @@ fn failed_group_rekey_does_not_retain_message1_commitment() {
     let GroupStep::Install(request) = group_message1(&mut connected, owned(&frame)).unwrap() else {
         panic!("new Group Message 1 must request one GTK replacement")
     };
-    // The installation did not take effect: its owner never completes it.
-    drop(request);
-
-    let GroupStep::Install(retry) = group_message1(&mut connected, owned(&frame)).unwrap() else {
-        panic!("failed publication must leave the same frame eligible for retry")
-    };
-    connected.complete_group_key_install(retry).unwrap();
+    // Its keys are being installed, and a repeat has nothing to install.
     assert!(matches!(
         group_message1(&mut connected, owned(&frame)).unwrap(),
         GroupStep::Retransmit(_)
     ));
+    let response = request.installed();
+    assert_eq!(response.key_frame().unwrap().replay_counter().get(), 3);
 }
 
 #[test]
@@ -920,7 +920,7 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
         .unwrap();
     assert_eq!(install.replay_counter().get(), 3);
     assert_eq!(install.group().key().as_bytes(), &[0x6a; 16]);
-    connected.complete_group_key_install(install).unwrap();
+    let _response = install.installed();
     assert_eq!(connected.replay_counter().get(), 3);
 }
 
@@ -958,11 +958,11 @@ fn a_waiting_group_frame_behind_the_frontier_is_stale() {
     else {
         panic!()
     };
-    connected.complete_group_key_install(newer).unwrap();
+    let _response = newer.installed();
     assert!(matches!(
         connected.prepare_group_key_install(older, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::StaleCompletion
+            RsnConnectedSupplicantError::StaleReplayCounter
         ))
     ));
 }
@@ -1357,7 +1357,7 @@ fn a_newer_group_message1_after_an_installed_one_installs() {
     else {
         panic!("the first Group Message 1 installs")
     };
-    connected.complete_group_key_install(first).unwrap();
+    let _response = first.installed();
     let GroupStep::Install(second) =
         group_message1(&mut connected, owned(&frame(4, 0x6b))).unwrap()
     else {
@@ -1365,7 +1365,7 @@ fn a_newer_group_message1_after_an_installed_one_installs() {
     };
     assert_eq!(second.replay_counter().get(), 4);
     assert_eq!(second.group().key().as_bytes(), &[0x6b; 16]);
-    connected.complete_group_key_install(second).unwrap();
+    let _response = second.installed();
     assert_eq!(connected.replay_counter().get(), 4);
 }
 
