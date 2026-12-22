@@ -66,7 +66,9 @@ next tick; and the samples, `N` of 12 octets each, are taken by the task
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
 session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
-stop sends none, stops the timer and hands the session back. The start runs
+stop sends none, stops the timer and hands the session back. The right to
+start is a value (`Idle`), which a start takes and the end gives back, so one
+session runs at a time. The start runs
 with the hart's interrupts masked, so that the first tick finds the session.
 Idle, the timer stands still.
 

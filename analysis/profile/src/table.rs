@@ -63,21 +63,46 @@ pub struct Shares {
 }
 
 impl Shares {
-    /// `samples` in hundredths of the session's.
-    pub fn percent(self, samples: u32) -> f64 {
-        if self.samples == 0 {
-            return 0.0;
-        }
-        100.0 * f64::from(samples) / f64::from(self.samples)
+    /// `samples` as a part of the session's.
+    pub fn of(self, samples: u32) -> Permille {
+        Permille::of(u64::from(samples).saturating_mul(1000), self.samples)
     }
 
-    /// The standard error of `samples`' share, in hundredths.
-    pub fn error(self, samples: u32) -> f64 {
-        if self.samples == 0 {
-            return 0.0;
-        }
-        let share = f64::from(samples) / f64::from(self.samples);
-        100.0 * (share * (1.0 - share) / f64::from(self.samples)).sqrt()
+    /// The standard error of `samples`' share, rounded up.
+    pub fn error(self, samples: u32) -> Permille {
+        let rest = self.samples.saturating_sub(samples);
+        let variance = u64::from(samples).saturating_mul(u64::from(rest));
+        // sqrt(k (n - k) / n) of n, in thousandths: the deviation of the
+        // count, and then its share.
+        let deviation = variance
+            .saturating_mul(1_000_000)
+            .checked_div(u64::from(self.samples))
+            .unwrap_or(0)
+            .isqrt()
+            .saturating_add(1);
+        Permille::of(deviation, self.samples)
+    }
+}
+
+/// Thousandths, written as hundredths with one place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Permille(pub u32);
+
+impl Permille {
+    /// `thousandths` of `whole`, to the nearest; zero of nothing.
+    fn of(thousandths: u64, whole: u32) -> Self {
+        let whole = u64::from(whole);
+        let share = thousandths
+            .saturating_add(whole / 2)
+            .checked_div(whole)
+            .unwrap_or(0);
+        Self(u32::try_from(share).unwrap_or(u32::MAX))
+    }
+}
+
+impl fmt::Display for Permille {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0 / 10, self.0 % 10)
     }
 }
 
@@ -204,13 +229,13 @@ impl fmt::Display for Table {
             (Err(missed), _) => writeln!(f, "{missed}")?,
             (Ok(shares), Some(first)) => writeln!(
                 f,
-                "the first share is known within {:.1} points (one standard error)",
+                "the first share is known within {} points (one standard error)",
                 shares.error(first.samples)
             )?,
             (Ok(_), None) => {}
         }
         let measure = |samples: u32| match &shares {
-            Ok(shares) => format!("{:5.1} %", shares.percent(samples)),
+            Ok(shares) => format!("{:>5} %", shares.of(samples).to_string()),
             Err(_) => format!("{samples:7}"),
         };
         writeln!(f, "level     with      own  function")?;

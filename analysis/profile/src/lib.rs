@@ -8,7 +8,7 @@
 //! # What the shares are worth
 //!
 //! A share is an estimate: of `n` samples a share `p` has the standard error
-//! `sqrt(p (1 - p) / n)`, which the table prints beside the greatest. And it
+//! `sqrt(p (1 - p) / n)`, which the table prints for the greatest. And it
 //! is one only while no sample was missed by a full queue: a queue fills when
 //! the hart is busiest, so what is missed is no random part. Above one missed
 //! in a hundred the table has counts and gives no share ([`Table::shares`]).
@@ -37,7 +37,7 @@ mod images;
 mod table;
 
 pub use images::{Images, NamedImage};
-pub use table::{Inlined, Missed, Row, Shares, Table};
+pub use table::{Inlined, Missed, Permille, Row, Shares, Table};
 
 use oer_portable_address_space::{Address, Image};
 

@@ -6289,14 +6289,7 @@ fn trait_object(word: &str) -> bool {
 /// The production files of those packages that still hold a trait object,
 /// with their exact `dyn` counts and why each stays or what removes it. The
 /// list only shrinks.
-const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
-    // Product code: each goes with a generic parameter or an enum.
-    (
-        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs",
-        1,
-        "soc/espressif/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
-    ),
-];
+const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[];
 
 #[test]
 fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
@@ -6442,8 +6435,6 @@ const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
 const PHASE_C: &str = "decision: the pump, the entry and the images";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
-    ("Alarm::alarm_at", SAMPLED_BIT),
-    ("Alarm::start", SAMPLED_BIT),
     ("Count::on", "predicate: the switchable diagnostics are on"),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
@@ -6481,8 +6472,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
     ("SamplerTimer::acknowledge", SAMPLED_BIT),
-    ("SamplerTimer::alarm_at", SAMPLED_BIT),
-    ("SamplerTimer::arm_after", SAMPLED_BIT),
     (
         "SequenceSpace::precedes",
         "predicate: sequence-number order (IEEE 802.11 modulo arithmetic)",
@@ -9904,12 +9893,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::fn_params_excessive_bools",
         1,
         BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs",
-        "unused_variables",
-        1,
-        "only a trace build reports samples",
     ),
     (
         "portable/bounded/src/copy.rs",

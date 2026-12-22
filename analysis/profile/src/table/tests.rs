@@ -91,8 +91,9 @@ fn a_share_is_of_the_samples_and_has_its_error() {
         .collect();
     let table = Table::of(account(4000, 0), &samples, &Four).unwrap();
     let shares = table.shares().unwrap();
-    assert!((shares.percent(2400) - 60.0).abs() < 1e-9);
-    assert!((shares.error(2400) - 0.7746).abs() < 1e-4);
+    assert_eq!(shares.of(2400), Permille(600));
+    // The root of 0.6 * 0.4 / 4000 is 0.0077.
+    assert_eq!(shares.error(2400), Permille(8));
     let text = table.to_string();
     assert!(
         text.starts_with("4000 ticks, 0 missed, 4000 samples\n"),
@@ -119,7 +120,7 @@ fn above_one_missed_in_a_hundred_there_are_counts_and_no_shares() {
 fn a_session_without_samples_is_an_empty_table() {
     let table = Table::of(account(0, 0), &[], &Four).unwrap();
     assert!(table.rows().is_empty());
-    assert_eq!(table.shares().unwrap().percent(0), 0.0);
+    assert_eq!(table.shares().unwrap().of(0), Permille(0));
     assert!(
         table
             .to_string()

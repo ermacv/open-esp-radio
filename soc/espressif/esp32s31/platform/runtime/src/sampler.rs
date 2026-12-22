@@ -190,6 +190,9 @@ pub struct Queues<A, const N: usize> {
     samples: AffineSpscQueue<Sample, N>,
 }
 
+/// What [`Queues::split`] gives.
+pub type Ends<'q, A, const N: usize> = (Sampler<'q, A, N>, Idle<A>, Handler<'q, A, N>);
+
 impl<A: Alarm, const N: usize> Queues<A, N> {
     pub const fn new() -> Self {
         Self {
@@ -200,20 +203,21 @@ impl<A: Alarm, const N: usize> Queues<A, N> {
         }
     }
 
-    /// The task's sampler on `alarm`, which stands still, and the handler.
-    pub fn split(&mut self, alarm: A) -> (Sampler<'_, A, N>, Handler<'_, A, N>) {
+    /// The task's sampler, the right to its first session on `alarm`, which
+    /// stands still, and the handler.
+    pub fn split(&mut self, alarm: A) -> Ends<'_, A, N> {
         let (sessions, started) = self.sessions.split();
         let (stops, stopped) = self.stops.split();
         let (ends, ended) = self.ended.split();
         let (sent, samples) = self.samples.split();
         (
             Sampler {
-                state: State::Idle(alarm),
                 sessions,
                 stops,
                 ended,
                 samples,
             },
+            Idle(alarm),
             Handler {
                 running: Running::No,
                 sessions: started,
@@ -323,23 +327,13 @@ impl<A: Alarm> Session<A> {
     }
 }
 
-/// Why a session did not start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StartRefused {
-    /// One runs.
-    Running,
-    /// The timer takes no such period.
-    Target,
-}
-
-enum State<A> {
-    Idle(A),
-    Running,
-}
+/// The timer while no session runs: the right to start one. A start takes it
+/// and the session's end gives it back, so there is one session at a time.
+#[must_use = "a session is started with it"]
+pub struct Idle<A>(A);
 
 /// The task's end.
 pub struct Sampler<'q, A, const N: usize> {
-    state: State<A>,
     sessions: AffineSpscSender<'q, Session<A>, 1>,
     stops: AffineSpscSender<'q, Stop, 1>,
     ended: AffineSpscReceiver<'q, Session<A>, 1>,
@@ -351,15 +345,8 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
     ///
     /// # Errors
     ///
-    /// [`StartRefused`]; what was there stays.
-    pub fn start(&mut self, period: Period) -> Result<(), StartRefused> {
-        let alarm = match core::mem::replace(&mut self.state, State::Running) {
-            State::Idle(alarm) => alarm,
-            running @ State::Running => {
-                self.state = running;
-                return Err(StartRefused::Running);
-            }
-        };
+    /// The timer takes no such period: the right to start comes back.
+    pub fn start(&mut self, Idle(alarm): Idle<A>, period: Period) -> Result<(), Idle<A>> {
         while self.samples.try_receive().is_ok() {}
         let mut session = Session::new(alarm, period);
         // The first tick finds the session: no interrupt falls between the
@@ -375,8 +362,7 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
             None => Ok(()),
             Some(mut session) => {
                 session.alarm.disarm();
-                self.state = State::Idle(session.alarm);
-                Err(StartRefused::Target)
+                Err(Idle(session.alarm))
             }
         }
     }
@@ -387,22 +373,18 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
     }
 
     /// Ask the session that runs to stop: the handler finds it at the next
-    /// tick, a period away at most. With none it does nothing.
+    /// tick, a period away at most. One that ran out by itself, or does so
+    /// now, leaves the stop to the next session's first tick, which lets it
+    /// go.
     pub fn stop(&mut self) {
-        if matches!(self.state, State::Running) {
-            // One that ran out by itself, or does so now, leaves the stop to
-            // the next session's first tick, which lets it go.
-            put(&self.stops, Stop);
-        }
+        put(&self.stops, Stop);
     }
 
-    /// The account of a session that ended, once: from then on another may
-    /// start. The samples that wait stay for [`Self::sample`].
-    pub fn ended(&mut self) -> Option<Account> {
+    /// The account of a session that ended, with the right to start the next.
+    /// The samples that wait stay for [`Self::sample`].
+    pub fn ended(&mut self) -> Option<(Account, Idle<A>)> {
         let session = self.ended.try_receive().ok()?;
-        let account = session.account();
-        self.state = State::Idle(session.alarm);
-        Some(account)
+        Some((session.account(), Idle(session.alarm)))
     }
 }
 
@@ -411,7 +393,7 @@ pub use chip::{SamplerTimer, Storage, Timer, Timer0, Timer1};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
-    use super::{Alarm, Handler, Interrupted, Queues, Sampler, TargetRefused};
+    use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused};
     use oer_portable_time::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
         Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
@@ -592,7 +574,7 @@ mod chip {
             parts: T::Parts,
             router: &mut Router<impl Controller, H, Tb>,
             token: I,
-        ) -> Option<Sampler<'static, Timer<I, T>, N>>
+        ) -> Option<(Sampler<'static, Timer<I, T>, N>, Idle<Timer<I, T>>)>
         where
             I: Entry<Table = Tb>,
         {
@@ -605,10 +587,10 @@ mod chip {
                 >(error)
             });
             // The timer stands still: no tick comes before a session.
-            let (sampler, handler) = queues.split(Timer { program, bound });
+            let (sampler, idle, handler) = queues.split(Timer { program, bound });
             let state = self.state.try_init_with(|| handler)?;
             self.handler.install(state).ok()?;
-            Some(sampler)
+            Some((sampler, idle))
         }
 
         /// The interrupt: the image's table entry calls it with its part.
@@ -628,7 +610,10 @@ mod chip {
                 level: (oer_portable_riscv::read_mcause() >> 16) as u8,
             };
             if T::acknowledge(part) {
-                let _ticked = self.handler.with(|handler| handler.tick(at));
+                match self.handler.with(|handler| handler.tick(at)) {
+                    // Before the handler is installed no session runs.
+                    Some(()) | None => {}
+                }
             }
         }
     }
