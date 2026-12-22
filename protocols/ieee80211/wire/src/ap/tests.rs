@@ -41,6 +41,57 @@ fn body(response: &ApAssociationResponse<'_>) -> std::vec::Vec<u8> {
     length.prefix(&frame)[MANAGEMENT_HEADER_LEN..].to_vec()
 }
 
+/// The elements of the response's `body`, each whole.
+fn elements(body: &[u8]) -> std::vec::Vec<&[u8]> {
+    // The Capability Information, the Status Code and the AID go before.
+    let mut rest = &body[6..];
+    let mut elements = std::vec::Vec::new();
+    while !rest.is_empty() {
+        let (element, after) = rest.split_at(2 + usize::from(rest[1]));
+        elements.push(element);
+        rest = after;
+    }
+    elements
+}
+
+/// The elements go in the order of their frame's table (IEEE Std
+/// 802.11-2020, Tables 9-35 and 9-37), a refusal's Timeout Interval after
+/// the Extended Supported Rates and before the HT elements, the vendor's own
+/// last; the ERP element, in neither table, after the Extended Supported
+/// Rates.
+#[test]
+fn the_elements_go_in_the_order_of_their_frames_table() {
+    let accepted = ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap());
+    let refused =
+        ApAssociationAnswer::Refused(ApAssociationRefusal::Status(StatusCode::DENIED_RATES));
+    let later = ApAssociationAnswer::Refused(ApAssociationRefusal::ComeBack(
+        crate::tsf::ComebackTime::new(1_000),
+    ));
+    let ghz2_4 = Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap();
+    let ghz5 = Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap();
+    // The rates, the ERP, the Timeout Interval, the HT Capabilities and
+    // Operation, WMM.
+    for (answer, channel, order) in [
+        (accepted, ghz2_4, &[1, 50, 42, 45, 61, 221][..]),
+        (refused, ghz2_4, &[1, 50, 42, 45, 61, 221]),
+        (later, ghz2_4, &[1, 50, 42, 56, 45, 61, 221]),
+        (later, ghz5, &[1, 50, 56, 45, 61, 221]),
+    ] {
+        for kind in [
+            ApAssociationKind::Association,
+            ApAssociationKind::Reassociation,
+        ] {
+            let body = body(&ApAssociationResponse {
+                kind,
+                channel,
+                ..response(answer)
+            });
+            let ids: std::vec::Vec<u8> = elements(&body).iter().map(|e| e[0]).collect();
+            assert_eq!(ids, order);
+        }
+    }
+}
+
 /// The refusal for now is the longest response, and a station reads its
 /// time.
 #[test]
@@ -85,8 +136,13 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
         peer_ht: ht_peer_capabilities(&peer_ht_record),
         ..accepted
     });
+    let capability = |body: &[u8]| {
+        let elements = elements(body);
+        let found = elements.iter().find(|element| element[0] == 45);
+        found.unwrap().to_vec()
+    };
     assert_eq!(
-        peer[AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + 4],
+        capability(&peer)[4],
         0x17,
         "association response must carry the vendor-negotiated peer spacing"
     );
@@ -97,16 +153,15 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
     });
     assert!(ht40.windows(4).any(|window| window == [45, 26, 0x6e, 0x10]));
     assert!(ht40.windows(4).any(|window| window == [61, 22, 6, 0x07]));
-    let ht_capability = AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN;
+    let ht40 = capability(&ht40);
     assert_eq!(
-        ht40[ht_capability + crate::ht::HtDuplicateMcs32::CAPABILITY_IE_BYTE]
+        ht40[crate::ht::HtDuplicateMcs32::CAPABILITY_IE_BYTE]
             & crate::ht::HtDuplicateMcs32::CAPABILITY_IE_MASK,
         0,
         "the AP response must not advertise unqualified local MCS32 reception"
     );
     assert_eq!(
-        ht40[ht_capability + 17],
-        0x01,
+        ht40[17], 0x01,
         "the AP response must keep the implemented TX/RX MCS0..MCS7 sets equal"
     );
 }
@@ -121,8 +176,7 @@ fn a_5_ghz_association_response_carries_no_erp_element() {
         ..accepted
     });
     assert_eq!(ghz5.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN - 3);
-    // Rates, extended rates, then the WMM element: no ERP between them.
-    assert_eq!(ghz5[22], 221);
+    assert!(elements(&ghz5).iter().all(|element| element[0] != 42));
     assert!(ghz5.windows(3).any(|window| window == [61, 22, 36]));
 }
 

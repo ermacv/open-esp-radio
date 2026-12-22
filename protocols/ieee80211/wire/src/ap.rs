@@ -704,6 +704,19 @@ impl ApAssociationResponse<'_> {
     /// Write the frame: its length, at most [`AP_ASSOCIATION_RESPONSE_LEN`].
     /// In the 5 GHz band the BSS has no ERP element, and only a refusal for
     /// now carries a comeback time.
+    ///
+    /// The elements go in the order of their frame's table, the vendor's own,
+    /// WMM's, last. The ERP element is in neither table: it goes where the
+    /// vendor's access point puts it.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
+    /// specified), 9.3.3.6, Table 9-35 (Association Response) and 9.3.3.8,
+    /// Table 9-37 (Reassociation Response), which order these elements alike.
+    /// SOURCE(esp32s31): `libnet80211[ieee80211_output.o]::ieee80211_assoc_resp_construct`
+    /// at esp32-wifi-lib revision `66c5b501748947811e5d6d33f4c70ab3e05944ff`:
+    /// it writes the ERP element at `+0x1c0`, after the Extended Supported
+    /// Rates (`+0x194`) and before the HT Capabilities (`+0x1fe`) and
+    /// Operation (`+0x20a`), and WMM's after them (`+0x2a2`).
     pub fn write<const N: usize>(&self, output: &mut [u8; N]) -> Length<N> {
         const {
             if N < AP_ASSOCIATION_RESPONSE_LEN {
@@ -762,9 +775,9 @@ impl ApAssociationResponse<'_> {
                 &[]
             },
             comeback.as_ref().map_or(&[], <[u8; _]>::as_slice),
-            &self.advertisement.wmm.element(),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),
+            &self.advertisement.wmm.element(),
         ])
         .fit(output)
     }
