@@ -1,6 +1,7 @@
 # Tools
 
-Everything that runs on the developer's machine, by domain. A domain holds
+What runs on the developer's machine, by domain; the analyzer of binaries is a
+root of its own, [`analysis/`](../analysis/blobray-README.md). A domain holds
 its libraries and its program; the layout and its rules are
 [docs/repository-layout.md](../docs/repository-layout.md).
 
@@ -12,9 +13,6 @@ tools/
   test/       the layer test (names, unsafe boundary), the compile-fail test support and
               the register journal (journal/): memories behind portable/mmio's hooked
               placement, the record, the device models' contract, the comparison of two runs
-  analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
-              cli/ is Blobray's command line as a library, blobray/ its general
-              program `blobray`
   chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render
@@ -30,7 +28,8 @@ tools/
               cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
-              against our procedures), blobray/ is `cargo blobray` (Blobray over pinned
+              against our procedures) over journal-run/ (a function of an image
+              run on a bus onto a journal), blobray/ is `cargo blobray` (Blobray over pinned
               artifacts), boot-chain/ the SDK's second stage and partition table
 ```
 

@@ -1,5 +1,6 @@
-# The tools' configuration, which every package under `tools/` reads but
-# the layer tests (their own file keeps the rule's thresholds).
+# The host code's configuration: every package under `tools/` reads it but
+# the layer tests (their own file keeps the rule's thresholds), and every package under
+# `analysis/`, whose `clippy.toml` is a link to this file.
 disallowed-methods = [
     { path = "oer_soc_espressif_family_platform_interrupt_table::__private::EntryProof::new", reason = "interrupt entry implementations and handler/cell proofs come from interrupt_table!" },
     { path = "oer_soc_espressif_family_platform_interrupt_table::__private::vector", reason = "an entry's part and its witness are lent by its vector alone, which interrupt_table! generates" },
@@ -28,7 +29,7 @@ disallowed-methods = [
     { path = "oer_portable_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
-# The same input, the same bytes: under `tools/` nothing is hashed. A hashed
+# The same input, the same bytes: in a tool nothing is hashed. A hashed
 # container's walk follows its hasher, and a hash an algorithm the standard
 # library does not promise; the containers are ordered.
 disallowed-types = [

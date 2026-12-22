@@ -961,7 +961,8 @@ fn unnamed_lost_bans(local: &str, root: &toml::Value) -> BTreeSet<String> {
 /// Clippy reads the nearest `clippy.toml` and never merges two, so a local
 /// file of a product package carries every ban of the root's: a ban it
 /// lacks is named in its first line as its debt, with the step that removes
-/// it. The tools read `tools/clippy.toml`, which is outside this rule.
+/// it. The host code (`on_the_developers_machine`) reads `tools/clippy.toml`,
+/// which is outside this rule.
 #[test]
 fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
     let root = root();
@@ -970,7 +971,11 @@ fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
     clippy_configs(&root, &mut configs);
     let lost = configs
         .into_iter()
-        .filter(|path| *path != root.join("clippy.toml") && !path.starts_with(root.join("tools")))
+        .filter(|path| {
+            let relative = path.strip_prefix(&root).expect("a file below the root");
+            relative != Path::new("clippy.toml")
+                && !on_the_developers_machine(&relative.to_string_lossy())
+        })
         .filter_map(|path| {
             let text = std::fs::read_to_string(&path).expect("read clippy.toml");
             let lost = unnamed_lost_bans(&text, &common);
@@ -1368,7 +1373,7 @@ fn role(path: &str) -> Option<Role> {
         // `device`, by the path and never by the package's name.
         (Some("devices"), Some(_)) if parts.next() == Some("device") => Role::Device,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools"), _) => Role::Tool,
+        (Some("tools" | "analysis"), _) => Role::Tool,
         _ => return None,
     })
 }
@@ -3720,7 +3725,7 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
 }
 
 fn image_or_program(_: &Member, to: &Member) -> bool {
-    image_path(&to.path) || (to.path.starts_with("tools/") && to.executable)
+    image_path(&to.path) || (on_the_developers_machine(&to.path) && to.executable)
 }
 
 fn family_reaches_a_chip(from: &Member, to: &Member) -> bool {
@@ -3743,8 +3748,8 @@ fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
     role(&to.path) == Some(Role::Tool) && role(&from.path) != Some(Role::Tool)
 }
 
-/// Nothing depends on an image or on a program of `tools/` (a package with a
-/// binary target) through a normal dependency.
+/// Nothing depends on an image or on a host program (a package of `tools/` or
+/// `analysis/` with a binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
 
 /// `soc/espressif/family` depends on no chip, through a normal or a build
@@ -3910,14 +3915,15 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     );
 }
 
-/// Whether a package under `analysis` may depend on the workspace
-/// package at `path`: the analyzer, `portable/`, the host's operating
-/// system and the journal.
+/// Whether `path` lies in a root of the developer's machine alone.
+fn on_the_developers_machine(path: &str) -> bool {
+    path.starts_with("tools/") || path.starts_with("analysis/")
+}
+
+/// Whether a package under `analysis/` may depend on the workspace package at
+/// `path`: the analyzer and `portable/`.
 fn analysis_may_take(path: &str) -> bool {
-    path.starts_with("analysis/")
-        || path.starts_with("portable/")
-        || path.starts_with("tools/os/")
-        || path == "tools/test/journal"
+    path.starts_with("analysis/") || path.starts_with("portable/")
 }
 
 /// The edges, normal, build and dev, by which a package under
@@ -3946,11 +3952,11 @@ fn analysis_breaches(
         .collect()
 }
 
-/// The analyzer names no vendor and no chip: a package under
-/// `analysis` depends only on the analyzer, `portable/`, `tools/os/`
-/// and `tools/test/journal`, with no exception.
+/// The analyzer names no vendor, no chip and nothing of this repository but
+/// `portable/`: a package under `analysis/` depends only on the two, with no
+/// exception.
 #[test]
-fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
+fn the_analyzer_takes_only_the_analyzer_and_portable() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
@@ -3997,13 +4003,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             &paths,
         )
     };
-    let own = [
-        "oer-analysis-elf",
-        "oer-portable-time",
-        "oer-tools-os-durable",
-        "oer-tools-test-journal",
-        "clap",
-    ];
+    let own = ["oer-analysis-elf", "oer-portable-time", "clap"];
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
         assert!(of("analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
@@ -4013,6 +4013,8 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-tools-vendor-run",
             "oer-tools-chip-profile",
             "oer-tools-test-layers",
+            "oer-tools-os-durable",
+            "oer-tools-test-journal",
         ] {
             assert_eq!(
                 of("analysis/riscv-execute", manifest(table, &[refused])).len(),
@@ -5323,7 +5325,7 @@ const FIRMWARE_SOURCES_INCLUDED: &[Deviation] = &[];
 fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
-    for directory in ["protocols", "portable", "soc", "tools", "oer"] {
+    for directory in ["protocols", "portable", "soc", "tools", "analysis", "oer"] {
         firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
@@ -8491,7 +8493,7 @@ fn record_word_at(tokens: &[TokenTree], at: usize) -> Option<String> {
 fn a_registers_record_word_is_taken_only_where_a_record_is_built() {
     // Every package's code, tests among it; the developer's tools aside.
     let callers = scan_hits(
-        &|path: &str| !path.starts_with("tools/"),
+        &|path: &str| !on_the_developers_machine(path),
         &record_word_at,
         NO_ATTRIBUTE,
     )
@@ -8527,10 +8529,10 @@ fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The packages outside the two lints: the developer's machine
-/// (`tools/`), which reads `tools/clippy.toml`.
+/// The packages outside the two lints: the developer's machine, which reads
+/// `tools/clippy.toml`.
 fn outside_the_bool_lints(path: &str) -> bool {
-    path.starts_with("tools/")
+    on_the_developers_machine(path)
 }
 
 /// The Wi-Fi path, never deferred: every package under

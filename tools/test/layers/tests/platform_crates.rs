@@ -96,11 +96,11 @@ fn scan(fs: &dyn FileSystem, root: &Path) -> BTreeMap<String, usize> {
         .into_iter()
         .filter_map(|path| {
             let text = String::from_utf8(fs.read(&path).ok()?).ok()?;
-            let tools = path
-                .strip_prefix(root)
-                .expect("file is below root")
-                .starts_with("tools");
-            let side = if tools { Side::Host } else { Side::Target };
+            let below = path.strip_prefix(root).expect("file is below root");
+            let host = ["tools", "analysis"]
+                .iter()
+                .any(|root| below.starts_with(root));
+            let side = if host { Side::Host } else { Side::Target };
             let count = manifest_uses(
                 &toml::from_str::<toml::Value>(&text).expect("manifest parses"),
                 side,

@@ -95,7 +95,7 @@ member's manifest:
   passes over the host tools for the same reason.
 
 `no_product_package_reaches_a_host_tool`: a package whose role is not
-`Tool` has no normal dependency on one of role `Tool` (`tools/*` and
+`Tool` has no normal dependency on one of role `Tool` (`tools/*`, `analysis/*` and
 `hil/scenarios/*`), so what a host tool takes reaches no product package;
 `the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
 holds the refused edges (from a chip package, a portable package, test
