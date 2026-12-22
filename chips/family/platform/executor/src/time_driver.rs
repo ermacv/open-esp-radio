@@ -58,7 +58,7 @@ use crate::{Failure, Fault, SoftwareInterrupt};
 use oer_portable_memory::{ContextCell, ContextProof, OnceValue};
 
 use embassy_time_driver::Driver;
-use oer_chips_family_platform_interrupt_table::Entry;
+use oer_chips_family_platform_interrupt_table::{Entry, SourceNumber};
 use portable_atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::{
@@ -186,12 +186,12 @@ fn with_slot<B: Binding, R>(swi: SoftwareInterrupt, f: impl FnOnce(&mut Slot) ->
 use crate::chip::now;
 
 /// The comparator whose alarm interrupt is `source`.
-const fn comparator_of_source<P: ExecutorPlatform>(source: u16) -> Option<Comparator> {
-    if source == alarm_source::<P>(Comparator::Zero) {
+const fn comparator_of_source<P: ExecutorPlatform>(source: SourceNumber) -> Option<Comparator> {
+    if source.is(alarm_source::<P>(Comparator::Zero)) {
         Some(Comparator::Zero)
-    } else if source == alarm_source::<P>(Comparator::One) {
+    } else if source.is(alarm_source::<P>(Comparator::One)) {
         Some(Comparator::One)
-    } else if source == alarm_source::<P>(Comparator::Two) {
+    } else if source.is(alarm_source::<P>(Comparator::Two)) {
         Some(Comparator::Two)
     } else {
         None

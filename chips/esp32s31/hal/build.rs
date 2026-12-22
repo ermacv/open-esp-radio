@@ -26,7 +26,7 @@ fn pending_banks(harts: u32) -> Result<String, std::fmt::Error> {
     for hart in 0..harts {
         writeln!(
             rust,
-            "P{hart}: Placement = Fixed<{{ instances::interrupt_core{hart}::BASE }}>,"
+            "P{hart}: Placement = At<instances::InterruptCore{hart}>,"
         )?;
     }
     rust.push_str("> {\n");
@@ -44,7 +44,7 @@ fn pending_banks(harts: u32) -> Result<String, std::fmt::Error> {
     for hart in 0..harts {
         write!(rust, "P{hart},")?;
     }
-    rust.push_str("> {\nfn is_pending(&self, hart: crate::system::platform::Hart, source: u16) -> bool {\nmatch hart {\n");
+    rust.push_str("> {\nfn is_pending(&self, hart: crate::system::platform::Hart, source: SourceNumber) -> bool {\nmatch hart {\n");
     for hart in 0..harts {
         writeln!(
             rust,

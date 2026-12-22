@@ -32,8 +32,10 @@ mod chip {
         fn raise(&self) {}
         fn lower(&self) {}
     }
-    pub const fn software_interrupt_source<P>(swi: super::SoftwareInterrupt) -> u16 {
-        swi as u16
+    pub const fn software_interrupt_source<P>(
+        swi: super::SoftwareInterrupt,
+    ) -> oer_chips_family_platform_interrupt_table::SourceNumber {
+        oer_chips_family_platform_interrupt_table::SourceNumber::new(swi as u16)
     }
     pub mod platform {
         pub struct FromCpu0;

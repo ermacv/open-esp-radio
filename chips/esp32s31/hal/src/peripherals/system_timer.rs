@@ -13,7 +13,7 @@ use oer_chips_esp32s31_pac::{
 use oer_chips_family_drivers_system_timer::CounterLatch;
 use oer_chips_family_platform_port::{AlarmPart, Comparator, Comparators};
 use oer_portable_bounded::Index;
-use oer_portable_mmio::{Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{At, InterruptSource, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -25,18 +25,18 @@ mod tests;
 pub const TICKS_PER_MICROSECOND: u64 = 16;
 
 /// Where the system timer lies.
-pub type SystimerPlacement = Fixed<{ instances::systimer::BASE }>;
+pub type SystimerPlacement = At<instances::Systimer>;
 
 /// The bootstrap's unstarted timer clock and counter latch.
 #[must_use = "the bootstrap must open the timer before checking its latch"]
 pub struct BootstrapTimer {
-    clock: HpSysClkrstSystimer<Fixed<{ instances::hp_sys_clkrst::BASE }>>,
+    clock: HpSysClkrstSystimer<At<instances::HpSysClkrst>>,
     counter: SystimerCounter,
 }
 
 impl BootstrapTimer {
     pub(crate) fn new(
-        clock: HpSysClkrstSystimer<Fixed<{ instances::hp_sys_clkrst::BASE }>>,
+        clock: HpSysClkrstSystimer<At<instances::HpSysClkrst>>,
         counter: SystimerCounter,
     ) -> Self {
         Self { clock, counter }
@@ -79,7 +79,7 @@ macro_rules! alarm {
         pub struct $name<P: Placement = SystimerPlacement>(systimer::$name<P>);
 
         impl<P: Placement> InterruptSource for $name<P> {
-            const SOURCE: u16 = <systimer::$name<P> as InterruptSource>::SOURCE;
+            const SOURCE: oer_portable_mmio::SourceNumber = <systimer::$name<P> as InterruptSource>::SOURCE;
         }
 
         impl<P: Placement> AlarmPart for $name<P> {

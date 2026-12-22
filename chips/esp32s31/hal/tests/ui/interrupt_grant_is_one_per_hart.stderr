@@ -36,7 +36,7 @@ error[E0277]: `*mut ()` cannot be sent between threads safely
 47 |     send::<Hart1Controller>(); // ui-error: E0277
    |            ^^^^^^^^^^^^^^^ `*mut ()` cannot be sent between threads safely
    |
-   = help: within `InterruptController<Hart1Routes<oer_portable_mmio::Fixed<542660608>>, 1, oer_portable_mmio::Fixed<276824064>>`, the trait `Send` is not implemented for `*mut ()`
+   = help: within `InterruptController<Hart1Routes, 1>`, the trait `Send` is not implemented for `*mut ()`
 note: required because it appears within the type `PhantomData<*mut ()>`
   --> $RUST/core/src/marker.rs
    |
@@ -47,7 +47,7 @@ note: required because it appears within the type `OnHart<1>`
    |
    | pub struct OnHart<const H: u8> {
    |            ^^^^^^
-note: required because it appears within the type `InterruptController<Hart1Routes<oer_portable_mmio::Fixed<542660608>>, 1, oer_portable_mmio::Fixed<276824064>>`
+note: required because it appears within the type `InterruptController<Hart1Routes, 1>`
   --> src/system/platform/interrupt_controller.rs
    |
    | pub struct InterruptController<
@@ -64,7 +64,7 @@ error[E0277]: `*mut ()` cannot be sent between threads safely
 49 |     send::<Router<InterruptController, 0, NoBindings>>(); // ui-error: E0277
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `*mut ()` cannot be sent between threads safely
    |
-   = help: within `Router<InterruptController<Hart0Routes<oer_portable_mmio::Fixed<542658560>>, 0, oer_portable_mmio::Fixed<276824064>>, 0, NoBindings>`, the trait `Send` is not implemented for `*mut ()`
+   = help: within `Router<InterruptController, 0, NoBindings>`, the trait `Send` is not implemented for `*mut ()`
 note: required because it appears within the type `PhantomData<*mut ()>`
   --> $RUST/core/src/marker.rs
    |
@@ -75,12 +75,12 @@ note: required because it appears within the type `OnHart<0>`
    |
    | pub struct OnHart<const H: u8> {
    |            ^^^^^^
-note: required because it appears within the type `InterruptController<Hart0Routes<oer_portable_mmio::Fixed<542658560>>, 0, oer_portable_mmio::Fixed<276824064>>`
+note: required because it appears within the type `InterruptController`
   --> src/system/platform/interrupt_controller.rs
    |
    | pub struct InterruptController<
    |            ^^^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `Router<InterruptController<Hart0Routes<oer_portable_mmio::Fixed<542658560>>, 0, oer_portable_mmio::Fixed<276824064>>, 0, NoBindings>`
+note: required because it appears within the type `Router<InterruptController, 0, NoBindings>`
   --> $WORKSPACE/chips/family/platform/interrupt-table/src/router.rs
    |
    | pub struct Router<C: Controller, const H: u8, T: Table> {
@@ -95,7 +95,7 @@ error[E0382]: use of moved value: `grant`
   --> tests/ui/interrupt_grant_is_one_per_hart.rs:17:14
    |
 14 |     if let Some(grant) = released.take_interrupts() {
-   |                 ----- move occurs because `grant` has type `InterruptGrant<Hart1Routes<oer_portable_mmio::Fixed<542660608>>, 1, oer_portable_mmio::Fixed<276824064>>`, which does not implement the `Copy` trait
+   |                 ----- move occurs because `grant` has type `InterruptGrant<Hart1Routes, 1>`, which does not implement the `Copy` trait
 15 |         keep(grant);
    |              ----- value moved here
 16 |         #[cfg(all())]

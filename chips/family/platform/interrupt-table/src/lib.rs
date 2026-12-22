@@ -101,7 +101,7 @@ pub use router::{
 
 pub mod signal;
 
-pub use oer_portable_mmio::{InterruptSource, InterruptSources};
+pub use oer_portable_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
 /// What an entry's handler may do. The image gate checks each interrupt
 /// context's code by the classes of its entries; [`interrupt_table!`] checks
@@ -137,7 +137,7 @@ pub enum Class {
 #[repr(C)]
 pub struct Binding {
     /// The interrupt-matrix source, from the bound part's type.
-    pub source: u16,
+    pub source: SourceNumber,
     /// The CPU line the source is routed to; its vector calls `handler`.
     pub line: u8,
     /// The line's level, 1 for the lowest.
@@ -398,7 +398,7 @@ pub struct Lines {
 /// # pub fn on_radio(_: &mut RadioIrq) {}
 /// # pub fn on_other(_: &mut OtherPart) {}
 /// # #[derive(Default)] pub struct OtherPart;
-/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for OtherPart { const SOURCES: &'static [u16] = &[]; }
+/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for OtherPart { const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = &[]; }
 /// oer_chips_family_platform_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
@@ -477,7 +477,7 @@ pub struct Lines {
 /// # pub fn on_radio(_: &mut RadioIrq) {}
 /// # pub fn on_keeper1(_: &mut Keeper1Part) {}
 /// # pub struct Keeper1Part;
-/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for Keeper1Part { const SOURCES: &'static [u16] = &[]; }
+/// # impl oer_chips_family_platform_interrupt_table::InterruptSources for Keeper1Part { const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = &[]; }
 /// oer_chips_family_platform_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
@@ -572,7 +572,7 @@ pub struct Lines {
 /// # pub fn on_seven(_: &mut SevenIrq) {}
 /// pub struct SevenIrq;
 /// impl oer_chips_family_platform_interrupt_table::InterruptSource for SevenIrq {
-///     const SOURCE: u16 = 7;
+///     const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber = oer_chips_family_platform_interrupt_table::SourceNumber::new(7);
 /// }
 /// oer_chips_family_platform_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
@@ -589,7 +589,7 @@ pub struct Lines {
 /// # pub fn on_twice(_: &mut TwiceIrq) {}
 /// pub struct TwiceIrq;
 /// impl oer_chips_family_platform_interrupt_table::InterruptSources for TwiceIrq {
-///     const SOURCES: &'static [u16] = &[4, 4];
+///     const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = &[4, 4];
 /// }
 /// oer_chips_family_platform_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
@@ -729,12 +729,12 @@ macro_rules! interrupt_table {
                     #[cfg(all($($cfg),*))]
                     let sources = <$part as $crate::InterruptSources>::SOURCES;
                     #[cfg(not(all($($cfg),*)))]
-                    let sources: &[u16] = &[];
+                    let sources: &[$crate::SourceNumber] = &[];
                     sources
                 },
                 present: cfg!(all($($cfg),*)),
                 binding: $crate::Binding {
-                    source: 0,
+                    source: $crate::SourceNumber::new(0),
                     line: $line,
                     level: contexts::$context,
                     class: $crate::__class!($class),
@@ -836,7 +836,7 @@ macro_rules! interrupt_table {
 
 /// The sources of a part made of several members, for its
 /// [`InterruptSources::SOURCES`]: every member's sources, in member order,
-/// as a `&'static [u16]` built at compile time. A source two members list,
+/// as a `&'static [SourceNumber]` built at compile time. A source two members list,
 /// or one member lists twice, fails to compile.
 ///
 /// ```
@@ -847,10 +847,10 @@ macro_rules! interrupt_table {
 ///     pub radio: RadioIrq,
 /// }
 /// impl oer_chips_family_platform_interrupt_table::InterruptSources for RadioAndTimer {
-///     const SOURCES: &'static [u16] =
+///     const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] =
 ///         oer_chips_family_platform_interrupt_table::interrupt_sources![TimerIrq, RadioIrq, PairIrq];
 /// }
-/// assert_eq!(<RadioAndTimer as oer_chips_family_platform_interrupt_table::InterruptSources>::SOURCES, [3, 5, 4, 7]);
+/// assert_eq!(<RadioAndTimer as oer_chips_family_platform_interrupt_table::InterruptSources>::SOURCES.iter().map(|source| source.get()).collect::<Vec<_>>(), [3, 5, 4, 7]);
 /// ```
 ///
 /// ```compile_fail,E0080
@@ -858,15 +858,15 @@ macro_rules! interrupt_table {
 /// pub struct Twice;
 /// impl oer_chips_family_platform_interrupt_table::InterruptSources for Twice {
 ///     // The timer's source twice.
-///     const SOURCES: &'static [u16] = oer_chips_family_platform_interrupt_table::interrupt_sources![TimerIrq, TimerIrq];
+///     const SOURCES: &'static [oer_chips_family_platform_interrupt_table::SourceNumber] = oer_chips_family_platform_interrupt_table::interrupt_sources![TimerIrq, TimerIrq];
 /// }
 /// # let _ = <Twice as oer_chips_family_platform_interrupt_table::InterruptSources>::SOURCES;
 /// ```
 #[macro_export]
 macro_rules! interrupt_sources {
     ($($member:ty),+ $(,)?) => {{
-        const LISTS: &[&[u16]] = &[$(<$member as $crate::InterruptSources>::SOURCES),+];
-        const UNION: [u16; $crate::__private::total(LISTS)] = $crate::__private::union(LISTS);
+        const LISTS: &[&[$crate::SourceNumber]] = &[$(<$member as $crate::InterruptSources>::SOURCES),+];
+        const UNION: [$crate::SourceNumber; $crate::__private::total(LISTS)] = $crate::__private::union(LISTS);
         const _: () = if $crate::__private::repeats(&UNION) { panic!("two members of a part, or one member, list a source twice") };
         &UNION
     }};
@@ -962,7 +962,7 @@ macro_rules! __class {
 
 #[doc(hidden)]
 pub mod __private {
-    use crate::{Binding, Class, HandlerCell, Lines};
+    use crate::{Binding, Class, HandlerCell, Lines, SourceNumber};
 
     pub use oer_portable_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
@@ -1072,7 +1072,7 @@ pub mod __private {
     /// One entry as the table's rules and its image layout see it.
     pub struct Declared {
         /// The bound part's sources; none when a `cfg` leaves it out.
-        pub sources: &'static [u16],
+        pub sources: &'static [SourceNumber],
         /// A `cfg` keeps the entry in this build.
         pub present: bool,
         /// The entry's line, level, class, hart and handler (`None` when a
@@ -1153,7 +1153,7 @@ pub mod __private {
 
     /// No binding: the filler of a slot `bindings` writes over.
     const VACANT: Binding = Binding {
-        source: 0,
+        source: SourceNumber::new(0),
         line: 0,
         level: 0,
         class: Class::Hardware,
@@ -1172,7 +1172,7 @@ pub mod __private {
             if task(entry) {
                 continue;
             }
-            let absent: &[u16] = &[0];
+            let absent: &[SourceNumber] = &[SourceNumber::new(0)];
             let mut sources = if entry.present { entry.sources } else { absent };
             while let [source, more @ ..] = sources {
                 sources = more;
@@ -1338,7 +1338,7 @@ pub mod __private {
     }
 
     /// The sources `lists` hold together.
-    pub const fn total(lists: &[&[u16]]) -> usize {
+    pub const fn total(lists: &[&[SourceNumber]]) -> usize {
         let mut total = 0usize;
         let mut rest = lists;
         while let [list, tail @ ..] = rest {
@@ -1349,9 +1349,9 @@ pub mod __private {
     }
 
     /// The sources of `lists`, in order: [`total`] of them.
-    pub const fn union<const N: usize>(lists: &[&[u16]]) -> [u16; N] {
-        let mut out = [0; N];
-        let mut slots: &mut [u16] = &mut out;
+    pub const fn union<const N: usize>(lists: &[&[SourceNumber]]) -> [SourceNumber; N] {
+        let mut out = [SourceNumber::new(0); N];
+        let mut slots: &mut [SourceNumber] = &mut out;
         let mut rest = lists;
         while let [list, tail @ ..] = rest {
             rest = tail;
@@ -1369,13 +1369,13 @@ pub mod __private {
     }
 
     /// Whether `sources` lists a source twice.
-    pub const fn repeats(sources: &[u16]) -> bool {
+    pub const fn repeats(sources: &[SourceNumber]) -> bool {
         twice(sources, sources, true)
     }
 
     /// Whether a source of `first` is one of `second`'s, the same list's
     /// other positions when `same`.
-    const fn twice(first: &[u16], second: &[u16], same: bool) -> bool {
+    const fn twice(first: &[SourceNumber], second: &[SourceNumber], same: bool) -> bool {
         let mut rest = first;
         while let [source, tail @ ..] = rest {
             rest = tail;
@@ -1384,7 +1384,7 @@ pub mod __private {
             let mut others = if same { tail } else { second };
             while let [other, more @ ..] = others {
                 others = more;
-                if *other == *source {
+                if other.is(*source) {
                     return true;
                 }
             }
@@ -1420,12 +1420,12 @@ macro_rules! __fake_parts {
             pub handled: u32,
         }
         impl $crate::InterruptSource for TimerIrq {
-            const SOURCE: u16 = 3;
+            const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(3);
         }
         /// The radio's interrupt part, source 5.
         pub struct RadioIrq;
         impl $crate::InterruptSource for RadioIrq {
-            const SOURCE: u16 = 5;
+            const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(5);
         }
         /// A part of two sources one handler serves, 4 and 7; it counts
         /// the calls of its handler.
@@ -1434,7 +1434,8 @@ macro_rules! __fake_parts {
             pub handled: u32,
         }
         impl $crate::InterruptSources for PairIrq {
-            const SOURCES: &'static [u16] = &[4, 7];
+            const SOURCES: &'static [$crate::SourceNumber] =
+                &[$crate::SourceNumber::new(4), $crate::SourceNumber::new(7)];
         }
         /// A part whose handler cell a test occupies before its binding,
         /// source 2; it counts the calls of its handler.
@@ -1443,13 +1444,13 @@ macro_rules! __fake_parts {
             pub handled: u32,
         }
         impl $crate::InterruptSource for OccupiedIrq {
-            const SOURCE: u16 = 2;
+            const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(2);
         }
         /// A part every build leaves out, source 6.
         #[allow(dead_code, reason = "no build binds the absent part")]
         pub struct AbsentIrq;
         impl $crate::InterruptSource for AbsentIrq {
-            const SOURCE: u16 = 6;
+            const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(6);
         }
         /// A level task's part: no source; it counts the runs of its
         /// handler.
@@ -1458,7 +1459,7 @@ macro_rules! __fake_parts {
             pub handled: u32,
         }
         impl $crate::InterruptSources for KeeperPart {
-            const SOURCES: &'static [u16] = &[];
+            const SOURCES: &'static [$crate::SourceNumber] = &[];
         }
         /// The handler type of a fake executor's entry: a round that does
         /// nothing, for any part.

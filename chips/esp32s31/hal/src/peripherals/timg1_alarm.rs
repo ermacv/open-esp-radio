@@ -27,11 +27,11 @@ use super::timg0_alarm::{
 use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals, timg};
 use oer_chips_family_platform_interrupt_table::EventAuthority;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{At, InterruptSource, Placement};
 use oer_portable_time::Duration;
 
 /// Where timer group one lies.
-pub type TimerPlacement = Fixed<{ instances::timg1::BASE }>;
+pub type TimerPlacement = At<instances::Timg1>;
 
 /// Independent owners: the program part moves with whoever arms the alarm;
 /// only the interrupt part is permanently bound to the handler.
@@ -77,7 +77,8 @@ pub struct Timg1Timer1Interrupt<P: Placement = TimerPlacement>(timg::Timg1Timer1
 impl<P: Placement> InterruptSource for Timg1Timer1Interrupt<P> {
     // SOURCE: generated TIMERGRP1_T1/source29 interrupt facts in the
     // register model.
-    const SOURCE: u16 = <timg::Timg1Timer1Interrupt<P> as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber =
+        <timg::Timg1Timer1Interrupt<P> as InterruptSource>::SOURCE;
 }
 
 impl<P: Placement> Timg1Timer1Program<P> {
@@ -189,7 +190,8 @@ pub struct Timg1AlarmInterrupt<P: Placement = TimerPlacement>(timg::Timg1Interru
 impl<P: Placement> InterruptSource for Timg1AlarmInterrupt<P> {
     // SOURCE: generated TIMERGRP1_T0/source28 and ESP-IDF 4d80c1b2
     // interrupt facts in the register model.
-    const SOURCE: u16 = <timg::Timg1InterruptBank<P> as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber =
+        <timg::Timg1InterruptBank<P> as InterruptSource>::SOURCE;
 }
 
 impl<P: Placement> Timg1AlarmProgram<P> {

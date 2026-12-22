@@ -37,7 +37,7 @@ use oer_chips_esp32s31_pac::{
     instances,
     ownership::CacheCounterPeripherals,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 use oer_portable_bounded::Set;
 
@@ -45,7 +45,7 @@ use oer_portable_bounded::Set;
 mod tests;
 
 /// Where the cache block lies.
-pub type CachePlacement = Fixed<{ instances::cache::BASE }>;
+pub type CachePlacement = At<instances::Cache>;
 
 oer_portable_bounded::members! {
     /// A bus the L1 cache counts.

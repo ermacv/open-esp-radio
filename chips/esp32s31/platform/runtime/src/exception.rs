@@ -29,6 +29,8 @@
 //! the record and clears it only after every note was written whole.
 
 #[cfg(target_arch = "riscv32")]
+use oer_chips_family_platform_interrupt_table::SourceNumber;
+#[cfg(target_arch = "riscv32")]
 use oer_chips_family_platform_runtime::retained_fault;
 pub use oer_chips_family_platform_runtime::retained_fault::Terminal;
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -278,7 +280,9 @@ fn observe(
     for source in 0..SOURCE_WORDS * 32 {
         // `SOURCE_WORDS * 32` numbers at most, each a u16 (checked where
         // `SOURCE_WORDS` is defined).
-        if hart.is_ok_and(|hart| interrupt_controller::is_pending(hart, source as u16)) {
+        if hart.is_ok_and(|hart| {
+            interrupt_controller::is_pending(hart, SourceNumber::new(source as u16))
+        }) {
             set(&mut pending, source);
         }
     }
@@ -296,7 +300,11 @@ fn observe(
         if let Ok(stop) = stop {
             let _observed = interrupt_controller::fatal_view(stop, |controller| {
                 for source in 0..SOURCE_WORDS * 32 {
-                    if controller.routed(source as u16).map(usize::from) == Some(vector) {
+                    if controller
+                        .routed(SourceNumber::new(source as u16))
+                        .map(usize::from)
+                        == Some(vector)
+                    {
                         set(&mut view.routed, source);
                     }
                 }

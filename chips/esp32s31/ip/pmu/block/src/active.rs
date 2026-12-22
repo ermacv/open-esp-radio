@@ -28,7 +28,7 @@ use core::marker::PhantomData;
 
 use oer_chips_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -76,7 +76,7 @@ struct PllPower {
 
 /// The owner of the active-state clock power in stage `S`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct ActivePower<S, P: Placement = Fixed<{ instances::pmu::BASE }>> {
+pub struct ActivePower<S, P: Placement = At<instances::Pmu>> {
     part: PmuActiveCkPower<P>,
     _stage: PhantomData<fn() -> S>,
 }

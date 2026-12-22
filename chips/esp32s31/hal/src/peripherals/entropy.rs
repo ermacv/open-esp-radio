@@ -1,7 +1,7 @@
 //! Entropy from the true random number generator, which stage two only
 //! reads.
 
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 use oer_portable_time::Duration;
 
@@ -13,10 +13,10 @@ use oer_chips_esp32s31_pac::{
 mod tests;
 
 /// Where the device's TRNG block lies.
-pub type TrngPlacement = Fixed<{ instances::trng::BASE }>;
+pub type TrngPlacement = At<instances::Trng>;
 
 /// Where the device's `RNG_CTRL` word lies.
-pub type RngClockPlacement = Fixed<{ instances::lp_periclkrst::BASE }>;
+pub type RngClockPlacement = At<instances::LpPericlkrst>;
 
 /// The true random number generator's output and status, and its clock
 /// and reset word, which stage two only reads: the bootstrap enabled the

@@ -6,7 +6,7 @@ use oer_portable_memory::signal::SignalList;
 use crate::urgent_sources::UrgentSources;
 use crate::{Failure, Fault};
 use oer_chips_family_platform_interrupt_table::{
-    Entry,
+    Entry, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
 };
 use oer_chips_family_platform_runtime::Hart;
@@ -75,7 +75,7 @@ static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
 oer_portable_memory::zeroed_static! {
     /// Composition-owned urgent sources, published before an executor can poll.
     /// Placement: interrupt executors read this list reference from critical SRAM.
-    static URGENT: [OnceValue<&'static [u16]>; SOFTWARE_INTERRUPT_COUNT] =
+    static URGENT: [OnceValue<&'static [SourceNumber]>; SOFTWARE_INTERRUPT_COUNT] =
         zeroed in oer_chips_family_platform_layout::section!(".critical.bss", "executor");
 }
 
@@ -321,9 +321,9 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         IT: oer_chips_family_platform_interrupt_table::Table,
     {
         const {
-            if <W::Part as oer_chips_family_platform_interrupt_table::InterruptSource>::SOURCE
-                != software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>())
-            {
+            if !<W::Part as oer_chips_family_platform_interrupt_table::InterruptSource>::SOURCE.is(
+                software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>()),
+            ) {
                 panic!("the token is not this executor's software interrupt");
             }
             if T::EXECUTOR != SWI {
@@ -466,9 +466,9 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
         IT: oer_chips_family_platform_interrupt_table::Table,
     {
         const {
-            if <W::Part as oer_chips_family_platform_interrupt_table::InterruptSource>::SOURCE
-                != software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>())
-            {
+            if !<W::Part as oer_chips_family_platform_interrupt_table::InterruptSource>::SOURCE.is(
+                software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>()),
+            ) {
                 panic!("the token is not this executor's software interrupt");
             }
             if T::EXECUTOR != SWI {
@@ -499,7 +499,7 @@ macro_rules! impl_executor_constructors {
         impl<B: Binding> SignalExecutor for InterruptExecutor<B, $number> {
             type Task = TaskId;
             type Context = InterruptContext<$number>;
-            const SOURCE: u16 =
+            const SOURCE: SourceNumber =
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
             const INTERRUPT_MODE: bool = true;
             fn pend(_: &'static IrqSignal<Self>) {
@@ -522,7 +522,7 @@ macro_rules! impl_executor_constructors {
         impl<B: Binding> SignalExecutor for Executor<B, $number> {
             type Task = TaskId;
             type Context = ThreadContext<$number>;
-            const SOURCE: u16 =
+            const SOURCE: SourceNumber =
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
             const INTERRUPT_MODE: bool = false;
             fn pend(_: &'static IrqSignal<Self>) {
@@ -587,8 +587,9 @@ pub fn wake_handler<
     _: &mut P,
 ) {
     const {
-        if P::SOURCE != software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>())
-        {
+        if !P::SOURCE.is(software_interrupt_source::<PortOf<B>>(
+            SoftwareInterrupt::constant::<SWI>(),
+        )) {
             panic!("the part is another line's");
         }
     };

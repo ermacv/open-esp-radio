@@ -36,19 +36,19 @@ use oer_portable_diagnostics::{Note, Patience, Written};
 use oer_portable_time::Duration;
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
-use oer_portable_mmio::{Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{At, InterruptSource, Placement};
 
 #[cfg(test)]
 mod tests;
 
 /// Where the device's USB Serial/JTAG block lies.
-pub type UsbSerialJtagPlacement = Fixed<{ instances::usb_device::BASE }>;
+pub type UsbSerialJtagPlacement = At<instances::UsbDevice>;
 
 /// Where the block's bus clock lies (`HP_SYS_CLKRST`).
-pub type UsbBusClockPlacement = Fixed<{ instances::hp_sys_clkrst::BASE }>;
+pub type UsbBusClockPlacement = At<instances::HpSysClkrst>;
 
 /// Where the block's PHY clock and reset lie (`CNNT_SYS`).
-pub type UsbPhyClockResetPlacement = Fixed<{ instances::cnnt_sys::BASE }>;
+pub type UsbPhyClockResetPlacement = At<instances::CnntSys>;
 
 /// The block's clocks and reset: its bus clock, its 48 MHz full-speed PHY
 /// clock and its reset. They are held with the pads, so that no other
@@ -174,7 +174,8 @@ pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisH
 pub struct UsbInterrupt<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagIrq<P>);
 
 impl<P: Placement> InterruptSource for UsbInterrupt<P> {
-    const SOURCE: u16 = <UsbSerialJtagIrq<P> as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber =
+        <UsbSerialJtagIrq<P> as InterruptSource>::SOURCE;
 }
 
 /// The console's pads, with the block's clocks and reset, which stay on

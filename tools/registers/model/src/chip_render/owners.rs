@@ -117,7 +117,6 @@ impl Owner<'_> {
 pub(super) struct Division {
     pub(super) instance: String,
     pub(super) type_name: String,
-    pub(super) base: u64,
     /// Owner indices, in part order.
     pub(super) members: Vec<usize>,
     /// Whether each hart reaches its own copy of the divided words.
@@ -427,7 +426,6 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
         let division = Division {
             instance,
             type_name: first.type_name.clone(),
-            base: first.base,
             members: members.clone(),
             hart_local: first.hart_local,
         };
@@ -509,6 +507,24 @@ fn list(words: impl IntoIterator<Item = Offset>) -> String {
         .join(", ")
 }
 
+/// The instance `name`'s type, as a type's module sees it.
+fn instance_path(name: &str) -> String {
+    format!("super::instances::{}", names::camel(name))
+}
+
+/// The device registers of the instance `name`.
+fn place(name: &str) -> String {
+    format!("oer_portable_mmio::At<{}>", instance_path(name))
+}
+
+/// The base of the instance `name`, by its type.
+fn base(name: &str) -> String {
+    format!(
+        "<{} as oer_portable_mmio::Instance>::BASE",
+        instance_path(name)
+    )
+}
+
 /// A byte-register list constant, or nothing for none.
 fn byte_list(name: &str, bytes: &BTreeSet<Offset>) -> String {
     if bytes.is_empty() {
@@ -531,7 +547,7 @@ fn render_owner(
 ) -> Result<(), Error> {
     let name = owner.name();
     let entity = format!("{}.{}", owner.partition, name);
-    let base = owner.base;
+    let place = place(&owner.part.instance);
     let words = format!("{name}Words");
     let copy = owner.part.read_only && owner.part.copy;
     let registers = match owner.division {
@@ -605,7 +621,7 @@ fn render_owner(
     };
     let _ = writeln!(
         output,
-        "{must_use}pub struct {name}<{hart}P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x{base:x}>>({inner});\n"
+        "{must_use}pub struct {name}<{hart}P: oer_portable_mmio::Placement = {place}>({inner});\n"
     );
     if copy {
         let _ = writeln!(
@@ -643,7 +659,7 @@ fn render_owner(
             let _ = writeln!(
                 output,
                 "/// The part's device registers, as the PAC root claims them.\n\
-                 pub type {name}Claim = oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x{base:x}>, {words}>;\n"
+                 pub type {name}Claim = oer_portable_mmio::Block<{place}, {words}>;\n"
             );
             let (wrap, wrap_host) = if copy {
                 (
@@ -709,16 +725,16 @@ fn render_owner(
         [source] => {
             let _ = writeln!(
                 output,
-                "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for {name}<P> {{\nconst SOURCE: u16 = {source};\n}}\n"
+                "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for {name}<P> {{\nconst SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new({source});\n}}\n"
             );
         }
         sources => {
             let _ = writeln!(
                 output,
-                "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources for {name}<P> {{\nconst SOURCES: &'static [u16] = &[{}];\n}}\n",
+                "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources for {name}<P> {{\nconst SOURCES: &'static [oer_portable_mmio::SourceNumber] = &[{}];\n}}\n",
                 sources
                     .iter()
-                    .map(u16::to_string)
+                    .map(|source| format!("oer_portable_mmio::SourceNumber::new({source})"))
                     .collect::<Vec<_>>()
                     .join(", "),
             );
@@ -849,7 +865,7 @@ fn render_division(output: &mut String, division: &Division, owners: &[Owner<'_>
     );
     let name = division.camel();
     let snake = division.snake();
-    let base = division.base;
+    let place = place(&division.instance);
     let members = division
         .members
         .iter()
@@ -888,7 +904,7 @@ fn render_division(output: &mut String, division: &Division, owners: &[Owner<'_>
          pub struct {name};\n\n\
          impl oer_portable_mmio::Registers for {name} {{\ntype Sharing = oer_portable_mmio::sharing::Owned;\nconst WORDS: &'static [usize] = &[{}];\n{bytes}}}\n\n\
          /// The divided words' device registers, as the PAC root claims them.\n\
-         pub type {name}Claim = oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x{base:x}>, {name}>;\n\n\
+         pub type {name}Claim = oer_portable_mmio::Block<{place}, {name}>;\n\n\
          /// Divide the block into its parts.\n\
          #[inline]\npub fn {snake}_divide<P: oer_portable_mmio::Placement>(block: oer_portable_mmio::Block<P, {name}>) -> ({parts},) {{\n\
          let ({},) = block.divide::<({words},)>();\n\
@@ -1050,8 +1066,8 @@ pub(super) fn render_root(
             bindings.push(binding);
         }
         let blocks = vec![format!(
-            "(0x{:x}, <{path}Words as oer_portable_mmio::Registers>::WORDS, <{path}Words as oer_portable_mmio::Registers>::BYTES)",
-            owner.base
+            "({}, <{path}Words as oer_portable_mmio::Registers>::WORDS, <{path}Words as oer_portable_mmio::Registers>::BYTES)",
+            base(&owner.part.instance)
         )];
         if owner.hart_local {
             local.extend(blocks);
@@ -1083,8 +1099,8 @@ pub(super) fn render_root(
             bindings.push(binding);
         }
         let blocks = vec![format!(
-            "(0x{:x}, <{path} as oer_portable_mmio::Registers>::WORDS, <{path} as oer_portable_mmio::Registers>::BYTES)",
-            division.base
+            "({}, <{path} as oer_portable_mmio::Registers>::WORDS, <{path} as oer_portable_mmio::Registers>::BYTES)",
+            base(&division.instance)
         )];
         if division.hart_local {
             local.extend(blocks);

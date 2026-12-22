@@ -98,7 +98,7 @@ use oer_portable_riscv::clic::{Control, LevelBits};
 use crate::system::cores::{StopTheWorld, key};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement, SourceNumber};
 
 /// The 32-bit words that hold a bit per interrupt matrix source, from the
 /// register model's `interrupt-sources`.
@@ -142,7 +142,7 @@ static PENDING: ZeroedOnce<PendingBanks> = ZeroedOnce::new();
 /// Whether `source` is pending at the checked hart's bank;
 /// `false` before the blocks are split or for a
 /// source the bank does not have. Never waits.
-pub fn is_pending(hart: crate::system::platform::Hart, source: u16) -> bool {
+pub fn is_pending(hart: crate::system::platform::Hart, source: SourceNumber) -> bool {
     PENDING
         .get()
         .is_some_and(|pending| pending.is_pending(hart, source))
@@ -180,7 +180,8 @@ mod tests;
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`
 /// (`INTERRUPT_CORE0_INT_STATUS_REG_0..5`: sources 0 to 168, one bit each).
-fn pending_in(status: &impl PendingStatus, source: u16) -> bool {
+fn pending_in(status: &impl PendingStatus, source: SourceNumber) -> bool {
+    let source = source.get();
     status
         .word(source / 32)
         .is_some_and(|word| word & (1 << (source % 32)) != 0)
@@ -245,10 +246,7 @@ fn level_bits<C: Placement>(config: &ClicObserver<C>) -> u8 {
 static OBSERVER: ClaimCell<Observer> = ClaimCell::new();
 
 /// The observers of hart 0's route words and of the CLIC's line words.
-struct Observer<
-    M: Placement = Fixed<{ instances::interrupt_core0::BASE }>,
-    C: Placement = Fixed<{ instances::clic::BASE }>,
-> {
+struct Observer<M: Placement = At<instances::InterruptCore0>, C: Placement = At<instances::Clic>> {
     routes: InterruptCore0Observer<M>,
     lines: ClicObserver<C>,
 }
@@ -257,8 +255,8 @@ struct Observer<
 /// holds, not what the image's table declares.
 pub struct InterruptView<
     'a,
-    M: Placement = Fixed<{ instances::interrupt_core0::BASE }>,
-    C: Placement = Fixed<{ instances::clic::BASE }>,
+    M: Placement = At<instances::InterruptCore0>,
+    C: Placement = At<instances::Clic>,
 > {
     observer: &'a Observer<M, C>,
 }
@@ -266,8 +264,8 @@ pub struct InterruptView<
 impl<M: Placement, C: Placement> InterruptView<'_, M, C> {
     /// The line `source` is routed to; `None` when it is routed nowhere or
     /// is no source of the bank.
-    pub fn routed(&self, source: u16) -> Option<u8> {
-        let index = Index::new(usize::from(source)).ok()?;
+    pub fn routed(&self, source: SourceNumber) -> Option<u8> {
+        let index = Index::new(usize::from(source.get())).ok()?;
         // MAP is six bits wide.
         let line = self.observer.routes.read_route(index).map().get() as u8;
         (line != 0).then_some(line)
@@ -311,15 +309,11 @@ pub fn fatal_view<R>(
 
 /// Hart 0's route bank in the interrupt matrix, `INTERRUPT_CORE0`: the
 /// HAL's holder of the PAC's owner.
-pub struct Hart0Routes<M: Placement = Fixed<{ instances::interrupt_core0::BASE }>>(
-    InterruptCore0<M>,
-);
+pub struct Hart0Routes<M: Placement = At<instances::InterruptCore0>>(InterruptCore0<M>);
 
 /// Hart 1's route bank in the interrupt matrix, `INTERRUPT_CORE1`: the
 /// HAL's holder of the PAC's owner.
-pub struct Hart1Routes<M: Placement = Fixed<{ instances::interrupt_core1::BASE }>>(
-    InterruptCore1<M>,
-);
+pub struct Hart1Routes<M: Placement = At<instances::InterruptCore1>>(InterruptCore1<M>);
 
 impl<M: Placement> Hart0Routes<M> {
     /// Hold the root's hart 0 bank.
@@ -530,7 +524,7 @@ impl<const H: u8> LineStores<H> for HostLines<'_, H> {
 pub struct InterruptGrant<
     B: RouteBank,
     const H: u8,
-    C: Placement = Fixed<{ instances::clic::BASE }>,
+    C: Placement = At<instances::Clic>,
     P: LineStores<H> = HartLines<H>,
 > {
     bank: B,
@@ -649,7 +643,7 @@ impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
 /// # let past: fn(_) -> _ = past;
 /// # core::hint::black_box(past);
 /// ```
-pub struct PendLines<'b, const H: u8, P: Placement = Fixed<{ instances::clic::BASE }>> {
+pub struct PendLines<'b, const H: u8, P: Placement = At<instances::Clic>> {
     bytes: &'b ClicPending<H, P>,
 }
 
@@ -672,12 +666,7 @@ impl<'b, const H: u8, P: Placement> PendLines<'b, H, P> {
 /// ([`PendLine`](oer_chips_family_platform_interrupt_table::PendLine)).
 /// The hart's [`PendLines`] give it; outside the HAL a line is pended
 /// through the task's `Pend`.
-pub struct LinePend<
-    'b,
-    const H: u8,
-    const LINE: u8,
-    P: Placement = Fixed<{ instances::clic::BASE }>,
-> {
+pub struct LinePend<'b, const H: u8, const LINE: u8, P: Placement = At<instances::Clic>> {
     bytes: &'b ClicPending<H, P>,
 }
 
@@ -727,7 +716,7 @@ where
 pub struct InterruptController<
     B: RouteBank = Hart0Routes,
     const H: u8 = 0,
-    C: Placement = Fixed<{ instances::clic::BASE }>,
+    C: Placement = At<instances::Clic>,
     P: LineStores<H> = HartLines<H>,
 > {
     matrix: B,
@@ -747,11 +736,8 @@ pub type Hart1Controller = InterruptController<Hart1Routes, 1>;
 pub type Hart0Grant = InterruptGrant<Hart0Routes, 0>;
 /// Hart 1's grant, over its bank's, its CLIC's and its pending bytes'
 /// placements.
-pub type Hart1Grant<
-    M = Fixed<{ instances::interrupt_core1::BASE }>,
-    K = Fixed<{ instances::clic::BASE }>,
-    G = HartLines<1>,
-> = InterruptGrant<Hart1Routes<M>, 1, K, G>;
+pub type Hart1Grant<M = At<instances::InterruptCore1>, K = At<instances::Clic>, G = HartLines<1>> =
+    InterruptGrant<Hart1Routes<M>, 1, K, G>;
 
 impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     for InterruptController<B, H, C, P>

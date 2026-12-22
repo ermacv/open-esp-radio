@@ -2,7 +2,7 @@
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_pac::{fe, instances, wifi_bb, wifi_bb_brx, wifi_mac};
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -19,10 +19,10 @@ pub trait PhyPlacement {
 /// The chip's generated placements.
 pub enum ChipPlacement {}
 impl PhyPlacement for ChipPlacement {
-    type Fe = Fixed<{ instances::fe::BASE }>;
-    type WifiBb = Fixed<{ instances::wifi_bb::BASE }>;
-    type WifiBbBrx = Fixed<{ instances::wifi_bb_brx::BASE }>;
-    type WifiMac = Fixed<{ instances::wifi_mac::BASE }>;
+    type Fe = At<instances::Fe>;
+    type WifiBb = At<instances::WifiBb>;
+    type WifiBbBrx = At<instances::WifiBbBrx>;
+    type WifiMac = At<instances::WifiMac>;
 }
 #[cfg(test)]
 pub struct HostPlacement<'a>(core::marker::PhantomData<&'a mut [u32]>);
@@ -132,19 +132,19 @@ pub trait RadioPlacement: PhyPlacement {
     type Coexistence: crate::radio::modem::ownership::CoexistenceBlocks<Self::Coex>;
 }
 impl RadioPlacement for ChipPlacement {
-    type HpClock = Fixed<{ oer_chips_esp32s31_pac::instances::hp_sys_clkrst::BASE }>;
-    type Pmu = Fixed<{ oer_chips_esp32s31_pac::instances::pmu::BASE }>;
-    type ModemSyscon = Fixed<{ oer_chips_esp32s31_pac::instances::modem_syscon::BASE }>;
-    type ModemLpcon = Fixed<{ oer_chips_esp32s31_pac::instances::modem_lpcon::BASE }>;
-    type LpAon = Fixed<{ oer_chips_esp32s31_pac::instances::lp_aon_clkrst::BASE }>;
-    type LpPeri = Fixed<{ oer_chips_esp32s31_pac::instances::lp_periclkrst::BASE }>;
-    type Tsens = Fixed<{ oer_chips_esp32s31_pac::instances::lp_tsens::BASE }>;
-    type I2c = Fixed<{ oer_chips_esp32s31_pac::instances::i2c_ana_mst::BASE }>;
-    type I2cRam = Fixed<{ oer_chips_esp32s31_pac::instances::i2c_ana_mst_mem::BASE }>;
-    type ModemPwr = Fixed<{ oer_chips_esp32s31_pac::instances::modem_pwr::BASE }>;
-    type BtBb = Fixed<{ oer_chips_esp32s31_pac::instances::bt_bb::BASE }>;
-    type ModemDatadump = Fixed<{ oer_chips_esp32s31_pac::instances::modem_datadump::BASE }>;
-    type Coex = Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>;
+    type HpClock = At<oer_chips_esp32s31_pac::instances::HpSysClkrst>;
+    type Pmu = At<oer_chips_esp32s31_pac::instances::Pmu>;
+    type ModemSyscon = At<oer_chips_esp32s31_pac::instances::ModemSyscon>;
+    type ModemLpcon = At<oer_chips_esp32s31_pac::instances::ModemLpcon>;
+    type LpAon = At<oer_chips_esp32s31_pac::instances::LpAonClkrst>;
+    type LpPeri = At<oer_chips_esp32s31_pac::instances::LpPericlkrst>;
+    type Tsens = At<oer_chips_esp32s31_pac::instances::LpTsens>;
+    type I2c = At<oer_chips_esp32s31_pac::instances::I2cAnaMst>;
+    type I2cRam = At<oer_chips_esp32s31_pac::instances::I2cAnaMstMem>;
+    type ModemPwr = At<oer_chips_esp32s31_pac::instances::ModemPwr>;
+    type BtBb = At<oer_chips_esp32s31_pac::instances::BtBb>;
+    type ModemDatadump = At<oer_chips_esp32s31_pac::instances::ModemDatadump>;
+    type Coex = At<oer_chips_esp32s31_pac::instances::Coex>;
     type Coexistence = oer_chips_esp32s31_pac::ownership::CoexistencePeripherals;
 }
 #[cfg(test)]

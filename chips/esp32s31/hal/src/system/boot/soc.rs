@@ -22,18 +22,18 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_chips_family_boot::drivers::{access_control, cores, entropy};
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// The SoC words the bootstrap initializes: the three APM filters, the LP
 /// TRNG's configuration and clock word, and the core-control words that
 /// contain hart 1.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Soc<
-    P: Placement = Fixed<{ instances::lp_apm::BASE }>,
-    Q: Placement = Fixed<{ instances::hp_apm::BASE }>,
-    R: Placement = Fixed<{ instances::hp_mem_apm::BASE }>,
-    S: Placement = Fixed<{ instances::trng::BASE }>,
-    T: Placement = Fixed<{ instances::lp_periclkrst::BASE }>,
+    P: Placement = At<instances::LpApm>,
+    Q: Placement = At<instances::HpApm>,
+    R: Placement = At<instances::HpMemApm>,
+    S: Placement = At<instances::Trng>,
+    T: Placement = At<instances::LpPericlkrst>,
     C = CoreControlRegisters,
 > {
     lp_apm: LpApmFilter<P>,

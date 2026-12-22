@@ -62,7 +62,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{Dummy, MappedAccess, SpiMode};
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -70,7 +70,7 @@ mod tests;
 pub use oer_chips_esp32s31_pac::spi_mem_c::dictionaries::FlashMmuPage;
 
 /// The controller's place in the chip: its instance's base.
-pub type Placed = Fixed<{ instances::spi0::BASE }>;
+pub type Placed = At<instances::Spi0>;
 
 /// The flash's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]

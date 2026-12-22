@@ -68,7 +68,7 @@ use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OctalDdr, Transaction,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -119,7 +119,7 @@ const FIRST_WORD: Index<16> = Index::constant::<0>();
 
 /// The PSRAM's command port.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramCommandPort<P: Placement = Fixed<{ instances::memspi3::BASE }>> {
+pub struct PsramCommandPort<P: Placement = At<instances::Memspi3>> {
     words: Memspi3Psram<P>,
 }
 

@@ -37,7 +37,7 @@ extern crate std;
 
 use oer_chips_esp32s31_pac::{instances, timg::Timg0Calibration};
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -72,7 +72,7 @@ pub enum Count {
 
 /// Timer group zero's frequency counter.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct FrequencyCounter<P: Placement = Fixed<{ instances::timg0::BASE }>> {
+pub struct FrequencyCounter<P: Placement = At<instances::Timg0>> {
     words: Timg0Calibration<P>,
 }
 

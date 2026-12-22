@@ -1132,7 +1132,9 @@ What a write does with the lanes it does not set:
 - **Modules.** Each MMIO block type is one module holding a register module
   per template (its masks, offsets, `R`, `W`, `Snapshot` and value types)
   and the owners of the parts on its instances. `instances` holds each
-  instance's base and bound interrupt sources, and `Interrupt` lists every
+  instance as a type (`Timg0`, an `oer_portable_mmio::Instance` with its
+  base), whose device registers are the place `oer_portable_mmio::At<Timg0>`
+  its owners default to, and its base and bound interrupt sources, and `Interrupt` lists every
   source of the root. `ownership` holds the partitions, `Claims`,
   `partition` and the check that no two claimed blocks share a word.
   `layouts` holds the memory layouts and `analog_i2c` the analog-I2C
@@ -1154,7 +1156,8 @@ What a write does with the lanes it does not set:
   words (two to four parts). `shared` parts reach their words through
   `&self`, and a `read-only` part only reads; with `copy` it is `Copy`. A
   snapshot's clear word is written only by its acknowledgement. A part
-  naming one `interrupt` implements `InterruptSource` with that source; a
+  naming one `interrupt` implements `InterruptSource` with that source
+  (`oer_portable_mmio::SourceNumber`); a
   part naming several implements only `InterruptSources` with them, so it
   never stands where one source is expected. A
   byte register (`width = 8`, a register of its own inside a word, such as

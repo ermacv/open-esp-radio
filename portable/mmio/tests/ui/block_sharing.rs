@@ -1,5 +1,10 @@
 #![no_std]
-use oer_portable_mmio::{Block, Fixed, Part, Reader, Registers, Words, sharing};
+use oer_portable_mmio::{At, Block, Instance, Part, Reader, Registers, Words, sharing};
+
+pub struct First;
+impl Instance for First {
+    const BASE: usize = 0x1000;
+}
 
 pub struct Owned;
 impl Registers for Owned {
@@ -22,15 +27,15 @@ fn sync<T: Sync>() {}
 fn send<T: Send>() {}
 
 pub fn sharing() {
-    sync::<Block<Fixed<0x1000>, Shared>>();
-    sync::<Reader<Fixed<0x1000>, Owned, Owned>>();
-    send::<Block<Fixed<0x1000>, Owned>>();
-    send::<Part<Fixed<0x1000>, Owned, Owned>>();
+    sync::<Block<At<First>, Shared>>();
+    sync::<Reader<At<First>, Owned, Owned>>();
+    send::<Block<At<First>, Owned>>();
+    send::<Part<At<First>, Owned, Owned>>();
 
     #[cfg(ui_reject)]
     {
-        sync::<Block<Fixed<0x1000>, Owned>>(); // ui-error: E0277
-        sync::<Part<Fixed<0x1000>, Owned, Owned>>(); // ui-error: E0277
+        sync::<Block<At<First>, Owned>>(); // ui-error: E0277
+        sync::<Part<At<First>, Owned, Owned>>(); // ui-error: E0277
         sync::<Block<oer_portable_mmio::Host<'static>, Shared>>(); // ui-error: E0277
     }
 }
