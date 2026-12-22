@@ -224,12 +224,11 @@ impl Mask {
 
 /// The number of `value` and the `carry` above it less `modulus` once, when
 /// it is not below: the remainder of a number below twice the modulus.
-fn less_once(value: [u8; LEN], carry: u8, modulus: &[u8; LEN]) -> [u8; LEN] {
-    let mut kept = value;
-    let (mut less, borrow) = subtract(&kept, modulus);
+fn less_once(mut value: [u8; LEN], carry: u8, modulus: &[u8; LEN]) -> [u8; LEN] {
+    let (mut less, borrow) = subtract(&value, modulus);
     // Below the modulus: a borrow that no carry covers.
-    Mask::of_bit(borrow & !carry).assign(&mut less, &kept);
-    kept.zeroize();
+    Mask::of_bit(borrow & !carry).assign(&mut less, &value);
+    value.zeroize();
     less
 }
 
