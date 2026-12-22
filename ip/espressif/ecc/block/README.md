@@ -1,0 +1,40 @@
+# Espressif's ECC accelerator (block)
+
+`oer-ip-espressif-ecc-block`: one calculation at a time on the curve P-256.
+The unit names no chip: it stands on `portable/` alone, and its registers come
+from its own facts.
+
+| File | Holds |
+|---|---|
+| `../facts/type.toml` | the register model's type `ECC`: its registers, its six memories, its interrupt output, the curves and the work modes by name |
+| `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the word no division holds |
+| `../facts/sources.toml` | what they cite |
+| `build.rs` | renders `registers` from them by `oer-tools-registers-shape` |
+| `src/lib.rs` | `Accelerator`: the atoms of a calculation |
+
+## What a chip adds
+
+- **Its instance**, a type with a base (`oer_portable_mmio::Instance`); a
+  division stands at `At<I>`, and `registers::Outputs` asks it for the source
+  of the interrupt.
+- **The gate and the reset**, bound by role in the chip's register model. What
+  else holds or feeds the block there, a parent's reset, a common gate, a
+  source of the clock, its memories' power, is the chip's.
+- **The owners.** `Engine` is the driver's, `Interrupt` its interrupt
+  handler's.
+
+## Where a calculation reads and answers
+
+SOURCE: `TRM_S31_V02_ECC`, 14.4.2.
+
+| Work mode | Reads | Answers |
+|---|---|---|
+| `PointMultiply` | `K`, `Px`, `Py` | `Px`, `Py` |
+| `PointVerify` | `Px`, `Py` | the verdict |
+| `PointAdd` | `Px`, `Py` and the Jacobian `Qx`, `Qy`, `Qz` | `Px`, `Py` |
+| `ModAdd`, `ModSubtract` | `Px`, `Py` | `Px` |
+| `ModMultiply`, `ModDivide` | `Px`, `Py` | `Py` |
+
+The configuration word holds the start and a reset beside its fields. The
+start is a doorbell of the model: only `Accelerator::start` rings it, over the
+configured word, as the vendor's driver does.

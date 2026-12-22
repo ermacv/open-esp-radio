@@ -1,0 +1,14 @@
+# The ECC accelerator's own facts: the vendor's header, its driver interface
+# and the reference manual.
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ECC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, components/esp_hal_security/esp32s31/include/hal/ecc_ll.h (sha256 b35b248d1f92a46b062f33c13931d22476fb5fb8b3aa511757a43814da1b78ad): ecc_ll_set_mode (:98-138) codes point addition 5 beside the modes the header names, ecc_ll_set_curve (:140-152), ecc_ll_set_mod_base (:154-167: n zero, p one), ecc_ll_write_param (:169-201) stores a number's words from the least significant one on, ecc_ll_start_calc (:203-206) sets START alone by a read-modify-write of the configured word, ecc_ll_is_calc_finished (:208-211) reads INT_RAW, ecc_ll_enable_constant_time_point_mul (:268). components/esp_hal_security/ecc_hal.c (sha256 003f7644ec2aaddff667ff92467e5d024aa1a25837911ebb9144063ab5cdbc09): ecc_hal_start_calc (:28-32) clears the interrupt before the start; clear_param_registers (:39-51) writes all twelve words of the six memories to zero before the operands of every operation; ecc_hal_read_mod_op_result (:174) reads PX after a modular addition or subtraction and PY after a multiplication or division."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/ecc_mult_reg.h, sha256 ecd07755e33fe617237dc544c8d4699eeb493203b1dab76b4c37e8bd43f670f8, Apache-2.0: the register header whose offsets, field positions, access classes and defaults the registers take. It gives START as R/W/SC, RESET as WT, VERIFICATION_RESULT as RO/SS, INT_RAW as RO/WTC/SS and each memory as 48 bytes. ecc_mult_struct.h, sha256 4992edd38dcddef96240f8214ee69fbd0c4873078fa694a0de2574f5bee7f835, declares the reserved bits."
+
+[[sources]]
+id = "TRM_S31_V02_ECC"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), chapter 14 pp.485-499: the memories' layout (14.3.4-14.3.6, the least significant word first, P-256 uses the first eight), the curves (table 14.4-1), the work modes with point addition as 5 (table 14.4-2), what each reads and where it answers (14.4.2), the constant-time mode for modes 0, 3, 4 and 7 (14.4.3), the preemption by ECDSA_DS while FREE is one, also in the middle of a calculation (14.4.4), the interrupt (14.5) and the order of an operation (14.6)."

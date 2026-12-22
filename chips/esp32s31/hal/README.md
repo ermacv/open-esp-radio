@@ -422,6 +422,13 @@ The right comes back for the reunion only through that take-down. A channel oper
 `channel_hal`, a borrow of the PHY's module's `Clocked` view, the sensor and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 
+## The ECC accelerator
+
+`Hardware::ecc` has the unit's `Accelerator` (`ip/espressif/ecc`), its
+interrupt's part (source 57) and the power of its memories (`EccMemories`).
+Its gate, its reset and the source of its clock lie in the crypto word, which
+goes with AES. No driver is over it.
+
 ## Typical AES
 
 `Hardware::aes`, transferred through the root's adoption resources, owns

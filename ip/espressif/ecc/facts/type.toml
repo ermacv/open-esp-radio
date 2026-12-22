@@ -1,0 +1,280 @@
+# The ECC accelerator's registers and memories: the vendor's header, its driver
+# interface and the reference manual. What it cites is in sources.toml.
+schema = 3
+
+[type]
+name = "ECC"
+description = "The ECC accelerator: one operation at a time on a point of a curve, or modulo the curve's prime or order, over memories the CPU loads and reads."
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+
+[[interrupt-outputs]]
+name = "DONE"
+description = "The end of a calculation."
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+
+[review]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[review.entity."CONF.WORK_MODE"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
+
+[[registers]]
+name = "INT_RAW"
+offset = 0xc
+description = "Raw interrupt status"
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "CALC_DONE_INT_RAW"
+bits = "0"
+class = "read-only"
+description = "A calculation ended. The hardware sets it and `INT_CLR` clears it."
+
+[[registers]]
+name = "INT_ST"
+offset = 0x10
+description = "Masked interrupt status"
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "CALC_DONE_INT_ST"
+bits = "0"
+class = "read-only"
+description = "A calculation ended, and its interrupt is enabled."
+
+[[registers]]
+name = "INT_ENA"
+offset = 0x14
+description = "Interrupt enable"
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "CALC_DONE_INT_ENA"
+bits = "0"
+class = "plain"
+description = "Whether the end of a calculation raises the interrupt."
+values = [
+    { name = "DISABLED", value = 0, description = "The interrupt is disabled.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+    { name = "ENABLED", value = 1, description = "The interrupt is enabled.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+]
+
+[[registers]]
+name = "INT_CLR"
+offset = 0x18
+description = "Interrupt clear"
+reset = { value = 0x0 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "CALC_DONE_INT_CLR"
+bits = "0"
+class = "write-trigger"
+description = "Clears the raw status."
+
+[[registers]]
+name = "CONF"
+offset = 0x1c
+description = "Configuration and start"
+reset = { value = 0x0 }
+reserved = { mask = 0x1ffffc00, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "START"
+bits = "0"
+class = "self-clearing"
+description = "Starts a calculation; the hardware clears it when the calculation is done."
+
+[[registers.fields]]
+name = "RESET"
+bits = "1"
+class = "write-trigger"
+description = "Resets the accelerator."
+
+[[registers.fields]]
+name = "KEY_LENGTH"
+bits = "3:2"
+class = "plain"
+description = "The curve (`ECC_MULT_CURVE_MODE` in the reference manual)."
+values = [
+    { name = "P192", value = 0, description = "FIPS P-192.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "P256", value = 1, description = "FIPS P-256.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "P384", value = 2, description = "FIPS P-384.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "SM2", value = 3, description = "GM/T SM2.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+]
+write-values-only = true
+
+[[registers.fields]]
+name = "MOD_BASE"
+bits = "4"
+class = "plain"
+description = "The modulus of work modes 8 to 11."
+values = [
+    { name = "ORDER", value = 0, description = "n, the order of the curve.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "PRIME", value = 1, description = "p, the prime of the curve.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+]
+
+[[registers.fields]]
+name = "WORK_MODE"
+bits = "8:5"
+class = "plain"
+description = "The calculation."
+values = [
+    { name = "POINT_MULTIPLY", value = 0, description = "k P, affine, and its Jacobian form.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "POINT_VERIFY", value = 2, description = "Whether P is on the curve.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "POINT_VERIFY_MULTIPLY", value = 3, description = "The check of P, then k P.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "JACOBIAN_MULTIPLY", value = 4, description = "k P, Jacobian.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "POINT_ADD", value = 5, description = "P + Q for an affine P and a Jacobian Q. The header calls the code reserved.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "JACOBIAN_VERIFY", value = 6, description = "Whether the Jacobian Q is on the curve.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "POINT_VERIFY_JACOBIAN_MULTIPLY", value = 7, description = "The check of P, then k P, Jacobian.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "MOD_ADD", value = 8, description = "A + B, in PX.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "MOD_SUBTRACT", value = 9, description = "A - B, in PX.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "MOD_MULTIPLY", value = 10, description = "A B, in PY.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+    { name = "MOD_DIVIDE", value = 11, description = "A / B, in PY.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+]
+write-values-only = true
+
+[[registers.fields]]
+name = "SECURITY_MODE"
+bits = "9"
+class = "plain"
+description = "Whether every multiplication of a point takes the same, longest time."
+values = [
+    { name = "PLAIN", value = 0, description = "No secure function.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "CONSTANT_TIME", value = 1, description = "Constant-time multiplication of a point.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"] },
+]
+
+[[registers.fields]]
+name = "VERIFICATION_RESULT"
+bits = "29"
+class = "read-only"
+description = "Whether the point is on the curve, once the calculation is done."
+values = [
+    { name = "OFF_CURVE", value = 0, description = "It is not.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "ON_CURVE", value = 1, description = "It is.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+]
+
+[[registers.fields]]
+name = "CLK_EN"
+bits = "30"
+class = "plain"
+description = "Forces the clock gate of the registers on."
+
+[[registers.fields]]
+name = "MEM_CLOCK_GATE_FORCE_ON"
+bits = "31"
+class = "plain"
+description = "Forces the clock gate of the memories on."
+
+[[registers]]
+name = "FREE"
+offset = 0x20
+description = "Whether another block may take the accelerator"
+reset = { value = 0x1 }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "FREE"
+bits = "0"
+class = "plain"
+description = "The ECDSA block takes a free accelerator also in the middle of a calculation."
+values = [
+    { name = "HELD", value = 0, description = "No other block takes it.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+    { name = "FREE", value = 1, description = "Another block may take it.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] },
+]
+
+[[registers]]
+name = "DATE"
+offset = 0xfc
+description = "Version"
+reset = { value = 0x2506190 }
+reserved = { mask = 0xf0000000, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
+
+[[registers.fields]]
+name = "DATE"
+bits = "27:0"
+class = "plain"
+description = "The version of the block."
+
+[[registers]]
+name = "K%s"
+offset = 0x100
+description = "The scalar, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[registers]]
+name = "PX%s"
+offset = 0x130
+description = "x of the first point, or A; x of a product or a sum, or the result of a modular addition or subtraction, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[registers]]
+name = "PY%s"
+offset = 0x160
+description = "y of the first point, or B; y of a product or a sum, or the result of a modular multiplication or division, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[registers]]
+name = "QX%s"
+offset = 0x190
+description = "x of the second point; the Jacobian X of a product or a sum, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[registers]]
+name = "QY%s"
+offset = 0x1c0
+description = "y of the second point; the Jacobian Y of a product or a sum, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[registers]]
+name = "QZ%s"
+offset = 0x1f0
+description = "z of the second point, one for an affine one; the Jacobian Z of a product or a sum, the least significant word first."
+dim = { count = 12, stride = 4 }
+
+[[registers.fields]]
+name = "DATA"
+bits = "31:0"
+class = "plain"
+description = "A word of the number."
+
+[[doorbells]]
+register = "CONF"
+field = "START"
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]

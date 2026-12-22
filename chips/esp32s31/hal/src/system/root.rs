@@ -259,6 +259,7 @@ impl Root {
             timer_group0,
             timer_group1,
             aes,
+            ecc,
             crypto_clock,
             axi_dma,
             secondary_launch,
@@ -332,6 +333,7 @@ impl Root {
             },
             resources: RuntimeResources {
                 aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
+                ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: SystemTimer::new(system_timer),
                 timg0_alarm: Timg0AlarmParts::new(timer_group0),
                 timg1_alarm,

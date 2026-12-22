@@ -20,6 +20,7 @@ test-support = [
 ]
 
 [dependencies]
+oer-ip-espressif-ecc-block = { path = "../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../ip/espressif/timg/block" }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../family/radio/phy" }

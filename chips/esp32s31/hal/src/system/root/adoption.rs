@@ -51,6 +51,7 @@ pub struct Watchdogs {
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
     pub(super) aes: crate::peripherals::aes::AesParts,
+    pub(super) ecc: crate::peripherals::ecc::EccParts,
     pub(super) system_timer: SystemTimer,
     pub(super) timg0_alarm: Timg0AlarmParts,
     pub(super) timg1_alarm: Timg1AlarmParts,
@@ -90,6 +91,8 @@ pub struct PlatformParts {
 pub struct Hardware {
     /// The CPU AES block and its exclusive crypto clock/reset word.
     pub aes: crate::peripherals::aes::AesParts,
+    /// The ECC accelerator (`ip/espressif/ecc`).
+    pub ecc: crate::peripherals::ecc::EccParts,
     pub watchdogs: Watchdogs,
     pub system_timer: SystemTimer,
     pub timg0_alarm: Timg0AlarmParts,
@@ -157,6 +160,7 @@ impl Port for RuntimePort {
     ) -> PlatformParts {
         let RuntimeResources {
             aes,
+            ecc,
             system_timer,
             timg0_alarm,
             timg1_alarm,
@@ -179,6 +183,7 @@ impl Port for RuntimePort {
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
                 aes,
+                ecc,
                 watchdogs,
                 system_timer,
                 timg0_alarm,
