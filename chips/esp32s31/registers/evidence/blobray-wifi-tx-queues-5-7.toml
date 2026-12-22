@@ -49,7 +49,8 @@ where the same formulas put them, and their fields to be queue 0's.
 lmacProcessTxComplete reads the completion word through the mask 0x7ff,
 serves its bits 0 to 4 and clears and logs bits 5 to 10; bits 4 to 7 are
 taken for queues 4 to 7. No vendor access that publishes a frame through
-queues 4 to 7 was found. Whether a transmit engine stands behind any of
-these banks, whether a word keeps what is written, and what a field does
-there are not known.
+queues 4 to 7 was found. This source does not tell whether a transmit engine
+stands behind any of these banks, whether a word keeps what is written, or
+what a field does there; HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222
+tells what one stand run showed.
 """

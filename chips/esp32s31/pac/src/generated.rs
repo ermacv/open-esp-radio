@@ -346181,7 +346181,7 @@ pub mod wifi_bb_brx {
 /// Words 0xc64-0xe1c: Complete dbg_read_rx_count decodes two eight-bit hang counters and two full-width combined hang/panic counters. All four remained zero during the connected open HE matrix baseline.
 /// Word 0xca4: WDEVTXRX_TAB three custom frame-type match and ACK-index profiles decoded by complete dbg_read_rx_misc.
 /// Word 0xcac: Shared MAC run/stop control. The cold open-RX frontier publishes zero; the complete vendor channel-switch chain requests quiescence here and later restarts the no-power-save profile.
-/// Words 0xcf4-0xd30: The control banks of transmit queues 7, 6, 5 and 4, below the four EDCA banks. The vendor addresses their CONFIG and CONTROL words; what stands behind the banks is not established, and their fields are queue 0's carried over.
+/// Words 0xcf4-0xd30: The control banks of transmit queues 7, 6, 5 and 4, below the four EDCA banks. Behind each stands an EDCA engine with its own contention, which the vendor does not use; the fields a stand run did not observe are queue 0's carried over.
 /// Words 0x1174-0x1350: The vector and completion banks of transmit queues 7, 6, 5 and 4, below the four EDCA banks, on the same terms.
 /// Words 0xd34-0xd40: Four ascending physical banks represent logical EDCA queues 3,2,1,0.
 /// Words 0xd74-0xdb8: Eight interleaved hardware/software Buffer Status Report values and their shared control. Complete dbg_read_bsr_info names every exposed field. Complete hal_he_get_hw_txq_bsr independently proves the eight-byte stride and low twenty-bit hardware value. The independent blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb bodies prove the write-side scheduler interpretation: for logical queues zero through three they replace the corresponding software BSR low twenty bits with the sum of every linked frame-state halfword at offset 0x22, then OR the queue bit into CONTROL[7:0]. Complete dbg_read_tx_ppdu independently names that exact halfword msdu_len, proving that this is an original-MSDU byte sum rather than MPDU, PSDU or encoded A-MPDU length. Complete HE BlockAck response/deletion paths separately select and clear TID_BITMAP bits through hal_he_set_tid_bitmap and hal_he_clr_tid_bitmap. Open HE HIL observed TID_BITMAP=1 immediately after the successful TID0 AddBA transition while sustained DCM A-MPDU remained clean. A later rev0 HIL reproduced the complete ROM write order with a 47104-byte TID0 queue: CONTROL validity read back one while SOFTWARE_BSR already read zero. This qualifies the write-side address and validity edge but leaves the zero as a live-update/read-latch ambiguity until a real AP Trigger is observed.
@@ -372760,25 +372760,25 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<1>::field::<3>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 4's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_4(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 5's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_5(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 6's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_6(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 7's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_7(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
@@ -372882,7 +372882,7 @@ pub mod wifi_mac {
                 }
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 4's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_4(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
@@ -372902,7 +372902,7 @@ pub mod wifi_mac {
                 }
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 5's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_5(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
@@ -372922,7 +372922,7 @@ pub mod wifi_mac {
                 }
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 6's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_6(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
@@ -372942,7 +372942,7 @@ pub mod wifi_mac {
                 }
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Acknowledges queue 7's completion. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_7(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
@@ -373097,25 +373097,25 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<1>::field::<3>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Queue 4 completed a frame. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_4(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Queue 5 completed a frame. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_5(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Queue 6 completed a frame. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_6(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
             }
 
-            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            /// Queue 7 completed a frame. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn queue_7(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
@@ -373356,7 +373356,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_PROTECTION%s` register.
     ///
-    /// The PROTECTION words of transmit queues 4 to 7, apart from PROTECTION%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PROTECTION%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The PROTECTION words of transmit queues 4 to 7, apart from PROTECTION%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PROTECTION%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks were only written zero and read zero. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_protection {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -373890,7 +373890,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_CONFIG%s` register.
     ///
-    /// The CONFIG words of transmit queues 4 to 7, apart from CONFIG%s so that it keeps queues 0 to 3 and its reverse mapping. librftest BackOffCountGet loads each of the four addresses as a direct constant and ConfAddrGet returns them from its table; the vendor's software context 4 (lmacInit, lmacInitAc) reaches the last by its formula, contexts 5 to 7 do not exist. Bits 11:0 are what BackOffCountGet uses. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (CONFIG%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The CONFIG words of transmit queues 4 to 7, apart from CONFIG%s so that it keeps queues 0 to 3 and its reverse mapping. librftest BackOffCountGet loads each of the four addresses as a direct constant and ConfAddrGet returns them from its table; the vendor's software context 4 (lmacInit, lmacInitAc) reaches the last by its formula, contexts 5 to 7 do not exist. Bits 11:0 are what BackOffCountGet uses. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONFIG%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x1100f028; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_config {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -373960,7 +373960,7 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
             }
 
-            /// The `CONTENTION_WINDOW` field.
+            /// Observed on queues 4 to 7: the backoff in slots; the wait before the frame grows with it, varied alone, and the order against queue 0 with the wait. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn contention_window(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<12>(self.0)
@@ -373972,7 +373972,7 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
             }
 
-            /// The `AIFSN` field.
+            /// Observed on queues 4 to 7: the wait before the frame grows with it, varied alone, and the order against queue 0 with the wait. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn aifsn(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
@@ -374002,7 +374002,7 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
             }
 
-            /// The `CONTENTION_WINDOW` field.
+            /// Observed on queues 4 to 7: the backoff in slots; the wait before the frame grows with it, varied alone, and the order against queue 0 with the wait. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn contention_window(&self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<12>(self.0)
@@ -374014,7 +374014,7 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
             }
 
-            /// The `AIFSN` field.
+            /// Observed on queues 4 to 7: the wait before the frame grows with it, varied alone, and the order against queue 0 with the wait. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn aifsn(&self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
@@ -374074,7 +374074,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_CONTROL%s` register.
     ///
-    /// The CONTROL words of transmit queues 4 to 7, apart from CONTROL%s so that it keeps queues 0 to 3 and its reverse mapping. librftest Plcp0AddrGet returns each of the four addresses from its table. For queue 4 libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit: hal_mac_is_txq_valid returns bit 30, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it with bit 31; no producer that makes that context active was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (CONTROL%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The CONTROL words of transmit queues 4 to 7, apart from CONTROL%s so that it keeps queues 0 to 3 and its reverse mapping. librftest Plcp0AddrGet returns each of the four addresses from its table. For queue 4 libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit: hal_mac_is_txq_valid returns bit 30, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it with bit 31; no producer that makes that context active was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONTROL%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00609a6c after the disable; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_control {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -374165,7 +374165,7 @@ pub mod wifi_mac {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// The `DESCRIPTOR_ADDRESS_LOW` field.
+            /// Observed on queues 4 to 7: the frame of the descriptor named here goes. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn descriptor_address_low(self) -> oer_portable_bounded::bits::U32<20> {
                 oer_portable_bounded::bits::U32::<20>::field::<0>(self.0)
@@ -374201,13 +374201,13 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<3>::field::<27>(self.0)
             }
 
-            /// The `VALID` field.
+            /// Observed on queues 4 to 7: set with ENABLE it publishes the queue; it reads clear after the disable. The two were never set apart. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn valid(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
 
-            /// The `ENABLE` field.
+            /// Observed on queues 4 to 7: set with VALID it publishes the queue; it reads clear after the disable. The two were never set apart. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn enable(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
@@ -374225,7 +374225,7 @@ pub mod wifi_mac {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// The `DESCRIPTOR_ADDRESS_LOW` field.
+            /// Observed on queues 4 to 7: the frame of the descriptor named here goes. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn descriptor_address_low(&self) -> oer_portable_bounded::bits::U32<20> {
                 oer_portable_bounded::bits::U32::<20>::field::<0>(self.0)
@@ -374261,13 +374261,13 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<3>::field::<27>(self.0)
             }
 
-            /// The `VALID` field.
+            /// Observed on queues 4 to 7: set with ENABLE it publishes the queue; it reads clear after the disable. The two were never set apart. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn valid(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
 
-            /// The `ENABLE` field.
+            /// Observed on queues 4 to 7: set with VALID it publishes the queue; it reads clear after the disable. The two were never set apart. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn enable(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
@@ -381288,7 +381288,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_PLCP1%s` register.
     ///
-    /// The PLCP1 words of transmit queues 4 to 7, apart from PLCP1%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PLCP1%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The PLCP1 words of transmit queues 4 to 7, apart from PLCP1%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PLCP1%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0000b068; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_plcp1 {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -381379,13 +381379,13 @@ pub mod wifi_mac {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// The `LEGACY_SIGNAL` field.
+            /// Observed on queues 4 to 7 at one value, 104: the PSDU of 104 octets came whole. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn legacy_signal(self) -> oer_portable_bounded::bits::U32<12> {
                 oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
             }
 
-            /// The `RATE` field.
+            /// Observed on queues 4 to 7 at one value, the code of OFDM 6 Mb/s in PLCP1%s: the frame took that rate's time. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn rate(self) -> oer_portable_bounded::bits::U32<5> {
                 oer_portable_bounded::bits::U32::<5>::field::<12>(self.0)
@@ -381439,13 +381439,13 @@ pub mod wifi_mac {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// The `LEGACY_SIGNAL` field.
+            /// Observed on queues 4 to 7 at one value, 104: the PSDU of 104 octets came whole. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn legacy_signal(&self) -> oer_portable_bounded::bits::U32<12> {
                 oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
             }
 
-            /// The `RATE` field.
+            /// Observed on queues 4 to 7 at one value, the code of OFDM 6 Mb/s in PLCP1%s: the frame took that rate's time. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn rate(&self) -> oer_portable_bounded::bits::U32<5> {
                 oer_portable_bounded::bits::U32::<5>::field::<12>(self.0)
@@ -381600,7 +381600,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_PTI%s` register.
     ///
-    /// The PTI words of transmit queues 4 to 7, apart from PTI%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PTI%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The PTI words of transmit queues 4 to 7, apart from PTI%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PTI%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00111110; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_pti {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xfffffff1;
@@ -381822,7 +381822,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_POWER%s` register.
     ///
-    /// The POWER words of transmit queues 4 to 7, apart from POWER%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (POWER%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The POWER words of transmit queues 4 to 7, apart from POWER%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (POWER%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0a0a000a; what its inferred fields do was not tried. It read 0x14141414 before the first frame, as queues 0 to 3 did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_power {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -381969,7 +381969,7 @@ pub mod wifi_mac {
 
     /// The `BANK_CONTROL%s` register.
     ///
-    /// Lower four unique words of the eight-word antenna traversal, at 0x201051ac..0x20105320. The upper four words are the canonical WIFI_MAC_TX_QUEUE_VECTOR.LENGTH_CONTROL array, whose decoded antenna fields occupy the same bits. Element i is hardware queue 7 - i. The fields from bit 6 on are inferred, not observed: LENGTH_CONTROL%s's, carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// Lower four unique words of the eight-word antenna traversal, at 0x201051ac..0x20105320. The upper four words are the canonical WIFI_MAC_TX_QUEUE_VECTOR.LENGTH_CONTROL array, whose decoded antenna fields occupy the same bits. Element i is hardware queue 7 - i. The fields from bit 6 on are inferred, not observed: LENGTH_CONTROL%s's, carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x004002c4; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod bank_control {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -382704,7 +382704,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_PRIMARY%s` register.
     ///
-    /// The first completion words of transmit queues 4 to 7, apart from PRIMARY%s so that it keeps queues 0 to 3. libpp and ROM readers reach them by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PRIMARY%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The first completion words of transmit queues 4 to 7, apart from PRIMARY%s so that it keeps queues 0 to 3. libpp and ROM readers reach them by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PRIMARY%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
     pub mod tx_queues_7_4_primary {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -382768,13 +382768,13 @@ pub mod wifi_mac {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// The `DETAIL` field.
+            /// Observed on queues 4 to 7 for a frame sent alone: zero, as before the first frame. No other end was seen. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn detail(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
             }
 
-            /// The `STATUS` field.
+            /// Observed on queues 4 to 7 for a frame sent alone: zero, as before the first frame. No other end was seen. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
             #[inline]
             pub const fn status(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
@@ -382809,7 +382809,7 @@ pub mod wifi_mac {
 
     /// The `TX_QUEUES_7_4_ALTERNATE%s` register.
     ///
-    /// The ALTERNATE words of transmit queues 4 to 7, apart from ALTERNATE%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (ALTERNATE%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    /// The ALTERNATE words of transmit queues 4 to 7, apart from ALTERNATE%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (ALTERNATE%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. It read 0x0aa20000 after a frame, as queue 0's did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222.
     pub mod tx_queues_7_4_alternate {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x7fffffff;
