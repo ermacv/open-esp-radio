@@ -883,8 +883,19 @@ A part's flags:
 | `isr-side` | an interrupt handler owns it | not `shared`; names its `interrupt` |
 | `interrupt` | the root's interrupt sources the part serves: a name, or a list of names when one bank of the part acknowledges several sources | each bound to the part's instance, listed once; one part per source; the part's owner names one source (`InterruptSource`) or several (`InterruptSources` alone) |
 | `shared` | every context reaches it through `&self` | each word is a side-effect-free read, write-trigger strobes or one `plain` or `write-only` field stored whole; a strobe writes from zero, never a read-modify-write, so a `write-one-to-clear` field beside the strobes takes zero and is only read; no FIFO, data port, command, `read-clears`, and no `write-one-to-clear` field in a word without a strobe; no `observes`, `triggers`, `read-only`, `isr-side`; no transaction |
+| `lent` | its owner lends it to the instances whose clock and reset links lie in its words: a view for each, with that instance's setters through `&self`, each one read-modify-write of one field | the links of at least two instances; not `shared`, `isr-side`, `read-only` or `copy`; no `observes`, `triggers` or transaction; alone on its block |
 | `read-only` | the owner only reads its words | each word reads without a side effect; no `triggers`; no writing transaction |
 | `copy` | the read-only owner is `Copy` | only with `read-only` |
+
+**`shared` or `lent`.** Both are written through `&self`. A `shared` part is
+for every context at once, a handler and the other hart among them, so its
+words are ones whose write needs no read: a strobe, a word of one field. A
+`lent` part is a word of several users' fields, where every write reads the
+others' and writes them back: it is lost when another write falls between.
+Its views are not `Send` and the part is not `Sync`, so all its users are in
+the context of its owner, and it is **not for a handler, another interrupt
+level or the other hart**. The owner sets the word up and takes it down
+through `&mut self`, which does not compile while a view lives.
 
 A part with any flag, `observes` or `triggers` has a `description` and
 `sources`. Partitions have unique names and members, a description and at
@@ -1094,6 +1105,7 @@ the only others are the generated controls of the root's links (below).
 | `pop_<register>(&mut self)`, `push_<register>(&mut self, value)` | a FIFO port |
 | `write_<register>(&mut self, value)` | a data port's word, stored whole |
 | `trigger_<register>_<field>(&self)`, `store_<register>(&self, value)` (one bit: `store_set_<register>()`, `store_clear_<register>()`, `store_assign_<register>(value)`) | the strobes and whole-word stores of a `shared` part, per element of an array |
+| `lend(&mut self) -> <Part>Views` with `<instance>: <Part><Instance>`, each with `set_<role>_clock(&self, gate: Values)` and `set_<role>_reset(&self, reset: Values)` | the clock and reset links of a `lent` part, which has none of the next row's |
 | `set_<instance>_<role>_clock(&mut self, gate: Values)`, `set_<instance>_<role>_reset(&mut self, reset: Values)` | each clock or reset link of the root (a fact: which field gates or resets which instance) whose one-bit `plain` field lies in a word the part holds with a `modify_<register>` that needs no index; it takes the field's named values (its own or a dictionary's: `CLOCK_GATE`, `RESET`), whose numbers, each sourced, are the link's polarity; a linked one-bit `plain` field without named values is refused; a field in `[[shared-controls]]` takes one `set_<shared control>_clock` or `_reset` instead of one per user; muxes and other links have none |
 
 Names are the model's in snake case (`r#` before a keyword). A repeated

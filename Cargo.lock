@@ -619,6 +619,7 @@ checksum = "b5e6043086bf7973472e0c7dff2142ea0b680d30e18d9cc40f267efbf222bd47"
 dependencies = [
  "base16ct",
  "crypto-bigint",
+ "digest 0.10.7",
  "ff",
  "generic-array",
  "group",
@@ -1606,10 +1607,12 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-ecc-facts"
 version = "0.1.0"
 dependencies = [
+ "embassy-futures",
  "oer-hil-agent",
  "oer-hil-services-ecc-facts",
- "oer-ip-espressif-ecc-block",
  "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-crypto",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-riscv",
@@ -1940,9 +1943,23 @@ dependencies = [
 name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-mmio",
  "oer-tools-registers-shape",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-ip-espressif-ecc-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-ecc-block",
+ "oer-portable-address-space",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-tools-test-journal",
+ "p256",
 ]
 
 [[package]]
@@ -2595,6 +2612,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-drivers-ecc"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-ecc-model",
+ "oer-portable-address-space",
+ "oer-portable-clock",
+ "oer-portable-crypto",
+ "oer-portable-curve-software",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
+ "zeroize",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
@@ -2805,6 +2845,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
@@ -2868,6 +2909,14 @@ name = "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-hp-sys-block"
+version = "0.1.0"
+dependencies = [
  "oer-portable-mmio",
  "oer-soc-espressif-esp32s31-pac",
 ]
@@ -3102,6 +3151,7 @@ name = "oer-soc-espressif-esp32s31-platform-runtime"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "embassy-futures",
  "embedded-io-async",
  "oer-portable-clock",
  "oer-portable-diagnostics",
@@ -3112,6 +3162,7 @@ dependencies = [
  "oer-portable-time",
  "oer-portable-trace",
  "oer-soc-espressif-esp32s31-drivers-aes",
+ "oer-soc-espressif-esp32s31-drivers-ecc",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-boot",

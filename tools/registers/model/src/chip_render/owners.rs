@@ -75,6 +75,7 @@ impl Owner<'_> {
                 Mode::Read => Held::Read {
                     copy: self.part.copy,
                 },
+                Mode::Owned if self.part.lent => Held::Lent,
                 Mode::Owned => Held::Owned,
             },
             words: &self.words,
@@ -361,14 +362,14 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 ),
             ));
         }
-        if let Some(shared) = members
+        if let Some(alone) = members
             .iter()
             .filter_map(|member| owners.get(*member))
-            .find(|owner| owner.part.shared)
+            .find(|owner| owner.part.shared || owner.part.lent)
         {
             return Err(Error::new(
-                &format!("{}.{}", shared.partition, shared.part.name),
-                "a shared part is alone on its block: no part observes or splits its words",
+                &format!("{}.{}", alone.partition, alone.part.name),
+                "a shared or a lent part is alone on its block: no part observes or splits its words",
             ));
         }
         let division = Division {
@@ -528,6 +529,7 @@ fn render_owner(
     if owner.part.hart_proof.is_none() {
         controls::render(
             &mut body,
+            output,
             plan,
             owner,
             owner.mode(),

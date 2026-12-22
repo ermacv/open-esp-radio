@@ -66,11 +66,12 @@ protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
 devices/spi-nor-flash/{facts, device}/
 ip/espressif/{aes, ecc, timg}/{facts, block}/
+ip/espressif/ecc/model/
 soc/espressif/esp32s31/{entry, hal, knowledge, pac}/
-soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
-    watchdog}/
-soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
-    lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi-mem-c,
+soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, ecc, flash, lp-clocks,
+    psram, watchdog}/
+soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys, hp-sys-clkrst, i2c-ana-mst,
+    iomux-mspi-pin, lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi-mem-c,
     spi1-mem-c}/block/
 soc/espressif/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
 soc/espressif/esp32s31/platform/{board, bootstrap, layout, runtime}/

@@ -20,27 +20,43 @@
 //! - [`registers`] is rendered from the unit's facts (`../facts/`): each
 //!   register's fields and each division's type with its accessors.
 //! - [`Accelerator`] has the atoms of a calculation: the hold against the
-//!   ECDSA block, the configuration, a memory's number, the start, what the
-//!   hardware shows and the erasure. Their order, the
-//!   wait and what to do when a calculation does not end are a driver's.
-//! - The interrupt's part, [`registers::Interrupt`], is its handler's.
+//!   ECDSA block, a memory's number, the two ways to run one, what the
+//!   hardware answers and the erasure. Their order, the wait and what to do
+//!   when a calculation does not end are a driver's.
+//! - [`Done`] is the interrupt handler's.
 //!
-//! The interrupt's part cannot start a calculation or read a memory, and the
-//! driver's cannot acknowledge what the handler serves:
+//! # Whose the end of a calculation is
 //!
-//! ```compile_fail,E0599
-//! # use oer_ip_espressif_ecc_block::registers::Interrupt;
+//! The raw status tells the end, and `START` does not: it reads what was
+//! written into it (`HW718_S31_ECC_20261222`). A calculation of milliseconds
+//! ends in the interrupt, whose handler clears the status ([`Raising`]). One of
+//! some microseconds is polled, and who polls it clears the status
+//! ([`Polled`]). Both words are reached by both, the handler's and the
+//! driver's; that the two never clear one end is held by their types:
+//!
+//! - the enable is on as long as a [`Raising`] lives and never else, so the
+//!   handler runs for no other calculation;
+//! - both borrow the accelerator, so neither begins while the other lives:
+//!
+//! ```compile_fail,E0499
+//! # use oer_ip_espressif_ecc_block::{Accelerator, Calculation};
 //! # use oer_portable_mmio::Host;
-//! fn start(mut interrupt: Interrupt<Host<'_>>) {
-//!     interrupt.store_conf(todo!());
+//! fn both(accelerator: &mut Accelerator<'_, Host<'_>>, calculation: Calculation) {
+//!     let raising = accelerator.raise(calculation);
+//!     let _polled = accelerator.poll(calculation);
+//!     drop(raising);
 //! }
 //! ```
 //!
+//! - the driver clears the status only as it begins one of them.
+//!
+//! The handler cannot start a calculation or read a memory:
+//!
 //! ```compile_fail,E0599
-//! # use oer_ip_espressif_ecc_block::registers::Engine;
+//! # use oer_ip_espressif_ecc_block::{Calculation, Done};
 //! # use oer_portable_mmio::Host;
-//! fn clear(mut engine: Engine<Host<'_>>) {
-//!     engine.trigger_int_clr_calc_done_int_clr();
+//! fn start(mut done: Done<'_, Host<'_>>, calculation: Calculation) {
+//!     done.poll(calculation);
 //! }
 //! ```
 
@@ -48,11 +64,11 @@
 extern crate std;
 
 use oer_portable_bounded::Index;
-use oer_portable_mmio::Placement;
+use oer_portable_mmio::{At, InterruptSource, Placement, SourceNumber};
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
 use registers::{
-    Engine,
+    Engine, Outputs, Status,
     conf::{ClkEn, KeyLength, MemClockGateForceOn, Reset, Start, Whole},
     free::Free,
     int_ena::CalcDoneIntEna,
@@ -118,17 +134,92 @@ impl Calculation {
     }
 }
 
-/// The driver's part of the accelerator.
+/// The driver's part of the accelerator, with the status it shares with the
+/// interrupt's handler.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Accelerator<P: Placement> {
+pub struct Accelerator<'s, P: Placement> {
     words: Engine<P>,
+    status: &'s Status<P>,
 }
 
-impl<P: Placement> Accelerator<P> {
-    pub const fn new(words: Engine<P>) -> Self {
-        Self { words }
+/// The interrupt handler's part: it clears the status of a [`Raising`].
+#[must_use = "bind it, or no end of a calculation is told"]
+pub struct Done<'s, P: Placement> {
+    status: &'s Status<P>,
+}
+
+impl<I: Outputs> InterruptSource for Done<'_, At<I>> {
+    const SOURCE: SourceNumber = <Status<At<I>> as InterruptSource>::SOURCE;
+}
+
+impl<P: Placement> Done<'_, P> {
+    /// Clear the end of the calculation that raised the interrupt.
+    pub fn acknowledge(&mut self) {
+        self.status.trigger_int_clr_calc_done_int_clr();
+    }
+}
+
+/// The accelerator's two parts over its words. It writes nothing: the block
+/// may have no clock yet, and its reset leaves the interrupt off.
+pub const fn split<P: Placement>(
+    words: Engine<P>,
+    status: &Status<P>,
+) -> (Accelerator<'_, P>, Done<'_, P>) {
+    (Accelerator { words, status }, Done { status })
+}
+
+/// A calculation whose end is the interrupt. Its destructor turns the
+/// interrupt off: it does not end a calculation that still runs, which the
+/// block's reset does.
+#[must_use = "the interrupt is enabled as long as this lives"]
+pub struct Raising<'a, 's, P: Placement> {
+    accelerator: &'a mut Accelerator<'s, P>,
+}
+
+impl<P: Placement> Drop for Raising<'_, '_, P> {
+    fn drop(&mut self) {
+        self.accelerator.set_enable(CalcDoneIntEna::Disabled);
+    }
+}
+
+/// What its holder does to the memories and asks once the end was told. It
+/// begins no other calculation.
+impl<P: Placement> Raising<'_, '_, P> {
+    /// Whether the raw status stands: an end the handler did not clear.
+    pub fn is_untold(&self) -> bool {
+        self.accelerator.is_raised()
     }
 
+    /// [`Accelerator::verdict`].
+    pub fn verdict(&self) -> VerificationResult {
+        self.accelerator.verdict()
+    }
+
+    /// [`Accelerator::read`].
+    pub fn read(&self, memory: Memory, number: &mut Number) {
+        self.accelerator.read(memory, number);
+    }
+
+    /// [`Accelerator::erase`].
+    pub fn erase(&mut self) {
+        self.accelerator.erase();
+    }
+}
+
+/// A calculation whose end is polled, the interrupt off.
+#[must_use = "poll it to its end"]
+pub struct Polled<'a, 's, P: Placement> {
+    accelerator: &'a Accelerator<'s, P>,
+}
+
+impl<P: Placement> Polled<'_, '_, P> {
+    /// Whether it ended.
+    pub fn is_ended(&self) -> bool {
+        self.accelerator.is_raised()
+    }
+}
+
+impl<'s, P: Placement> Accelerator<'s, P> {
     /// Hold the accelerator: the ECDSA block takes it from no calculation.
     pub fn hold(&mut self) {
         self.words.modify_free(|word| {
@@ -136,39 +227,47 @@ impl<P: Placement> Accelerator<P> {
         });
     }
 
-    /// Let the end of a calculation raise the interrupt.
-    pub fn enable_interrupt(&mut self) {
+    fn is_raised(&self) -> bool {
+        self.status.read_int_raw().calc_done_int_raw()
+    }
+
+    fn set_enable(&mut self, enable: CalcDoneIntEna) {
         self.words.modify_int_ena(|word| {
-            word.set_calc_done_int_ena(CalcDoneIntEna::Enabled);
+            word.set_calc_done_int_ena(enable);
         });
     }
 
-    /// Let nothing raise the interrupt.
-    pub fn disable_interrupt(&mut self) {
-        self.words.modify_int_ena(|word| {
-            word.set_calc_done_int_ena(CalcDoneIntEna::Disabled);
-        });
+    /// Run `calculation`, on P-256, over what the memories hold; its end
+    /// raises the interrupt.
+    pub fn raise(&mut self, calculation: Calculation) -> Raising<'_, 's, P> {
+        self.clear();
+        self.set_enable(CalcDoneIntEna::Enabled);
+        self.start(calculation);
+        Raising { accelerator: self }
     }
 
-    /// Select `calculation`, on P-256, with no start. Nothing runs
-    /// meanwhile: the store would hide a running calculation, not end it.
-    pub fn configure(&mut self, calculation: Calculation) {
-        self.words.store_conf(calculation.word(Start::Idle));
+    /// Run `calculation`, on P-256, over what the memories hold; its end is
+    /// polled.
+    pub fn poll(&mut self, calculation: Calculation) -> Polled<'_, 's, P> {
+        self.clear();
+        self.start(calculation);
+        Polled { accelerator: self }
     }
 
-    /// Start `calculation`, which is configured.
+    /// Clear the status an earlier calculation left. The interrupt is off: no
+    /// [`Raising`] lives, as it borrows the accelerator.
+    fn clear(&self) {
+        self.status.trigger_int_clr_calc_done_int_clr();
+    }
+
+    /// Select `calculation` with no start, then start it. The block runs
+    /// nothing meanwhile.
     ///
     /// SOURCE: `ESP_IDF_4D80C1B2_S31_ECC_LL`, `ecc_ll_start_calc`: the
     /// configured word with its start, in a store of its own.
-    pub fn start(&mut self, calculation: Calculation) {
+    fn start(&mut self, calculation: Calculation) {
+        self.words.store_conf(calculation.word(Start::Idle));
         self.words.store_conf(calculation.word(Start::Start));
-    }
-
-    /// Whether the start is still set: the hardware clears it at the end of
-    /// what [`Self::start`] started. It is no end after another store of the
-    /// word.
-    pub fn is_started(&self) -> bool {
-        matches!(self.words.read_conf().start(), Start::Start)
     }
 
     /// What a check found, once its calculation ended.
@@ -183,13 +282,12 @@ impl<P: Placement> Accelerator<P> {
         }
     }
 
-    /// The number in `memory`'s first words.
-    pub fn number(&self, memory: Memory) -> Number {
-        let mut number = Number::default();
-        for (index, word) in Index::every().into_iter().zip(&mut number) {
+    /// Read the number in `memory`'s first words into `number`: a secret
+    /// leaves the block for its reader's place alone.
+    pub fn read(&self, memory: Memory, number: &mut Number) {
+        for (index, word) in Index::every().into_iter().zip(number) {
             *word = self.word(memory, index);
         }
-        number
     }
 
     /// Write zero into every word of every memory.

@@ -33,13 +33,13 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode};
 
 use super::{
-    AddbaResponse, AddbaStatus, AmsduInAmpdu, Received, RxAddbaRequest, RxBlockAckNegotiation,
-    RxBlockAckSession, RxReorderMpdu, RxReorderRelease,
+    AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Received, RxAddbaRequest,
+    RxBlockAckNegotiation, RxBlockAckSession, RxReorderMpdu, RxReorderRelease,
 };
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, AgreementSlot,
-    Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck,
+    Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck, SupportedTid,
 };
 
 /// Whether a peer's receive agreements are admitted now.
@@ -74,6 +74,12 @@ pub enum RxBlockAckEvent<const PEERS: usize> {
         lane: RxLane<PEERS>,
         reason: AgreementStop,
     },
+    /// A frame of its peer showed the agreement's window wrong: it begins at
+    /// `start` now ([`RxBlockAckSession::arrives`]).
+    Restarted {
+        lane: RxLane<PEERS>,
+        start: SequenceNumber,
+    },
     /// One ADDBA Request taken: its peer and TID, the Buffer Size it asked for as
     /// received and what became of it. A started agreement
     /// reports [`Self::Started`] first.
@@ -104,6 +110,8 @@ pub enum ReorderCause {
     /// sequences skipped.
     Timeout,
     Bar,
+    /// The window was wrong and began anew.
+    Restart,
     Stop,
     /// A buffered duplicate.
     Duplicate,
@@ -173,6 +181,13 @@ pub struct RxLane<const PEERS: usize> {
     pub tid: Tid,
 }
 
+/// How a frame of `lane` arrives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RxArrival<const PEERS: usize> {
+    pub lane: RxLane<PEERS>,
+    pub arrival: Arrival,
+}
+
 /// How many agreements one peer may have at once: the composition's. The
 /// banks are few, and one peer has sixteen TIDs to ask for them with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -197,12 +212,16 @@ pub struct RxOffer<const PEERS: usize> {
 type Session<const WINDOW: usize, const FRAMES: usize> = RxBlockAckSession<WINDOW, FRAMES>;
 
 /// What the owner keeps of a running agreement, in its bank's place.
-struct Active<const PEERS: usize, const FRAMES: usize, const WINDOW: usize> {
+struct Active<K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize> {
     peer: Index<PEERS>,
+    /// As it was negotiated: a window that was wrong is written anew of it.
+    agreement: SupportedBlockAck<K>,
     session: Session<WINDOW, FRAMES>,
 }
 
-impl<const PEERS: usize, const FRAMES: usize, const WINDOW: usize> Active<PEERS, FRAMES, WINDOW> {
+impl<K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>
+    Active<K, PEERS, FRAMES, WINDOW>
+{
     const fn lane(&self) -> RxLane<PEERS> {
         RxLane {
             peer: self.peer,
@@ -246,13 +265,13 @@ impl<F> Cell<F> {
 
 /// One bank: the contract's place of an agreement's slot, the owner's data
 /// of a running agreement beside it.
-type Bank<'id, I, const PEERS: usize, const FRAMES: usize, const WINDOW: usize> =
-    AgreementPlace<'id, I, (), Active<PEERS, FRAMES, WINDOW>>;
+type Bank<'id, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize> =
+    AgreementPlace<'id, I, (), Active<K, PEERS, FRAMES, WINDOW>>;
 
 /// The running agreement's data of `bank`, if one runs.
-fn active<'b, I, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
-    bank: &'b Bank<'_, I, PEERS, FRAMES, WINDOW>,
-) -> Option<&'b Active<PEERS, FRAMES, WINDOW>> {
+fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
+    bank: &'b Bank<'_, I, K, PEERS, FRAMES, WINDOW>,
+) -> Option<&'b Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data() {
         AgreementData::Running(active) => Some(active),
         AgreementData::Slot(()) => None,
@@ -260,9 +279,9 @@ fn active<'b, I, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
 }
 
 /// The same, lent.
-fn active_mut<'b, I, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
-    bank: &'b mut Bank<'_, I, PEERS, FRAMES, WINDOW>,
-) -> Option<&'b mut Active<PEERS, FRAMES, WINDOW>> {
+fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
+    bank: &'b mut Bank<'_, I, K, PEERS, FRAMES, WINDOW>,
+) -> Option<&'b mut Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data_mut() {
         AgreementDataMut::Running(active) => Some(active),
         AgreementDataMut::Slot(()) => None,
@@ -294,7 +313,7 @@ pub struct RxBlockAckStorage<
 > {
     gap_timeout: Duration,
     share: BankShare,
-    banks: [Bank<'id, I, PEERS, FRAMES, WINDOW>; BANKS],
+    banks: [Bank<'id, I, T::Caps, PEERS, FRAMES, WINDOW>; BANKS],
     frames: [Cell<T::Frame>; FRAMES],
     /// A reply's place for each peer and TID.
     replies: [[Owed; TIDS]; PEERS],
@@ -363,18 +382,6 @@ impl<
             panic!("{}", refusal);
         }
         WindowFits(())
-    };
-
-    /// The window every agreement is granted at most.
-    const WHOLE: BlockAckWindow = {
-        let window = match Index::<{ 1 << u16::BITS }>::new(WINDOW) {
-            Ok(window) => BlockAckWindow::new(window.to_u16()),
-            Err(_) => None,
-        };
-        match window {
-            Some(window) => window,
-            None => panic!("a Block Ack window names WINDOW frames"),
-        }
     };
 
     /// The banks of `slots`, each free: a peer has at most `share` of them,
@@ -641,37 +648,58 @@ impl<
         }) else {
             return Err(asked.declined());
         };
-        let negotiation = RxBlockAckNegotiation::request(
+        let Some(tid) = SupportedTid::<T::Caps>::new(lane.tid) else {
+            return Err(asked.declined());
+        };
+        let negotiation = RxBlockAckNegotiation::<WINDOW>::request(
             asked,
-            T::Caps::CAPS.rx_block_ack_max_tid,
             if T::Caps::CAPS.rx_amsdu_in_ampdu {
                 AmsduInAmpdu::Delivered
             } else {
                 AmsduInAmpdu::NotDelivered
             },
-            Self::WHOLE,
             now,
         )?;
         let window = negotiation.window();
-        // The TID and the window are within the capabilities, and the window
-        // within the reorder's: neither refusal happens. Should one, nothing
-        // is written yet, and the request is declined.
-        let Some(agreement) = SupportedBlockAck::<T::Caps>::new(
-            from.address,
-            lane.tid,
-            negotiation.starting_sequence(),
-            window,
-        ) else {
-            return Err(asked.declined());
-        };
-        let Ok(session) = RxBlockAckSession::activate(negotiation) else {
-            return Err(asked.declined());
-        };
+        let agreement =
+            SupportedBlockAck::new(from.address, tid, negotiation.starting_sequence(), window);
         free.add(port, &agreement, |()| Active {
             peer: lane.peer,
-            session,
+            agreement,
+            session: RxBlockAckSession::activate(negotiation),
         });
-        Ok(AddbaOutcome::Accepted { window })
+        Ok(AddbaOutcome::Accepted {
+            window: window.window(),
+        })
+    }
+
+    /// The window of the running agreement of `index` was wrong and begins at
+    /// `start`, in the hardware's scoreboard too, which acknowledges nothing
+    /// behind its own (IEEE Std 802.11-2020, 10.25.6.3): the agreement ends
+    /// and begins anew through `port` at once. What was retained is released.
+    fn restart(
+        &mut self,
+        index: usize,
+        start: SequenceNumber,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
+        events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
+    ) {
+        let Some(bank) = self.banks.get_mut(index) else {
+            return;
+        };
+        let Some(agreement) = active(bank).map(|active| active.agreement.starting_at(start)) else {
+            return;
+        };
+        if let AgreementNow::Running(live) = bank.now() {
+            live.restart(port, &agreement);
+        }
+        let Some(active) = active_mut(bank) else {
+            return;
+        };
+        let lane = active.lane();
+        let release = active.session.restart(start);
+        report(events, || RxBlockAckEvent::Restarted { lane, start });
+        self.released(&release, lane, ReorderCause::Restart, events);
     }
 
     /// End the running agreement of `index` through `port` at once: what it
@@ -771,25 +799,36 @@ impl<
         }
     }
 
-    /// Take a whole MPDU of `lane`, which its caller checked, numbered
-    /// `sequence`; `room` says whether one that is retained leaves a place
-    /// free.
+    /// Take a whole MPDU, which its caller checked and which came as
+    /// `arrival` says; `room` says whether one that is retained leaves a place
+    /// free. An agreement whose window it shows wrong begins anew at it,
+    /// through `port`.
     #[inline(never)]
     pub fn receive(
         &mut self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
-        lane: RxLane<PEERS>,
-        sequence: SequenceNumber,
+        RxArrival { lane, arrival }: RxArrival<PEERS>,
         frame: T::Frame,
         room: RetainRoom,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> RxDisposition<T> {
+        let Some(index) = self.bank(lane) else {
+            return RxDisposition::Deliver(frame);
+        };
+        let start = self
+            .banks
+            .get_mut(index)
+            .and_then(active_mut)
+            .and_then(|active| active.session.arrives(arrival));
+        if let Some(start) = start {
+            self.restart(index, start, port, events);
+        }
         let ready = self.ready();
         let Some(session) = self
             .banks
-            .iter_mut()
-            .filter_map(active_mut)
-            .find(|active| active.lane() == lane)
+            .get_mut(index)
+            .and_then(active_mut)
             .map(|active| &mut active.session)
         else {
             return RxDisposition::Deliver(frame);
@@ -809,7 +848,7 @@ impl<
             return RxDisposition::Recycle(frame);
         };
         let mpdu = RxReorderMpdu {
-            sequence,
+            sequence: arrival.sequence,
             slot: cell.to_u8(),
         };
         // The common in-order MPDU, with no frame released ahead of it,

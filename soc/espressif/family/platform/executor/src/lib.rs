@@ -99,10 +99,6 @@ mod binding;
 mod chip;
 #[cfg(any(feature = "chip", test))]
 mod context;
-mod cooperate;
-pub use cooperate::{Admission, CooperativeTimer};
-#[cfg(feature = "chip")]
-mod cooperative;
 #[cfg(any(feature = "chip", test))]
 mod deadline_cell;
 #[cfg(feature = "chip")]
@@ -119,10 +115,6 @@ pub use fault::{Failure, Fault};
 mod hart_binding;
 #[cfg(any(feature = "chip", test))]
 pub mod peer;
-#[cfg(any(feature = "chip", test))]
-mod poll_stamp;
-#[cfg(feature = "chip")]
-pub use cooperative::Cooperative;
 #[cfg(any(feature = "chip", test))]
 mod software_line;
 #[cfg(feature = "chip")]
@@ -151,8 +143,6 @@ pub mod __level {
 mod time_driver;
 #[cfg(any(feature = "chip", test))]
 mod timer_queue;
-#[cfg(any(feature = "chip", test))]
-mod urgent_sources;
 
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage, TimeDriver};
@@ -160,14 +150,12 @@ pub use binding::{Binding, Storage, TimeDriver};
 pub use doorbell::{Doorbell, DoorbellAcknowledger, DoorbellLine, LineAcknowledger};
 #[cfg(feature = "chip")]
 pub use executor::{
-    Executor, InterruptContext, InterruptExecutor, Round, ThreadContext, ready_peers, wake_handler,
+    Executor, InterruptContext, InterruptExecutor, Round, ThreadContext, wake_handler,
 };
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
 pub use time_driver::{AlarmGrant, TimeDriverReady, TimeSetup, alarm_interrupt, bind, grant, init};
-#[cfg(feature = "chip")]
-pub use urgent_sources::{UrgentSource, UrgentSources};
 
 /// What the expansion of [`bind!`] names in this crate.
 #[cfg(feature = "chip")]

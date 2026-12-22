@@ -347,13 +347,14 @@ fn agree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     place: &mut AgreementPlace<'id, I>,
     peer: IndividualAddress,
 ) {
+    let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
     let agreement = oer_protocols_ieee80211_contracts_port::SupportedBlockAck::new(
         peer,
-        oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
-        oer_protocols_ieee80211_wire::sequence::SequenceNumber::new(0).expect("a sequence number"),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(16).expect("a window"),
-    )
-    .expect("the port acknowledges TID 0 with a window of 16");
+        oer_protocols_ieee80211_contracts_port::SupportedTid::new(tid)
+            .expect("the port acknowledges TID 0"),
+        oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
+        oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin::<16>::WHOLE,
+    );
     let AgreementNow::Slot(free) = place.now() else {
         panic!("the agreement's slot is free");
     };

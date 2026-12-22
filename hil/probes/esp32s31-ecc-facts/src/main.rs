@@ -14,6 +14,8 @@ mod clocks;
 #[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
+mod operate;
+#[cfg(target_arch = "riscv32")]
 mod software;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]

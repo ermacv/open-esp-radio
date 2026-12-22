@@ -72,7 +72,10 @@ The crate uses the canonical strict lint block.
 `block_ack` owns session negotiation, the originator window and the receive
 agreements: `recipient` negotiates one agreement (ADDBA parameters, typed
 refusals, inactivity and the reorder gap) and `banks` owns the agreements of
-one interface's peers, their retained frames and the replies they owe. An
+one interface's peers, their retained frames and the replies they owe. A
+window a stranger moved goes back to its peer's next frame, by the frame's
+packet number or, without one, by the vendor's rule
+(`RxBlockAckSession::arrives`). An
 agreement names its peer and TID (`RxLane`). `banks` reads no frame: its
 caller says whose a frame is and which number it has, beside its owner, a type
 parameter the agreements know nothing of. It writes through the port's link

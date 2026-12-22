@@ -142,7 +142,7 @@ Each measurement is kept in the run's results file
 snapshots (`snapshot-cold`, `snapshot-up`), the counters (`counters-up`,
 `counters-r1-r2`, `counters-r4`, `counters-r7`, `counters-rounds`), every window, the
 standing, the turns (`r4-turns`, `r7-turns`: each with its stop's and start's
-microseconds, R4's with its power's off and on, R7's with RF's close and wake; every turn with its cold start's channel
+microseconds, R4's with its power's off and on, R7's with RF's close and the session's begin, RF's wake in it; every turn with its cold start's channel
 selection's microseconds, the DAC its first temperature read found on the
 analog bus, after the wake where the turn has one, and the PHY's record), the
 rounds' ends, the stops' microseconds and each board's

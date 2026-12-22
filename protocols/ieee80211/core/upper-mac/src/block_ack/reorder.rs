@@ -22,7 +22,7 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::sequence::SequenceSpace;
-use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithin};
 
 use core::num::NonZeroUsize;
 
@@ -38,16 +38,6 @@ const SLOT_DOMAIN: usize = 256;
 
 /// One received MPDU of the agreement: its sequence number and the slot of
 /// the caller's storage that holds it.
-/// Where a stale initial A-MPDU's resynchronized window starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ResyncStart {
-    /// At the received sequence.
-    Received,
-    /// At the negotiated starting sequence, or ending at the received one
-    /// when that is behind it too.
-    Negotiated,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxReorderMpdu {
     pub sequence: SequenceNumber,
@@ -57,8 +47,6 @@ pub struct RxReorderMpdu {
 /// Why the buffer refused an operation; the buffer did not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxReorderError {
-    /// A window wider than the buffer's `WINDOW_CAPACITY`.
-    InvalidWindow(BlockAckWindow),
     /// A slot outside the caller's `SLOT_CAPACITY` domain.
     InvalidSlot(u8),
     /// The sequence is already buffered.
@@ -172,9 +160,8 @@ impl ReleaseRange {
 
 /// The reorder window of one receive Block Ack agreement.
 pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize> {
-    starting_sequence: SequenceNumber,
     next_sequence: SequenceNumber,
-    window: BlockAckWindow,
+    window: WindowWithin<WINDOW_CAPACITY>,
     occupied: u64,
     /// Physical position of `next_sequence`, always vacant between inputs.
     /// Mapping relative to this head also works when WINDOW_CAPACITY does
@@ -189,35 +176,32 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// An empty window of `window` positions starting at the agreement's
     /// starting sequence.
     ///
-    /// A buffer without window positions does not compile, so the window
+    /// A buffer of more window positions than its occupancy has bits does
+    /// not compile, nor one of none ([`WindowWithin`]), so the window
     /// arithmetic never reduces modulo zero:
     ///
     /// ```compile_fail,E0080
     /// use oer_protocols_ieee80211_core_upper_mac::block_ack::RxReorderBuffer;
     /// use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-    /// # use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
-    /// let _ = RxReorderBuffer::<0, 8>::new(SequenceNumber::ZERO, BlockAckWindow::constant::<1>());
+    /// # use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
+    /// let _ = RxReorderBuffer::<65, 8>::new(SequenceNumber::ZERO, WindowWithin::WHOLE);
     /// ```
     pub const fn new(
         starting_sequence: SequenceNumber,
-        window: BlockAckWindow,
-    ) -> Result<Self, RxReorderError> {
+        window: WindowWithin<WINDOW_CAPACITY>,
+    ) -> Self {
         const {
             if WINDOW_CAPACITY == 0 || WINDOW_CAPACITY > MAX_RX_REORDER_WINDOW as usize {
                 panic!("the occupancy bitmap holds at most 64 window positions");
             }
         };
-        if window.get() as usize > WINDOW_CAPACITY {
-            return Err(RxReorderError::InvalidWindow(window));
-        }
-        Ok(Self {
-            starting_sequence,
+        Self {
             next_sequence: starting_sequence,
             window,
             occupied: 0,
             head: 0,
             frames: [None; WINDOW_CAPACITY],
-        })
+        }
     }
 
     /// The sequence the window waits for (WinStartB).
@@ -226,52 +210,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     }
 
     pub const fn window(&self) -> BlockAckWindow {
-        self.window
+        self.window.window()
     }
 
     /// Buffered MPDUs.
     pub const fn occupied(&self) -> u32 {
         self.occupied.count_ones()
-    }
-
-    /// Rebase the window on the first aggregate after a new agreement when
-    /// that aggregate lies behind it, releasing every buffered MPDU.
-    ///
-    /// A newly negotiated agreement normally accepts the first aggregate in
-    /// the forward half of its sequence space. If that aggregate is instead
-    /// behind the current window start, the window moves: with
-    /// [`ResyncStart::Received`] it starts at the received sequence; otherwise
-    /// it falls back to the negotiated starting sequence, and only an
-    /// aggregate also behind that moves the window to end at the received
-    /// sequence. `None` when the sequence is not behind the window.
-    ///
-    /// This is a recovery edge the caller chooses to apply; the Espressif
-    /// reorder path applies it with [`ResyncStart::Received`] for formats newer
-    /// than HT, as selected by the receive backend.
-    pub fn resynchronize_stale_initial_ampdu(
-        &mut self,
-        sequence: SequenceNumber,
-        start: ResyncStart,
-    ) -> Option<(RxReorderRelease<WINDOW_CAPACITY>, SequenceNumber)> {
-        let use_received_sequence = start == ResyncStart::Received;
-        if self.next_sequence.forward_distance(sequence) < SequenceNumber::HALF_SPACE {
-            return None;
-        }
-
-        let mut next_sequence = self.starting_sequence;
-        if use_received_sequence
-            || self.starting_sequence.forward_distance(sequence) >= SequenceNumber::HALF_SPACE
-        {
-            // A window is at least one, so `window - 1` does not wrap.
-            next_sequence = sequence.wrapping_sub(self.window.get().wrapping_sub(1));
-            if use_received_sequence {
-                next_sequence = sequence;
-            }
-        }
-
-        let released = self.stop();
-        self.next_sequence = next_sequence;
-        Some((released, next_sequence))
     }
 
     /// Consume the common in-order MPDU without building a release list.
@@ -314,9 +258,9 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         if self.has_sequence(frame.sequence) {
             return Err(RxReorderError::DuplicateSequence(frame.sequence));
         }
-        let advance = if distance >= self.window.get() {
+        let advance = if distance >= self.window().get() {
             // 1 <= window <= distance < 2048, so this is 1..=2047 and does not wrap.
-            distance.wrapping_sub(self.window.get()).wrapping_add(1)
+            distance.wrapping_sub(self.window().get()).wrapping_add(1)
         } else {
             0
         };
@@ -387,7 +331,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// The scan is bounded by the negotiated window. It never reads time or
     /// waits; the caller decides when this edge is due.
     pub fn expire_gap(&mut self) -> RxReorderRelease<WINDOW_CAPACITY> {
-        for distance in 0..self.window.get() {
+        for distance in 0..self.window().get() {
             let start = self.next_sequence.wrapping_add(distance);
             if self.has_sequence(start) {
                 let contiguous = self.contiguous_from(start, None);
@@ -450,12 +394,12 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// Plan the complete run before changing any retained slot. Each
     /// examined sequence is distinct: window <= 64 < the sequence space.
     fn contiguous_from(&self, start: SequenceNumber, received: Option<SequenceNumber>) -> u16 {
-        (0..self.window.get())
+        (0..self.window().get())
             .find(|offset| {
                 let sequence = start.wrapping_add(*offset);
                 received != Some(sequence) && !self.has_sequence(sequence)
             })
-            .unwrap_or(self.window.get())
+            .unwrap_or(self.window().get())
     }
 
     /// Commit a timer/BAR transition without an incoming MPDU. Old frames
@@ -493,7 +437,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     fn has_sequence(&self, sequence: SequenceNumber) -> bool {
         let distance = self.next_sequence.forward_distance(sequence);
-        if distance >= self.window.get() {
+        if distance >= self.window().get() {
             return false;
         }
         let index = self.relative_index(distance);

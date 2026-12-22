@@ -1,0 +1,22 @@
+[package]
+name = "oer-ip-espressif-ecc-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's ECC accelerator on the curve P-256: its calculations, their time, its status and its interrupt, and the reset that ends one"
+
+[dependencies]
+oer-ip-espressif-ecc-block = { path = "../block" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-portable-time = { path = "../../../../portable/time" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

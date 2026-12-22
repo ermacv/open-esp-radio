@@ -282,7 +282,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             Err(error) => fail(error.name()),
         };
         match executor
-            .run(&hart, &mut router, interrupts.wake, software.irq0, (), (), move |spawner| {
+            .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err() {
                     fail(oer_portable_diagnostics::name!("task-start"; 32));
                 }
@@ -315,7 +315,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Err(error) => fail(error.name()),
     };
     match executor
-        .run(&hart, &mut router, interrupts.wake, software.irq0, (), (), move |spawner| {
+        .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
             if Tasks::rtc_watchdog(spawner, watchdog).is_err()
                 || Tasks::supervise(spawner, supervisor).is_err()
                 || Tasks::abandon(spawner, client).is_err()
@@ -370,7 +370,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     };
     let (hart, router) = adopted.parts();
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _, _>(hart, router, token, irq, ())
+        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
         .unwrap_or_else(|failure| failure.reset());
     if Hart1Tasks::respond(&spawner, server).is_err() || Hart1Tasks::beat(&spawner, liveness).is_err()
     {

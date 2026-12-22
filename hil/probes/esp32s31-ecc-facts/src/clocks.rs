@@ -3,12 +3,10 @@
 
 use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
 use oer_portable_diagnostics::name;
-use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesRegisters};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
-    ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, Reference240, Reset,
+    ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, Reference240, Reset,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
-use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
 /// The words as they lie.
 pub(crate) fn read(
@@ -52,38 +50,31 @@ pub(crate) fn read(
     }
 }
 
-/// The crypto clocks and AES, whose owners go by value: a command takes them
-/// out of here and puts them back. The place is empty only within a call of
-/// this module; an empty one it finds is this probe's own fault.
+/// The crypto clocks, whose owner goes by value from one source to another: a
+/// change takes it out of here and puts it back. The place is empty only
+/// within a call of this module; an empty one it finds is this probe's own
+/// fault.
 pub(crate) struct Group(Option<Held>);
 
 struct Held {
     clocks: CryptoClocksOn,
     /// The reference while the crystal is the source.
     idle: Option<Reference240>,
-    aes: AesParts,
-    silent: Silent<AesInterrupt>,
 }
 
 impl Group {
     /// The clocks set up from the crystal, as the image finds them.
-    pub(crate) fn new(
-        clocks: CryptoClocks,
-        reference: Reference240,
-        aes: AesParts,
-        silent: Silent<AesInterrupt>,
-    ) -> Self {
+    pub(crate) fn new(clocks: CryptoClocks, reference: Reference240) -> Self {
         Self(Some(Held {
             clocks: clocks.set_up(CryptoSource::Crystal),
             idle: Some(reference),
-            aes,
-            silent,
         }))
     }
 
     /// Take the clocks down and set them up from `source`: clocks that are on
-    /// have no other way to another source. No block calculates meanwhile.
-    pub(crate) fn select(&mut self, source: Source) {
+    /// have no other way to another source. No block calculates meanwhile. The
+    /// views of the clocks that are on then.
+    pub(crate) fn select(&mut self, source: Source) -> CryptoViews<'_> {
         let Some(held) = self.0.take() else {
             crate::image::fail(name!("clocks"; 32))
         };
@@ -99,34 +90,20 @@ impl Group {
             }
             (Source::Reference240, None) => crate::image::fail(name!("reference"; 32)),
         };
-        self.0 = Some(Held {
-            clocks: group.set_up(source),
-            idle,
-            ..held
-        });
+        self.0
+            .insert(Held {
+                clocks: group.set_up(source),
+                idle,
+            })
+            .clocks
+            .lend()
     }
 
-    /// Run the ECC accelerator from its reset.
-    pub(crate) fn run_ecc_from_reset(&mut self) {
-        if let Some(held) = &mut self.0 {
-            held.clocks.run_ecc_from_reset();
+    /// The views of the clocks as they are.
+    pub(crate) fn views(&mut self) -> CryptoViews<'_> {
+        match &mut self.0 {
+            Some(held) => held.clocks.lend(),
+            None => crate::image::fail(name!("clocks"; 32)),
         }
-    }
-
-    /// `body` with AES on the clocks that are on.
-    pub(crate) fn with_aes<R>(&mut self, body: impl FnOnce(&mut AesRegisters) -> R) -> R {
-        let Some(held) = self.0.take() else {
-            crate::image::fail(name!("clocks"; 32))
-        };
-        let mut aes = held.aes.into_polled(held.clocks.into_aes(), held.silent);
-        let answer = body(&mut aes);
-        let (aes, clock, silent) = aes.into_parts();
-        self.0 = Some(Held {
-            clocks: clock.into_clocks(),
-            idle: held.idle,
-            aes,
-            silent,
-        });
-        answer
     }
 }

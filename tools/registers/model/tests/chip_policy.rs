@@ -997,6 +997,41 @@ rejects!(
     [("shared = true", "shared = true\nisr-side = true")],
     ErrorKind::Flags(_)
 );
+/// The fixture with its part `Mode` lent, with `more` flags.
+fn with_a_lent_part(more: &str) -> TestResult<Fixture> {
+    let part = "name = \"Mode\"\ninstance = \"COUNTER\"\nregisters = [\"MODE\"]\n";
+    let fixture = Fixture::new()?;
+    fixture.edit(
+        "policy.toml",
+        part,
+        &format!("{part}lent = true\n{more}description = \"Lent.\"\nsources = [\"SRC_DRIVER\"]\n"),
+    )?;
+    Ok(fixture)
+}
+
+#[test]
+fn a_lent_part_is_no_shared_one_no_handler_s_and_no_reader() -> TestResult {
+    with_a_lent_part("")?.load()?;
+    for flag in ["shared", "isr-side", "read-only"] {
+        let error = with_a_lent_part(&format!("{flag} = true\n"))?.rejection()?;
+        assert!(matches!(error.kind, ErrorKind::Flags(_)), "{flag}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_lent_part_takes_no_transaction() -> TestResult {
+    let fixture = with_a_lent_part("")?;
+    fixture.edit(
+        "policy.toml",
+        "register = \"ETM.CHANNEL_ENABLE_SET\"\nvalue = 0x00000001",
+        "register = \"COUNTER.MODE\"\nvalue = 0x00000001",
+    )?;
+    let error = fixture.rejection()?;
+    assert!(matches!(error.kind, ErrorKind::Lent(_)), "{error}");
+    Ok(())
+}
+
 rejects!(
     copy_needs_read_only,
     [("read-only = true\ncopy = true", "copy = true")],

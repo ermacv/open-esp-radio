@@ -3,9 +3,8 @@ use core::{marker::PhantomData, task::Context};
 use oer_portable_memory::signal::SignalList;
 use oer_soc_espressif_family_platform_port::ExecutorPlatform;
 
-use crate::urgent_sources::UrgentSources;
 use crate::{Failure, Fault};
-use oer_portable_memory::{ExecutionContext, OnceValue};
+use oer_portable_memory::ExecutionContext;
 use oer_soc_espressif_family_platform_interrupt_table::{
     Entry, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
@@ -20,7 +19,6 @@ use crate::chip::{
 };
 pub(crate) use crate::context::NO_EXECUTOR;
 use crate::context::Running;
-use crate::poll_stamp::ChipStamp;
 use crate::task::{Current, Interrupt as InterruptMode, Ready, Spawner, TaskId, Tasks, Thread};
 
 use oer_soc_espressif_family_platform_port::HARTS;
@@ -41,8 +39,7 @@ oer_portable_memory::zeroed_static! {
     static WORK_PENDING: WorkPending = zeroed in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "executor");
 }
 
-/// The registered hart in geometry-derived low bits, plus the current task
-/// poll timestamp in the remaining bits. All low bits set mean unassigned.
+/// The core that claimed each executor, [`UNASSIGNED_CORE`] before its start.
 #[expect(
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
@@ -71,13 +68,6 @@ static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
 )]
 #[unsafe(link_section = oer_soc_espressif_family_platform_layout::section!(".critical.data", "executor"))]
 static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
-
-oer_portable_memory::zeroed_static! {
-    /// Composition-owned urgent sources, published before an executor can poll.
-    /// Placement: interrupt executors read this list reference from critical SRAM.
-    static URGENT: [OnceValue<&'static [SourceNumber]>; SOFTWARE_INTERRUPT_COUNT] =
-        zeroed in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "executor");
-}
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The task each executor polls now; only that executor's context reads
@@ -113,92 +103,6 @@ fn running_context() -> u8 {
 /// Executor `executor`'s ready mask.
 pub(crate) fn ready(executor: u8) -> Option<&'static Ready> {
     READY.get(usize::from(executor))
-}
-
-/// Whether the current executor has another ready task. A wake of the
-/// running task itself also counts until its next poll, conservatively.
-/// Signal/interrupt facts not yet translated into task wakes are additional
-/// reasons to yield and must be checked by their owner.
-///
-/// Outside a started polling context, records `OutsideExecutor` and resets.
-pub fn ready_peers<B: Binding>() -> bool {
-    READY
-        .get(usize::from(running::<B>()))
-        .unwrap_or_else(|| {
-            Fault::OutsideExecutor {
-                running: running::<B>(),
-                level: interrupt_level(),
-            }
-            .reset::<PortOf<B>>()
-        })
-        .any()
-}
-
-// Keep the clock and timestamp publication out of the poll round.
-#[inline(never)]
-fn stamp_poll<B: Binding>(swi: u8) {
-    let state = &EXECUTOR_CORE[usize::from(swi)];
-    let now = crate::chip::now::<B>();
-    // ORDERING: the load is Relaxed: the executor's core reads its own word,
-    // which only it writes after its claim. The store is Release, stronger
-    // than it needs: the stamp keeps the word's core, and the other harts'
-    // readers (`pend`, `admit_wake`) read only the core, which the claim's
-    // exchange published.
-    state.store(
-        ChipStamp::poll_stamp(state.load(Ordering::Relaxed), now),
-        Ordering::Release,
-    );
-}
-
-// Admission is shared by the task wrapper and all PHY leaf boundaries.
-#[inline(never)]
-pub(crate) fn should_yield<B: Binding>() -> bool {
-    let identity = SoftwareInterrupt::from_index(running::<B>()).unwrap_or_else(|| {
-        Fault::OutsideExecutor {
-            running: running::<B>(),
-            level: interrupt_level(),
-        }
-        .reset::<PortOf<B>>()
-    });
-    let state = identity.at(&EXECUTOR_CORE);
-    identity.at(&READY).any()
-        || crate::chip::is_pending::<B>(software_interrupt_source::<PortOf<B>>(identity))
-        || identity.at(&URGENT).get().is_some_and(|sources| {
-            crate::urgent_sources::pending(sources, crate::chip::is_pending::<B>)
-        })
-        || signal_pending::<B>(identity)
-        || {
-            let now = crate::chip::now::<B>();
-            // ORDERING: Acquire, stronger than it needs: the running executor
-            // reads the stamp its own core stored.
-            ChipStamp::poll_elapsed(state.load(Ordering::Acquire), now)
-                >= crate::poll_stamp::POLL_ADMISSION_MICROS
-        }
-}
-fn signal_pending<B: Binding>(swi: SoftwareInterrupt) -> bool {
-    use oer_soc_espressif_family_platform_interrupt_table::signal::has_pending;
-    // ORDERING: Acquire: pairs with the start's `Release` store of `true`,
-    // made after the core's claim and the urgent sources; `false` is the
-    // zeroed start of a thread-mode executor.
-    let interrupt_mode = swi.at(&INTERRUPT_MODE).load(Ordering::Acquire);
-    let pending = match (interrupt_mode, swi) {
-        (true, SoftwareInterrupt::Zero) => has_pending::<InterruptExecutor<B, 0>>(),
-        (true, SoftwareInterrupt::One) => has_pending::<InterruptExecutor<B, 1>>(),
-        (true, SoftwareInterrupt::Two) => has_pending::<InterruptExecutor<B, 2>>(),
-        (true, SoftwareInterrupt::Three) => has_pending::<InterruptExecutor<B, 3>>(),
-        (false, SoftwareInterrupt::Zero) => has_pending::<Executor<B, 0>>(),
-        (false, SoftwareInterrupt::One) => has_pending::<Executor<B, 1>>(),
-        (false, SoftwareInterrupt::Two) => has_pending::<Executor<B, 2>>(),
-        (false, SoftwareInterrupt::Three) => has_pending::<Executor<B, 3>>(),
-    };
-    match pending {
-        Ok(pending) => pending,
-        Err(_) => Fault::SignalContext {
-            executor: swi as u8,
-            running: running::<B>(),
-        }
-        .reset::<PortOf<B>>(),
-    }
 }
 
 /// Run `poll` as executor `swi`'s context, at the caller's interrupt level,
@@ -237,22 +141,22 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
 /// is ready again.
 fn poll_tasks<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots>(roots: &mut R) -> bool {
     let swi = T::EXECUTOR;
-    crate::task::poll_round::<T, R>(
-        &READY[usize::from(swi)],
-        &CURRENT[usize::from(swi)],
-        roots,
-        || stamp_poll::<B>(swi),
-    )
+    crate::task::poll_round::<T, R>(&READY[usize::from(swi)], &CURRENT[usize::from(swi)], roots)
+}
+
+/// The core an executor's word names: none before its start.
+fn assigned_core(core: usize) -> Option<usize> {
+    (core != UNASSIGNED_CORE).then_some(core)
 }
 
 /// Claim executor `swi` for the current core.
 ///
-/// A duplicate claim records its original poll stamp and resets.
+/// A duplicate claim records the core that holds it and resets.
 fn claim_core<B: Binding>(swi: u8) {
     // ORDERING: AcqRel on success: the `Release` half publishes the core to
     // the other harts' `Acquire` loads in `pend` and `admit_wake`; the
     // `Acquire` half reads nothing, the word being unassigned before. Acquire
-    // on failure, stronger than it needs: the stamp found is only recorded.
+    // on failure, stronger than it needs: the core found is only recorded.
     EXECUTOR_CORE[usize::from(swi)]
         .compare_exchange(
             UNASSIGNED_CORE,
@@ -260,10 +164,10 @@ fn claim_core<B: Binding>(swi: u8) {
             Ordering::AcqRel,
             Ordering::Acquire,
         )
-        .unwrap_or_else(|stamp| {
+        .unwrap_or_else(|core| {
             Fault::ExecutorClaimed {
                 executor: swi,
-                stamp,
+                core,
             }
             .reset::<PortOf<B>>()
         });
@@ -285,27 +189,20 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// [`wake_handler::<B, SWI, _>`](wake_handler) on this core. `init`
     /// starts the first tasks; every root is ready for the first round
     /// ([`Roots`](crate::task::Roots), `()` for none).
-    /// `urgent` comes from the composition's doorbell constructor, or `()`
-    /// when it has no urgent sources.
     ///
     /// # Errors
     /// A refused route returns its token and part in quarantine. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
     #[expect(
-        clippy::too_many_arguments,
-        reason = "each is one capability the run consumes"
-    )]
-    #[expect(
         clippy::infinite_loop,
         reason = "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal"
     )]
-    pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT, U: UrgentSources>(
+    pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
         router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
-        _urgent: U,
         mut roots: R,
         init: impl FnOnce(&Spawner<T>),
     ) -> Result<
@@ -336,9 +233,6 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
             .bind(wake, part)
             .map_err(|held| Failure::new(Fault::binding(&held), held))?;
         claim_core::<B>(SWI);
-        URGENT[usize::from(SWI)]
-            .set(U::SOURCES)
-            .unwrap_or_else(|_| Fault::UrgentPublished { executor: SWI }.reset::<PortOf<B>>());
         init(&Spawner::new());
         let ready = const { SoftwareInterrupt::constant::<SWI>() }.at(&READY);
         for root in T::COUNT..crate::task::root_end::<T, R>() {
@@ -440,19 +334,16 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
     /// table entry names [`Round<T>`](Round) on this core: an entry with
     /// another handler, or another set's round, fails to compile. Signal declarations and request bindings check their
     /// direction from the table entries. The spawner starts `T`'s tasks.
-    /// `urgent` comes from the composition's doorbell constructor, or `()`
-    /// when it has no urgent sources.
     ///
     /// # Errors
     /// A refused route returns its token and part in quarantine. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
-    pub fn start<T, W, C, const H: u8, IT, U: UrgentSources>(
+    pub fn start<T, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
         router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
-        _urgent: U,
     ) -> Result<
         Spawner<T>,
         Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<W>>,
@@ -478,14 +369,10 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
         crate::hart_binding::check::<H, W>();
         let _ = self._line;
         claim_core::<B>(SWI);
-        URGENT[usize::from(SWI)]
-            .set(U::SOURCES)
-            .unwrap_or_else(|_| Fault::UrgentPublished { executor: SWI }.reset::<PortOf<B>>());
         // Published before the source is enabled, so the first handler polls
         // and a pend raises its interrupt.
-        // ORDERING: Release: the core's claim and the urgent sources, set
-        // above, are seen by a round or a pend on any hart whose `Acquire`
-        // load finds `true`.
+        // ORDERING: Release: the core's claim above is seen by a round or a
+        // pend on any hart whose `Acquire` load finds `true`.
         INTERRUPT_MODE[usize::from(SWI)].store(true, Ordering::Release);
         let _bound = router
             .bind(wake, part)
@@ -678,7 +565,7 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     work.store(1, Ordering::Release);
     // ORDERING: Acquire: pairs with the claim's `Release` half, so the core
     // read is the claimer's.
-    let target_core = ChipStamp::assigned_core(core.load(Ordering::Acquire));
+    let target_core = assigned_core(core.load(Ordering::Acquire));
     if target_core.is_some_and(|core| core != current_core::<B>()) {
         raise_interrupt::<B>(swi);
     }
@@ -690,7 +577,7 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
 pub(crate) fn admit_wake<B: Binding>(swi: SoftwareInterrupt) {
     // ORDERING: Acquire: pairs with the claim's `Release` half, so the core
     // read is the claimer's.
-    let owner = ChipStamp::assigned_core(swi.at(&EXECUTOR_CORE).load(Ordering::Acquire));
+    let owner = assigned_core(swi.at(&EXECUTOR_CORE).load(Ordering::Acquire));
     if let Some(fault) = crate::Fault::crossed_wake(swi as u8, owner, current_core::<B>()) {
         fault.reset::<PortOf<B>>();
     }

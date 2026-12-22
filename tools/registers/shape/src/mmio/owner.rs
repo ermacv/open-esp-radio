@@ -70,6 +70,8 @@ impl Reached {
 pub enum Held {
     /// Alone, by `&mut`.
     Owned,
+    /// Alone, by `&mut`, and lent by borrow to users of one context.
+    Lent,
     /// Reads alone: the owner gave up their writes. A `copy` one is `Copy`.
     Read { copy: bool },
     /// By every execution context at once, through `&self`. With a hart's
@@ -111,7 +113,7 @@ impl Owner<'_> {
 
     fn mode(&self) -> Mode {
         match self.held {
-            Held::Owned => Mode::Owned,
+            Held::Owned | Held::Lent => Mode::Owned,
             Held::Read { .. } => Mode::Read,
             Held::Shared { .. } => Mode::Shared,
         }
@@ -292,10 +294,10 @@ pub fn render_owner(
         );
     }
     // The word lists and the policy marker that derives their sharing.
-    let sharing = if owner.mode() == Mode::Shared {
-        "Shared"
-    } else {
-        "Owned"
+    let sharing = match owner.held {
+        Held::Shared { .. } => "Shared",
+        Held::Lent => "Lent",
+        Held::Owned | Held::Read { .. } => "Owned",
     };
     let listed = owner.listed();
     match &owner.division {

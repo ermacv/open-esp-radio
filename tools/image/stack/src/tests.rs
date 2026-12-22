@@ -2024,6 +2024,50 @@ fn a_table_whose_base_the_indexing_overwrites_is_placed_by_its_dispatch_record()
 }
 
 #[test]
+fn a_table_whose_entry_is_loaded_far_before_the_jump_is_placed_by_the_base_s_register() {
+    // The base is made before a branch around a return, so the linear sweep
+    // forgets its value and keeps its register; between the load and the jump
+    // lie more instructions than the value analysis's slice walks back, so
+    // it records no dispatch.
+    const APART: u32 = 40;
+    let mut words = vec![
+        0x0000_2637, // lui a2, 2
+        0x0006_0613, // addi a2, a2, 0: the labelled table
+        0x0005_1463, // bnez a0, <the dispatch>
+        RET,
+        0x0025_1513, // slli a0, a0, 2
+        0x00c5_0533, // add a0, a0, a2
+        0x0005_2503, // lw a0, 0(a0)
+    ];
+    words.extend([0x0000_0013; APART as usize]); // nop
+    words.extend([
+        0x0005_0067, // jr a0
+        RET,
+        RET,
+    ]);
+    let jump = TEXT + 28 + 4 * APART;
+    let image = labelled(
+        &[Symbol {
+            name: "apart",
+            frame: Some(0),
+            words,
+        }],
+        &[jump + 4, jump + 8],
+    );
+    let analysis = analyze(&image, &[]).unwrap();
+    assert_eq!(
+        analysis.functions[&at(TEXT)].table_bases,
+        BTreeMap::from([(at(jump), at(RODATA))])
+    );
+    let resolutions = with_facts(&image, |facts| {
+        let view = jump_tables::view(facts, &mut Work::new(u64::MAX))?;
+        Ok(jump_tables::resolutions(&view, &analysis))
+    })
+    .unwrap();
+    assert_eq!(resolutions, Resolutions::new());
+}
+
+#[test]
 fn a_relocation_that_disagrees_with_its_word_fails() {
     let mut image = labelled(&[dispatch(false)], &[TEXT + 24, TEXT + 28]);
     let mut entry = RODATA.to_le_bytes().to_vec();

@@ -101,7 +101,6 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 # soc/espressif/family/platform/runtime/src/panic/fault.rs
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::ExecutorClaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LinePublished:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::UrgentPublished:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterPublished:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterLatchStuck:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::TimerInstalled:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
@@ -128,7 +127,6 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::BindingStorageClaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::BindingHandlerOccupied:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::OutsideExecutor:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SignalContext:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 
 # soc/espressif/family/platform/runtime/src/secondary.rs

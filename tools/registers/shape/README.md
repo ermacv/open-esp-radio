@@ -55,6 +55,9 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
   - `[[divisions]]`, each one owner's words: `registers`, held whole, and
     `triggers`, its fields of a word of one-bit write triggers that divisions
     split; `interrupt` names the output its owner, a handler, serves;
+    `shared = true` is for words more than one context reaches through
+    `&self`, by the rule of a chip's `shared` parts, with the reason in its
+    `description`;
   - `[undivided]`, the words no division holds, with the reason. Each word
     lies in one division or is named here;
 - `sources.toml`, what both cite.

@@ -16,9 +16,9 @@
 //! session.
 //!
 //! The image (`esp32s31-ecc-facts`) starts a calculation with the hart's
-//! interrupts masked and polls `CONF.START`, which the hardware clears at the
-//! end; a time is the hart's cycles from the start's store to the read that
-//! saw the end. It decides nothing:
+//! interrupts masked and polls the raw status; a time is the hart's cycles from
+//! the start's store to the read that saw the end. An operation goes through
+//! the product's driver instead, with its interrupt. The image decides nothing:
 //! the host program holds the operands, the expected results and the
 //! verdict.
 //!
@@ -42,10 +42,8 @@ oer_protocols_hil_protocol::messages! {
     topic Found = "ecc-facts/found";
     endpoint Calculate = "ecc-facts/calculate" => Calculated;
     topic Calculated = "ecc-facts/calculated";
-    endpoint Cut = "ecc-facts/cut" => WasCut;
-    topic WasCut = "ecc-facts/was-cut";
-    endpoint Interrupted = "ecc-facts/interrupted" => Delivered;
-    topic Delivered = "ecc-facts/delivered";
+    endpoint Operate = "ecc-facts/operate" => Operated;
+    topic Operated = "ecc-facts/operated";
     endpoint Chain = "ecc-facts/chain" => Chained;
     topic Chained = "ecc-facts/chained";
     endpoint Compute = "ecc-facts/compute" => Computed;
@@ -160,83 +158,76 @@ pub struct End {
     pub memories: Operands,
 }
 
-/// A calculation started, cut after `micros` by `by`, and followed by
-/// `then`.
+/// One operation of the curve's engine, the product's driver, set up for it
+/// from `source` and taken down after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Cut {
-    pub calculate: Calculate,
-    pub micros: u16,
-    pub by: By,
-    pub then: Then,
+pub struct Operate {
+    pub source: Source,
+    pub operation: Operation,
+    /// Let the operation go after so many microseconds, unless it ended.
+    pub let_go: Option<u16>,
 }
 
-/// What the image does right after a cut.
+/// The operations of `oer_portable_crypto::curve`. A point is given by its
+/// coordinates, and the image has the engine check them first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Then {
-    /// Poll `CONF.START` until it is clear.
-    Wait,
-    /// The same work with another scalar and point, set up and started at
-    /// once.
-    Multiply { k: Number, px: Number, py: Number },
-}
-
-/// `CONF.START` as read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Start {
-    Set,
-    Clear,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum By {
-    /// `CONF` stored with its start clear and nothing else changed.
-    ClearedStart,
-    /// `CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN`.
-    ClockReset,
+pub enum Operation {
+    Multiply {
+        k: Number,
+        point: Point,
+    },
+    Check(Point),
+    Add {
+        first: Point,
+        second: Point,
+    },
+    /// A value of 48 octets, the least significant word first.
+    Map([u32; 12]),
+    Decompress {
+        x: Number,
+        parity: Parity,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct WasCut {
-    /// `CONF.START` at the cut: clear, and it cut nothing.
-    pub at_the_cut: Start,
-    /// The same right after it.
-    pub after: Start,
-    /// The handler's runs within 100 µs after the cut.
-    pub runs: u32,
-    /// The memories after the cut.
-    pub memories: Operands,
-    pub next: Next,
+pub struct Point {
+    pub x: Number,
+    pub y: Number,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Next {
-    /// The cycles from the cut calculation's start to the read that saw
-    /// `CONF.START` clear.
-    Cleared(u32),
-    /// The product that followed.
-    Product { cycles: u32, x: Number, y: Number },
-    /// `CONF.START` was not clear after [`MOST_MICROS`].
-    Late,
-}
-
-/// A calculation whose end is the interrupt, waited for with the hart's
-/// interrupts open.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Interrupted {
-    pub calculate: Calculate,
+pub enum Parity {
+    Even,
+    Odd,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Delivered {
-    /// The handler's runs once the interrupt was enabled and before the
-    /// start: the status an earlier, polled calculation left.
-    pub stale: u32,
-    /// The handler's runs from the start on.
-    pub runs: u32,
-    /// The cycles to the task's read that saw the first one.
-    pub cycles: u32,
-    /// `CONF.START` at that read.
-    pub start: Start,
+pub enum Operated {
+    Ended {
+        /// From before the start to after the end, on the task that awaits
+        /// it.
+        cycles: u32,
+        /// None: off the curve, infinity, or no point of the x.
+        point: Option<Point>,
+    },
+    /// It was let go before its end.
+    LetGo,
+    /// The engine stopped: its driver's record.
+    Stopped(Option<Stop>),
+    /// The operands are none of the contract's.
+    Refused,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stop {
+    /// The end was not told within the limit, and the raw status is clear.
+    Overdue,
+    /// The same, and the raw status stands.
+    Untold,
+    /// A multiplication modulo p passed its settle.
+    Unsettled,
+    /// The memories held no number of the field.
+    NoNumber,
 }
 
 /// base^((p + 1) / 4) modulo p by the accelerator's modular
@@ -316,8 +307,7 @@ oer_protocols_hil_agent::service! {
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         Find(Find) => command find,
         Calculate(Calculate) => command calculate,
-        Cut(Cut) => command cut,
-        Interrupted(Interrupted) => command interrupted,
+        Operate(Operate) => command operate,
         Chain(Chain) => command chain,
         Compute(Compute) => command compute,
         Encrypt(Encrypt) => command encrypt,

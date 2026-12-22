@@ -75,6 +75,8 @@ pub enum ErrorKind {
     Flags(String),
     #[error("shared part: {0}")]
     Shared(String),
+    #[error("lent part: {0}")]
+    Lent(String),
     #[error("read-only part: {0}")]
     ReadOnly(String),
     #[error("reaches {0}, which is unclaimed")]

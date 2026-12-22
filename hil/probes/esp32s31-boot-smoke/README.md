@@ -53,8 +53,8 @@ Any launch failure after the release records its stage and resets; the next
 boot prints it as `previous fault SecondaryLaunch` or `SecondaryEarlyFault`.
 
 ```console
-cargo fw build boot-smoke
-cargo fw run boot-smoke --board s31-c
+cargo fw build esp32s31-boot-smoke
+cargo fw run esp32s31-boot-smoke --board s31-c
 ```
 
 The USB console carries [typed diagnostic records](../../../portable/diagnostics/README.md).

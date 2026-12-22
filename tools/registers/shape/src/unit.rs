@@ -21,8 +21,8 @@ use serde::Deserialize;
 use crate::{
     Error, line,
     mmio::{
-        BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Space,
-        bytes,
+        BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Register,
+        Space, bytes,
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{TypePlan, clean, render_type},
@@ -77,6 +77,10 @@ pub struct DivisionEntry {
     /// The interrupt output its owner, an interrupt handler, serves.
     #[serde(default)]
     pub interrupt: Option<String>,
+    /// Reached by every execution context at once through `&self`: words
+    /// whose reads change nothing and whose writes read nothing back.
+    #[serde(default)]
+    pub shared: bool,
     pub sources: Vec<String>,
 }
 
@@ -333,13 +337,17 @@ impl Unit {
                     ));
                 }
             }
-            reached.push(take(
+            let words = take(
                 &block,
                 &mut left,
                 &entity,
                 &division.registers,
                 &division.triggers,
-            )?);
+            )?;
+            if division.shared {
+                check_shared(&block, &entity, &words)?;
+            }
+            reached.push(words);
         }
         if let Some(undivided) = &file.undivided {
             let entity = format!("{name}.undivided");
@@ -396,7 +404,11 @@ impl Unit {
             of: self.name(),
             description: Some(&division.description),
             sources: &division.sources,
-            held: Held::Owned,
+            held: if division.shared {
+                Held::Shared { hart_proof: false }
+            } else {
+                Held::Owned
+            },
             words: self.reached.get(position)?,
             division: self.joined.contains(&position).then(|| self.joined_name()),
             place: None,
@@ -599,6 +611,41 @@ fn take(
             .extend(split.fields.iter().cloned());
     }
     Ok(reached)
+}
+
+/// The words of a shared division: whole ones, each a register every context
+/// may reach at once.
+fn check_shared(block: &BlockType, entity: &str, words: &Reached) -> Result<(), Error> {
+    if !words.triggers.is_empty() {
+        return Err(Error::new(
+            entity,
+            "a shared division holds whole words and splits none",
+        ));
+    }
+    for element in &block.elements {
+        let command = block
+            .file
+            .commands
+            .iter()
+            .any(|command| command.register == element.key);
+        if words.owned.contains(&element.offset)
+            && (command
+                || !block
+                    .templates
+                    .get(&element.key)
+                    .is_some_and(Register::shares))
+        {
+            return Err(Error::new(
+                entity,
+                format!(
+                    "{} is no side-effect-free read, strobe or one field stored whole, so no \
+                     shared division holds it",
+                    element.name
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The divisions that split a word of triggers with another: one block

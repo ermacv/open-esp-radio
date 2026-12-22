@@ -23,40 +23,34 @@ fn the_largest_messages_fit_one_frame() {
         qy: full,
         qz: full,
     };
-    let cut = Cut {
-        calculate: Calculate {
-            source: Source::Reference240,
-            work: Work::ModDivide,
-            operands,
+    let point = Point { x: full, y: full };
+    let sum = Operate {
+        source: Source::Reference240,
+        operation: Operation::Add {
+            first: point,
+            second: point,
         },
-        micros: u16::MAX,
-        by: By::ClockReset,
-        then: Then::Multiply {
-            k: full,
-            px: full,
-            py: full,
-        },
+        let_go: Some(u16::MAX),
+    };
+    let calculate = Calculate {
+        source: Source::Reference240,
+        work: Work::ModDivide,
+        operands,
     };
     let end = Calculated::Ended(End {
         cycles: u32::MAX,
         on_curve: true,
         memories: operands,
     });
-    let was_cut = WasCut {
-        at_the_cut: Start::Clear,
-        after: Start::Clear,
-        runs: u32::MAX,
-        memories: operands,
-        next: Next::Product {
-            cycles: u32::MAX,
-            x: full,
-            y: full,
-        },
+    let operated = Operated::Ended {
+        cycles: u32::MAX,
+        point: Some(point),
     };
     for (name, length) in [
-        ("cut", encoded_length(&cut)),
+        ("operate", encoded_length(&sum)),
+        ("calculate", encoded_length(&calculate)),
         ("calculated", encoded_length(&end)),
-        ("was-cut", encoded_length(&was_cut)),
+        ("operated", encoded_length(&operated)),
     ] {
         assert!(length <= MAX_POSTCARD_BYTES, "{name}: {length}");
     }

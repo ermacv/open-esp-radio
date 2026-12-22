@@ -154,6 +154,8 @@ fn a_set_up_opens_the_reference_before_it_is_the_source() {
             std::vec![Step::System(Enabled)],
             std::vec![Step::Bus(Enabled)],
             std::vec![Step::Source(RegCryptoClkSrcSel::PllF240m)],
+            // Of a word of zeros nothing stands in reset.
+            std::vec![],
         ]
     );
 }
@@ -168,6 +170,7 @@ fn the_crystal_needs_no_reference_and_replaces_another_source() {
             std::vec![],
             std::vec![],
             std::vec![Step::Source(RegCryptoClkSrcSel::Xtal)],
+            std::vec![Step::GroupReleased, Step::DsReleased, Step::EcdsaReleased],
         ]
     );
 }
@@ -182,7 +185,7 @@ fn a_take_down_leaves_the_source_before_the_gates_and_gives_the_reference_back()
         assert!(matches!(source, CryptoSource::Reference240(_)));
         let _on = clocks.set_up(source);
     });
-    let (first, rest) = steps.split_at(4);
+    let (first, rest) = steps.split_at(5);
     let (down, second) = rest.split_at(3);
     assert_eq!(
         down,
@@ -195,57 +198,77 @@ fn a_take_down_leaves_the_source_before_the_gates_and_gives_the_reference_back()
     assert_eq!(second[1..], first[1..]);
 }
 
-#[test]
-fn aes_runs_from_its_reset_with_what_else_holds_it_released() {
-    let steps = steps(u32::MAX, |clocks, _| {
-        let mut aes = clocks.set_up(CryptoSource::Crystal).into_aes();
-        aes.close();
-        aes.run_from_reset();
-        aes.reset();
-        let _clocks = aes.into_clocks();
+/// The steps of `body` on the views of clocks that are on, over words filled
+/// with `fill`.
+fn lent(
+    fill: u32,
+    body: impl for<'a, 'b> FnOnce(CryptoViews<'b, Hooked<'a, Log>>),
+) -> Vec<Vec<Step>> {
+    let steps = steps(fill, |clocks, _| {
+        let mut clocks = clocks.set_up(CryptoSource::Crystal);
+        body(clocks.lend());
     });
+    steps[4..].to_vec()
+}
+
+#[test]
+fn aes_runs_from_its_reset_and_closes_its_gate_alone() {
     assert_eq!(
-        steps[3..],
+        lent(0, |views| {
+            views.aes.run_from_reset();
+            views.aes.reset();
+            views.aes.close();
+        }),
         [
-            std::vec![Step::Aes(Disabled)],
             std::vec![Step::Aes(Enabled)],
-            // The word was all ones: the reset stood already.
-            std::vec![],
-            std::vec![Step::AesReset(Released)],
-            std::vec![Step::GroupReleased, Step::DsReleased],
             std::vec![Step::AesReset(Asserted)],
             std::vec![Step::AesReset(Released)],
+            std::vec![Step::AesReset(Asserted)],
+            std::vec![Step::AesReset(Released)],
+            std::vec![Step::Aes(Disabled)],
         ]
     );
 }
 
 #[test]
-fn ecc_runs_from_its_reset_with_what_else_holds_it_released() {
-    let run = |fill| {
-        let steps = steps(fill, |clocks, _| {
-            clocks.set_up(CryptoSource::Crystal).run_ecc_from_reset();
-        });
-        steps[3..].to_vec()
-    };
-    // Of a word of zeros the gate and the reset change, of ones the releases.
+fn ecc_runs_from_its_reset_and_closes_its_gate_alone() {
     assert_eq!(
-        run(0),
+        lent(0, |views| {
+            views.ecc.run_from_reset();
+            views.ecc.reset();
+            views.ecc.close();
+        }),
         [
             std::vec![Step::Ecc(Enabled)],
             std::vec![Step::EccReset(Asserted)],
             std::vec![Step::EccReset(Released)],
-            std::vec![],
-            std::vec![],
+            std::vec![Step::EccReset(Asserted)],
+            std::vec![Step::EccReset(Released)],
+            std::vec![Step::Ecc(Disabled)],
         ]
     );
+}
+
+#[test]
+fn a_view_keeps_what_the_other_wrote() {
+    // One after the other on the one word: each write reads the word anew.
     assert_eq!(
-        run(u32::MAX),
+        lent(0, |views| {
+            views.aes.run_from_reset();
+            views.ecc.run_from_reset();
+            views.aes.close();
+            views.ecc.reset();
+        }),
         [
-            std::vec![],
-            std::vec![],
+            std::vec![Step::Aes(Enabled)],
+            std::vec![Step::AesReset(Asserted)],
+            std::vec![Step::AesReset(Released)],
+            std::vec![Step::Ecc(Enabled)],
+            std::vec![Step::EccReset(Asserted)],
             std::vec![Step::EccReset(Released)],
-            std::vec![Step::GroupReleased],
-            std::vec![Step::EcdsaReleased],
+            std::vec![Step::Aes(Disabled)],
+            std::vec![Step::EccReset(Asserted)],
+            std::vec![Step::EccReset(Released)],
         ]
     );
 }

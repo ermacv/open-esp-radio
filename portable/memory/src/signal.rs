@@ -280,18 +280,6 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalList<T, X> {
             .ok_or(AccessRefused)
     }
 
-    /// Observe facts without consuming them; `None` refuses context/nesting.
-    pub fn has_pending(&self, token: &Entered<X>) -> Option<bool> {
-        let mut next = self.head.with(token, |head| *head)?;
-        while let Some(signal) = next {
-            if signal.has_pending(token)? {
-                return Some(true);
-            }
-            next = signal.owned(token, |owned| owned.next)?;
-        }
-        Some(false)
-    }
-
     /// Service linked signals, invoking `wake` only after releasing each borrow.
     /// A refused borrow leaves that signal and unvisited signals pending.
     pub fn service(&self, token: &Entered<X>, mut wake: impl FnMut(T)) {

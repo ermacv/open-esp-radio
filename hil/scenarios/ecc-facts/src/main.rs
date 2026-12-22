@@ -3,9 +3,8 @@
 //! results file.
 //!
 //! A case fails when a result differs from the host's own curve or AES, when
-//! a calculation does not end, when the clock word's reset does not
-//! leave the accelerator able to calculate, and when an interrupt does not come once. The
-//! borders pass when answered: their table is the result.
+//! a calculation does not end, and when a product after an operation that was
+//! let go is wrong. The borders pass when answered: their table is the result.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,
@@ -23,9 +22,9 @@ mod reference;
 use std::time::Duration;
 
 use oer_hil_services_ecc_facts::{
-    By, CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Cut, Encrypt,
-    Encrypted, End, Find, Found, Interrupted, Next, Number, Operands, Request, SoftwareWork,
-    Source, Start, Then, Work,
+    CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Encrypt, Encrypted,
+    End, Find, Found, Number, Operands, Operate, Operated, Operation, Parity, Point, Request,
+    SoftwareWork, Source, Work,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
@@ -34,7 +33,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 9] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -56,12 +55,16 @@ const CASES: [Case; 8] = [
         run: root_by_multiplications,
     },
     Case {
-        name: "cut-in-the-middle",
-        run: cut_in_the_middle,
+        name: "driver",
+        run: driver,
     },
     Case {
-        name: "interrupt",
-        run: interrupt,
+        name: "driver-borders",
+        run: driver_borders,
+    },
+    Case {
+        name: "driver-let-go",
+        run: driver_let_go,
     },
     Case {
         name: "aes",
@@ -507,105 +510,178 @@ fn root_by_multiplications(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The places of a cut, in microseconds from the start.
-const CUTS: [u16; 10] = [0, 1, 5, 20, 50, 100, 200, 500, 1_000, 2_000];
+/// Runs of each cell of the driver.
+const OPERATIONS: u16 = 64;
 
-/// A constant-time multiplication cut at several places by the clock word's
-/// reset, and by its start cleared: when its start clears, and a known one started right after
-/// the cut.
-fn cut_in_the_middle(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let mut draw = Draw::new();
-    let work = Work::MultiplyConstantTime;
-    let mut wrong = 0_u32;
-    for (by, name) in [
-        (By::ClearedStart, "cleared-start"),
-        (By::ClockReset, "clock-reset"),
-    ] {
-        let mut rows = Vec::new();
-        for micros in CUTS {
-            let (operands, _) = drawn(&mut draw, work);
-            let (known, expected) = drawn(&mut draw, work);
-            let mut cut = |then| {
-                cx.call(
-                    Cut {
-                        calculate: Calculate {
-                            source: Source::Reference240,
-                            work,
-                            operands,
-                        },
-                        micros,
-                        by,
-                        then,
-                    },
-                    ANSWER,
-                )
-            };
-            let waited = cut(Then::Wait)?;
-            let followed = cut(Then::Multiply {
-                k: known.k,
-                px: known.px,
-                py: known.py,
-            })?;
-            let (right, next_cycles) = match followed.next {
-                Next::Product { cycles, x, y } => {
-                    (expected == Expected::Point((x, y)), Some(cycles))
-                }
-                Next::Cleared(_) | Next::Late => (false, None),
-            };
-            if by == By::ClockReset && !right {
-                wrong = wrong.saturating_add(1);
-            }
-            rows.push(json!({
-                "micros": micros,
-                "too-late": waited.at_the_cut == Start::Clear,
-                "still-started": waited.after == Start::Set,
-                "scalar-kept": waited.memories.k == operands.k,
-                "cleared-after-cycles": match waited.next {
-                    Next::Cleared(cycles) => Some(cycles),
-                    Next::Product { .. } | Next::Late => None,
-                },
-                "handler-runs-after": waited.runs,
-                "next-right": right,
-                "next-cycles": next_cycles,
-            }));
+/// The kinds of the driver's operations.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Multiply,
+    Check,
+    Add,
+    Map,
+    Decompress,
+}
+
+const KINDS: [(Kind, &str); 5] = [
+    (Kind::Multiply, "multiply"),
+    (Kind::Check, "check"),
+    (Kind::Add, "add"),
+    (Kind::Map, "map"),
+    (Kind::Decompress, "decompress"),
+];
+
+fn given(point: reference::Point) -> Point {
+    let (x, y) = point.words();
+    Point { x, y }
+}
+
+/// An operation of `kind` drawn at random, and what it answers by the host's
+/// curve.
+fn asked(draw: &mut Draw, kind: Kind) -> (Operation, Option<Point>) {
+    let (first, second) = (draw.point(), draw.point());
+    match kind {
+        Kind::Multiply => {
+            let k = draw.scalar();
+            let point = given(first);
+            (
+                Operation::Multiply { k, point },
+                Some(given(first.times(&k))),
+            )
         }
-        cx.measure(format!("cut/{name}"), Value::Array(rows));
+        Kind::Check => (Operation::Check(given(first)), Some(given(first))),
+        Kind::Add => (
+            Operation::Add {
+                first: given(first),
+                second: given(second),
+            },
+            Some(given(first.plus(&second))),
+        ),
+        Kind::Map => {
+            let value = draw.value();
+            (
+                Operation::Map(value),
+                Some(given(reference::Point::mapped(&value))),
+            )
+        }
+        Kind::Decompress => {
+            let x = draw.number();
+            let parity = if x[0] & 1 == 0 {
+                Parity::Even
+            } else {
+                Parity::Odd
+            };
+            (
+                Operation::Decompress { x, parity },
+                reference::Point::decompressed(&x, parity).map(given),
+            )
+        }
     }
-    check(
-        wrong == 0,
-        format!("{wrong} calculation(s) right after the clock word's reset were wrong"),
+}
+
+fn operate(
+    cx: &mut Cx<'_>,
+    source: Source,
+    operation: Operation,
+    let_go: Option<u16>,
+) -> Result<Operated, Failure> {
+    cx.call(
+        Operate {
+            source,
+            operation,
+            let_go,
+        },
+        ANSWER,
     )
 }
 
-/// The interrupt of source 57 at the end of a long and of a short
-/// calculation.
-fn interrupt(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// `operation` by the driver to its end: its cycles, its answer `expected`.
+fn operated(
+    cx: &mut Cx<'_>,
+    source: Source,
+    (operation, expected): (Operation, Option<Point>),
+) -> Result<u32, Failure> {
+    match operate(cx, source, operation, None)? {
+        Operated::Ended { cycles, point } if point == expected => Ok(cycles),
+        other => Err(Failure::Fail(format!(
+            "{operation:?} from {source:?}: {other:?}, not {expected:?}"
+        ))),
+    }
+}
+
+/// Each operation of the contract by the driver, with its interrupt, from each
+/// source: its time, and its answer the host's.
+fn driver(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut draw = Draw::new();
-    for (work, name) in WORKS {
-        let (operands, _) = drawn(&mut draw, work);
-        let delivered = cx.call(
-            Interrupted {
-                calculate: Calculate {
-                    source: Source::Reference240,
-                    work,
-                    operands,
-                },
-            },
-            ANSWER,
-        )?;
-        cx.measure(
-            format!("interrupt/{name}"),
-            json!({
-                "stale-runs": delivered.stale,
-                "runs": delivered.runs,
-                "cycles": delivered.cycles,
-                "still-started": delivered.start == Start::Set,
-            }),
-        );
+    for (source, source_name) in SOURCES {
+        for (kind, name) in KINDS {
+            let mut spread = Spread::EMPTY;
+            let mut points = 0_u16;
+            for _ in 0..OPERATIONS {
+                let asked = asked(&mut draw, kind);
+                points = points.saturating_add(u16::from(asked.1.is_some()));
+                spread.add(operated(cx, source, asked)?);
+            }
+            cx.measure(
+                format!("driver/{source_name}/{name}"),
+                json!({ "points": points, "cycles": spread.value() }),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Where the contract's answer is none, or one point twice.
+fn driver_borders(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    let point = draw.point();
+    let (first, opposite) = (given(point), given(point.negated()));
+    let off = Point {
+        y: plus_one(&first.y),
+        ..first
+    };
+    let sum = |second| Operation::Add { first, second };
+    let even = |x| Operation::Decompress {
+        x,
+        parity: Parity::Even,
+    };
+    for (source, _) in SOURCES {
+        for asked in [
+            (sum(first), Some(given(point.plus(&point)))),
+            (sum(opposite), None),
+            (Operation::Check(off), None),
+            (even(PRIME), None),
+            (even([u32::MAX; 8]), None),
+        ] {
+            operated(cx, source, asked)?;
+        }
+    }
+    Ok(())
+}
+
+/// The places an operation is let go at, in microseconds from its start.
+const LET_GO: [u16; 7] = [50, 100, 200, 500, 1_000, 2_000, 5_000];
+
+/// An operation let go in its middle, and a known product after it.
+fn driver_let_go(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    for (kind, name) in [(Kind::Multiply, "multiply"), (Kind::Map, "map")] {
+        let mut let_go = Vec::new();
+        for micros in LET_GO {
+            let (operation, expected) = asked(&mut draw, kind);
+            match operate(cx, Source::Reference240, operation, Some(micros))? {
+                Operated::LetGo => let_go.push(micros),
+                Operated::Ended { point, .. } if point == expected => {}
+                other => return Err(Failure::Fail(format!("{name} at {micros} us: {other:?}"))),
+            }
+            let known = asked(&mut draw, Kind::Multiply);
+            operated(cx, Source::Reference240, known)?;
+        }
         check(
-            delivered.runs == 1 && delivered.start == Start::Clear,
-            format!("{name}: {delivered:?}"),
+            let_go.len() > 3,
+            format!("{name}: let go at {let_go:?} us alone"),
         )?;
+        cx.measure(format!("let-go/{name}"), json!(let_go));
     }
     Ok(())
 }

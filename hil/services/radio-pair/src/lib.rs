@@ -2198,7 +2198,13 @@ pub enum TurnedRf {
         power_micros: u32,
     },
     /// RF was closed, and woken under Wi-Fi's level.
-    PowerTurned { close_micros: u32, wake_micros: u32 },
+    PowerTurned {
+        close_micros: u32,
+        /// The session's begin of the run: RF's wake, the question of a due
+        /// pass, the MAC's first reset, and the port's answer, which enters
+        /// above the session.
+        begin_micros: u32,
+    },
 }
 
 /// The answer to [`Turn`].

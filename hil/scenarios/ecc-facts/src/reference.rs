@@ -3,10 +3,18 @@
 use core::ops::{Add, Mul, Neg};
 
 use aes::cipher::{BlockEncrypt as _, KeyInit as _};
-use oer_hil_services_ecc_facts::Number;
+use oer_hil_services_ecc_facts::{Number, Parity};
 use p256::{
-    FieldBytes, FieldElement, ProjectivePoint, Scalar,
-    elliptic_curve::{PrimeField as _, ops::Reduce as _, sec1::ToEncodedPoint as _},
+    AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
+    elliptic_curve::{
+        PrimeField as _,
+        generic_array::GenericArray,
+        hash2curve::{FromOkm as _, MapToCurve as _},
+        ops::Reduce as _,
+        point::DecompressPoint as _,
+        sec1::ToEncodedPoint as _,
+        subtle::Choice,
+    },
 };
 
 pub const ZERO: Number = [0; 8];
@@ -129,10 +137,31 @@ impl Point {
         Self(Neg::neg(self.0))
     }
 
+    /// The point a value of 48 octets is mapped to: the crate's own map
+    /// (RFC 9380, 6.6.3, P-256's Z), which shares no code with the image's.
+    pub fn mapped(value: &[u32; 12]) -> Self {
+        let mut octets = GenericArray::default();
+        for (octet, given) in octets
+            .iter_mut()
+            .zip(value.iter().rev().flat_map(|word| word.to_be_bytes()))
+        {
+            *octet = given;
+        }
+        Self(FieldElement::from_okm(&octets).map_to_curve())
+    }
+
+    /// The point of `x` whose y has the parity, if there is one.
+    pub fn decompressed(x: &Number, parity: Parity) -> Option<Self> {
+        let odd = Choice::from(u8::from(parity == Parity::Odd));
+        AffinePoint::decompress(&octets(x), odd)
+            .into_option()
+            .map(|point: AffinePoint| Self(point.into()))
+    }
+
     /// The point of two coordinates on the curve.
     #[cfg(test)]
     pub fn of(x: &Number, y: &Number) -> Option<Self> {
-        use p256::{AffinePoint, EncodedPoint, elliptic_curve::sec1::FromEncodedPoint as _};
+        use p256::{EncodedPoint, elliptic_curve::sec1::FromEncodedPoint as _};
         let encoded = EncodedPoint::from_affine_coordinates(&octets(x), &octets(y), false);
         Option::from(AffinePoint::from_encoded_point(&encoded))
             .map(|point: AffinePoint| Self(point.into()))
@@ -172,6 +201,16 @@ impl Draw {
 
     pub fn point(&mut self) -> Point {
         Point(ProjectivePoint::GENERATOR).times(&self.scalar())
+    }
+
+    /// A value for a map.
+    pub fn value(&mut self) -> [u32; 12] {
+        core::array::from_fn(|_| self.word())
+    }
+
+    /// Any number of 256 bits.
+    pub fn number(&mut self) -> Number {
+        core::array::from_fn(|_| self.word())
     }
 
     pub fn block(&mut self) -> [u32; 4] {

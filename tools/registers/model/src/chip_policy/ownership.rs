@@ -355,6 +355,7 @@ pub(super) fn check(
 fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result<(), Error> {
     let flagged = part.isr_side
         || part.shared
+        || part.lent
         || part.read_only
         || !part.observes.is_empty()
         || !part.triggers.is_empty();
@@ -370,6 +371,12 @@ fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result
         Some("a shared part is no read-only owner")
     } else if part.shared && !(part.observes.is_empty() && part.triggers.is_empty()) {
         Some("a shared part holds whole words and observes nothing")
+    } else if part.lent && (part.shared || part.isr_side) {
+        Some("a lent part is reached from one context, not from every one or an interrupt handler")
+    } else if part.lent
+        && (part.read_only || part.copy || !(part.observes.is_empty() && part.triggers.is_empty()))
+    {
+        Some("a lent part holds whole words and writes them")
     } else if part.hart_proof.is_some() && !part.shared {
         Some("only a shared part takes a hart's proof")
     } else if part.copy && !part.read_only {
@@ -540,40 +547,14 @@ fn check_parts(
                     )),
                 ));
             }
-            if part.shared {
-                let written = word
-                    .fields()
-                    .iter()
-                    .filter(|field| field.class.written())
-                    .collect::<Vec<_>>();
-                // A strobe writes from zero: it leaves zero, no
-                // acknowledgement, in the word's write-one-to-clear fields.
-                let strobes = written
-                    .iter()
-                    .any(|field| field.class == FieldClass::WriteTrigger)
-                    && written.iter().all(|field| {
-                        matches!(
-                            field.class,
-                            FieldClass::WriteTrigger | FieldClass::WriteOneToClear
-                        )
-                    });
-                let stored = matches!(word.fields(), [field]
-                    if matches!(field.class, FieldClass::Plain | FieldClass::WriteOnly));
-                let side_effects = word.template.fifo.is_some()
-                    || word.template.read_side_effect.is_some()
-                    || word.template.data_port.is_some()
-                    || word.command
-                    || word.has(FieldClass::ReadClears)
-                    || (word.has(FieldClass::WriteOneToClear) && !strobes);
-                if side_effects || !(written.is_empty() || strobes || stored) {
-                    return Err(context.error(
-                        &entity,
-                        ErrorKind::Shared(format!(
-                            "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes or one field stored whole",
-                            word.identity()
-                        )),
-                    ));
-                }
+            if part.shared && (word.command || !word.template.shares()) {
+                return Err(context.error(
+                    &entity,
+                    ErrorKind::Shared(format!(
+                        "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes or one field stored whole",
+                        word.identity()
+                    )),
+                ));
             }
         }
         observed_words.push(reads);

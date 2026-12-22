@@ -4,6 +4,7 @@
 //! This module allocates no frame backing and never reads a clock.
 
 use super::{RxReorderBuffer, RxReorderError, RxReorderMpdu, RxReorderRelease};
+use crate::sequence::SequenceSpace;
 use core::num::NonZeroU64;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -11,7 +12,7 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
     block_ack::frame::{
         ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckPolicy, BlockAckWindow, BufferSize,
-        encode_addba_response,
+        WindowWithin, encode_addba_response,
     },
     sequence::SequenceNumber,
     status::StatusCode,
@@ -148,11 +149,13 @@ impl AddbaResponse {
     }
 }
 
-/// Validated recipient parameters, before any hardware publication.
-pub struct RxBlockAckNegotiation {
+/// Validated recipient parameters of an agreement of at most `WINDOW`
+/// MPDUs.
+#[derive(Clone, Copy)]
+pub struct RxBlockAckNegotiation<const WINDOW: usize> {
     dialog_token: DialogToken,
     tid: Tid,
-    window: BlockAckWindow,
+    window: WindowWithin<WINDOW>,
     timeout: TimeUnits,
     amsdu: bool,
     starting_sequence: SequenceNumber,
@@ -177,16 +180,13 @@ enum GapWait {
     Until(NonZeroU64),
 }
 
-impl RxBlockAckNegotiation {
-    /// `widest` is the widest window the integration grants.
+impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
     /// `amsdu_in_ampdu` is whether the backend delivers an MPDU carrying an
     /// A-MSDU inside an A-MPDU; the response grants A-MSDUs in the
     /// agreement only when the request asks and the backend delivers them.
     pub fn request(
         request: RxAddbaRequest,
-        maximum_tid: Tid,
         amsdu_in_ampdu: AmsduInAmpdu,
-        widest: BlockAckWindow,
         now: Instant,
     ) -> Result<Self, AddbaResponse> {
         let RxAddbaRequest {
@@ -198,7 +198,7 @@ impl RxBlockAckNegotiation {
             timeout,
             starting_sequence,
         } = request;
-        if policy == BlockAckPolicy::Delayed || tid > maximum_tid {
+        if policy == BlockAckPolicy::Delayed {
             return Err(request.declined());
         }
         let inactivity = if timeout == TimeUnits::ZERO {
@@ -223,7 +223,7 @@ impl RxBlockAckNegotiation {
         Ok(Self {
             dialog_token,
             tid,
-            window: asked.at_most(DEFAULT_WINDOW).at_most(widest),
+            window: WindowWithin::of(asked.at_most(DEFAULT_WINDOW)),
             timeout,
             amsdu: amsdu == Amsdu::Permitted && amsdu_in_ampdu == AmsduInAmpdu::Delivered,
             starting_sequence,
@@ -239,14 +239,14 @@ impl RxBlockAckNegotiation {
             dialog_token: self.dialog_token,
             status: AddbaStatus::Success,
             tid: self.tid,
-            window: BufferSize::Window(self.window),
+            window: BufferSize::Window(self.window.window()),
             timeout: self.timeout,
             amsdu: self.amsdu,
         }
     }
 
     /// The window the agreement takes.
-    pub const fn window(&self) -> BlockAckWindow {
+    pub const fn window(&self) -> WindowWithin<WINDOW> {
         self.window
     }
 
@@ -262,68 +262,156 @@ pub enum RxBlockAckError {
     ZeroGapTimeout,
 }
 
+/// What tells whether a frame behind its agreement's window is an old one, or
+/// the window is wrong.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Arrival {
+    pub sequence: SequenceNumber,
+    pub age: Age,
+    pub carried: Carried,
+}
+
+/// What a frame's packet number says of its age.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Age {
+    /// It is above every one taken of the frame's peer and TID: the frame was
+    /// sent after all of them.
+    Newest,
+    /// It has none.
+    Unknown,
+}
+
+/// How a frame came, as the vendor's rule of a wrong window asks
+/// ([`RxBlockAckSession::arrives`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Carried {
+    /// Not in an A-MPDU.
+    Alone,
+    /// In an A-MPDU, or nothing says how.
+    Aggregate,
+    /// In an A-MPDU of an HE PPDU.
+    HeAggregate,
+}
+
+/// Whether a frame in an A-MPDU came since the agreement began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Begun {
+    NoAggregateYet,
+    Aggregates,
+}
+
 /// One receive agreement's software sequence space; the agreement itself
 /// lies in its bank's place, beside it.
 pub struct RxBlockAckSession<const WINDOW: usize, const SLOTS: usize> {
     reorder: RxReorderBuffer<WINDOW, SLOTS>,
+    negotiation: RxBlockAckNegotiation<WINDOW>,
+    begun: Begun,
     inactivity: Inactivity,
     gap: GapWait,
-    starting_sequence: SequenceNumber,
-    requested_window: BufferSize,
-    requested_amsdu: Amsdu,
-    timeout: TimeUnits,
-    tid: Tid,
-    dialog_token: DialogToken,
-    amsdu: bool,
 }
 
 impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// The session of `negotiation`, before its agreement is added.
-    ///
-    /// # Errors
-    ///
-    /// The negotiated geometry the reorder refuses.
-    pub fn activate(negotiation: RxBlockAckNegotiation) -> Result<Self, RxReorderError> {
-        match RxReorderBuffer::new(negotiation.starting_sequence, negotiation.window) {
-            Ok(reorder) => Ok(Self {
-                reorder,
-                inactivity: negotiation.inactivity,
-                gap: GapWait::Idle,
-                starting_sequence: negotiation.starting_sequence,
-                requested_window: negotiation.requested_window,
-                requested_amsdu: negotiation.requested_amsdu,
-                timeout: negotiation.timeout,
-                tid: negotiation.tid,
-                dialog_token: negotiation.dialog_token,
-                amsdu: negotiation.amsdu,
-            }),
-            Err(reason) => Err(reason),
+    pub const fn activate(negotiation: RxBlockAckNegotiation<WINDOW>) -> Self {
+        Self {
+            reorder: RxReorderBuffer::new(negotiation.starting_sequence, negotiation.window),
+            negotiation,
+            begun: Begun::NoAggregateYet,
+            inactivity: negotiation.inactivity,
+            gap: GapWait::Idle,
         }
     }
 
     pub const fn tid(&self) -> Tid {
-        self.tid
+        self.negotiation.tid
     }
 
-    pub fn window(&self) -> BlockAckWindow {
+    pub const fn window(&self) -> BlockAckWindow {
         self.reorder.window()
     }
 
     pub const fn dialog_token(&self) -> DialogToken {
-        self.dialog_token
+        self.negotiation.dialog_token
+    }
+
+    /// A frame arrives: where the window has to begin for it when the window
+    /// is wrong; `None` when the frame is within it, ahead of it, or old.
+    ///
+    /// - **A frame whose packet number is above every one taken is not old**:
+    ///   it was sent after all that was taken, so the window is wrong, moved
+    ///   ahead by a request nobody can check (an ADDBA Request of a peer that
+    ///   does not protect its management frames, a BlockAckReq of any). It
+    ///   begins at the frame. A late frame of a hole given up has a lower
+    ///   number than what was released past the hole, and is refused before
+    ///   it comes here.
+    /// - **A frame without a packet number** has the vendor's rule alone: until
+    ///   the agreement's first frame in an A-MPDU came, that one included, the
+    ///   window goes to a frame behind it.
+    ///
+    /// SOURCE(esp32s31): `libnet80211[ieee80211_ht.o]::ieee80211_ampdu_reorder`
+    /// at esp32-wifi-lib revision `66c5b501748947811e5d6d33f4c70ab3e05944ff`.
+    /// `ht_recv_action_ba_addba_request` sets the agreement's flag `0x40` as it
+    /// begins (`+0x340`); the first frame in an A-MPDU clears it (`+0x1a0`). A
+    /// frame behind the window that is that first one, or that came alone
+    /// under the flag (`+0x2ec`), releases what is held (`+0x270`, `+0x2f8`)
+    /// and moves the window: to itself when it came alone (`+0x300`) or in a
+    /// format past HT and VHT (`+0x280`), else to the negotiated start, or so
+    /// that the window ends at it when it is behind that too (`+0x28c` to
+    /// `+0x2ae`). Any other is dropped.
+    pub fn arrives(&mut self, arrival: Arrival) -> Option<SequenceNumber> {
+        let Arrival {
+            sequence,
+            age,
+            carried,
+        } = arrival;
+        let begun = self.begun;
+        if carried != Carried::Alone {
+            self.begun = Begun::Aggregates;
+        }
+        let behind =
+            |start: SequenceNumber| start.forward_distance(sequence) >= SequenceNumber::HALF_SPACE;
+        if !behind(self.reorder.next_sequence()) {
+            return None;
+        }
+        match (age, begun, carried) {
+            (Age::Newest, ..)
+            | (Age::Unknown, Begun::NoAggregateYet, Carried::Alone | Carried::HeAggregate) => {
+                Some(sequence)
+            }
+            (Age::Unknown, Begun::NoAggregateYet, Carried::Aggregate) => {
+                let negotiated = self.negotiation.starting_sequence;
+                Some(if behind(negotiated) {
+                    // A window is at least one, so this does not wrap.
+                    sequence.wrapping_sub(self.window().get().wrapping_sub(1))
+                } else {
+                    negotiated
+                })
+            }
+            (Age::Unknown, Begun::Aggregates, _) => None,
+        }
+    }
+
+    /// The window begins at `start`: every retained frame is released, in
+    /// order.
+    pub fn restart(&mut self, start: SequenceNumber) -> RxReorderRelease<WINDOW> {
+        let released = self.reorder.stop();
+        self.reorder = RxReorderBuffer::new(start, self.negotiation.window);
+        self.gap = GapWait::Idle;
+        released
     }
 
     /// A retried dialog may repeat its response without resetting reorder.
     /// Changed parameters under that same dialog are explicitly refused.
     pub fn repeated_request(&self, request: RxAddbaRequest) -> Option<AddbaResponse> {
-        if request.tid != self.tid || request.dialog_token != self.dialog_token {
+        let negotiation = &self.negotiation;
+        if request.tid != negotiation.tid || request.dialog_token != negotiation.dialog_token {
             return None;
         }
         let identical = request.policy == BlockAckPolicy::Immediate
-            && request.amsdu == self.requested_amsdu
-            && request.window == self.requested_window
-            && request.timeout == self.timeout
-            && request.starting_sequence == self.starting_sequence;
+            && request.amsdu == negotiation.requested_amsdu
+            && request.window == negotiation.requested_window
+            && request.timeout == negotiation.timeout
+            && request.starting_sequence == negotiation.starting_sequence;
         Some(if identical {
             self.response()
         } else {
@@ -331,15 +419,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         })
     }
 
-    pub fn response(&self) -> AddbaResponse {
-        AddbaResponse {
-            dialog_token: self.dialog_token,
-            status: AddbaStatus::Success,
-            tid: self.tid,
-            window: BufferSize::Window(self.reorder.window()),
-            timeout: self.timeout,
-            amsdu: self.amsdu,
-        }
+    pub const fn response(&self) -> AddbaResponse {
+        self.negotiation.response()
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -475,10 +556,11 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     }
 
     fn next_inactivity(&self, now: Instant) -> Result<Inactivity, RxBlockAckError> {
-        if self.timeout == TimeUnits::ZERO {
+        let timeout = self.negotiation.timeout;
+        if timeout == TimeUnits::ZERO {
             Ok(Inactivity::Off)
         } else {
-            now.checked_add(inactivity_duration(self.timeout))
+            now.checked_add(inactivity_duration(timeout))
                 .and_then(|at| NonZeroU64::new(at.as_micros()))
                 .map(Inactivity::At)
                 .ok_or(RxBlockAckError::DeadlineOverflow)
