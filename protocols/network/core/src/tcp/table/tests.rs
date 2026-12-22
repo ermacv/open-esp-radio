@@ -35,7 +35,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
         let mut pool: Pool<'_, _, 64, 2> = pool(right);
         let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
         let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1, 1> =
-            std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+            ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
         let (mut table, _) = storage.open(terms, Secret::new([1, 2]));
         let now = Instant::from_micros(0);
         let local = Ipv4Address::new([192, 0, 2, 1]);
@@ -126,7 +126,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
 fn a_scale_is_of_the_largest_window_there_may_be() {
     let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
     let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1, 1> =
-        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+        ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
     let (table, _) = storage.open(terms, Secret::new([1, 2]));
     for (blocks, octets) in [(1, 1536), (128, 128 * 1536), (500, 128 * 1536)] {
         let room = table.room(WindowBlocks::new(blocks).unwrap());

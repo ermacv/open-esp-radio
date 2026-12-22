@@ -528,7 +528,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
         Service::with_producer(owner, MemoryPolicy::KEEP, stopping, script.clone(), end);
     service.bind_local(LOCAL_PORT, Dscp::default()).unwrap();
     let lanes: &mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, C> =
-        Box::leak(Box::new(SocketLanes::new()));
+        SocketLanes::place(Box::leak(Box::new_uninit()));
     let socket = service
         .bind(CHANNEL_PORT, Dscp::default(), Group::shared(), lanes)
         .ok()

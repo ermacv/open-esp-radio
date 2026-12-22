@@ -9,6 +9,7 @@
 //! stop ends the service with loans still out, and they count until they
 //! return.
 
+use core::mem::MaybeUninit;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::Context;
@@ -135,21 +136,13 @@ pub struct LendingLanes<
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
     LendingLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
 {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            lanes: SocketLanes::new(),
+    /// Made in `place`, where it stays: no socket has it yet.
+    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
+        place.write(Self {
+            lanes: SocketLanes::empty(),
             lent: Queue::empty(),
             returns: Returns::new(),
-        }
-    }
-}
-
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
-    Default for LendingLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
-{
-    fn default() -> Self {
-        Self::new()
+        })
     }
 }
 
@@ -462,7 +455,7 @@ mod tests {
         let (mut pool, _brand) = claim(right, memory);
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();
-        let storage = Box::leak(Box::new(LendingLanes::new()));
+        let storage = LendingLanes::place(Box::leak(Box::new_uninit()));
         let (socket, end, lent) = lending_lanes(storage);
         Ends {
             socket,

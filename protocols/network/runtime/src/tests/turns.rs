@@ -56,7 +56,7 @@ fn flow<'n, B: Brand + 'n>(
             5000,
             Dscp::default(),
             Group::shared(),
-            Box::leak(Box::new(SocketLanes::new())),
+            SocketLanes::place(Box::leak(Box::new_uninit())),
         )
         .ok()
         .unwrap();
@@ -545,7 +545,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
                 5000,
                 Dscp::default(),
                 Group::shared(),
-                Box::leak(Box::new(SocketLanes::new())),
+                SocketLanes::place(Box::leak(Box::new_uninit())),
             )
             .ok()
             .unwrap();

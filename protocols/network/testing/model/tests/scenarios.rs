@@ -357,7 +357,7 @@ impl Scenario<'_> {
         let mut tasks: Vec<Task<'_>> = Vec::new();
         let mut groups = BTreeMap::new();
         for flow in flows {
-            let storage = Box::leak(Box::new(SocketLanes::new()));
+            let storage = SocketLanes::place(Box::leak(Box::new_uninit()));
             let (number, limit) = flow.group;
             let group = match groups.get(&number) {
                 Some(group) => *group,

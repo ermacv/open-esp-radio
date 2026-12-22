@@ -299,8 +299,7 @@ pub struct StreamLanes<
 impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
     StreamLanes<'_, '_, B, SIZE, UP, DOWN, READ>
 {
-    #[must_use]
-    pub const fn new() -> Self {
+    pub(super) const fn empty() -> Self {
         Self {
             call: Queue::empty(),
             up: Queue::empty(),
@@ -311,14 +310,6 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
             last: Queue::empty(),
             application: None,
         }
-    }
-}
-
-impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Default
-    for StreamLanes<'_, '_, B, SIZE, UP, DOWN, READ>
-{
-    fn default() -> Self {
-        Self::new()
     }
 }
 

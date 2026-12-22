@@ -231,7 +231,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
         let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
-            Box::leak(Box::new(ConnectionStorage::new()));
+            ConnectionStorage::place(Box::leak(Box::new_uninit()));
         let secret = Secret::new([seed, 9]);
         let ((pool, brand), (table, _)) =
             claim_with_tcp(right, &mut storage, table, terms.unwrap(), secret);

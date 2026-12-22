@@ -44,7 +44,7 @@ impl EventSink<ServiceEvent> for Drops {
 
 fn lending_storage<'n, B: 'n>()
 -> &'n mut LendingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS, WireHeld> {
-    Box::leak(Box::new(LendingLanes::new()))
+    LendingLanes::place(Box::leak(Box::new_uninit()))
 }
 
 /// A service whose account lends `buffers` of which `reserve` stay the

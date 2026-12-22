@@ -147,7 +147,7 @@ fn storage_of<'n, B: Brand + 'n>(
             5000,
             Dscp::default(),
             Group::shared(),
-            Box::leak(Box::new(SocketLanes::new())),
+            SocketLanes::place(Box::leak(Box::new_uninit())),
         )
         .ok()
         .unwrap()
@@ -262,7 +262,7 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
             service.group(DATAGRAMS).unwrap(),
         );
         let [mut one, mut two] = [(5000, heavy), (5001, light)].map(|(port, group)| {
-            let lanes = Box::leak(Box::new(SocketLanes::new()));
+            let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
             service
                 .bind(port, Dscp::default(), group, lanes)
                 .ok()
@@ -311,7 +311,7 @@ fn a_network_without_connections_is_of_the_same_type() {
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =
-            Box::leak(Box::new(NoConnections::new()));
+            NoConnections::place(Box::leak(Box::new_uninit()));
         let ((mut pool, brand), (table, holds)) =
             claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
         let kept = Kept::<_, NoSeats, 0>::of(&mut pool, holds).unwrap();

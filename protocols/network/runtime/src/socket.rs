@@ -3,6 +3,7 @@
 mod lent;
 
 use core::future::poll_fn;
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
 
@@ -293,8 +294,12 @@ pub struct SocketLanes<
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
     SocketLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
 {
-    #[must_use]
-    pub const fn new() -> Self {
+    /// Made in `place`, where it stays: no socket has it yet.
+    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
+        place.write(Self::empty())
+    }
+
+    const fn empty() -> Self {
         Self {
             requests: Queue::empty(),
             answers: Queue::empty(),
@@ -307,14 +312,6 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
             },
             places: [const { Place::new() }; CREDITS],
         }
-    }
-}
-
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize> Default
-    for SocketLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
-{
-    fn default() -> Self {
-        Self::new()
     }
 }
 

@@ -100,7 +100,7 @@ fn plan_bench_on<'n, B: Brand + 'n, D: crate::Diagnostics>(
                 port,
                 Dscp::default(),
                 Group::shared(),
-                Box::leak(Box::new(SocketLanes::new())),
+                SocketLanes::place(Box::leak(Box::new_uninit())),
             )
             .ok()
             .unwrap()

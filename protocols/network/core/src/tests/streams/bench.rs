@@ -97,7 +97,7 @@ fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
         [const { BlockPlace::<SIZE>::new() }; POOL],
     ));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
-        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+        ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
     let (memory, (table, _)) = claim_with_tcp(right, blocks, storage, terms(), Secret::new([3, 5]));
     (memory, table)
 }

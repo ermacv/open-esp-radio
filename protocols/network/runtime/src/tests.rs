@@ -545,7 +545,7 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
 }
 
 fn storage<'n, B: 'n>() -> &'n mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
-    Box::leak(Box::new(SocketLanes::new()))
+    SocketLanes::place(Box::leak(Box::new_uninit()))
 }
 
 fn bench_on<'n, B: 'n>(
@@ -3070,6 +3070,7 @@ mod arbiter;
 mod lending;
 mod local;
 mod paced;
+mod placed;
 mod probe;
 mod publish;
 mod reserve;
