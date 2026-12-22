@@ -316,7 +316,7 @@ pub enum ShutFailure {
     Entry,
     /// The lines' drop.
     Lines,
-    /// The lines' drop before the shut read, or the suspension's own waits.
+    /// The suspension's own waits.
     Suspension,
 }
 

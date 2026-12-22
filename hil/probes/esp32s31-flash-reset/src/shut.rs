@@ -129,9 +129,8 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
     oer_portable_riscv::cycle32().wrapping_sub(start)
 }
 
-/// The page's lines dropped, then its words by loads with core 0's
-/// instruction fetch suspended, by the bootstrap's own suspension and
-/// waits: its bus to the cache shut, its engines idle, its cache frozen
+/// A page's words by loads with core 0's instruction fetch suspended, by
+/// the bootstrap's own suspension and waits: its bus to the cache shut, its engines idle, its cache frozen
 /// and thawed; the fetch resumed after the last load. `None` if a wait
 /// failed.
 ///
@@ -147,12 +146,10 @@ fn load_shut(
     words: &mut FlashPage,
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<u32> {
-    drop_lines(cache, address, deadline)?;
     with_fetch_suspended(cache, SUSPEND_WAITS, deadline, || load(address, words)).ok()
 }
 
 /// The data cache's lines of the flash page at `address` dropped.
-#[inline(always)]
 fn drop_lines(
     cache: &mut CacheRegisters,
     address: u32,
@@ -234,6 +231,7 @@ fn reads(
         let open = load(place.address, &mut pages.open);
         map(controller, place.entry, place.second).ok_or(ShutFailure::Entry)?;
         let kept = load(place.address, &mut pages.kept);
+        drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
         let shut = load_shut(cache, place.address, &mut pages.shut, &deadline)
             .ok_or(ShutFailure::Suspension)?;
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
