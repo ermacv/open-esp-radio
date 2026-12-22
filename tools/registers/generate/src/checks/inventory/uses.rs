@@ -2,14 +2,12 @@
 //! masks are deliberately not evidence of read use.
 use super::{DeclaredWord, Function, Region, Target, region_of};
 use crate::Result;
-use oer_tools_analysis_blobray_application::library::Assumptions;
-use oer_tools_analysis_blobray_domain::{
+use oer_analysis_blobray_application::library::Assumptions;
+use oer_analysis_blobray_domain::{
     IndexedAddress, ReadPrecision, ReadUses, RegisterAccess, RegisterAccessSummary, RegisterMask,
     RegisterMaskKind, StoredBits, StoredBitsSource,
 };
-use oer_tools_analysis_riscv_model::{
-    ArtifactId, CallAbi, FunctionRecord, MemoryKind, ReadOnlyWindow,
-};
+use oer_analysis_riscv_model::{ArtifactId, CallAbi, FunctionRecord, MemoryKind, ReadOnlyWindow};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -111,8 +109,8 @@ pub const PROFILE: &str = "register-inventory";
 
 /// The work the native inventory run may spend: 10⁹ units, a bound on a run
 /// rather than a measured need.
-pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
-    oer_tools_analysis_riscv_model::OperationLimits {
+pub const LIMITS: oer_analysis_riscv_model::OperationLimits =
+    oer_analysis_riscv_model::OperationLimits {
         work_units: 1_000_000_000,
     };
 

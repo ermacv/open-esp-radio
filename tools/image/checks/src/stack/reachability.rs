@@ -135,7 +135,7 @@ impl<'a> Report<'a> {
                     .function
                     .names
                     .iter()
-                    .map(|name| oer_tools_analysis_elf::demangle(name))
+                    .map(|name| oer_analysis_elf::demangle(name))
                     .filter(|name| matches(pattern, name))
                     .collect();
                 if !names.is_empty() {

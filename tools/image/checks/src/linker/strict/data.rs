@@ -36,13 +36,11 @@ pub(crate) struct LinkedSymbol {
 
 /// The named symbols of the linked ELF `elf`, mapping symbols left out.
 pub(crate) fn linked_symbols(elf: &[u8]) -> Result<Vec<LinkedSymbol>> {
-    oer_tools_analysis_elf::Executable::read(elf)?
+    oer_analysis_elf::Executable::read(elf)?
         .symbols()
         .filter(|symbol| {
             !symbol.name.is_empty()
-                && !oer_tools_analysis_riscv_program::mapping::is_mapping_symbol(
-                    symbol.name.as_bytes(),
-                )
+                && !oer_analysis_riscv_program::mapping::is_mapping_symbol(symbol.name.as_bytes())
         })
         .map(|symbol| {
             Ok(LinkedSymbol {

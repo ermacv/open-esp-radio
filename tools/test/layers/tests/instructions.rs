@@ -23,51 +23,51 @@ const ABI_ASSEMBLY: &[(&str, &[&str])] = &[
 
 // These source inputs are the text of the host analysis tests' committed
 // objects, assembled by hand with the pinned toolchain
-// (`tools/analysis/cli/tests/fixtures/README.md`), and of the stack
+// (`analysis/cli/tests/fixtures/README.md`), and of the stack
 // analysis' committed fixtures, which its toolchain test rebuilds
 // (`tools/image/stack/fixtures/README.md`), not linked into firmware.
 // Assembly inside string literals needs no exception.
 const HOST_COMPILER_FIXTURES: &[&str] = &[
-    "tools/analysis/cli/tests/fixtures/argument_summaries.rs",
-    "tools/analysis/cli/tests/fixtures/call_results.rs",
-    "tools/analysis/cli/tests/fixtures/collision_caller.rs",
-    "tools/analysis/cli/tests/fixtures/collision_other.rs",
-    "tools/analysis/cli/tests/fixtures/contract_conflicts.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_01.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_02.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_03.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_04.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_05.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_06.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_07.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_08.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_09.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_10.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_11.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_12.rs",
-    "tools/analysis/cli/tests/fixtures/contracts_13.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_01.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_02.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_03.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_04.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_05.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_06.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_07.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_08.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_09.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_10.rs",
-    "tools/analysis/cli/tests/fixtures/exact_sinks_11.rs",
-    "tools/analysis/cli/tests/fixtures/finite_rmw.rs",
-    "tools/analysis/cli/tests/fixtures/linked_alias_caller.rs",
-    "tools/analysis/cli/tests/fixtures/linked_caller.rs",
-    "tools/analysis/cli/tests/fixtures/linked_rom.rs",
-    "tools/analysis/cli/tests/fixtures/named_callee_external.rs",
-    "tools/analysis/cli/tests/fixtures/preservation_witnesses.rs",
-    "tools/analysis/cli/tests/fixtures/read_uses.rs",
-    "tools/analysis/cli/tests/fixtures/shared_port.rs",
-    "tools/analysis/cli/tests/fixtures/stored_provenance.rs",
-    "tools/analysis/cli/tests/fixtures/stored_scoped.rs",
-    "tools/analysis/cli/tests/fixtures/unknown_stack.rs",
+    "analysis/cli/tests/fixtures/argument_summaries.rs",
+    "analysis/cli/tests/fixtures/call_results.rs",
+    "analysis/cli/tests/fixtures/collision_caller.rs",
+    "analysis/cli/tests/fixtures/collision_other.rs",
+    "analysis/cli/tests/fixtures/contract_conflicts.rs",
+    "analysis/cli/tests/fixtures/contracts_01.rs",
+    "analysis/cli/tests/fixtures/contracts_02.rs",
+    "analysis/cli/tests/fixtures/contracts_03.rs",
+    "analysis/cli/tests/fixtures/contracts_04.rs",
+    "analysis/cli/tests/fixtures/contracts_05.rs",
+    "analysis/cli/tests/fixtures/contracts_06.rs",
+    "analysis/cli/tests/fixtures/contracts_07.rs",
+    "analysis/cli/tests/fixtures/contracts_08.rs",
+    "analysis/cli/tests/fixtures/contracts_09.rs",
+    "analysis/cli/tests/fixtures/contracts_10.rs",
+    "analysis/cli/tests/fixtures/contracts_11.rs",
+    "analysis/cli/tests/fixtures/contracts_12.rs",
+    "analysis/cli/tests/fixtures/contracts_13.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_01.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_02.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_03.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_04.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_05.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_06.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_07.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_08.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_09.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_10.rs",
+    "analysis/cli/tests/fixtures/exact_sinks_11.rs",
+    "analysis/cli/tests/fixtures/finite_rmw.rs",
+    "analysis/cli/tests/fixtures/linked_alias_caller.rs",
+    "analysis/cli/tests/fixtures/linked_caller.rs",
+    "analysis/cli/tests/fixtures/linked_rom.rs",
+    "analysis/cli/tests/fixtures/named_callee_external.rs",
+    "analysis/cli/tests/fixtures/preservation_witnesses.rs",
+    "analysis/cli/tests/fixtures/read_uses.rs",
+    "analysis/cli/tests/fixtures/shared_port.rs",
+    "analysis/cli/tests/fixtures/stored_provenance.rs",
+    "analysis/cli/tests/fixtures/stored_scoped.rs",
+    "analysis/cli/tests/fixtures/unknown_stack.rs",
     "tools/image/stack/fixtures/pcrel-another-use/main.rs",
     "tools/image/stack/fixtures/pcrel-bypass-low/main.rs",
     "tools/image/stack/fixtures/pcrel-bypass-store/main.rs",
@@ -218,7 +218,7 @@ fn inline_assembly_in_integration_tests_is_rejected() {
     for package in [
         "portable/unreviewed",
         "hil/probes/unreviewed",
-        "tools/analysis/cli",
+        "analysis/cli",
     ] {
         let source = format!("{package}/tests/instructions.rs");
         let fs = tree(&[
@@ -241,7 +241,7 @@ fn inline_assembly_in_integration_tests_is_rejected() {
 #[test]
 fn only_listed_host_compiler_fixtures_are_skipped() {
     let fs = tree(&[(
-        "tools/analysis/cli/Cargo.toml",
+        "analysis/cli/Cargo.toml",
         "[package]\nname = 'unreviewed'\n",
     )]);
     let root = Path::new(TREE);
@@ -250,7 +250,7 @@ fn only_listed_host_compiler_fixtures_are_skipped() {
             .expect("fixture source");
     }
     assert_instruction_boundary(&fs, root);
-    let source = root.join("tools/analysis/cli/tests/fixtures/unreviewed.rs");
+    let source = root.join("analysis/cli/tests/fixtures/unreviewed.rs");
     fs.put(&source, b"core::arch::global_asm!(\"ret\");")
         .expect("fixture source");
     assert_eq!(

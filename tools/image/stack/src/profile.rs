@@ -21,8 +21,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 
 use crate::{Analysis, Bound, Resolutions, TransferKind};
 

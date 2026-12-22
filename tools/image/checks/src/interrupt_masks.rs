@@ -9,12 +9,12 @@
 //! The CSR numbers are the architecture's, from `oer-portable-riscv` (its
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
+use oer_analysis_riscv_decode::Extensions;
 use oer_portable_address_space::{Address, Image as Space, Offset};
-use oer_tools_analysis_riscv_decode::Extensions;
 pub(crate) use oer_tools_image_report::masks::Mask;
 use oer_tools_image_report::masks::{MaskSite, Masking, Masks};
 
-use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
+use oer_analysis_riscv_decode::{Csr, CsrOp, Instruction, Operand, Reg};
 
 use crate::{Result, stack::Image};
 
@@ -107,7 +107,7 @@ pub(crate) fn scan(address: Address<Space>, code: &[u8], set: Extensions) -> Vec
     let mut at = 0_usize;
     let mut here = address;
     while let Some(bytes @ &[_, ..]) = code.get(at..) {
-        let decoded = oer_tools_analysis_riscv_decode::decode(bytes, set);
+        let decoded = oer_analysis_riscv_decode::decode(bytes, set);
         let Some(length) =
             decoded.map_or_else(|refusal| refusal.length(), |decoded| Some(decoded.length()))
         else {
@@ -120,7 +120,7 @@ pub(crate) fn scan(address: Address<Space>, code: &[u8], set: Extensions) -> Vec
         };
         let instruction = decoded
             .ok()
-            .map(oer_tools_analysis_riscv_decode::Decoded::instruction);
+            .map(oer_analysis_riscv_decode::Decoded::instruction);
         let found = instruction.and_then(|instruction| match mask_of(&instruction) {
             Some(mask) => Some(Found::Mask {
                 instruction: instruction.to_string(),
@@ -148,7 +148,7 @@ pub(crate) fn scan(address: Address<Space>, code: &[u8], set: Extensions) -> Vec
 /// function that holds it: the one decoding the report and the masked
 /// stretches read.
 pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
-    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let elf = oer_analysis_elf::Executable::read(&image.elf)?;
     let set = oer_tools_image_stack::set::of_file(elf.contents())?;
     let mut rows = Vec::new();
     for function in &image.functions {

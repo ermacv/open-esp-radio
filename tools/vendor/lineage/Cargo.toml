@@ -11,14 +11,14 @@ readme = "README.md"
 
 [dependencies]
 hex = { workspace = true }
-oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
+oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 
 [dev-dependencies]
 oer-portable-address-space = { path = "../../../portable/address-space" }
-oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 object = { workspace = true, features = ["archive", "elf", "read_core", "std", "write"] }
 
 [lints]

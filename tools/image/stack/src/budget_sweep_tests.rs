@@ -9,7 +9,7 @@
 use super::trap_semantics_tests::fixture as traps_fixture;
 use super::{analyze_limited, fixture, prove_and_analyze_limited};
 use crate::TrapSemantics;
-use oer_tools_analysis_riscv_model::ErrorCode;
+use oer_analysis_riscv_model::ErrorCode;
 
 /// Every limit up to `cost` where it is at most this; otherwise the ends
 /// and the powers of two between.

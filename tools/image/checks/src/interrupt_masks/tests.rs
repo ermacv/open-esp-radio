@@ -104,7 +104,7 @@ const REFUSED_WORD: u32 = 0x0003_000b;
 fn a_mask_write_after_a_refused_word_is_reported() {
     let code = code(&[REFUSED_WORD, CLEAR_MIE]);
     assert_eq!(
-        oer_tools_analysis_riscv_decode::decode(&code, crate::every_decoded()).ok(),
+        oer_analysis_riscv_decode::decode(&code, crate::every_decoded()).ok(),
         None,
         "the fixture's first word is one the decoder refuses"
     );
@@ -156,13 +156,13 @@ fn a_decoded_instruction_is_stepped_whole_and_no_row_comes_from_inside_it() {
     let mut bytes = code(&[ADDI_HIDING_HALF_A_MASK]);
     bytes.extend([0x04, 0x30, 0x01, 0x00]);
     assert_eq!(
-        oer_tools_analysis_riscv_decode::decode(&bytes, crate::every_decoded())
+        oer_analysis_riscv_decode::decode(&bytes, crate::every_decoded())
             .ok()
             .map(|decoded| decoded.length().bytes()),
         Some(4),
         "the fixture's first word decodes as one 32-bit instruction"
     );
-    let inside = oer_tools_analysis_riscv_decode::decode(&bytes[2..], crate::every_decoded())
+    let inside = oer_analysis_riscv_decode::decode(&bytes[2..], crate::every_decoded())
         .ok()
         .map(|decoded| mask_of(&decoded.instruction()));
     assert_eq!(

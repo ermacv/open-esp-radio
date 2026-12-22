@@ -1,10 +1,10 @@
 //! Narrow adapter from prepared image observations to the shared ISA normalizer.
 //! No ELF/symbol walk and no private PC-relative pairing algorithm live here.
-use oer_tools_analysis_elf::Target;
-use oer_tools_analysis_riscv_analysis::PreparedReferences;
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
-use oer_tools_analysis_riscv_program::rv32::Role;
+use oer_analysis_elf::Target;
+use oer_analysis_riscv_analysis::PreparedReferences;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::rv32::Role;
 use std::sync::Arc;
 
 type Visitor<'a> = dyn FnMut(
@@ -128,7 +128,7 @@ pub(super) fn visit(
             let references = PreparedReferences::new(&raw, section.get() as u32, &isa, control)?;
             for (index, raw) in references.places() {
                 control.checkpoint(1)?;
-                if oer_tools_analysis_riscv_program::rv32::kind(raw.relocation_type).role
+                if oer_analysis_riscv_program::rv32::kind(raw.relocation_type).role
                     == Role::PcRelativeLow
                 {
                     let normalized = references.normalized(index);

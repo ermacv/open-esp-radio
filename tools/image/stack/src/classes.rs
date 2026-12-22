@@ -47,8 +47,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_analysis_riscv_decode::Reg;
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_riscv_decode::Reg;
 
 use crate::Reason;
 use crate::archive::{self, Exit};
@@ -93,7 +93,7 @@ impl View {
 
 /// The view of `analysis` and `image`, with the `declared` entries.
 pub fn view(
-    image: &oer_tools_analysis_riscv_program::facts::ImageFacts<'_>,
+    image: &oer_analysis_riscv_program::facts::ImageFacts<'_>,
     analysis: &crate::Analysis,
     declared: BTreeSet<Address<Image>>,
     declared_holders: Vec<(Address<Image>, Address<Image>)>,
@@ -121,8 +121,8 @@ pub fn view(
         // address). The index holds no hint and no transfer.
         if matches!(
             address_use.role,
-            oer_tools_analysis_riscv_program::rv32::Role::PcRelativeLow
-                | oer_tools_analysis_riscv_program::rv32::Role::AbsoluteLow
+            oer_analysis_riscv_program::rv32::Role::PcRelativeLow
+                | oer_analysis_riscv_program::rv32::Role::AbsoluteLow
         ) {
             continue;
         }
@@ -147,8 +147,8 @@ pub fn view(
 /// object, even where its value equals one's address, as a placed
 /// section's copy loop bounds do. The census and the check of an image's
 /// installed traps both leave its uses out.
-pub fn names_a_bound(symbol: &oer_tools_analysis_elf::LinkedSymbol<'_>) -> bool {
-    symbol.kind == oer_tools_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
+pub fn names_a_bound(symbol: &oer_analysis_elf::LinkedSymbol<'_>) -> bool {
+    symbol.kind == oer_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
 }
 
 /// The compiler's facts indexed for the closures.

@@ -1,4 +1,4 @@
-//! `cargo blobray`: Blobray's command line ([`oer_tools_analysis_cli::door`])
+//! `cargo blobray`: Blobray's command line ([`oer_analysis_cli::door`])
 //! over this repository's inputs. It has the general command's grammar and
 //! output. What it adds is the binding: an input is `ROLE=PATH` or
 //! `ROLE=pin:CHIP/ID`, the pinned artifact `ID` of `CHIP`, fetched and
@@ -18,8 +18,8 @@
     )
 )]
 
-use oer_tools_analysis_cli::door::{Binding, Files, Input, Inputs};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
+use oer_analysis_cli::door::{Binding, Files, Input, Inputs};
+use oer_analysis_riscv_model::{Error, ErrorCode, Result};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -38,7 +38,7 @@ fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
     }
     oer_tools_os_process::route(|parent| {
         let args: Vec<_> = std::env::args_os().collect();
-        oer_tools_analysis_cli::door::blobray(&args, &mut HostInputs { parent })
+        oer_analysis_cli::door::blobray(&args, &mut HostInputs { parent })
     })
 }
 
@@ -168,7 +168,7 @@ fn refuse_inside(
 }
 
 fn io_error(e: std::io::Error) -> Error {
-    oer_tools_analysis_riscv_model::storage_io(e)
+    oer_analysis_riscv_model::storage_io(e)
 }
 
 fn invalid(message: &str) -> Error {

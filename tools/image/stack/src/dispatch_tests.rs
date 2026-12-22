@@ -1,6 +1,6 @@
 //! Real decoder/ELF regressions for a table dispatch split by a conditional.
 use super::*;
-use oer_tools_analysis_riscv_model::{FunctionRecord, FunctionSink};
+use oer_analysis_riscv_model::{FunctionRecord, FunctionSink};
 
 fn branch(from: usize, to: usize, register: u32) -> u32 {
     let delta = (to as u32).wrapping_sub(from as u32).wrapping_mul(4);
@@ -70,7 +70,7 @@ fn capture(elf: &[u8]) -> Vec<FunctionRecord> {
             facts,
             &facts.functions()[0],
             &UnknownCallBehavior,
-            oer_tools_analysis_riscv_analysis::ResearchOptions::default(),
+            oer_analysis_riscv_analysis::ResearchOptions::default(),
             &mut Work::new(u64::MAX),
             &mut records,
         )?;
@@ -86,7 +86,7 @@ fn targets(records: &[FunctionRecord]) -> Vec<u64> {
             FunctionRecord::Edge {
                 from,
                 target,
-                relation: oer_tools_analysis_riscv_model::EdgeKind::Jump,
+                relation: oer_analysis_riscv_model::EdgeKind::Jump,
                 ..
             } if *from == u64::from(TEXT + 56) => *target,
             _ => None,
@@ -105,7 +105,7 @@ fn the_real_split_dispatch_shape_retains_its_preheader_base() {
     assert!(
         records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
 }
 
@@ -121,7 +121,7 @@ fn split_dispatch_unites_every_proved_base_and_closes_the_common_cfg() {
     assert!(
         records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
     let analysis = analyze(&elf, &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].complete);
@@ -138,7 +138,7 @@ fn one_unknown_incoming_base_blocks_closure() {
     assert!(
         !records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
 }
 
@@ -152,7 +152,7 @@ fn a_discarded_target_load_does_not_prove_a_jump_through_zero() {
     assert!(
         !records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
 }
 
@@ -165,7 +165,7 @@ fn an_unproved_table_alternative_blocks_the_entire_dispatch() {
     assert!(
         !records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
 }
 
@@ -181,7 +181,7 @@ fn a_new_incoming_case_retracts_the_stale_dispatch_proof() {
     assert!(
         !records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
 }
 
@@ -199,7 +199,7 @@ fn proved_dispatch_does_not_hide_a_decode_gap_or_another_unknown_edge() {
         assert!(
             !records
                 .iter()
-                .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+                .all(oer_analysis_riscv_analysis::closes_local_graph)
         );
     }
 }
@@ -213,7 +213,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
     assert!(
         !structural
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
     assert!(structural.iter().any(|record| matches!(record,
         FunctionRecord::Edge { from, target: Some(target), .. }
@@ -237,7 +237,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
         image::observing(
             facts,
             &UnknownCallBehavior,
-            oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
+            oer_analysis_riscv_analysis::TrapSemantics::Unknown,
             &mut Work::new(u64::MAX),
             |observe, control| {
                 let observed = observe(function, &[], &tables, control)?;
@@ -275,14 +275,14 @@ fn displaced_root() -> Symbol {
 
 fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
     with_facts(elf, |facts| {
-        use oer_tools_analysis_riscv_analysis::{
+        use oer_analysis_riscv_analysis::{
             FunctionInput, PreparedReferences, research_following_tables,
         };
-        use oer_tools_analysis_riscv_model::NoSummaries;
-        let view = oer_tools_analysis_riscv_program::ProgramView::new(
+        use oer_analysis_riscv_model::NoSummaries;
+        let view = oer_analysis_riscv_program::ProgramView::new(
             facts.bytes(),
             facts.file(),
-            oer_tools_analysis_riscv_model::ConstantMemory::default(),
+            oer_analysis_riscv_model::ConstantMemory::default(),
             &mut Work::new(u64::MAX),
         )?
         .map_err(crate::outside_profile)?;
@@ -291,7 +291,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
         let mut records = Records::default();
         let (_, found) = research_following_tables(
             FunctionInput {
-                traps: oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
+                traps: oer_analysis_riscv_analysis::TrapSemantics::Unknown,
                 image: Some(&view),
                 section: function.section.get() as u32,
                 extent: CodeRange {
@@ -309,7 +309,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 entries: &ReadOnlyTables { image: facts },
                 section: function.section.get() as u32,
             },
-            &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder(crate::tests::declared_decoder()),
+            &oer_analysis_riscv_lift::StructuralRiscvDecoder(crate::tests::declared_decoder()),
             &mut Work::new(u64::MAX),
             &mut records,
             None,
@@ -334,7 +334,7 @@ fn the_displaced_state_dispatch_proves_a_table_and_closes_the_stack_graph() {
     assert!(
         records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
     assert_eq!(
         found,
@@ -367,10 +367,10 @@ fn a_displaced_table_is_revalidated_after_following_its_targets() {
     assert!(
         !records
             .iter()
-            .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
+            .all(oer_analysis_riscv_analysis::closes_local_graph)
     );
     assert!(!records.iter().any(|record| matches!(record,
-        FunctionRecord::Edge { from, target: Some(_), relation: oer_tools_analysis_riscv_model::EdgeKind::Jump, external: false }
+        FunctionRecord::Edge { from, target: Some(_), relation: oer_analysis_riscv_model::EdgeKind::Jump, external: false }
             if *from == u64::from(TEXT + 32)
     )));
 }

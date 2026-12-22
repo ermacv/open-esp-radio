@@ -128,7 +128,7 @@ impl Spec {
 pub(crate) struct InputSection {
     /// File, or `archive:member`, in LLD's input-file selector syntax.
     pub file: String,
-    pub index: oer_tools_analysis_elf::SectionIndex,
+    pub index: oer_analysis_elf::SectionIndex,
     pub name: String,
     pub size: Offset,
     /// What the section's bytes are: a data section moves by it.
@@ -453,8 +453,8 @@ impl Placement {
     /// Relaxation after relocation can change the final function sizes:
     /// they are read from the final ELF's bytes `elf`.
     pub(crate) fn final_sizes(&mut self, elf: &[u8]) -> Result<()> {
-        let elf = oer_tools_analysis_elf::Executable::read(elf)?;
-        let functions = oer_tools_analysis_riscv_program::code::functions(&elf)?;
+        let elf = oer_analysis_elf::Executable::read(elf)?;
+        let functions = oer_analysis_riscv_program::code::functions(&elf)?;
         for function in self.functions.iter_mut() {
             function.size = u64::from(
                 functions

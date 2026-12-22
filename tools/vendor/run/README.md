@@ -7,11 +7,11 @@ of its own (`oer-tools-test-journal`, the chip's models in
 `soc/espressif/esp32s31/testing/models`, the HAL's parts over the journal by its
 `test-support`), and
 compares the two records. The run, the planes and their printer are the
-analyzer's ([`journal-run`](../../analysis/journal-run/README.md)); this
+analyzer's ([`journal-run`](../journal-run/README.md)); this
 crate holds what is specific: the functions run, our procedures, the
 models' scripts, the pinned files, the names outside, the section families
 of the ROM and the library, and the command. It is an executed run, beside
-Blobray's static analyses ([Blobray](../../analysis/blobray-README.md)).
+Blobray's static analyses ([Blobray](../../../analysis/blobray-README.md)).
 
 It is run by hand, at review and once a day in CI ([Every comparison,
 once a day](#every-comparison-once-a-day)). Its report goes in a pull
@@ -27,7 +27,7 @@ the notes.
 | The pinned `libpp.a`, for the pairs of the MAC | the same `link`, its missing names at zero (`Missing::AtZero`) |
 | The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's, the comments, unwind tables, the GNU property note and the RISC-V attributes (`rust-lld` makes one of each itself, `<internal>`) discarded; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM, the ROM's `.stack*` as RAM; the linked library laid out the same way beside it | `journal-run`'s `image` |
-| The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-tools-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
+| The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
 | The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold; a call to an answered name returns its answer in `a0` (`rtc_clk_xtal_freq_get`: the crystal's frequency in MHz, from the HAL's `XTAL_HZ`) | `journal-run`'s `run`; the names and the answer this crate's |
 | `registration`'s arguments: `init_data` read from the pinned `esp_phy/esp32s31/phy_init_data.c` (each entry a literal or `LIMIT` over `CONFIG_ESP_PHY_MAX_TX_POWER`'s Kconfig default), laid as constants; `cal_data` zeroed, as data; both beside the image | this crate's `init_data` and `registration`; the segments `journal-run`'s `Image::give` |
 | Our procedure, called by its real signature over `with_hardware`, its counter marking what it asks of time | `oer-soc-espressif-esp32s31-drivers-radio-phy` (the procedure made public by its comparison); the counter this crate's (`ours.rs`) |

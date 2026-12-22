@@ -16,7 +16,7 @@ A fixture keeps every debug section gimli's `Dwarf` loads (`.debug_abbrev`,
 the pinned `llvm-objcopy` removes the rest, `.debug_frame` among them, which
 no check reads, and every `.rela.debug_*`. So `.debug_str` stays, and the
 names of the debug information are known. Hiding a kept section from the
-DWARF loader of `oer-tools-analysis-elf` fails a unit test of this crate
+DWARF loader of `oer-analysis-elf` fails a unit test of this crate
 for `.debug_abbrev`, `.debug_info`, `.debug_line` and `.debug_str`;
 `.debug_loc` and `.debug_ranges`, which this crate's tests of these
 fixtures do not need, are kept by the same rule, and hiding them fails the

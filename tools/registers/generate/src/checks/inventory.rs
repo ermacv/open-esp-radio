@@ -7,7 +7,7 @@
 //! This module supplies expanded geometry, inherited resets, and the same
 //! bounded/indexed candidate addresses used by the MMIO inventory.
 use crate::Result;
-use oer_tools_analysis_blobray_domain::IndexedAddress;
+use oer_analysis_blobray_domain::IndexedAddress;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

@@ -5,10 +5,10 @@ use crate::dwarf::locations::{LocalLocations, LocationQueries};
 use crate::tests::at;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
-use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::Reg;
-use oer_tools_analysis_riscv_model::Work;
-use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
+use oer_analysis_elf::dwarf::gimli;
+use oer_analysis_riscv_model::Reg;
+use oer_analysis_riscv_model::Work;
+use oer_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
 
 fn named(analysis: &Analysis, needle: &str) -> u32 {
     analysis
@@ -16,7 +16,7 @@ fn named(analysis: &Analysis, needle: &str) -> u32 {
         .values()
         .find(|facts| {
             facts.function.names.iter().any(|name| {
-                let name = oer_tools_analysis_elf::demangle(name);
+                let name = oer_analysis_elf::demangle(name);
                 name == needle || name.ends_with(&format!("::{needle}"))
             })
         })
@@ -238,14 +238,13 @@ fn the_resolver_keeps_an_addend_among_exact_typed_uses() {
     // `EXTRA` stores the function a second time.
     let mut elf = fixture("audit-global-addend");
     let (rela_at, word_at, target) = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         let extra = file.symbols().find(|s| s.name == "EXTRA").unwrap();
         let section = file.section(extra.section.unwrap()).unwrap();
         let rela = file
             .sections()
             .find(|s| {
-                s.kind == oer_tools_analysis_elf::SectionKind::Rela
-                    && s.relocates == Some(section.index)
+                s.kind == oer_analysis_elf::SectionKind::Rela && s.relocates == Some(section.index)
             })
             .unwrap();
         let index = rela
@@ -325,7 +324,7 @@ fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
     let mut elf = fixture("audit-global");
     // Hide all debug sections from the reader, keeping the code/relocations.
     let names = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         file.sections()
             .filter(|s| s.name.starts_with(".debug_"))
             .map(|s| s.name.as_bytes().to_vec())
@@ -420,7 +419,7 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
     // The global program with every `u16` a `u32`.
     let mut elf = fixture("audit-missing-parameter-type");
     let (other_address, call_address) = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         let address = |name| file.symbols().find(|s| s.name == name).unwrap().address as u32;
         (address("OTHER"), address("CALLBACKS") + 4)
     };
@@ -471,7 +470,7 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
     let length = (info.len() - 4) as u32;
     info[..4].copy_from_slice(&length.to_le_bytes());
     let indices = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         [
             file.section_by_name(".debug_info").unwrap().index,
             file.section_by_name(".debug_abbrev").unwrap().index,

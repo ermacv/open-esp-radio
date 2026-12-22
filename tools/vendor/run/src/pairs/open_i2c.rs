@@ -1,6 +1,7 @@
 //! The pair of `phy_open_i2c_xpd_new`: the library's opening of the analog
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
+use oer_analysis_riscv_execute::Reg;
 use oer_portable_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     open_i2c_power, open_i2c_xpd,
@@ -16,9 +17,8 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_analysis_journal_run::planes::Mark;
-use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+use oer_tools_vendor_journal_run::planes::Mark;
 
 use super::{Devices, Pair, Start, Step};
 

@@ -90,7 +90,7 @@ rival has since been paired elsewhere, and a call-graph or neighbourhood vote
 can use pairs found by similarity.
 
 Pairing is the correspondence of
-[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md)
+[`oer-analysis-function-identity`](../../../analysis/function-identity/README.md)
 by symbol names, and bodies are compared by its fingerprint, the one that
 registers cited vendor functions: it masks exactly the bits that each RISC-V
 relocation resolves at link time. Opcodes, registers, relocation types and
@@ -99,7 +99,7 @@ not. Similarity is the longest common subsequence of its per-instruction
 tokens relative to both lengths.
 
 Ambiguity is never resolved by choice or by place
-([correspondence](../../analysis/function-identity/README.md#correspondence)).
+([correspondence](../../../analysis/function-identity/README.md#correspondence)).
 Duplicate names or bodies stay
 unpaired unless their neighbourhoods tell them apart, and competing votes or
 tied candidates leave functions unpaired. A function that first appears after

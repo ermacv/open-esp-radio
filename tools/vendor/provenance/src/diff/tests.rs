@@ -3,7 +3,7 @@ use super::*;
 fn function(name: &str, code: &str, named: &str, tokens: &[u64]) -> Function {
     Function {
         member: "a.o".into(),
-        symbol: oer_tools_analysis_elf::SymbolIndex::new(1),
+        symbol: oer_analysis_elf::SymbolIndex::new(1),
         name: name.into(),
         code: code.into(),
         named: named.into(),

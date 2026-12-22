@@ -12,8 +12,8 @@
 use std::collections::BTreeMap;
 
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_journal_run::planes::{self, Asked, Mark, Planed, Time};
 use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex, Region};
+use oer_tools_vendor_journal_run::planes::{self, Asked, Mark, Planed, Time};
 
 /// What one side asked in one procedure.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -79,7 +79,7 @@ pub struct WritesParted {
 /// The compared writes of `entries` from write `at - AROUND` to write
 /// `at + AROUND`, each by its record entry.
 fn writes_around(entries: &[Entry<Mark>], at: usize) -> Vec<(EntryIndex, Access)> {
-    let around = oer_tools_analysis_journal_run::report::AROUND;
+    let around = oer_tools_vendor_journal_run::report::AROUND;
     compared_writes(entries)
         .into_iter()
         .skip(at.saturating_sub(around))

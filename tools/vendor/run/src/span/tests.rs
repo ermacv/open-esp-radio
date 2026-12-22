@@ -1,8 +1,8 @@
 //! Spans found, counted, paired and compared on records made by hand.
 
 use super::*;
-use oer_tools_analysis_journal_run::planes::{Asked, view};
 use oer_tools_test_journal::{Access, Width};
+use oer_tools_vendor_journal_run::planes::{Asked, view};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.

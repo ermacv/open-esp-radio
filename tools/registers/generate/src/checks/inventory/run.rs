@@ -6,12 +6,12 @@
 //! returning an error for used reserved or absent bits; unknown bits remain separate.
 use super::{self as inventory, Region};
 use crate::Result;
-use oer_tools_analysis_blobray_application::{
+use oer_analysis_blobray_application::{
     in_process::Executable,
     library::{self, Assumptions},
 };
-use oer_tools_analysis_blobray_domain::ImageRegion;
-use oer_tools_analysis_riscv_model::{AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode};
+use oer_analysis_blobray_domain::ImageRegion;
+use oer_analysis_riscv_model::{AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode};
 use oer_tools_repository_checkout::Checkout;
 use std::{
     collections::BTreeSet,
@@ -37,12 +37,12 @@ fn inputs(ctx: &Checkout, chip: &str) -> Result<Binaries> {
             continue;
         }
         let bytes = fs::read(&pinned.path)?;
-        if !oer_tools_analysis_elf::is_binary(&bytes) {
+        if !oer_analysis_elf::is_binary(&bytes) {
             continue;
         }
         let executable = Executable::reading(
             bytes,
-            oer_tools_analysis_blobray_application::sets::undeclared(pinned.isa.as_deref())?,
+            oer_analysis_blobray_application::sets::undeclared(pinned.isa.as_deref())?,
         );
         inputs.push(inventory::uses::Input {
             role: pinned.id,
@@ -63,7 +63,7 @@ fn inputs(ctx: &Checkout, chip: &str) -> Result<Binaries> {
 /// Analyze typed accesses and fold them into words as each record arrives.
 fn accesses(
     chip: &str,
-    signatures: &oer_tools_analysis_blobray_application::signatures::Signatures,
+    signatures: &oer_analysis_blobray_application::signatures::Signatures,
     binaries: &Binaries,
     regions: &[Region],
     declared: &std::collections::BTreeMap<u32, inventory::DeclaredWord>,
@@ -100,14 +100,14 @@ fn accesses(
         .collect();
     let profile = inventory::uses::PROFILE;
     let limits = inventory::uses::LIMITS;
-    let mut control = oer_tools_analysis_riscv_model::Work::new(limits.work_units);
+    let mut control = oer_analysis_riscv_model::Work::new(limits.work_units);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;
     let (summary, limited) = library::register_accesses(
         executables,
         assumptions,
         &ranges,
-        &oer_tools_analysis_blobray_application::sets::Riscv,
+        &oer_analysis_blobray_application::sets::Riscv,
         &mut control,
         &mut |record, _| {
             check
@@ -141,8 +141,7 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
              (tools/registers/generate/README.md)"
         )
     })?;
-    let signatures =
-        oer_tools_analysis_blobray_application::signatures::Signatures::parse(&signatures)?;
+    let signatures = oer_analysis_blobray_application::signatures::Signatures::parse(&signatures)?;
     let (mut report, resources) = accesses(
         chip,
         &signatures,

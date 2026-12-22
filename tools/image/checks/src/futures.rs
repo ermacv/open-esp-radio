@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, gimli};
+use oer_analysis_elf::dwarf::{DebugSections, SliceReader, gimli};
 use oer_tools_image_report::copies::Copies;
 use oer_tools_image_report::futures::{
     Future, Futures, Kind, MEMBER_BYTES, Member, Reading, VALUE_BYTES, Value, Wait,
@@ -410,7 +410,7 @@ pub(crate) trait Chain {
     fn chain(&self, address: u32) -> Frames;
 }
 
-impl Chain for oer_tools_analysis_elf::dwarf::Symbolizer {
+impl Chain for oer_analysis_elf::dwarf::Symbolizer {
     fn chain(&self, address: u32) -> Frames {
         self.frames(oer_portable_address_space::Address::new(address))
             .map(|frames| {
@@ -514,7 +514,7 @@ pub(crate) fn of(
 ) -> Result<Futures> {
     let root = format!("{}/", root.display());
     let facts = Facts::of(&walk(&image.elf, &root)?);
-    let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
+    let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let values = values(&facts, copies, &symbolizer, &root);
     Ok(part(facts, values))
 }
@@ -593,7 +593,7 @@ fn file<'d>(
 /// Every entry of `elf`'s DWARF [`Facts::of`] reads, in order; `root` (with
 /// its trailing `/`) is cut from the sources.
 pub(crate) fn walk(elf: &[u8], root: &str) -> Result<Vec<Entry>> {
-    let executable = oer_tools_analysis_elf::Executable::read(elf)?;
+    let executable = oer_analysis_elf::Executable::read(elf)?;
     let sections = DebugSections::load(executable.contents())?;
     let dwarf = sections.dwarf()?;
     let mut out = Vec::new();

@@ -34,12 +34,12 @@ pub mod hot;
 pub mod isr_stacks;
 pub mod stack;
 pub mod strict;
+use oer_analysis_elf::{File, Reason};
+use oer_analysis_riscv_program::attributes::{self, Architecture};
+use oer_analysis_riscv_program::mapping::is_mapping_symbol;
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
-use oer_tools_analysis_elf::{File, Reason};
-use oer_tools_analysis_riscv_program::attributes::{self, Architecture};
-use oer_tools_analysis_riscv_program::mapping::is_mapping_symbol;
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
@@ -146,7 +146,7 @@ impl<'a> Harts<'a> {
 /// Whether the object `file` can put nothing into the image: it has no
 /// allocated section (no byte) and no defined symbol (no address, an
 /// absolute one included).
-fn puts_nothing(file: &oer_tools_analysis_elf::Contents<'_>) -> bool {
+fn puts_nothing(file: &oer_analysis_elf::Contents<'_>) -> bool {
     !file.sections().any(|section| section.allocated)
         && !file.symbols().any(|symbol| symbol.defined())
 }
@@ -158,7 +158,7 @@ fn puts_nothing(file: &oer_tools_analysis_elf::Contents<'_>) -> bool {
 /// takes from its compiler declares one.
 fn check_architecture(
     name: &str,
-    file: &oer_tools_analysis_elf::Contents<'_>,
+    file: &oer_analysis_elf::Contents<'_>,
     harts: Harts<'_>,
 ) -> std::result::Result<(), String> {
     let declared = match attributes::architecture(file)
@@ -789,8 +789,8 @@ fn check_file(
 ) -> Result<(), String> {
     // What is neither an archive nor an ELF file is a script to lld, or
     // bitcode it would compile after this check.
-    if !oer_tools_analysis_elf::is_binary(data) && !data.starts_with(b"!<thin>\n") {
-        if oer_tools_analysis_elf::is_bitcode(data) {
+    if !oer_analysis_elf::is_binary(data) && !data.starts_with(b"!<thin>\n") {
+        if oer_analysis_elf::is_bitcode(data) {
             return Err(format!(
                 "{name}: LLVM bitcode; the zero-init check cannot read it"
             ));
@@ -856,7 +856,7 @@ fn check_file(
 fn check_relocatable(
     shown: &str,
     selector: &str,
-    contents: &oer_tools_analysis_elf::Contents<'_>,
+    contents: &oer_analysis_elf::Contents<'_>,
     zeroed: &[String],
     harts: Harts<'_>,
     inspection: &mut Inspection,
@@ -881,14 +881,14 @@ const SHF_MERGE: u64 = 0x10;
 fn check_object(
     name: &str,
     selector: &str,
-    file: &oer_tools_analysis_elf::Contents<'_>,
+    file: &oer_analysis_elf::Contents<'_>,
     zeroed: &[String],
     inspection: &mut Inspection,
 ) -> Result<(), String> {
     // The object's symbols, read once and held by the section each lies
     // in, in the symbol table's order.
     let mut by_section: std::collections::BTreeMap<
-        oer_tools_analysis_elf::SectionIndex,
+        oer_analysis_elf::SectionIndex,
         Vec<strict::InputSymbol>,
     > = std::collections::BTreeMap::new();
     for symbol in file
@@ -896,7 +896,7 @@ fn check_object(
         .filter(|symbol| !symbol.name.is_empty())
         .filter(|symbol| !is_mapping_symbol(symbol.name.as_bytes()))
     {
-        if let oer_tools_analysis_elf::Place::InSection { section, offset } = symbol.place {
+        if let oer_analysis_elf::Place::InSection { section, offset } = symbol.place {
             by_section
                 .entry(section)
                 .or_default()

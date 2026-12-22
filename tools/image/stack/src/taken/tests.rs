@@ -42,7 +42,7 @@ fn archive() -> Vec<u8> {
                 symbol: ids[0],
                 addend: 0,
                 flags: object::RelocationFlags::Elf {
-                    r_type: oer_tools_analysis_riscv_program::rv32::R_RISCV_CALL_PLT,
+                    r_type: oer_analysis_riscv_program::rv32::R_RISCV_CALL_PLT,
                 },
             },
         )

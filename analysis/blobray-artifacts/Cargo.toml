@@ -1,0 +1,23 @@
+[package]
+name = "oer-analysis-blobray-artifacts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Filesystem-independent ELF and archive inventory for Blobray"
+
+[dependencies]
+oer-portable-address-space = { path = "../../portable/address-space" }
+oer-analysis-blobray-domain = { path = "../blobray-domain" }
+oer-analysis-elf = { path = "../elf" }
+oer-analysis-riscv-model = { path = "../riscv-model" }
+oer-analysis-riscv-program = { path = "../riscv-program" }
+
+[dev-dependencies]
+object = { workspace = true, features = ["archive", "elf", "read", "std", "write"] }
+
+[lints]
+workspace = true
+

@@ -2,9 +2,9 @@ use super::*;
 use crate::tests::at;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{Analysis, StorageEvidence, UnknownUse};
-use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
-use oer_tools_analysis_riscv_program::rv32::{self, Role};
+use oer_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::rv32::{self, Role};
 
 fn named(analysis: &Analysis, name: &str) -> u32 {
     analysis
@@ -12,7 +12,7 @@ fn named(analysis: &Analysis, name: &str) -> u32 {
         .values()
         .find(|facts| {
             facts.function.names.iter().any(|symbol| {
-                let symbol = oer_tools_analysis_elf::demangle(symbol);
+                let symbol = oer_analysis_elf::demangle(symbol);
                 symbol == name || symbol.ends_with(&format!("::{name}"))
             })
         })
@@ -156,16 +156,16 @@ struct PairBytes {
     high_word: usize,
     low_word: usize,
     high_site: u32,
-    label: oer_tools_analysis_elf::SymbolIndex,
+    label: oer_analysis_elf::SymbolIndex,
     symbols: usize,
     target: u32,
-    section: oer_tools_analysis_elf::SectionIndex,
+    section: oer_analysis_elf::SectionIndex,
     spare: usize,
-    foreign_section: oer_tools_analysis_elf::SectionIndex,
+    foreign_section: oer_analysis_elf::SectionIndex,
 }
 
 fn pair_bytes(elf: &[u8]) -> PairBytes {
-    let file = oer_tools_analysis_elf::Executable::read(elf).unwrap();
+    let file = oer_analysis_elf::Executable::read(elf).unwrap();
     let function = file.symbols().find(|s| s.name == "different").unwrap();
     let (section, high) = file
         .sections()
@@ -174,7 +174,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
                 .ok()?
                 .find(|r| {
                     r.r_type == rv32::R_RISCV_PCREL_HI20.0
-                        && r.target == oer_tools_analysis_elf::Target::Symbol(function.index)
+                        && r.target == oer_analysis_elf::Target::Symbol(function.index)
                 })
                 .map(|r| (s, r))
         })
@@ -185,7 +185,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
         .find(|r| {
             r.r_type == rv32::R_RISCV_PCREL_LO12_I.0
                 && match r.target {
-                    oer_tools_analysis_elf::Target::Symbol(index) => {
+                    oer_analysis_elf::Target::Symbol(index) => {
                         file.symbol_at(index).unwrap().address == high.at
                     }
                     _ => false,
@@ -195,11 +195,10 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
     let rela = file
         .sections()
         .find(|s| {
-            s.kind == oer_tools_analysis_elf::SectionKind::Rela
-                && s.relocates == Some(section.index)
+            s.kind == oer_analysis_elf::SectionKind::Rela && s.relocates == Some(section.index)
         })
         .unwrap();
-    let offset = |r: &oer_tools_analysis_elf::LinkedRelocation| {
+    let offset = |r: &oer_analysis_elf::LinkedRelocation| {
         rela.file_offset as usize
             + 12 * rela
                 .data
@@ -217,7 +216,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
             rv32::transfers(u32::from_le_bytes(entry[4..8].try_into().unwrap()) & 255)
         })
         .unwrap();
-    let label = if let oer_tools_analysis_elf::Target::Symbol(index) = low.target {
+    let label = if let oer_analysis_elf::Target::Symbol(index) = low.target {
         Some(index)
     } else {
         None
@@ -291,12 +290,12 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
     let mut elf = fixture("pcrel-label-identity");
     let p = pair_bytes(&elf);
     let other_label = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         file.relocations(p.section)
             .unwrap()
             .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I.0)
             .find_map(|r| match r.target {
-                oer_tools_analysis_elf::Target::Symbol(index) if index != p.label => Some(index),
+                oer_analysis_elf::Target::Symbol(index) if index != p.label => Some(index),
                 _ => None,
             })
             .unwrap()
@@ -337,7 +336,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 elf[p.spare..p.spare + 12].copy_from_slice(&copy);
             }
             2 => {
-                let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+                let file = oer_analysis_elf::Executable::read(&elf).unwrap();
                 let wrong = file
                     .symbols()
                     .find(|s| s.name == "different")
@@ -404,12 +403,12 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
     assert_barrier(&addend, UnknownUse::NonExactAddress);
     let mut interior = original;
     let (index, section) = {
-        let file = oer_tools_analysis_elf::Executable::read(&interior).unwrap();
+        let file = oer_analysis_elf::Executable::read(&interior).unwrap();
         let index = file
             .symbols()
             .find(|s| {
                 s.size == 0
-                    && s.kind == oer_tools_analysis_elf::SymbolKind::Unknown
+                    && s.kind == oer_analysis_elf::SymbolKind::Unknown
                     && s.section
                         .is_some_and(|i| !file.section(i).unwrap().allocated)
             })

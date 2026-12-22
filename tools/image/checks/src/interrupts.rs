@@ -18,7 +18,7 @@ use oer_tools_image_stack::{
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 use crate::stack::{ADMITTED, Image, contract::Contract};
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::facts::ImageFacts;
 
 mod placement;
 pub use placement::InterruptPlacement;
@@ -42,7 +42,7 @@ pub const INTERRUPT_PLACEMENT_REPORT: &str = "interrupt-placement.txt";
 
 /// Each hart's interrupt stack of the runtime ELF `elf`.
 pub struct InterruptStacks {
-    pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
+    pub resources: Box<oer_analysis_riscv_model::AnalysisResources>,
     /// Each hart's actual linked storage.
     pub allocations: BTreeMap<u32, LinkedStack>,
     pub expression_limited_functions: usize,
@@ -510,8 +510,8 @@ impl InterruptStacks {
         if self.expression_limited_functions != 0 {
             resources
                 .limited
-                .result(oer_tools_analysis_riscv_model::LimitReason::LocalBudget(
-                    oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
+                .result(oer_analysis_riscv_model::LimitReason::LocalBudget(
+                    oer_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
         let name = |address: Address<Space>| self.name(address);
@@ -716,15 +716,14 @@ pub fn interrupt_stacks(
 ) -> Result<InterruptStacks> {
     let mut profile = profile.clone();
     if let Some(contract) = profile.facts.interrupts.as_mut() {
-        let file = oer_tools_analysis_elf::Executable::read(&elf)?;
+        let file = oer_analysis_elf::Executable::read(&elf)?;
         let mut harts = Vec::new();
         for &hart in &contract.harts {
             let bounds = oer_tools_chip_profile::policy::StackBounds::runtime(
                 hart,
                 oer_tools_chip_facts::stacks::Stack::Isr,
             );
-            let range =
-                oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
+            let range = oer_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
             if range.is_none_or(|range| range.capacity != 0) {
                 harts.push(hart);
             }
@@ -875,7 +874,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &contract.memory,
     )?;
     let interrupt_code = code_placement.handler_code(analysis, names, &contract.memory);
-    let parsed = oer_tools_analysis_elf::Executable::read(elf)?;
+    let parsed = oer_analysis_elf::Executable::read(elf)?;
     let code_sections: Vec<_> = parsed
         .sections()
         .filter(|section| section.executable)
@@ -923,7 +922,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     let misplaced = classes::misplaced(&table);
     let terminal_data = terminal_data(
         &ImageCode {
-            elf: &oer_tools_analysis_elf::Executable::read(elf)?,
+            elf: &oer_analysis_elf::Executable::read(elf)?,
             functions,
             analysis,
             names,
@@ -936,7 +935,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     Ok(InterruptStacks {
         resources: image.resources.clone(),
         allocations: allocation::read(
-            &oer_tools_analysis_elf::Executable::read(elf)?,
+            &oer_analysis_elf::Executable::read(elf)?,
             interrupts,
             &contract.memory,
         )?,
@@ -981,14 +980,14 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
 /// task-only metadata extraction in the platform handler, none of its own
 /// static references may depend on the cache.
 pub(crate) fn cached_hook_references(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
+    elf: &oer_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<Address<Space>>,
     memory: &oer_tools_chip_facts::Memory,
     accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
-    use oer_tools_analysis_elf::Target;
-    use oer_tools_analysis_riscv_program::rv32::{Role, kind};
+    use oer_analysis_elf::Target;
+    use oer_analysis_riscv_program::rv32::{Role, kind};
     let cached = |target: Address<Space>| {
         let target = u64::from(target.get());
         target.checked_add(1).is_some_and(|end| {
@@ -1120,12 +1119,12 @@ pub(crate) fn value_accesses(
     oer_tools_image_stack::inspect_function(
         facts,
         function,
-        &oer_tools_analysis_riscv_model::UnknownCallBehavior,
+        &oer_analysis_riscv_model::UnknownCallBehavior,
         // The psABI preserves sp and the saved registers across calls: a base
         // made before a call is the same base after it.
-        oer_tools_analysis_riscv_analysis::ResearchOptions {
-            abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
-            ..oer_tools_analysis_riscv_analysis::ResearchOptions::default()
+        oer_analysis_riscv_analysis::ResearchOptions {
+            abi: Some(oer_analysis_riscv_model::CallAbi::RiscvInteger),
+            ..oer_analysis_riscv_analysis::ResearchOptions::default()
         },
         &mut crate::stack::budget::of_image(),
         &mut accesses,
@@ -1140,13 +1139,13 @@ struct Accesses {
     exact: Vec<Access>,
 }
 
-impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
+impl oer_analysis_riscv_model::FunctionSink for Accesses {
     fn record(
         &mut self,
-        record: &oer_tools_analysis_riscv_model::FunctionRecord,
-        _: &mut oer_tools_analysis_riscv_model::Work,
-    ) -> oer_tools_analysis_riscv_model::Result<()> {
-        use oer_tools_analysis_riscv_model::{AbstractValue, FunctionRecord};
+        record: &oer_analysis_riscv_model::FunctionRecord,
+        _: &mut oer_analysis_riscv_model::Work,
+    ) -> oer_analysis_riscv_model::Result<()> {
+        use oer_analysis_riscv_model::{AbstractValue, FunctionRecord};
         if let FunctionRecord::MemoryAccess {
             offset,
             address:
@@ -1164,7 +1163,7 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
 /// What [`terminal_data`] reads of an image: its linked file and
 /// functions, its analysis and names, and the memory map.
 pub(crate) struct ImageCode<'a> {
-    pub(crate) elf: &'a oer_tools_analysis_elf::Executable<'a>,
+    pub(crate) elf: &'a oer_analysis_elf::Executable<'a>,
     pub(crate) functions: &'a [oer_tools_image_stack::Function],
     pub(crate) analysis: &'a Analysis,
     pub(crate) names: &'a crate::stack::Names,
@@ -1502,7 +1501,7 @@ pub(crate) mod tests {
                 address,
                 size: Offset::new(4),
                 names: vec![name.to_owned()],
-                section: oer_tools_analysis_elf::SectionIndex::new(0),
+                section: oer_analysis_elf::SectionIndex::new(0),
             },
             frame: Some(Offset::new(0)),
             source: Some(FrameSource::Observed),

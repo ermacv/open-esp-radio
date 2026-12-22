@@ -31,8 +31,8 @@
 //! parting to the last.
 
 use oer_portable_address_space::{Address, Image};
-use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
 use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex};
+use oer_tools_vendor_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
 
 /// The accesses of the vendor's next procedure our record is searched for,
 /// where it has as many.

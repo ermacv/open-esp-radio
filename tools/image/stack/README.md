@@ -2,13 +2,13 @@
 
 `oer-tools-image-stack` computes worst-case stack bounds of a static RV32 image from
 its machine code, over the program model of
-[`oer-tools-analysis-riscv-program`](../../analysis/riscv-program/README.md),
-[`oer-tools-analysis-riscv-analysis`](../../analysis/riscv-analysis/README.md) and
-[`oer-tools-analysis-riscv-lift`](../../analysis/riscv-lift/README.md). It reads the image through one
-`ImageFacts` of `oer-tools-analysis-riscv-program` (functions with their aliases,
+[`oer-analysis-riscv-program`](../../../analysis/riscv-program/README.md),
+[`oer-analysis-riscv-analysis`](../../../analysis/riscv-analysis/README.md) and
+[`oer-analysis-riscv-lift`](../../../analysis/riscv-lift/README.md). It reads the image through one
+`ImageFacts` of `oer-analysis-riscv-program` (functions with their aliases,
 executable ranges, read-only words, sized data objects, relocation-visible
 address uses, checked address words and `.LJTI*` labels, parsed once) and its frame records, relocations
-and DWARF through [`oer-tools-analysis-elf`](../../analysis/elf/README.md), whose RV32 relocation
+and DWARF through [`oer-analysis-elf`](../../../analysis/elf/README.md), whose RV32 relocation
 table decides which relocation is an address word or a control transfer.
 
 Every address the analysis holds is the decoder's `Address<Image>`: a site,
@@ -265,9 +265,9 @@ integrity error): a compiler jump table is the run of relocated words from its
 function become edges of the value analysis's graph, which then also reaches
 the code behind them. Any other table is located as Blobray locates it: the
 value analysis records each jump through `table[index]` as a `Dispatch`
-record, the shared recognizer (`RecognizedTables` of `oer-tools-analysis-riscv-analysis`)
+record, the shared recognizer (`RecognizedTables` of `oer-analysis-riscv-analysis`)
 proves its entries from the image's facts (`ImageTables` of
-`oer-tools-analysis-riscv-program`: a labelled table, a sized object or a run the guarding
+`oer-analysis-riscv-program`: a labelled table, a sized object or a run the guarding
 bounds check counts), and the shared driver (`research_following_tables`)
 analyzes the function again following it, while each pass proves again
 every table it followed and more; a pass that loses one reports the

@@ -17,10 +17,10 @@ oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
-oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
-oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
-oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-blobray-domain = { path = "../../../analysis/blobray-domain" }
+oer-analysis-blobray-application = { path = "../../../analysis/blobray-application" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

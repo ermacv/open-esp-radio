@@ -12,13 +12,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use oer_tools_analysis_blobray_application::in_process::Executable;
-use oer_tools_analysis_blobray_application::library::Assumptions;
-use oer_tools_analysis_blobray_domain::{
+use oer_analysis_blobray_application::in_process::Executable;
+use oer_analysis_blobray_application::library::Assumptions;
+use oer_analysis_blobray_domain::{
     ImageRegion, MmioAccess, MmioBuild, MmioCounterparts, MmioDiff, MmioFunctionChange,
     MmioFunctionState, MmioGap, MmioOperation, MmioStoredSource, MmioUncertainFunction,
 };
-use oer_tools_analysis_riscv_model::{
+use oer_analysis_riscv_model::{
     AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits, ReadOnlyWindow,
     Work,
 };
@@ -121,7 +121,7 @@ pub struct Input {
     pub bytes: Vec<u8>,
     /// How its files that declare no architecture are read: by its
     /// record's set, or refused.
-    pub undeclared: oer_tools_analysis_blobray_application::sets::Undeclared,
+    pub undeclared: oer_analysis_blobray_application::sets::Undeclared,
 }
 
 /// The copies each function name has in `inputs`, as
@@ -130,7 +130,7 @@ fn copies(inputs: &[Input]) -> Result<BTreeMap<String, Vec<String>>> {
     let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for input in inputs {
         let (functions, _) =
-            oer_tools_analysis_function_identity::fingerprint::functions_and_symbols(&input.bytes)?;
+            oer_analysis_function_identity::fingerprint::functions_and_symbols(&input.bytes)?;
         for function in functions {
             let copy = format!("{}[{}]::{}", input.id, function.member, function.name);
             by_name.entry(function.name).or_default().push(copy);
@@ -227,9 +227,9 @@ fn members(
     input: &Input,
     budget: Budget,
     resources: &std::cell::RefCell<Vec<OperationResources>>,
-) -> Result<BTreeMap<oer_tools_analysis_riscv_model::ObjectId, String>> {
+) -> Result<BTreeMap<oer_analysis_riscv_model::ObjectId, String>> {
     let mut control = budget.control();
-    let inventory = oer_tools_analysis_blobray_application::captured::inventory(
+    let inventory = oer_analysis_blobray_application::captured::inventory(
         &Executable::reading(input.bytes.clone(), input.undeclared.clone()),
         &mut control,
     )?;
@@ -430,7 +430,7 @@ pub fn compare(
     let diff = |old: &Input, new: &[&Input], read_only: &[ReadOnlyWindow]| -> Result<Compared> {
         let mut control = budget.control();
         let (diff, limited): (MmioDiff, _) =
-            oer_tools_analysis_blobray_application::mmio_diff::mmio_diff(
+            oer_analysis_blobray_application::mmio_diff::mmio_diff(
                 &[Executable::reading(
                     old.bytes.clone(),
                     old.undeclared.clone(),
@@ -450,7 +450,7 @@ pub fn compare(
                     declarations: &[],
                 },
                 windows,
-                &oer_tools_analysis_blobray_application::sets::Riscv,
+                &oer_analysis_blobray_application::sets::Riscv,
                 &mut control,
             )?;
         resources.borrow_mut().push(OperationResources {
@@ -549,7 +549,7 @@ pub fn compare(
     let mut image_copies = Vec::new();
     for image in images {
         let (functions, _) =
-            oer_tools_analysis_function_identity::fingerprint::functions_and_symbols(&image.bytes)?;
+            oer_analysis_function_identity::fingerprint::functions_and_symbols(&image.bytes)?;
         let mut names: BTreeMap<String, usize> = BTreeMap::new();
         for function in functions {
             *names.entry(function.name).or_default() += 1;
@@ -627,7 +627,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
     for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
         let bytes = std::fs::read(&artifact.path)
             .map_err(|e| format!("{}: {e}", artifact.path.display()))?;
-        if !oer_tools_analysis_elf::is_binary(&bytes) {
+        if !oer_analysis_elf::is_binary(&bytes) {
             continue;
         }
         // An artifact that declares no architecture is read by its
@@ -635,7 +635,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
         let input = Input {
             id: artifact.id.clone(),
             bytes,
-            undeclared: oer_tools_analysis_blobray_application::sets::undeclared(
+            undeclared: oer_analysis_blobray_application::sets::undeclared(
                 artifact.isa.as_deref(),
             )?,
         };
@@ -800,15 +800,13 @@ impl Budget {
 /// the ROM) rather than a library (an archive or an object). What reads as
 /// none of them is refused with why, never taken for a library.
 fn linked(bytes: &[u8]) -> std::result::Result<bool, String> {
-    match oer_tools_analysis_elf::File::read(bytes).map_err(|error| error.to_string())? {
-        oer_tools_analysis_elf::File::Executable(_) => {
-            oer_tools_analysis_riscv_program::rv32::executable(bytes)
+    match oer_analysis_elf::File::read(bytes).map_err(|error| error.to_string())? {
+        oer_analysis_elf::File::Executable(_) => {
+            oer_analysis_riscv_program::rv32::executable(bytes)
                 .map_err(|error| error.to_string())?;
             Ok(true)
         }
-        oer_tools_analysis_elf::File::Archive(_) | oer_tools_analysis_elf::File::Object(_) => {
-            Ok(false)
-        }
+        oer_analysis_elf::File::Archive(_) | oer_analysis_elf::File::Object(_) => Ok(false),
     }
 }
 

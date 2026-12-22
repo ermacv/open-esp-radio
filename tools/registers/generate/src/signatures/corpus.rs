@@ -2,8 +2,8 @@
 //! the existing ELF view remains the sole binary reader. Data/absolute
 //! names are candidates too: only Blobray decides whether a call targets one.
 use crate::Result;
-use oer_tools_analysis_elf::SymbolKind;
-use oer_tools_analysis_riscv_model::{AnalysisResources, OperationLimits};
+use oer_analysis_elf::SymbolKind;
+use oer_analysis_riscv_model::{AnalysisResources, OperationLimits};
 
 /// The corpus run's name in its report, which the child Blobray is given.
 const PROFILE: &str = "signature-corpus";
@@ -37,7 +37,7 @@ struct Site {
 }
 #[derive(Deserialize)]
 struct Document {
-    analysis_resources: oer_tools_analysis_riscv_model::AnalysisResources,
+    analysis_resources: oer_analysis_riscv_model::AnalysisResources,
     schema: u32,
     inputs: Vec<Input>,
     abi: Option<String>,
@@ -83,7 +83,7 @@ pub(super) fn capture(
             continue;
         }
         let bytes = fs::read(&pin.path)?;
-        if !oer_tools_analysis_elf::is_binary(&bytes) {
+        if !oer_analysis_elf::is_binary(&bytes) {
             continue;
         }
         inputs.push(Input {
@@ -92,7 +92,7 @@ pub(super) fn capture(
         });
         // An archive's members, or the one file of either kind (a pinned
         // ROM is an executable): each read at its symbols' places.
-        let mut read = |elf: &oer_tools_analysis_elf::Contents<'_>| {
+        let mut read = |elf: &oer_analysis_elf::Contents<'_>| {
             let executable: BTreeMap<_, _> = elf
                 .sections()
                 .filter(|s| s.executable && !s.data.is_empty())
@@ -100,14 +100,14 @@ pub(super) fn capture(
                 .collect();
             for symbol in elf.symbols().filter(|s| s.global) {
                 let code = match symbol.place {
-                    oer_tools_analysis_elf::Place::InSection { section, offset } => {
+                    oer_analysis_elf::Place::InSection { section, offset } => {
                         executable.get(&section).is_some_and(|size| offset < *size)
                     }
-                    oer_tools_analysis_elf::Place::ThreadLocal { .. }
-                    | oer_tools_analysis_elf::Place::Outside { .. }
-                    | oer_tools_analysis_elf::Place::Absolute
-                    | oer_tools_analysis_elf::Place::Common
-                    | oer_tools_analysis_elf::Place::Undefined => false,
+                    oer_analysis_elf::Place::ThreadLocal { .. }
+                    | oer_analysis_elf::Place::Outside { .. }
+                    | oer_analysis_elf::Place::Absolute
+                    | oer_analysis_elf::Place::Common
+                    | oer_analysis_elf::Place::Undefined => false,
                 };
                 if !symbol.name.is_empty() {
                     names.insert(symbol.name.to_owned());
@@ -119,15 +119,15 @@ pub(super) fn capture(
                 }
             }
         };
-        match oer_tools_analysis_elf::File::read(&bytes)? {
-            oer_tools_analysis_elf::File::Archive(archive) => {
+        match oer_analysis_elf::File::read(&bytes)? {
+            oer_analysis_elf::File::Archive(archive) => {
                 for member in archive.members() {
                     let member = member.map_err(|not| format!("{}: {not}", pin.path.display()))?;
                     read(member.object.contents());
                 }
             }
-            oer_tools_analysis_elf::File::Object(object) => read(object.contents()),
-            oer_tools_analysis_elf::File::Executable(image) => read(image.contents()),
+            oer_analysis_elf::File::Object(object) => read(object.contents()),
+            oer_analysis_elf::File::Executable(image) => read(image.contents()),
         }
         if let Some(isa) = pin.isa {
             undeclared.push((pin.id, isa));
@@ -237,7 +237,7 @@ fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_analysis_riscv_model::{
+    use oer_analysis_riscv_model::{
         AnalysisLimited, AnalysisUsage, FunctionLimits, LimitReason, LocalBudgetScope,
     };
 

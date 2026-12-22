@@ -18,6 +18,7 @@ Not affiliated with or endorsed by Espressif Systems.
 | Path | Contents |
 | --- | --- |
 | `tools/` | the developer's machine, by domain: `cargo registers`, `cargo fw`, `cargo stand`, `cargo hil`, ... ([tools](tools/README.md)) |
+| `analysis/` | the analyzer of binaries, bound to no vendor and no chip ([Blobray](analysis/blobray-README.md)) |
 | `portable/` | generic `no_std` support: time, memory, trace, crypto, Embassy bindings |
 | `protocols/` | sans-IO protocols: Wi-Fi, the radio port, network, HIL ([layout](docs/repository-layout.md)) |
 | `soc/` | the hardware layers: `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts), `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, bootstrap and application entry |

@@ -1,0 +1,24 @@
+[package]
+name = "oer-analysis-riscv-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Identities, errors, run control and the function decoding and lifting contracts of the RV32 program model"
+
+[dependencies]
+oer-portable-address-space = { path = "../../portable/address-space" }
+oer-analysis-riscv-decode = { path = "../riscv-decode" }
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive", "rc"] }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+

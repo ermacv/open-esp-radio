@@ -10,8 +10,8 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemorie
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
-use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+use oer_tools_vendor_journal_run::planes::Mark;
 
 use super::{Devices, Made, Pair, Start, Step};
 

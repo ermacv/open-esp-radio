@@ -27,13 +27,13 @@ impl Image {
     /// symbol with a size.
     pub(crate) fn of_elf(label: &'static str, bytes: &[u8]) -> Result<Self, String> {
         let executable =
-            oer_tools_analysis_elf::Executable::read(bytes).map_err(|error| error.to_string())?;
+            oer_analysis_elf::Executable::read(bytes).map_err(|error| error.to_string())?;
         let functions = executable
             .symbols()
             .filter(|symbol| {
                 symbol.defined
                     && symbol.size > 0
-                    && symbol.kind == oer_tools_analysis_elf::SymbolKind::Text
+                    && symbol.kind == oer_analysis_elf::SymbolKind::Text
             })
             .map(|symbol| {
                 Ok(Function {

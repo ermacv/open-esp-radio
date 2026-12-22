@@ -1,0 +1,35 @@
+[package]
+name = "oer-analysis-blobray-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Blobray operations over captured executables inside the calling process"
+
+[dependencies]
+oer-portable-bounded = { path = "../../portable/bounded" }
+oer-portable-address-space = { path = "../../portable/address-space" }
+oer-analysis-riscv-decode = { path = "../riscv-decode" }
+toml = { workspace = true }
+oer-analysis-elf = { path = "../elf" }
+oer-analysis-function-identity = { path = "../function-identity" }
+rustc-demangle = { workspace = true }
+oer-analysis-riscv-program = { path = "../riscv-program" }
+oer-analysis-riscv-analysis = { path = "../riscv-analysis" }
+oer-analysis-blobray-analysis = { path = "../blobray-analysis" }
+oer-analysis-blobray-domain = { path = "../blobray-domain" }
+oer-analysis-riscv-model = { path = "../riscv-model" }
+oer-analysis-blobray-artifacts = { path = "../blobray-artifacts" }
+oer-analysis-riscv-lift = { path = "../riscv-lift" }
+
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+object = { workspace = true, features = ["elf", "read", "std", "write"] }
+
+[lints]
+workspace = true
+

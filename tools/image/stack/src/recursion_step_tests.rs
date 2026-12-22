@@ -5,7 +5,7 @@
 use super::*;
 use crate::tests::at;
 use crate::tests::{Symbol, executable, with_facts};
-use oer_tools_analysis_riscv_decode::IntegerOp;
+use oer_analysis_riscv_decode::IntegerOp;
 
 const AT: u32 = 0x1000;
 
@@ -34,7 +34,7 @@ fn goes_on(steps: &[SemanticOp]) -> bool {
         };
         let operation = Operation {
             pc: at(AT),
-            length: oer_tools_analysis_riscv_decode::Length::Bits32,
+            length: oer_analysis_riscv_decode::Length::Bits32,
             flow: InstructionFlow::Next,
             steps: Lifted::steps_of(steps.iter().copied()),
             branch: None,

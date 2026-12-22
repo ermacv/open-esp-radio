@@ -337,7 +337,7 @@ fn an_object_that_declares_no_set_has_no_instruction_read() {
 
 #[test]
 fn a_relocation_is_a_call_a_transfer_or_an_address_by_its_role() {
-    use oer_tools_analysis_riscv_program::rv32;
+    use oer_analysis_riscv_program::rv32;
     for r_type in [rv32::R_RISCV_CALL.0, rv32::R_RISCV_CALL_PLT.0] {
         assert!(is_call(r_type) && is_transfer(r_type) && !is_address(r_type));
     }

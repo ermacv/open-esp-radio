@@ -43,7 +43,7 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
             address: oer_portable_address_space::Address::new(entry),
             size: oer_portable_address_space::Offset::new(0x40),
             names: vec![name.to_owned()],
-            section: oer_tools_analysis_elf::SectionIndex::new(1),
+            section: oer_analysis_elf::SectionIndex::new(1),
         },
         frame: Some(oer_portable_address_space::Offset::new(0)),
         source: None,

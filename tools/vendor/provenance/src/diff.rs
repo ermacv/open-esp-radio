@@ -1,7 +1,7 @@
 //! Function-level comparison of two revisions of a vendor archive.
 //!
 //! The functions of the two revisions are paired by the correspondence of
-//! `oer-tools-analysis-function-identity` over symbol names, and every pair
+//! `oer-analysis-function-identity` over symbol names, and every pair
 //! is classified by its relocation-normalized code fingerprint: unchanged
 //! under its name, renamed (the same code under another name, as obfuscated
 //! releases do), changed under its name, or renamed and changed. A function
@@ -12,10 +12,10 @@
 //! candidate is a function of the other revision: an entry exists for every
 //! function by the correspondence's type.
 use crate::Result;
-use oer_tools_analysis_function_identity::correspond::{
+use oer_analysis_function_identity::correspond::{
     Answer, Correspondence, Member, Names, Outcome, Paired, Policy, correlate,
 };
-use oer_tools_analysis_function_identity::fingerprint::{Function, functions};
+use oer_analysis_function_identity::fingerprint::{Function, functions};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -226,7 +226,7 @@ pub fn report(id: &str, old: &[u8], new: &[u8], all: bool) -> Result<String> {
 /// nothing for an artifact that is neither an archive nor an ELF, and its
 /// own line for one the baseline lacks.
 pub fn against_baseline(id: &str, new: &[u8], old: Option<&[u8]>, all: bool) -> Result<String> {
-    if !oer_tools_analysis_elf::is_binary(new) {
+    if !oer_analysis_elf::is_binary(new) {
         return Ok(String::new());
     }
     match old {

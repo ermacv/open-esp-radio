@@ -49,7 +49,7 @@ enum SpWrite {
 
 /// The writes of `sp` from `sp` in `code`, in order.
 fn sp_writes(code: &[u8]) -> Vec<SpWrite> {
-    use oer_tools_analysis_riscv_decode::{Base, Instruction, Reg, decode};
+    use oer_analysis_riscv_decode::{Base, Instruction, Reg, decode};
     let mut writes = Vec::new();
     let mut offset = 0;
     while let Ok(decoded) = decode(&code[offset..], declared_decoder().set()) {

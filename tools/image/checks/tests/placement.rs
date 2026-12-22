@@ -159,7 +159,7 @@ fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
             .render()
             .contains("result=PASS")
     );
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
     for name in ["_start", "dependency_helper", "dependency_constant"] {
         let symbol = elf.symbol(name).unwrap();
         assert!(

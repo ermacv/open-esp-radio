@@ -177,7 +177,7 @@ pub(super) fn hardware_code(
 /// data symbol covering it, else by its address.
 pub(super) fn cached_data(
     subject: String,
-    elf: &oer_tools_analysis_elf::Executable<'_>,
+    elf: &oer_analysis_elf::Executable<'_>,
     references: &[super::Reference],
 ) -> CachedData {
     let mut data = CachedData {
@@ -191,7 +191,7 @@ pub(super) fn cached_data(
             .filter(|symbol| {
                 symbol.defined
                     && symbol.size > 0
-                    && symbol.kind == oer_tools_analysis_elf::SymbolKind::Data
+                    && symbol.kind == oer_analysis_elf::SymbolKind::Data
                     // A symbol past 32 bits holds no address a reference
                     // makes.
                     && Address::of_field("symbol address", symbol.address)

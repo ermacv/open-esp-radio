@@ -19,7 +19,7 @@ the journal records, answers and compares.
   `JournalLog::block_at` gives the memory that holds an address, with the
   address's offset in it, and `JournalLog::read_at` and
   `JournalLog::write_at` access it there, for a reader that reaches the
-  memories by address (a machine's bus: `tools/analysis/journal-run`).
+  memories by address (a machine's bus: `tools/vendor/journal-run`).
 - **Offsets.** A byte offset in a memory is an `Offset` of the address
   crate. `mmio` hands the journal a `usize`: one function takes its low
   32 bits, which keep every bit, since `mmio` hands only offsets below a

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_analysis_function_identity::correspond::{Evidence, Policy};
+use oer_analysis_function_identity::correspond::{Evidence, Policy};
 use oer_tools_vendor_lineage::{
     archive::{Error, Revision, read_archive},
     lineage::{Lineage, NameClass, trace},

@@ -213,7 +213,7 @@ fn pinned_codegen_keeps_two_instances_of_different_classes_in_distinct_bodies() 
             String::from_utf8_lossy(&output.stderr)
         );
         let bytes = std::fs::read(object).unwrap();
-        let object = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+        let object = oer_analysis_elf::Object::read(&bytes).unwrap();
         let origins = object
             .contents()
             .symbols()
@@ -272,9 +272,9 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
         diagnostics.contains("unstable feature specified for `-Ctarget-feature`: `relax`"),
         "{diagnostics}"
     );
-    use oer_tools_analysis_riscv_program::rv32;
+    use oer_analysis_riscv_program::rv32;
     let bytes = std::fs::read(object).unwrap();
-    let object = oer_tools_analysis_elf::Object::read(&bytes).unwrap();
+    let object = oer_analysis_elf::Object::read(&bytes).unwrap();
     let elf = object.contents();
     let mut calls = Vec::new();
     let mut relaxed = std::collections::BTreeSet::new();

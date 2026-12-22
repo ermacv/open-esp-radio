@@ -1,14 +1,14 @@
 //! Qualified DWARF names; generic arguments are retained verbatim from rustc.
 //! DIE offsets are used only to follow references, never as comparison keys.
 use crate::Result;
-use oer_tools_analysis_elf::{
+use oer_analysis_elf::{
     Executable,
     dwarf::{DebugSections, gimli},
 };
 use oer_tools_image_report::memory::TYPE_MIN_BYTES;
 use std::collections::{BTreeMap, BTreeSet};
 
-type Reader<'a> = oer_tools_analysis_elf::dwarf::SliceReader<'a>;
+type Reader<'a> = oer_analysis_elf::dwarf::SliceReader<'a>;
 #[derive(Default)]
 struct Type {
     name: Option<String>,

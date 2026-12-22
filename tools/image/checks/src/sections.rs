@@ -9,13 +9,13 @@ pub type Range = (Address<Image>, Address<Image>);
 
 /// The address ranges of `elf`'s hot code: its executable sections
 /// `.hot.text` and `.hot.<N>.text`.
-pub fn hot_code(elf: &oer_tools_analysis_elf::Executable<'_>) -> Vec<Range> {
+pub fn hot_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
     ranges(elf, hot_section)
 }
 
 /// The address ranges of `elf`'s interrupt code: its executable section
 /// `.isr.text`.
-pub fn isr_code(elf: &oer_tools_analysis_elf::Executable<'_>) -> Vec<Range> {
+pub fn isr_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
     ranges(elf, |name| name == ".isr.text")
 }
 
@@ -26,10 +26,7 @@ pub fn within(ranges: &[Range], address: Address<Image>) -> bool {
         .any(|&(start, end)| (start..end).contains(&address))
 }
 
-fn ranges(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
-    named: impl Fn(&str) -> bool,
-) -> Vec<Range> {
+fn ranges(elf: &oer_analysis_elf::Executable<'_>, named: impl Fn(&str) -> bool) -> Vec<Range> {
     elf.sections()
         .filter(|section| section.executable && section.allocated && named(section.name))
         .filter_map(|section| {

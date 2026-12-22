@@ -10,7 +10,7 @@ description = "cargo vendor-run: the vendor's procedure executed from its pinned
 
 [dependencies]
 oer-portable-address-space = { path = "../../../portable/address-space" }
-oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211/port" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
@@ -25,8 +25,8 @@ oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-portable-time = { path = "../../../portable/time" }
-oer-tools-analysis-journal-run = { path = "../../analysis/journal-run" }
-oer-tools-analysis-riscv-execute = { path = "../../analysis/riscv-execute" }
+oer-tools-vendor-journal-run = { path = "../journal-run" }
+oer-analysis-riscv-execute = { path = "../../../analysis/riscv-execute" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }

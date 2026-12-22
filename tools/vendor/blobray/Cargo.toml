@@ -14,8 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 oer-tools-chip-facts = { path = "../../chip/facts" }
-oer-tools-analysis-cli = { path = "../../analysis/cli" }
-oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
+oer-analysis-cli = { path = "../../../analysis/cli" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }

@@ -322,7 +322,7 @@ pub trait Locate {
     fn locate(&self, address: Address<Space>) -> Vec<String>;
 }
 
-impl Locate for oer_tools_analysis_elf::dwarf::Symbolizer {
+impl Locate for oer_analysis_elf::dwarf::Symbolizer {
     fn locate(&self, address: Address<Space>) -> Vec<String> {
         self.frames(address)
             .map(|frames| {
@@ -369,14 +369,14 @@ fn source(locate: &impl Locate, site: Address<Space>, root: &Path) -> Vec<String
 /// The length of the instruction at `address` in an executable segment
 /// of `elf`.
 fn instruction_length(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
+    elf: &oer_analysis_elf::Executable<'_>,
     address: Address<Space>,
 ) -> Option<u32> {
     let half = elf
         .segments()
         .filter(|segment| segment.executable)
         .find_map(|segment| segment.bytes(u64::from(address.get()), 2))?;
-    let length = oer_tools_analysis_riscv_decode::length(*half.first()?).ok()?;
+    let length = oer_analysis_riscv_decode::length(*half.first()?).ok()?;
     u32::try_from(length.bytes()).ok()
 }
 
@@ -388,7 +388,7 @@ pub fn copies(
     root: &Path,
     roots: Option<&[Root]>,
 ) -> Result<recorded::Copies> {
-    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let elf = oer_analysis_elf::Executable::read(&image.elf)?;
     let code = |address: Address<Space>| recorded::Code {
         name: image.names.label(address).map_or_else(
             || format!("{address:#010x}"),
@@ -461,8 +461,8 @@ pub(crate) fn part(
     root: &Path,
     roots: Option<&[Root]>,
 ) -> Result<recorded::Copies> {
-    let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
-    let hot = crate::sections::hot_code(&oer_tools_analysis_elf::Executable::read(&image.elf)?);
+    let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
+    let hot = crate::sections::hot_code(&oer_analysis_elf::Executable::read(&image.elf)?);
     let sites = sites(image, &hot, roots);
     copies(image, &sites, &symbolizer, root, roots)
 }

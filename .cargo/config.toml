@@ -1,5 +1,5 @@
 [alias]
-# The captured binary analysis tool (tools/analysis/blobray-README.md).
+# The captured binary analysis tool (analysis/blobray-README.md).
 blobray = "run --quiet --profile tools -p oer-tools-vendor-blobray --"
 # The register tool: validate the register model, print what the builds render
 # and run the register checks (tools/registers/generate/README.md).

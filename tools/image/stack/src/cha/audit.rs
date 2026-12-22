@@ -3,12 +3,12 @@ use super::locations::Locations;
 use super::{Field, TypeFacts};
 use crate::Analysis;
 use crate::image::{length, widened};
+use oer_analysis_riscv_decode::{IntegerOp, Length};
+use oer_analysis_riscv_lift::RiscvDecoder;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::facts::{ImageFacts, addresses::TargetValue};
+use oer_analysis_riscv_program::rv32::Role;
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_riscv_decode::{IntegerOp, Length};
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::TargetValue};
-use oer_tools_analysis_riscv_program::rv32::Role;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The missing proof for one address use. These are analysis outcomes, not
@@ -88,7 +88,7 @@ pub struct FunctionPointerAudit<'a, 'elf> {
 struct AddressUse {
     index: usize,
     site: Address<Image>,
-    section: oer_tools_analysis_elf::SectionIndex,
+    section: oer_analysis_elf::SectionIndex,
     role: Role,
     exact: bool,
 }
@@ -239,9 +239,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                         let low_use = AddressUse {
                             index: low_index,
                             site: widened(low.offset),
-                            section: oer_tools_analysis_elf::SectionIndex::new(
-                                low.section as usize,
-                            ),
+                            section: oer_analysis_elf::SectionIndex::new(low.section as usize),
                             role: Role::PcRelativeLow,
                             exact: high_use.exact,
                         };
@@ -685,7 +683,7 @@ pub(super) fn lifetime(
                     kind: MemoryKind::Store,
                     base,
                     displacement,
-                    width: oer_tools_analysis_riscv_decode::Width::Word,
+                    width: oer_analysis_riscv_decode::Width::Word,
                     source: Some(source),
                     ..
                 } if source == register && base != register => {

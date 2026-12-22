@@ -26,7 +26,7 @@ impl FrameAudit {
         for function in &image.functions {
             for alias in &function.names {
                 names
-                    .entry(oer_tools_analysis_elf::demangle(alias))
+                    .entry(oer_analysis_elf::demangle(alias))
                     .or_default()
                     .insert(function.address.get());
             }

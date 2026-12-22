@@ -8,11 +8,11 @@
 use super::audit::{Code, lifetime};
 use crate::dwarf::locations::LocationQueries;
 use crate::image::{length, widened};
+use oer_analysis_riscv_decode::IntegerOp;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::rv32::Role;
 use oer_portable_address_space::Offset;
-use oer_tools_analysis_riscv_decode::IntegerOp;
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
-use oer_tools_analysis_riscv_program::rv32::Role;
 
 /// The location queries of `image`, for [`crate::read_locations`] of the
 /// same ELF.

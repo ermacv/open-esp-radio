@@ -75,7 +75,7 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
                     observation(std::slice::from_ref(&record))
                         .open_graph
                         .closed(),
-                    oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
+                    oer_analysis_riscv_analysis::closes_local_graph(&record),
                     "{record:?}",
                 );
             }
@@ -96,7 +96,7 @@ fn closed_graph_keeps_the_shared_contract_for_every_edge_and_gap() {
             observation(std::slice::from_ref(&record))
                 .open_graph
                 .closed(),
-            oer_tools_analysis_riscv_analysis::closes_local_graph(&record),
+            oer_analysis_riscv_analysis::closes_local_graph(&record),
         );
     }
     assert!(observation(&[]).open_graph.closed());

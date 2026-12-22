@@ -10,7 +10,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
 };
 use oer_tools_test_journal::{Answers, JournalLog};
 
-use oer_tools_analysis_journal_run::planes::{self, Asked, Mark};
+use oer_tools_vendor_journal_run::planes::{self, Asked, Mark};
 
 use crate::{registration::Models, span::Analog};
 
