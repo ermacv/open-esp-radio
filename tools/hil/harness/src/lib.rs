@@ -74,6 +74,7 @@ mod examine;
 mod fakes;
 mod finish;
 mod keys;
+mod profile;
 mod run;
 mod source;
 mod stand;
@@ -372,16 +373,40 @@ impl<'a> DeviceCx<'a> {
         if let Some(request_id) = self.unconfirmed {
             return Err(CallError::Unconfirmed { request_id });
         }
-        let Some(link) = self.dut.link() else {
-            return Err(CallError::Link(oer_tools_hil_link::LinkError::Transport(
-                format!("the device under test `{}` has no link", self.role),
-            )));
-        };
-        let result = link.call(&self.boot, request, timeout);
+        let posted = self.linked()?.post(&self.boot, request)?;
+        let result = self.answered(posted, timeout);
         if let Err(CallError::Unconfirmed { request_id }) = result {
             self.unconfirmed = Some(request_id);
         }
         result
+    }
+
+    /// The response to `posted` within `timeout`; the case's profile, when it
+    /// has one, is taken between the waits.
+    fn answered<E: Endpoint>(
+        &mut self,
+        mut posted: Posted<E>,
+        timeout: Duration,
+    ) -> Result<E::Response, CallError> {
+        let mut left = timeout;
+        while left > profile::SLICE && self.dut.collect(&self.boot) == dut::Collected::Profiled {
+            match self.linked()?.poll(&self.boot, posted, profile::SLICE) {
+                Ok(result) => return result,
+                Err(waiting) => posted = waiting,
+            }
+            left = left.saturating_sub(profile::SLICE);
+        }
+        self.linked()?.wait(&self.boot, posted, left)
+    }
+
+    /// The link, for a request.
+    fn linked(&self) -> Result<&Link, CallError> {
+        self.dut.link().ok_or_else(|| {
+            CallError::Link(oer_tools_hil_link::LinkError::Transport(format!(
+                "the device under test `{}` has no link",
+                self.role
+            )))
+        })
     }
 
     /// [`DeviceCx::request`] with its errors as the case's failure: a
@@ -417,8 +442,7 @@ impl<'a> DeviceCx<'a> {
         posted: Posted<E>,
         timeout: Duration,
     ) -> Result<E::Response, Failure> {
-        let link = self.link()?;
-        let result = link.wait(&self.boot, posted, timeout);
+        let result = self.answered(posted, timeout);
         if !matches!(result, Err(CallError::Unconfirmed { .. })) {
             self.unconfirmed = None;
         }
@@ -506,6 +530,16 @@ struct Arguments {
     /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Print which functions each device's hart was in during each case, by a
+    /// tick every so many microseconds. The image serves `profile/sampler`.
+    #[arg(
+        long,
+        value_name = "MICROS",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "250"
+    )]
+    profile: Option<u32>,
 }
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
@@ -575,11 +609,23 @@ fn scenario_main(
                 .map(stand::SessionDevice::take_link)
                 .collect::<Vec<_>>();
             let (run, links) = {
+                let root = session.root().to_owned();
                 let devices: &[stand::SessionDevice] = session.devices();
+                // The code of each device, whose functions a profile names.
+                let codes = devices
+                    .iter()
+                    .map(|device| {
+                        arguments.profile?;
+                        profile::code(&root, device.chip(), device.elfs())
+                            .inspect_err(|error| eprintln!("hil: no profile: {error}"))
+                            .ok()
+                    })
+                    .collect::<Vec<_>>();
                 let mut duts = devices
                     .iter()
                     .zip(links)
-                    .map(|(device, link)| {
+                    .zip(&codes)
+                    .map(|((device, link), code)| {
                         dut::Dut::new(
                             link,
                             device.board(),
@@ -588,6 +634,12 @@ fn scenario_main(
                             dut::RECONNECT,
                         )
                         .with_images(device.images())
+                        .with_profile(
+                            arguments
+                                .profile
+                                .zip(code.as_ref())
+                                .map(|(period, code)| profile::Profile::new(period, code)),
+                        )
                     })
                     .collect::<Vec<_>>();
                 let run = run::cases(

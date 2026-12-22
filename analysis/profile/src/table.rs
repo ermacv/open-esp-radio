@@ -131,7 +131,7 @@ impl Table {
     /// # Errors
     ///
     /// [`Code::at`]'s.
-    pub fn of(account: Account, samples: &[Sample], code: &impl Code) -> Result<Self> {
+    pub fn of<C: Code + ?Sized>(account: Account, samples: &[Sample], code: &C) -> Result<Self> {
         let mut counts: BTreeMap<(u8, Option<String>), Count> = BTreeMap::new();
         for sample in samples {
             let site = code.at(sample.pc)?;
@@ -198,10 +198,10 @@ impl Table {
 
 /// The function that `back` returns into, unless it is `function` itself: the
 /// register then holds the return from its own last call.
-fn caller(
+fn caller<C: Code + ?Sized>(
     function: &str,
     back: Address<oer_portable_address_space::Image>,
-    code: &impl Code,
+    code: &C,
 ) -> Result<Option<String>> {
     // The call before it: a call that never returns may be its function's
     // last instruction.

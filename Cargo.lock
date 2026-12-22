@@ -1916,6 +1916,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-services-profile"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
+ "postcard",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
 name = "oer-hil-services-radio-pair"
 version = "0.1.0"
 dependencies = [
@@ -3465,6 +3477,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-analysis-elf",
+ "oer-analysis-profile",
+ "oer-hil-services-profile",
  "oer-portable-address-space",
  "oer-protocols-hil-protocol",
  "oer-tools-hil-link",
@@ -3477,6 +3491,7 @@ dependencies = [
  "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-pins-artifacts",
  "oer-tools-repository-checkout",
  "postcard-schema",
  "serde",
