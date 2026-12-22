@@ -1159,9 +1159,9 @@ impl Joining {
         {
             return None;
         }
-        self.length
-            .with(u32::from(record.psdu), self.minimum)
-            .filter(|length| length.octets() <= self.limit.octets())
+        let empty = self.length.empty_delimiters(self.minimum);
+        let length = self.length.with(empty, record.psdu);
+        (length.octets() <= self.limit.octets()).then_some(length)
     }
 
     /// `record` joins when it fits: counted.
@@ -1243,7 +1243,6 @@ where
             && let phy = rate.rate().get()
             // The port aggregates at the rate, as its type says.
             && let Ok(longest) = self.ampdu.max_length.at(phy)
-            && let Some(length) = AmpduLength::of_head(u32::from(head.psdu))
         {
             let protection = policy.every_he_txop_protection(phy);
             let minimum = rate.minimum_subframe(ht.spacing);
@@ -1265,7 +1264,7 @@ where
                 ),
                 minimum: minimum.octets(),
                 count: 1,
-                length,
+                length: AmpduLength::of_head(head.psdu),
             };
             if joining.with(next).is_some() {
                 self.head = Head::Joining(joining);

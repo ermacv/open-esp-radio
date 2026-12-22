@@ -155,11 +155,13 @@ fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
     let entry = WifiTxMetadataEntry::new(&installation.buffers.at[0].entry);
     assert!(entry.control().single());
     assert_eq!(entry.delimiters().deli_num(), 3);
+    assert_eq!(entry.delimiters().cbw40_deli_num(), 3);
     assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + 4);
     installation.publish(Index::FIRST, TxPublication::default());
     let entry = WifiTxMetadataEntry::new(&installation.buffers.at[0].entry);
     assert!(!entry.control().single());
     assert_eq!(entry.delimiters().deli_num(), 0);
+    assert_eq!(entry.delimiters().cbw40_deli_num(), 0);
 }
 
 #[test]

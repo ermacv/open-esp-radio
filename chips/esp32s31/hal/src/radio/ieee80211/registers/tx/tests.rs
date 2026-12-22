@@ -577,10 +577,20 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
 /// An HT publication carries its rate's guard interval and channel width
 /// into HT-SIG, and the width into PLCP1, for each of the two values.
 #[test]
-fn an_ht_publication_carries_its_guard_interval_and_width() {
-    for (guard_interval, channel_width) in [
-        (GuardInterval::Short, HtChannelWidth::Mhz40),
-        (GuardInterval::Normal, HtChannelWidth::Mhz20),
+fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
+    for (guard_interval, channel_width, minimum, lane) in [
+        (
+            GuardInterval::Short,
+            HtChannelWidth::Mhz40,
+            U32::constant::<300>(),
+            300,
+        ),
+        (
+            GuardInterval::Normal,
+            HtChannelWidth::Mhz20,
+            U32::constant::<13>(),
+            20,
+        ),
     ] {
         let dma = head();
         let program = MacHtTxProgram::new(MacHtTxParameters {
@@ -599,7 +609,7 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
             length: MacHtLength::octets(NonZeroU16::new(1500).expect("not zero")),
             data_power_primary: MacTxPowerCode::new(0x31),
             data_power_alternate: MacTxPowerCode::new(0x32),
-            protection_spacing: MacHtProtectionSpacing::Density0To4,
+            minimum_mpdu_length: MacMinimumMpduLength::octets(minimum),
             txop: crate::types::MacTxop::None,
             queue: queue_settings(),
         });
@@ -620,6 +630,20 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
             oer_chips_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding
         );
         assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
+        // The three lanes alike, never below the vendor's least.
+        let lanes = owners
+            .registers
+            .mac
+            .wifi_mac_tx_queue_control
+            .read_protection(bank);
+        assert_eq!(
+            [
+                lanes.minimum_mpdu_length_cbw20().get(),
+                lanes.minimum_mpdu_length_cbw40().get(),
+                lanes.minimum_mpdu_length_cbw80().get(),
+            ],
+            [lane; 3]
+        );
     }
 }
 
@@ -675,7 +699,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             software_he_control: None,
             data_power_primary: MacTxPowerCode::new(0x31),
             data_power_alternate: MacTxPowerCode::new(0x32),
-            protection_spacing: MacHeMinimumMpduLength::octets(U32::ZERO),
+            minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
             queue: queue_settings(),
         });
         // Every word reads ones before: each field is written, not kept.

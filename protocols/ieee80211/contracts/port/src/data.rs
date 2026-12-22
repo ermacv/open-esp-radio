@@ -282,10 +282,8 @@ pub struct AggregatePpdu<'id, K> {
     /// The least octets from one subframe's start to the next's, the
     /// recipient's spacing at the aggregate's rate: the aggregate's length
     /// was counted with it, and the port sends the empty delimiters it asks
-    /// after every subframe but the last, by the same
-    /// [`empty_delimiters`](oer_protocols_ieee80211_wire::ampdu::empty_delimiters)
-    /// and
-    /// [`length_after_append`](oer_protocols_ieee80211_wire::ampdu::length_after_append).
+    /// after every subframe but the last, counted by the same
+    /// [`AmpduLength`](oer_protocols_ieee80211_wire::ampdu::AmpduLength).
     pub minimum: MinimumSubframe<K>,
     /// The control exchange that protects the aggregate, as the upper MAC's
     /// policy decided it this publication.

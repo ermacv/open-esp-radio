@@ -22,8 +22,8 @@ use crate::radio::ieee80211::registers::{
 
 mod quantities;
 pub use quantities::{
-    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeMinimumMpduLength,
-    MacHeSpatialReuse, MacHtLength, MacLegacyLength, MacTxDescriptorCount, MacTxKey,
+    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeSpatialReuse,
+    MacHtLength, MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey,
     MacTxPowerCode, MacTxTimeout,
 };
 
@@ -440,29 +440,6 @@ pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::{
     FecCoding, GuardInterval, HtChannelWidth, RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacHtProtectionSpacing {
-    Density0To4,
-    Density5,
-    Density6,
-    Density7,
-}
-
-impl MacHtProtectionSpacing {
-    /// The spacing as the minimum-MPDU-length fields hold it.
-    const fn register_value(
-        self,
-    ) -> U32<{ oer_chips_esp32s31_pac::wifi_mac::protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>
-    {
-        match self {
-            Self::Density0To4 => U32::constant::<20>(),
-            Self::Density5 => U32::constant::<40>(),
-            Self::Density6 => U32::constant::<76>(),
-            Self::Density7 => U32::constant::<148>(),
-        }
-    }
-}
-
 /// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHtTxFormat {
@@ -520,7 +497,7 @@ pub struct MacHtTxParameters {
     pub length: MacHtLength,
     pub data_power_primary: MacTxPowerCode,
     pub data_power_alternate: MacTxPowerCode,
-    pub protection_spacing: MacHtProtectionSpacing,
+    pub minimum_mpdu_length: MacMinimumMpduLength,
     pub txop: crate::types::MacTxop,
     pub queue: MacTxQueueSettings,
 }
@@ -632,7 +609,7 @@ pub struct MacHeTxParameters {
     pub software_he_control: Option<u32>,
     pub data_power_primary: MacTxPowerCode,
     pub data_power_alternate: MacTxPowerCode,
-    pub protection_spacing: MacHeMinimumMpduLength,
+    pub minimum_mpdu_length: MacMinimumMpduLength,
     pub queue: MacTxQueueSettings,
 }
 
@@ -1365,7 +1342,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_descriptor_count_a_copy(count);
         });
 
-        let spacing = parameters.protection_spacing.register_value();
+        let spacing = parameters.minimum_mpdu_length.ht_field();
         let control_bank = &mut self.mac.wifi_mac_tx_queue_control;
         control_bank.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing);
@@ -1515,7 +1492,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
-        let spacing = parameters.protection_spacing.field();
+        let spacing = parameters.minimum_mpdu_length.field();
         self.mac
             .wifi_mac_tx_queue_control
             .modify_protection(bank, |w| {

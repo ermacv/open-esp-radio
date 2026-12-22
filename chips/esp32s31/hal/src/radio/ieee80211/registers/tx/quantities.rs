@@ -343,20 +343,37 @@ impl MacHeSpatialReuse {
     }
 }
 
-/// The least octets an MPDU of an HE A-MPDU carries before the next
-/// starts, the spacing the MAC pads to at 20 MHz:
-/// `PROTECTION.MINIMUM_MPDU_LENGTH_CBW20`.
+/// The least octets from one MPDU's start to the next's in an A-MPDU, which
+/// the three lanes of `PROTECTION` hold: the empty delimiters of its frames'
+/// TX metadata entries are counted with the same number
+/// (`BLOB_LIBPP_HE_DELIMITER_SPACING`,
+/// `HIL_OPEN_HE20_MCS9_EMPTY_DELIMITERS_2026_07_29`).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct MacHeMinimumMpduLength(U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>);
+pub struct MacMinimumMpduLength(U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>);
 
-impl MacHeMinimumMpduLength {
+impl MacMinimumMpduLength {
     /// `octets` octets.
     pub const fn octets(octets: U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>) -> Self {
         Self(octets)
     }
 
+    /// The octets as an HE PPDU's lanes hold them.
     pub(super) const fn field(self) -> U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> {
         self.0
+    }
+
+    /// The octets as an HT PPDU's lanes hold them: at least the vendor's
+    /// least value. No QoS MPDU is a shorter subframe (a delimiter, a header
+    /// of 26 octets and an FCS), so it asks no empty delimiter.
+    ///
+    /// SOURCE: `BLOB_LIBPP_TRC_AMPDU_PARAM`: the spacing codes 0 to 4 are 20.
+    pub(super) const fn ht_field(self) -> U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> {
+        const LEAST: U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> = U32::constant::<20>();
+        if self.0.get() < LEAST.get() {
+            LEAST
+        } else {
+            self.0
+        }
     }
 }
 

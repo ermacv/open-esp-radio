@@ -410,14 +410,14 @@ where
         tally.seen = tally.seen.counted((record.peer, record.tid));
         tally.psdu = tally.psdu.saturating_add(u32::from(record.psdu));
         if let Sent::Aggregate { plan, .. } = &self.sent {
-            let psdu = u32::from(record.psdu);
             // The chain's frames in its order, at the minimum it went with:
-            // the length its publication counted. A laid PSDU is not empty
-            // and a chain's 64 of them fit a `u32`, so none is left out.
-            tally.ampdu = match tally.ampdu {
-                None => AmpduLength::of_head(psdu),
-                Some(length) => length.with(psdu, plan.minimum.octets()).or(Some(length)),
-            };
+            // the length its publication counted.
+            tally.ampdu = Some(match tally.ampdu {
+                None => AmpduLength::of_head(record.psdu),
+                Some(length) => {
+                    length.with(length.empty_delimiters(plan.minimum.octets()), record.psdu)
+                }
+            });
         }
         let (now, retry, edca) = match self.settling {
             Settling::Running { now, retry, edca } => (now, retry, edca),

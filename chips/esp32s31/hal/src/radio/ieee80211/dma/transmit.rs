@@ -155,7 +155,8 @@ pub struct TxBufferBytes<'b, const BYTES: usize> {
 pub struct TxPublication {
     /// `SINGLE`: the frame's container.
     pub container: TxContainer,
-    /// `DELI_NUM`: each subframe's delimiters beyond one, in an aggregate.
+    /// `DELI_NUM` and `CBW40_DELI_NUM`: the frame's empty delimiters, in an
+    /// aggregate. Its last frame has none.
     pub delimiters: TxExtraDelimiters,
 }
 
@@ -169,8 +170,9 @@ pub enum TxContainer {
     HeSingleMpdu,
 }
 
-/// The count of delimiters each subframe of an aggregate carries beyond
-/// one: the entry's eight-bit `DELI_NUM`, every value of which is a count.
+/// The count of delimiters a subframe of an aggregate carries beyond one,
+/// the empty ones after its MPDU: the entry's eight-bit `DELI_NUM` and
+/// `CBW40_DELI_NUM`, every value of which is a count.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TxExtraDelimiters(u8);
 
@@ -320,9 +322,14 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
             TxContainer::Mpdu => entry.control().without_single(),
             TxContainer::HeSingleMpdu => entry.control().with_single(),
         };
+        // Both widths' counts alike: a chain goes at one width, whose count
+        // its rate gave.
+        // SOURCE: the ROM's `ppProcTxSecFrame`, +0x124 and +0x128, stores
+        // one count in both octets (`BLOB_LIBPP_TX_METADATA_ENTRY_20261117`).
         let delimiters = entry
             .delimiters()
-            .with_deli_num(publication.delimiters.get());
+            .with_deli_num(publication.delimiters.get())
+            .with_cbw40_deli_num(publication.delimiters.get());
         entry.set_control(control);
         entry.set_delimiters(delimiters);
     }
