@@ -1750,7 +1750,8 @@ fn the_heaviest_group_is_found_with_no_socket_in_it() {
 fn a_pool_keeps_as_many_groups_as_it_can() {
     with_local_network(|right| {
         let (mut pool, _) = claimed(right);
-        for _ in 1..GROUPS {
+        // Two are every pool's: the shared one and the streams'.
+        for _ in 2..GROUPS {
             pool.group(1).unwrap();
         }
         assert_eq!(pool.group(1), Err(GroupsFull));

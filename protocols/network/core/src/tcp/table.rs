@@ -4,6 +4,8 @@
 //! SOURCE: RFC 9293, 3.5.3 (Reset Processing), 3.6.1 (TIME-WAIT) and 3.10;
 //! RFC 6056, 3.3.3 for a connection's port.
 
+use core::marker::PhantomData;
+
 use heapless::Vec;
 use oer_portable_bounded::Index;
 use oer_portable_time::{Duration, Instant};
@@ -25,8 +27,8 @@ use crate::tcp::connection::{
     Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, State, Stores,
 };
 use crate::tcp::{
-    BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
-    TcpTerms,
+    BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceiveStore, ReceivedText, Secret,
+    SendStore, TcpTerms, WindowBlocks,
 };
 
 /// SOURCE: RFC 6056, 3.2: the first port that is nobody's by right.
@@ -194,6 +196,9 @@ pub struct ListenOptions {
     /// [`Core::accept`](crate::Core::accept). A SYN past them takes the place
     /// of the port's oldest handshake.
     pub waiting: u8,
+    /// The window of each until it is accepted: so much memory a peer may
+    /// take that nobody has asked for yet.
+    pub window: WindowBlocks,
     /// Each connection's.
     pub connection: ConnectionOptions,
 }
@@ -330,6 +335,15 @@ pub enum Progress {
     Ended(End),
 }
 
+/// What a connection holds of its application's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stored {
+    /// Blocks given and not acknowledged whole.
+    pub given: usize,
+    /// Octets received in order and not read.
+    pub unread: Span,
+}
+
 /// A connection's end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct End {
@@ -387,6 +401,7 @@ pub struct Wanted {
     pub(crate) remote: Remote,
     pub(crate) hop: Ipv4Address,
     pub(crate) options: ConnectionOptions,
+    pub(crate) window: WindowBlocks,
 }
 
 /// Which segment a grant names.
@@ -467,6 +482,16 @@ impl<
             ends: 0,
             opens: 0,
         }
+    }
+
+    fn at(
+        &self,
+        id: &ConnectionId<B>,
+    ) -> Result<&Place<'m, B, SIZE, BLOCKS, CELLS>, StaleConnection> {
+        self.places
+            .get(usize::from(id.place))
+            .filter(|place| place.standing.serial() == Some(id.serial))
+            .ok_or(StaleConnection)
     }
 
     fn of(
@@ -656,7 +681,6 @@ impl<
             segment,
             sum,
             segment_size: reached.segment_size,
-            first_window: Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span(),
             delayed_ack: self.terms.delayed_ack(),
         };
         if self.completes(reached, pair, &arrival, pool, serials)? == After::Done {
@@ -816,13 +840,46 @@ impl<
                 listener,
                 pair,
                 station: reached.from,
-                opening: Opening::answering(reached.now, number, knock.syn),
+                opening: Opening::answering(
+                    reached.now,
+                    number,
+                    ReceiveStore::<B, SIZE, CELLS>::most(options.window),
+                    knock.syn,
+                ),
             })
             .map_err(|_| Told::OpeningDropped)?;
         if full {
             return Err(Told::OpeningDropped);
         }
         Ok(())
+    }
+
+    /// The oldest connection of the listener nobody was given yet: it is the
+    /// application's now.
+    fn oldest(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
+        if !self.listeners.iter().any(|heard| heard.serial == id.serial) {
+            return Err(StaleListener);
+        }
+        let oldest = (0_u8..)
+            .zip(&mut self.places)
+            .filter_map(|(at, place)| match &mut place.standing {
+                Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
+                    Some((at, running))
+                }
+                _ => None,
+            })
+            .min_by_key(|(_, running)| running.serial);
+        Ok(oldest.map(|(place, running)| {
+            running.holder = Holder::Application;
+            Accepted {
+                connection: ConnectionId {
+                    place,
+                    serial: running.serial,
+                    brand: PhantomData,
+                },
+                remote: running.pair.remote,
+            }
+        }))
     }
 
     fn free_places(&self) -> usize {
@@ -1132,6 +1189,12 @@ pub trait Streams<'m, B, const SIZE: usize>: sealed::Streams<'m, B, SIZE> {}
 pub trait Connects<'m, B, const SIZE: usize>:
     Streams<'m, B, SIZE> + sealed::Connects<'m, B, SIZE>
 {
+    /// Connections at once.
+    const PLACES: usize;
+    /// Blocks a connection may have given and not acknowledged.
+    const BLOCKS: usize;
+    /// Blocks of a connection's window.
+    const CELLS: usize;
 }
 
 impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {}
@@ -1164,6 +1227,9 @@ impl<
 > Connects<'m, B, SIZE>
     for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
 {
+    const PLACES: usize = PLACES;
+    const BLOCKS: usize = BLOCKS;
+    const CELLS: usize = CELLS;
 }
 
 pub(crate) mod sealed {
@@ -1178,14 +1244,14 @@ pub(crate) mod sealed {
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
         EndRefused, HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening,
         NoSegment, NoTcp, Progress, Reached, Read, ReadRefusal, Running, Says, SegmentFrame,
-        SegmentText, StaleConnection, StaleListener, Standing, Told, Wanted, Which, WriteRefusal,
-        WriteRefused,
+        SegmentText, StaleConnection, StaleListener, Standing, Stored, Told, Wanted, Which,
+        WriteRefusal, WriteRefused,
     };
-    use crate::block::{Block, Pool};
+    use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
     use crate::serial::{Serial, Serials};
     use crate::tcp::connection::{Cut, Hears, Owes, Speaks, State, Works};
-    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair};
+    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, ReceiveStore, WindowBlocks};
 
     /// What the core asks of its connections. The names in it are public in
     /// private modules, so nobody outside this crate can call it.
@@ -1256,8 +1322,15 @@ pub(crate) mod sealed {
             options: ListenOptions,
             serial: Serial,
         ) -> Result<ListenerId<B>, ListenRefused>;
-        /// The oldest connection of the listener nobody was given yet.
-        fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener>;
+        /// The oldest connection of the listener nobody was given yet: its
+        /// window may grow to `window`.
+        fn accept<const N: usize>(
+            &mut self,
+            id: &ListenerId<B>,
+            window: WindowBlocks,
+            segment_size: u16,
+            pool: &Pool<'m, B, SIZE, N>,
+        ) -> Result<Option<Accepted<B>>, StaleListener>;
         /// End the listener, its handshakes and the connections nobody was
         /// given: `Ok(Err(_))` if a peer could not be told.
         fn unlisten<const N: usize>(
@@ -1306,6 +1379,7 @@ pub(crate) mod sealed {
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> Result<(End, Result<(), Told>), StaleConnection>;
         fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection>;
+        fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection>;
         fn take_end<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
@@ -1540,7 +1614,7 @@ pub(crate) mod sealed {
             self.halves
                 .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
             for place in &mut self.places {
-                let free = pool.free();
+                let free = pool.free_for(Group::streams());
                 if let Standing::Running(running) = &mut place.standing
                     && let Err(ending) = running.state.tick(
                         now,
@@ -1608,6 +1682,13 @@ pub(crate) mod sealed {
         fn retire<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
             self.end_all(pool, |_| Some(Ending::Retired));
             for place in &mut self.places {
+                // Its holder read not all of it, and now never will: it does
+                // not hear that it has everything.
+                if let Standing::Ended { ending, .. } = &mut place.standing
+                    && place.stores.receive.unread() != Span::ZERO
+                {
+                    *ending = Ending::Retired;
+                }
                 place.stores.receive.release(pool);
             }
             self.answers.clear();
@@ -1654,30 +1735,32 @@ pub(crate) mod sealed {
             })
         }
 
-        fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
-            if !self.listeners.iter().any(|heard| heard.serial == id.serial) {
-                return Err(StaleListener);
+        fn accept<const N: usize>(
+            &mut self,
+            id: &ListenerId<B>,
+            window: WindowBlocks,
+            segment_size: u16,
+            pool: &Pool<'m, B, SIZE, N>,
+        ) -> Result<Option<Accepted<B>>, StaleListener> {
+            let accepted = self.oldest(id)?;
+            if let Some(accepted) = &accepted
+                && let Ok(place) = self.of(&accepted.connection)
+                && let Standing::Running(Running {
+                    state: State::Open(open),
+                    ..
+                }) = &mut place.standing
+            {
+                place
+                    .stores
+                    .receive
+                    .grow(ReceiveStore::<B, SIZE, CELLS>::most(window));
+                open.widen(
+                    &mut place.stores,
+                    segment_size,
+                    pool.free_for(Group::streams()),
+                );
             }
-            let oldest = (0_u8..)
-                .zip(&mut self.places)
-                .filter_map(|(at, place)| match &mut place.standing {
-                    Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
-                        Some((at, running))
-                    }
-                    _ => None,
-                })
-                .min_by_key(|(_, running)| running.serial);
-            Ok(oldest.map(|(place, running)| {
-                running.holder = Holder::Application;
-                Accepted {
-                    connection: ConnectionId {
-                        place,
-                        serial: running.serial,
-                        brand: PhantomData,
-                    },
-                    remote: running.pair.remote,
-                }
-            }))
+            Ok(accepted)
         }
 
         fn unlisten<const N: usize>(
@@ -1693,7 +1776,7 @@ pub(crate) mod sealed {
                 .position(|heard| heard.serial == id.serial)
                 .ok_or(StaleListener)?;
             let mut told = Ok(());
-            while let Some(Accepted { connection, .. }) = self.accept(&id)? {
+            while let Some(Accepted { connection, .. }) = self.oldest(&id)? {
                 // It was just named, so it is not stale.
                 if let Ok((_, reset)) = self.abort(connection, &station, serials, pool) {
                     told = told.and(reset);
@@ -1725,6 +1808,7 @@ pub(crate) mod sealed {
                 remote,
                 hop,
                 options,
+                window,
             } = wanted;
             let pair = self.pair(local, remote);
             let number = self.secret.first_number(now, &pair);
@@ -1740,7 +1824,7 @@ pub(crate) mod sealed {
                 through: hop,
                 options,
                 holder: Holder::Application,
-                state: State::open(now, number),
+                state: State::open(now, number, ReceiveStore::<B, SIZE, CELLS>::most(window)),
             });
             // The place was a handshake's to come: the oldest gives way.
             if self.halves.len() > self.free_places() {
@@ -1805,7 +1889,11 @@ pub(crate) mod sealed {
                 ..
             }) = &mut place.standing
             {
-                open.widen(&mut place.stores, segment_size, pool.free());
+                open.widen(
+                    &mut place.stores,
+                    segment_size,
+                    pool.free_for(Group::streams()),
+                );
             }
             if let Some(text) = text {
                 return Ok(Read::Text(text));
@@ -1873,12 +1961,16 @@ pub(crate) mod sealed {
             Ok((end, told.map_or(Ok(()), |answer| self.owe(answer))))
         }
 
+        fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
+            let stores = &self.at(id)?.stores;
+            Ok(Stored {
+                given: stores.send.blocks(),
+                unread: stores.receive.unread(),
+            })
+        }
+
         fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
-            let place = self
-                .places
-                .get(usize::from(id.place))
-                .filter(|place| place.standing.serial() == Some(id.serial))
-                .ok_or(StaleConnection)?;
+            let place = self.at(id)?;
             let acknowledged = place.stores.acknowledged;
             Ok(match &place.standing {
                 Standing::Free => return Err(StaleConnection),

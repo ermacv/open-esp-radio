@@ -9192,6 +9192,18 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         "protocols/network/runtime/src/socket.rs::Socket.inbound",
         BY_PUMP,
     ),
+    (
+        "protocols/network/runtime/src/streams/connection.rs::Room.block",
+        CORRECT,
+    ),
+    (
+        "protocols/network/runtime/src/streams/connection.rs::Text.text",
+        CORRECT,
+    ),
+    (
+        "protocols/network/runtime/src/streams/seat.rs::Seat.side",
+        CORRECT,
+    ),
 ];
 
 // ---- S8d: an attribute that silences a lint is listed --------------------

@@ -24,7 +24,7 @@ use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_fram
 use crate::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Connections, End, Ending,
     Interface, LocalNetwork, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
-    Unsent, claim, with_local_network,
+    Unsent, WindowBlocks, claim, with_local_network,
 };
 
 pub const SIZE: usize = 1536;
@@ -56,6 +56,9 @@ pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     user_timeout: Duration::from_millis(PATIENCE),
     closed_window: ClosedWindow::Forever,
 };
+
+/// Every cell of a table.
+pub const WHOLE: WindowBlocks = WindowBlocks::new(CELLS).unwrap();
 
 pub const fn terms() -> TcpTerms {
     match TcpTerms::new(Duration::from_millis(DELAY), Duration::from_millis(REST)) {
@@ -138,17 +141,7 @@ pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'
         let (pool, brand) = claim(right, storage);
         let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
         let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), &mut table);
-        let mut bench = Bench {
-            net,
-            now: 0,
-            events: Dropped::default(),
-            port: 0,
-            iss: 0,
-            next: IRS,
-            got: 0,
-            window: 0xFFFF,
-            neighbor: Neighbor::Answers,
-        };
+        let mut bench = Bench::over(net);
         test(&mut bench);
     });
 }
@@ -218,6 +211,22 @@ pub fn seen(frame: &[u8]) -> Option<Seen> {
         header: segment.fields,
         text: segment.text.to_vec(),
     })
+}
+
+impl<'t, B> Bench<'t, B> {
+    pub fn over(net: Net<'t, B>) -> Self {
+        Self {
+            net,
+            now: 0,
+            events: Dropped::default(),
+            port: 0,
+            iss: 0,
+            next: IRS,
+            got: 0,
+            window: 0xFFFF,
+            neighbor: Neighbor::Answers,
+        }
+    }
 }
 
 impl<B: core::fmt::Debug> Bench<'_, B> {
@@ -387,7 +396,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
 
     pub fn connects_with(&mut self, options: ConnectionOptions) -> ConnectionId<B> {
         self.net
-            .connect(at(self.now), remote(), options)
+            .connect(at(self.now), remote(), options, WHOLE)
             .expect("there is a place")
     }
 
