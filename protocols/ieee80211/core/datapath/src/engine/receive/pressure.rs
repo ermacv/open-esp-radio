@@ -14,11 +14,12 @@
 //! - A unit is delivered when nothing waits and the network has room: lent
 //!   when it may be, else copied; else it waits behind, in the order of its
 //!   moment.
-//! - A newcomer from the ring keeps a place (lent or waiting) only while a
-//!   place stays free after it, the one the control plane passes through:
-//!   at the last place it is copied, when nothing waits and the network can
-//!   copy it, or refused for no place to wait. A unit the reorder lets go
-//!   waits, or is lent, in the place it already holds.
+//! - A unit keeps a place (lent or waiting) only while a place stays free
+//!   beside all that are taken, the one the control plane passes through: in
+//!   the last place it is copied, when nothing waits and the network can
+//!   copy it, or refused for no place to wait. A newcomer from the ring can
+//!   be in it, or, when the reorder keeps the newcomer or lets it go behind
+//!   others, the first unit the reorder lets go.
 //! - A unit that does not decapsulate is refused for its reason when it is
 //!   offered: it never waits and keeps no place past the round.
 //! - A unit that waited `late` from its own moment is refused at the head,
@@ -56,15 +57,13 @@ pub(super) enum Link {
     Held,
 }
 
-/// How a unit offered to the network holds its place.
+/// How what is offered to the network holds its place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Taken {
-    /// It held a place before this round: the reorder let it go.
-    InPlace,
-    /// A newcomer from the ring, its place counted from what is taken
-    /// outside the core (the reorder's retained, `outside`) before it
-    /// joined.
-    Newcomer { outside: usize },
+    /// A unit in a staging place, a newcomer from the ring or one the
+    /// reorder let go, with the places taken outside the core beside it (the
+    /// reorder's retained, `outside`).
+    Place { outside: usize },
     /// It holds none: an MSDU put together from fragments lies in its
     /// context, its units long back.
     Aside,
@@ -188,9 +187,9 @@ impl<H> Pressure<H> {
             .and_then(|waiting| waiting.since.checked_add(self.late))
     }
 
-    /// Whether the reorder may retain one more frame: a place stays free
-    /// for the frame that closes the hole, beside the `retained`, the lent
-    /// and the waiting, of `staging` places.
+    /// Whether the reorder may retain one more frame and let nothing go: a
+    /// place stays free, beside the `retained`, the lent and the waiting, of
+    /// `staging` places.
     pub(super) fn retain_room(&self, retained: usize, staging: usize) -> RetainRoom {
         if self.kept(retained).saturating_add(1) < staging {
             RetainRoom::Free
@@ -243,8 +242,7 @@ impl<H> Pressure<H> {
     /// refused for its reason; a held link's refused; behind
     /// a unit that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
-    /// else it is delivered; a newcomer at the last free place keeps no
-    /// place.
+    /// else it is delivered; one in the last free place keeps no place.
     #[expect(
         clippy::too_many_arguments,
         reason = "the unit, its need, link and place, the port's places, the clock and the room"
@@ -269,10 +267,10 @@ impl<H> Pressure<H> {
             return Decision::Refused(handle, RxRefusal::LinkHeld);
         }
         let place = match taken {
-            Taken::Newcomer { outside } if self.kept(outside).saturating_add(1) >= staging => {
+            Taken::Place { outside } if self.kept(outside).saturating_add(1) >= staging => {
                 Place::Last
             }
-            Taken::InPlace | Taken::Newcomer { .. } | Taken::Aside => Place::Held,
+            Taken::Place { .. } | Taken::Aside => Place::Held,
         };
         if self.waiting.is_empty()
             && let Some(answer) = room_for(need, place, room)
@@ -286,7 +284,7 @@ impl<H> Pressure<H> {
             handle,
             since: now,
             holds: match taken {
-                Taken::InPlace | Taken::Newcomer { .. } => Holds::Place,
+                Taken::Place { .. } => Holds::Place,
                 Taken::Aside => Holds::Nothing,
             },
         };

@@ -15,11 +15,11 @@ use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{MacFirstReset, ResetMac, WifiClocked, WifiClocksOn, WifiCold},
+        client::{MacAtRest, PreparedMac, ResetMac, WifiOn},
         dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::{
-            MAC_COLD_HANDSHAKE_DEADLINE, MacBlockReset, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
-            MacColdStartConfig, MacDelayEntropy, MacPrepared, MacSlowClockCalibration,
+            MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
+            MacColdStartConfig, MacDelayEntropy, MacSlowClockCalibration,
             MacSlowClockCalibrationSource, MacTxPowerSource, initialize_wifi_mac,
         },
         registers::WifiRxDmaRegisters,
@@ -98,6 +98,8 @@ const _: () = {
 pub(crate) type Radio = RadioDomain;
 /// The PHY's guard, over the session's parts.
 pub(crate) type Phy<'p, 'a, 't> = oer_chips_esp32s31_radio_phy::Phy<'p, 'a, RadioTimer<'t>>;
+/// Wi-Fi on over the PHY's guard.
+pub(crate) type On<'r, 'p, 'a, 't> = WifiOn<'r, Phy<'p, 'a, 't>>;
 /// The view of open RF, lent from the guard.
 pub(crate) type RfOpen<'g, 'a, 't> = oer_chips_esp32s31_radio_phy::RfOpen<'g, 'a, RadioTimer<'t>>;
 /// The PHY's one place in the session's frame.
@@ -631,49 +633,84 @@ pub(crate) fn tune(
     Ok(micros_between(began, timer.now()))
 }
 
-/// What stays held for the run beside the radio: coexistence, and the
-/// power and clock words right after Wi-Fi's power-up and clocks.
-pub(crate) struct Held {
-    pub(crate) coex: Option<
-        oer_chips_esp32s31_hal::radio::domain::Coexisting<
-            oer_chips_esp32s31_hal::radio::domain::WifiMember,
-        >,
-    >,
-    pub(crate) powered: crate::pair::PowerReadings,
-}
-
-impl Held {
-    /// Nothing held yet: the place a bring-up writes into.
-    pub(crate) const fn new() -> Self {
-        Self {
-            coex: None,
-            powered: crate::pair::PowerReadings::new(),
-        }
-    }
-}
-
-/// Wi-Fi brought up to its first reset (S0 to S3): the clocked client with
-/// the first reset's proof, the walker's registers by value, the cold
-/// start's sources, the channel tuned, the registered PHY with RF open.
-pub(crate) struct Brought<'p, 'a, 't> {
-    /// The PHY's guard, RF open.
+/// The PHY registered, RF open.
+pub(crate) struct Registered<'p, 'a, 't> {
+    /// The PHY's guard.
     pub(crate) phy: Phy<'p, 'a, 't>,
     /// The polls the registration's future took.
-    pub(crate) register_polls: u32,
+    pub(crate) polls: u32,
     /// The registration's time, in microseconds.
-    pub(crate) register_micros: u32,
-    /// The bring-up's channel selection, in microseconds.
-    pub(crate) channel_micros: u32,
-    /// The DAC the first temperature read after the registration found.
-    pub(crate) temperature_dac: Option<u8>,
-    pub(crate) clocked: WifiClocked,
-    pub(crate) first: MacFirstReset,
-    pub(crate) walker: WifiRxDmaRegisters,
+    pub(crate) micros: u32,
+}
+
+/// What each cold start of the MAC takes.
+pub(crate) struct Cold {
     pub(crate) sources: Sources,
     pub(crate) mac: MacColdStartConfig,
     pub(crate) channel: Ghz2_4Channel,
-    pub(crate) mac_irq: MacInterruptEnable,
+}
+
+impl Cold {
+    /// The inputs of every cold start of a registration, from the PHY's
+    /// guard: data alone, no register is touched. The failure of a channel no
+    /// domain permits.
+    pub(crate) fn of(phy: &mut Phy<'_, '_, '_>, identity: Identity) -> Result<Self, Failure> {
+        let ceiling = Country::new(*b"DE")
+            .ok()
+            .and_then(RegulatoryDomain::of)
+            .and_then(|domain| {
+                domain
+                    .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(CHANNEL))
+                    .ok()
+            })
+            .map(|permitted| {
+                permitted.tx_ceiling(board::wifi_power_limits(
+                    i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
+                    Some(1000),
+                ))
+            })
+            .ok_or((phase::CEILING, 0))?;
+        // The probe's own targets (`crate::transmit_targets`), under the ceiling.
+        let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
+        let events = [
+            MacCoexEvent::Event1,
+            MacCoexEvent::Event3,
+            MacCoexEvent::Event10,
+            MacCoexEvent::Event15,
+        ];
+        let sources = Sources {
+            pti: events.map(|event| MacCoexPti::from(phy.radio().coex_pti(event.coex_event()))),
+            tx_power,
+            delay_random: identity.seed,
+        };
+        let mac = MacColdStartConfig {
+            handshake_deadline: MAC_COLD_HANDSHAKE_DEADLINE,
+            station_address: identity.station,
+            access_point_address: identity.ap,
+        };
+        Ok(Self {
+            sources,
+            mac,
+            channel: CHANNEL,
+        })
+    }
+}
+
+/// Wi-Fi on and its channel tuned for the first time: what the bring-up
+/// answers of it.
+pub(crate) struct TunedIn {
+    /// The channel's selection, in microseconds.
+    pub(crate) channel_micros: u32,
+    /// The DAC the first temperature read after the registration found.
+    pub(crate) temperature_dac: Option<u8>,
+}
+
+/// The addresses and the entropy of the session, its data for its life.
+#[derive(Clone, Copy)]
+pub(crate) struct Identity {
+    pub(crate) seed: u32,
     pub(crate) station: [u8; 6],
+    pub(crate) ap: [u8; 6],
 }
 
 /// The split radio and the PHY's right: the parts the session's frame keeps
@@ -697,13 +734,8 @@ pub(crate) struct Placed<'p> {
 /// The session's parts the bring-up takes beside the radio and the PHY.
 pub(crate) struct Rest {
     pub(crate) wifi: oer_chips_esp32s31_hal::system::root::WifiPartition,
-    pub(crate) coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
-        oer_chips_esp32s31_hal::radio::domain::WifiMember,
-    >,
     pub(crate) mac_irq: MacInterruptEnable,
-    pub(crate) seed: u32,
-    pub(crate) station: [u8; 6],
-    pub(crate) ap: [u8; 6],
+    pub(crate) identity: Identity,
 }
 
 /// Split the radio into `radio_memory`. No register is written.
@@ -720,7 +752,6 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
     let (radio, partitions) = radio.split(radio_memory);
     let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
-        wifi_coex: coex,
         phy: right,
         analog: bus,
         sensor,
@@ -733,11 +764,8 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         power_irq,
         rest: Rest {
             wifi,
-            coex,
             mac_irq,
-            seed,
-            station,
-            ap,
+            identity: Identity { seed, station, ap },
         },
     }
 }
@@ -784,136 +812,81 @@ impl BringUpObserver for Unobserved {
     }
 }
 
-/// Bring Wi-Fi up in the radio system's order: the PHY's registration over
-/// the session's parts, coexistence, power (and the first reset's proof),
-/// the tracking due, RX enable and the channel; `observer` shown each step
-/// its trait names.
-pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
+/// The PHY's registration over the session's parts, `observer` shown the PHY
+/// at rest before it and RF open after it.
+pub(crate) async fn register_observed<'p, 'a, 't, O: BringUpObserver>(
     timer: &RadioTimer<'t>,
     place: &'p mut Place<'a, 't>,
     sensor: &PoweredTemperature<'_>,
-    rest: Rest,
     observer: &mut O,
-    held: &mut Held,
-) -> Result<Brought<'p, 'a, 't>, Failure> {
-    let Rest {
-        wifi,
-        coex,
-        mac_irq,
-        seed,
-        station,
-        ap,
-    } = rest;
+) -> Result<Registered<'p, 'a, 't>, Failure> {
     let _before = timer.tally().take();
     observer.before_registration(place);
     let began = timer.now();
     let registered = register(place, sensor).await;
-    let register_micros = micros_between(began, timer.now());
+    let micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();
-    let (mut phy, register_polls) = registered?;
+    let (mut phy, polls) = registered?;
     observer.registered(&mut phy)?;
-    let coexisting = phy.radio().enter_coex(coex);
-    let (cold, walker) = WifiCold::from_partition(wifi);
-    let powered = cold.power_up(phy.radio());
-    let (clocked, first) = powered.enable_clocks(phy.radio());
+    Ok(Registered { phy, polls, micros })
+}
+
+/// The bring-up under Wi-Fi's level, before the MAC's first reset: the words
+/// just after the power-up and the clocks into `powered`, the tracking due,
+/// the channel, `observer` shown RF open on it.
+pub(crate) async fn tune_in<O: BringUpObserver>(
+    on: &mut On<'_, '_, '_, '_>,
+    timer: &RadioTimer<'_>,
+    sensor: &PoweredTemperature<'_>,
+    observer: &mut O,
+    powered: &mut crate::pair::PowerReadings,
+) -> Result<TunedIn, Failure> {
     // Written where they are held for the run, not carried back by value
     // (tasks/676).
     {
-        let radio = phy.radio();
+        let radio = on.over().radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        crate::pair::power_words_into(
-            &mut held.powered,
-            observed,
-            sensor.observe_power_word(),
-            platform,
-        );
+        crate::pair::power_words_into(powered, observed, sensor.observe_power_word(), platform);
     }
-    held.coex = Some(coexisting);
     let dac = FirstDac::default();
-    let _pass = track_if_due(&mut phy, sensor, timer, &dac)?;
+    let _pass = track_if_due(on.over(), sensor, timer, &dac)?;
     let channel = CHANNEL;
-    let channel_micros = tune(&mut phy, sensor, channel, timer, &dac)?;
-    apart!(observer.tuned(&mut phy, sensor, timer))?;
-    let ceiling = Country::new(*b"DE")
-        .ok()
-        .and_then(RegulatoryDomain::of)
-        .and_then(|domain| {
-            domain
-                .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(channel))
-                .ok()
-        })
-        .map(|permitted| {
-            permitted.tx_ceiling(board::wifi_power_limits(
-                i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
-                Some(1000),
-            ))
-        })
-        .ok_or((phase::CEILING, 0))?;
-    // The probe's own targets (`crate::transmit_targets`), under the ceiling.
-    let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
-    let events = [
-        MacCoexEvent::Event1,
-        MacCoexEvent::Event3,
-        MacCoexEvent::Event10,
-        MacCoexEvent::Event15,
-    ];
-    let sources = Sources {
-        pti: events.map(|event| MacCoexPti::from(phy.radio().coex_pti(event.coex_event()))),
-        tx_power,
-        delay_random: seed,
-    };
-    let mac = MacColdStartConfig {
-        handshake_deadline: MAC_COLD_HANDSHAKE_DEADLINE,
-        station_address: station,
-        access_point_address: ap,
-    };
-    Ok(Brought {
-        phy,
-        register_polls,
-        register_micros,
+    let channel_micros = tune(on.over(), sensor, channel, timer, &dac)?;
+    apart!(observer.tuned(on.over(), sensor, timer))?;
+    Ok(TunedIn {
         channel_micros,
         temperature_dac: dac.get(),
-        clocked,
-        first,
-        walker,
-        sources,
-        mac,
-        channel,
-        mac_irq,
-        station,
     })
 }
 
 /// The cold preparation (S5) with the walker's registers lent, then the
-/// channel (S6), its temperature read's DAC told to `dac`: the
-/// preparation's proof, which the core's opening takes, and the channel's
-/// time in microseconds. A failed preparation gives none.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is one owner the preparation borrows"
-)]
+/// channel (S6), its temperature read's DAC told to `dac`: the prepared MAC
+/// and the channel's time in microseconds. A failure gives the MAC back at
+/// rest: nothing of it was started.
 pub(crate) async fn prepare(
-    clocked: &mut WifiClocked,
-    phy: &mut Phy<'_, '_, '_>,
+    on: &mut On<'_, '_, '_, '_>,
+    mac: ResetMac,
     walker: &mut WifiRxDmaRegisters,
-    sources: &mut Sources,
-    reset: MacBlockReset,
-    mac: MacColdStartConfig,
-    channel: Ghz2_4Channel,
+    cold: &mut Cold,
     timer: &RadioTimer<'_>,
     sensor: &PoweredTemperature<'_>,
     dac: &FirstDac,
-) -> Result<(MacPrepared, u32), Failure> {
-    let (_outcome, prepared) = {
-        let mut hal = clocked.cold_mac_hal(walker);
-        initialize_wifi_mac(reset, sources, &mut hal, timer, mac)
-            .await
-            .map_err(|_| (phase::MAC_COLD, 0))?
+) -> Result<(PreparedMac, u32), (MacAtRest, Failure)> {
+    let (mut mac, reset) = mac.into_cold();
+    let prepared = {
+        let mut hal = mac.hal(walker);
+        initialize_wifi_mac(reset, &mut cold.sources, &mut hal, timer, cold.mac).await
     };
-    let channel_micros = tune(phy, sensor, channel, timer, dac)?;
-    Ok((prepared, channel_micros))
+    let Ok((_outcome, prepared)) = prepared else {
+        return Err((mac.into(), (phase::MAC_COLD, 0)));
+    };
+    let prepared = mac.prepared(prepared);
+    match tune(on.over(), sensor, cold.channel, timer, dac) {
+        Ok(micros) => Ok((prepared, micros)),
+        Err(failure) => Err((prepared.into(), failure)),
+    }
 }
 
 /// The microseconds from `began` to `ended`, saturated.
@@ -961,35 +934,30 @@ pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize> = (
 /// mask is its enable word's holder's: the receiver's port publishes it after
 /// its keeper's start, the sender around its start.
 pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
-    clocked: WifiClocked,
+    prepared: PreparedMac,
     power: PowerMasked<'e>,
-    prepared: MacPrepared,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
 ) -> Begun<'p, 'e, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
-    let (mut access, clocks) = clocked.into_running();
-    let (core, queues) = access.wifi_mac_hal().open_core(prepared);
+    let (mut access, core, queues) = prepared.open_core();
     let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
     access.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(&mut access);
     let power = power.publish(PowerEvents::StationTbtt);
     let enabled = ring.enable_walker(start);
-    let run = MacRun::start(access, clocks, power, &enabled);
+    let run = MacRun::start(access, power, &enabled);
     (run, ring, enabled, queues)
 }
 
 /// What a stop gives back.
 pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
 {
-    /// The MAC, its block reset.
-    pub(crate) access: RadioAccess,
-    /// The proof that its clocks are on.
-    pub(crate) clocks: WifiClocksOn,
-    /// The reset's proof, which the next cold preparation takes.
-    pub(crate) reset: MacBlockReset,
+    /// The MAC, its block reset: the next cold preparation takes it, or it
+    /// goes back at rest.
+    pub(crate) mac: ResetMac,
     /// The reset's transmit part, for the transmit half's retirement.
     pub(crate) transmit: TxStopReset,
     /// The ring's parts, every handle back.
@@ -1001,9 +969,9 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
 }
 
 /// The stop after the MAC bank's mask and the walker's edge: the run's halt,
-/// the block's reset by the radio's domain, the ring's release.
+/// the block's reset by Wi-Fi's level, the ring's release.
 pub(crate) fn stop_after_edge<'p, 'e, B, const BYTES: usize, const N: usize>(
-    radio: &mut Radio,
+    on: &mut On<'_, '_, '_, '_>,
     run: MacRun<'e>,
     bank: &Masked<'_, MacInterruptEnable>,
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
@@ -1014,17 +982,10 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let (halted, power) = run.halt(bank, edge, &cycles);
-    let ResetMac {
-        access,
-        clocks,
-        reset,
-        stopped,
-    } = radio.reset_halted_wifi_mac(halted, WIDTH);
+    let (mac, stopped) = on.reset_halted(halted, WIDTH);
     let (parts, place) = RxRing::release(ring, stopped.receive);
     Stopped {
-        access,
-        clocks,
-        reset,
+        mac,
         transmit: stopped.transmit,
         parts,
         place,
@@ -1047,8 +1008,10 @@ pub(crate) type Commands<Q, A, N> =
 /// The radio level's end of the hand-over.
 pub(crate) type Work<Q, A, N> =
     oer_portable_memory::Answering<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
-/// The permit of one command's result.
-pub(crate) type Done<'a, A> = oer_portable_memory::Reply<'a, A, oer_portable_memory::AtomicWaker>;
+/// The radio level's end while it owes one command's result: answering gives
+/// the end back.
+pub(crate) type Done<'e, Q, A, N> =
+    oer_portable_memory::Reply<'e, 'static, Q, A, N, oer_portable_memory::AtomicWaker>;
 
 /// The hand-over over the radio level's two notifies: requests arrived and
 /// room for an answer, both its line's pend.

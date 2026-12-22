@@ -26,11 +26,7 @@
 //! The domain is not a coexistence grant: it serializes register access, not
 //! air time.
 
-use crate::radio::ieee80211::registers::WifiRadioRegisters;
-
 use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution};
-pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
-pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
@@ -176,24 +172,46 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
     }
 
-    /// Reset the block of a halted Wi-Fi MAC, after the walker's edge and the
-    /// MAC's stop request and its hold, which `halted` is. The same pulse
-    /// and write-back as [`RadioDomain::reset_wifi_mac_block`]; the part comes
-    /// back with the reset's proofs: the next preparation's, the receive
-    /// ring's and the transmit queues'. Every stop ends here: the reset, not
-    /// the MAC's activity, proves that the hardware no longer writes.
-    pub fn reset_halted_wifi_mac<M: crate::radio::ieee80211::registers::MacPlacement>(
+    /// Wi-Fi's power-up, its own three things: its power gate opens first,
+    /// its low-power clock is selected, and its baseband and MAC are reset,
+    /// as the block's owner does when it takes it.
+    pub(crate) fn power_up_wifi(&mut self) {
+        let registers = &mut self.state_mut().registers;
+        registers.platform.open_wifi_power();
+        oer_chips_family_radio_power::clocks::select_wifi_low_power_clock(&mut registers.radio_phy);
+        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
+        // the baseband and MAC reset pair together.
+        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
+    }
+
+    /// Wi-Fi's power-down: its low-power clock deselected to its reset
+    /// values, and its power gate closes last.
+    pub(crate) fn power_down_wifi(&mut self) {
+        let registers = &mut self.state_mut().registers;
+        registers.radio_phy.deselect_wifi_low_power_clock();
+        registers.platform.close_wifi_power();
+    }
+
+    /// Hold Wi-Fi's modem clock module: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
+    pub(crate) fn enable_wifi_clocks(&mut self) {
+        self.acquire_module(ModemClockModule::Wifi);
+    }
+
+    /// Release Wi-Fi's modem clock module:
+    /// `modem_clock_module_disable(PERIPH_WIFI_MODULE)`.
+    pub(crate) fn release_wifi_clocks(&mut self) {
+        self.release_module(ModemClockModule::Wifi);
+    }
+
+    /// Reset the Wi-Fi MAC's block and write back what this domain keeps in
+    /// it, for a channel of `width`. Wi-Fi's level alone asks for it
+    /// ([`WifiOn`](crate::radio::ieee80211::client::WifiOn)), so its clocks are
+    /// on.
+    pub(crate) fn reset_wifi_mac_block(
         &mut self,
-        halted: crate::radio::ieee80211::client::HaltedMac<M>,
         width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) -> crate::radio::ieee80211::client::ResetMac<M> {
-        let crate::radio::ieee80211::client::HaltedMac { access, clocks } = halted;
-        crate::radio::ieee80211::client::ResetMac {
-            access,
-            clocks,
-            reset: reset_wifi_mac_block(&mut self.state_mut().registers, width),
-            stopped: crate::radio::ieee80211::init::MacStopReset::after_stop(),
-        }
+    ) -> crate::radio::ieee80211::init::MacBlockReset {
+        reset_wifi_mac_block(&mut self.state_mut().registers, width)
     }
 
     /// Whether `module` is held, for a test of the accounting.
@@ -243,49 +261,6 @@ impl RadioDomain {
         self.state().registers.platform.observe(bus)
     }
 
-    /// Wi-Fi's power-up, its own three things: its power gate opens first,
-    /// its low-power clock is selected, and its baseband and MAC are reset,
-    /// as the block's owner does when it takes it.
-    pub(crate) fn power_up_wifi(&mut self, _owner: &WifiRadioRegisters) {
-        let registers = &mut self.state_mut().registers;
-        registers.platform.open_wifi_power();
-        oer_chips_family_radio_power::clocks::select_wifi_low_power_clock(&mut registers.radio_phy);
-        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
-        // the baseband and MAC reset pair together.
-        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
-    }
-
-    /// Wi-Fi's power-down: its low-power clock deselected to its reset
-    /// values, and its power gate closes last.
-    pub(crate) fn power_down_wifi(&mut self, _owner: &WifiRadioRegisters) {
-        let registers = &mut self.state_mut().registers;
-        registers.radio_phy.deselect_wifi_low_power_clock();
-        registers.platform.close_wifi_power();
-    }
-
-    /// Enter client `K` into coexistence. The shared radio's owner applies
-    /// the coexistence policy.
-    pub fn enter_coex<K: RadioMember>(&mut self, absent: CoexAbsent<K>) -> Coexisting<K> {
-        absent.enter()
-    }
-
-    /// Leave client `K` from coexistence.
-    pub fn leave_coex<K: RadioMember>(&mut self, coexisting: Coexisting<K>) -> CoexAbsent<K> {
-        coexisting.leave()
-    }
-
-    /// Enable Wi-Fi's module clocks: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
-    /// Its one caller consumed the one Wi-Fi partition's powered owner, and
-    /// its hold (`WifiClocksOn`) is what the release takes.
-    pub(crate) fn enable_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
-        self.acquire_module(<WifiMember as RadioMember>::MODULE);
-    }
-
-    /// Release Wi-Fi's module clocks; its one caller gives up `WifiClocksOn`.
-    pub(crate) fn release_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
-        self.release_module(<WifiMember as RadioMember>::MODULE);
-    }
-
     /// Whether each modem clock dependency `module` lists is on, for a test
     /// of the accounting.
     #[cfg(test)]
@@ -317,26 +292,6 @@ impl RadioDomain {
         self.registers().radio_phy().observe_power()
     }
 
-    /// Reset the Wi-Fi MAC's block for its member, whose clocks `_clocks`
-    /// proves on, for the first time since their clocking (`first`, one a
-    /// clocking), and write back what the block's other owners keep in it;
-    /// `width` is the width of the channel the member is tuned to. The
-    /// answer is the reset's proof, which the member's cold preparation
-    /// takes. A few writes and one read, with no wait and no failure.
-    ///
-    /// The pulse is `modem_clock_module_mac_reset(PERIPH_WIFI_MODULE)`'s,
-    /// through `modem_syscon_ll_reset_wifimac`; the write-back is
-    /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`].
-    pub fn reset_wifi_mac_block(
-        &mut self,
-        _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
-        first: crate::radio::ieee80211::client::MacFirstReset,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) -> crate::radio::ieee80211::init::MacBlockReset {
-        let crate::radio::ieee80211::client::MacFirstReset { _private: () } = first;
-        reset_wifi_mac_block(self.registers_mut(), width)
-    }
-
     /// Read the three words inside the `WIFI_MAC` block that this domain
     /// owns, without effect, for a probe's observation of the block's reset.
     pub fn foreign_wifi_mac_words(&self) -> crate::radio::modem::ForeignWifiMacWords {
@@ -346,15 +301,9 @@ impl RadioDomain {
     pub(crate) fn registers(&self) -> &SharedRadioRegisters {
         &self.state().registers
     }
-
-    /// Borrow the shared registers for a protocol transaction that also
-    /// touches protocol registers.
-    pub(crate) fn registers_mut(&mut self) -> &mut SharedRadioRegisters {
-        &mut self.state_mut().registers
-    }
 }
 
-/// The writes of [`RadioDomain::reset_wifi_mac_block`].
+/// The writes of `RadioDomain::reset_wifi_mac_block`.
 pub(crate) trait MacBlockResetPort {
     /// `RST_WIFIMAC`, asserted or released.
     fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset);
@@ -377,7 +326,7 @@ impl<P: RadioPlacement> MacBlockResetPort for SharedRadioRegisters<P> {
     }
 }
 
-/// Register transaction of [`RadioDomain::reset_wifi_mac_block`]: the pulse,
+/// Register transaction of `RadioDomain::reset_wifi_mac_block`: the pulse,
 /// then the write-back; nothing before the pulse, which would clear it.
 pub(crate) fn reset_wifi_mac_block(
     port: &mut impl MacBlockResetPort,

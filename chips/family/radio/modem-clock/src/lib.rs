@@ -1,10 +1,5 @@
 //! Chip-neutral modem clock accounting.
 //!
-//! Ported from ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
-//! `components/esp_hw_support/modem/modem_clock.c` (Copyright Espressif
-//! Systems (Shanghai) Co Ltd, Apache-2.0) and modified by Vladislav
-//! Ermachenkov; see `NOTICE`.
-//!
 //! Every radio module (Wi-Fi, the PHY, its calibration, ...) requests a
 //! fixed set of modem clock dependencies. The accounting keeps which modules
 //! are held, a place for each module, and derives every dependency's edge
@@ -22,8 +17,13 @@
 //! initialized only while its own module holds every one of those
 //! dependencies.
 //!
-//! Source: ESP-IDF `components/esp_hw_support/modem/modem_clock.c`
-//! (`config_wrapper`, `modem_clock_device_control`), shared by every chip.
+//! The facts are the vendor's: which module needs which clock, the devices'
+//! order, and that a source opens before its gate and closes after it. The
+//! accounting, its set and its edges, is this crate's own.
+//!
+//! SOURCE: ESP-IDF `4d59230ddff16327812782151ef0afef202dc6d7`,
+//! `components/esp_hw_support/modem/modem_clock.c` (`config_wrapper`,
+//! `modem_clock_device_control`), shared by every chip.
 //! Each chip supplies its device order and module dependency sets, from its
 //! `modem/port/<chip>/modem_clock_impl.c` and the device order of
 //! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockTable`]

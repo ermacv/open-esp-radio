@@ -191,14 +191,15 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockTooShort;
 
-/// How many groups a pool keeps, the shared one included.
+/// How many groups a pool keeps, the shared one and the streams' included.
 pub const GROUPS: usize = 8;
 
 /// A pool's group: what its blocks count toward, whichever socket or task holds
 /// them. A block counts toward the group it was taken for from then until the
 /// pool has it back, so moving it, or dropping whoever handed it over, changes
 /// nothing. A limit bounds the group and pins no block: what it does not use
-/// stays shared.
+/// stays shared. The streams' group alone may have blocks of its own
+/// ([`Pool::keep`]), which no other group takes while it has not taken them.
 #[derive(Debug)]
 pub struct Group<B> {
     index: GroupIndex,
@@ -211,6 +212,16 @@ impl<B> Group<B> {
     pub const fn shared() -> Self {
         Self {
             index: GroupIndex::SHARED,
+            brand: PhantomData,
+        }
+    }
+
+    /// The group every pool has for its TCP connections, with no limit: what
+    /// they received, and what is lent to write in for them.
+    #[must_use]
+    pub const fn streams() -> Self {
+        Self {
+            index: GroupIndex::STREAMS,
             brand: PhantomData,
         }
     }
@@ -237,8 +248,10 @@ impl<B> Eq for Group<B> {}
 struct GroupIndex(u8);
 
 impl GroupIndex {
-    /// The group every pool has.
+    /// The group every pool has for whoever names none.
     const SHARED: Self = Self(0);
+    /// The group every pool has for its connections.
+    const STREAMS: Self = Self(1);
 
     const fn slot(self) -> usize {
         self.0 as usize
@@ -248,6 +261,11 @@ impl GroupIndex {
 /// A pool has as many groups as it can keep, [`GROUPS`]. A final refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GroupsFull;
+
+/// The blocks to keep are not all in the pool: applications still hold some.
+/// Each comes back when its holder gives it, or drops what held it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlocksOut;
 
 #[derive(Clone, Copy, Debug)]
 struct Account {
@@ -261,8 +279,10 @@ struct Account {
 #[derive(Debug)]
 pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     free: Chain<'m, SIZE>,
-    /// By group, the shared one first.
+    /// By group: the shared one, the streams', and the composition's.
     groups: heapless::Vec<Account, GROUPS>,
+    /// Blocks of the streams' group's own.
+    streams: usize,
     /// What receive loans hold of the driver's buffers. It stays here because
     /// loans outlive a core, as a pool does.
     loans: Loans<B, GROUPS>,
@@ -274,14 +294,17 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         for place in storage {
             free.push(place);
         }
-        // The shared group.
-        let groups = heapless::Vec::from_array([Account {
-            limit: usize::MAX,
-            held: 0,
-        }]);
+        // The shared group, and the streams'.
+        let groups = heapless::Vec::from_array(
+            [Account {
+                limit: usize::MAX,
+                held: 0,
+            }; 2],
+        );
         Self {
             free,
             groups,
+            streams: 0,
             loans: Loans::new(),
         }
     }
@@ -307,6 +330,32 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         })
     }
 
+    /// Keep `blocks` for the streams' group, whoever asks first: another group
+    /// takes only what is free beyond those it has not taken yet. So a
+    /// connection never lacks what its bounds allow, and an announced window
+    /// is memory that is there.
+    ///
+    /// # Errors
+    /// [`BlocksOut`]: they are not free, or the group still holds blocks of
+    /// earlier connections. What was kept before stays.
+    pub fn keep(&mut self, blocks: usize) -> Result<(), BlocksOut> {
+        if self.held(Group::streams()) != 0 || self.free() < blocks {
+            return Err(BlocksOut);
+        }
+        self.streams = blocks;
+        Ok(())
+    }
+
+    /// Keep none any more.
+    pub const fn keep_none(&mut self) {
+        self.streams = 0;
+    }
+
+    /// Of the kept blocks, those not taken yet.
+    fn untaken(&self) -> usize {
+        self.streams.saturating_sub(self.held(Group::streams()))
+    }
+
     fn account(&self, group: Group<B>) -> Option<&Account> {
         self.groups.get(group.index.slot())
     }
@@ -317,7 +366,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     }
 
     /// A free block, emptied, counted toward `group`: none if the group is at
-    /// its limit, however many are free.
+    /// its limit, or what is free is kept for the streams' group.
     pub fn take_as(&mut self, group: Group<B>) -> Option<Block<'m, B, SIZE>> {
         if !self.may_take(group) {
             return None;
@@ -343,17 +392,36 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         self.free.push(place);
     }
 
-    /// Whether `group` is under its limit.
-    pub fn may_take(&self, group: Group<B>) -> bool {
-        self.account(group)
-            .is_some_and(|account| account.held < account.limit)
+    /// How many blocks `group` may take now.
+    pub fn free_for(&self, group: Group<B>) -> usize {
+        let free = self.free();
+        let within = if group == Group::streams() {
+            free
+        } else {
+            free.saturating_sub(self.untaken())
+        };
+        within.min(self.below_limit(group))
     }
 
-    /// The group holding the most blocks, wherever they are, with their count.
+    /// How many blocks `group` is below its limit, free or not.
+    pub fn below_limit(&self, group: Group<B>) -> usize {
+        self.account(group)
+            .map_or(0, |account| account.limit.saturating_sub(account.held))
+    }
+
+    /// Whether `group` may take a block now.
+    pub fn may_take(&self, group: Group<B>) -> bool {
+        self.free_for(group) != 0
+    }
+
+    /// The group holding the most blocks, wherever they are, with their count:
+    /// of those with none of their own, since what a group keeps for itself
+    /// is no pressure on the others.
     pub fn heaviest(&self) -> Option<(Group<B>, usize)> {
         let (index, held) = (0_u8..=u8::MAX)
             .map(GroupIndex)
             .zip(self.groups.iter().map(|account| account.held))
+            .filter(|(index, _)| self.streams == 0 || *index != GroupIndex::STREAMS)
             .max_by_key(|(_, held)| *held)?;
         let group = Group {
             index,

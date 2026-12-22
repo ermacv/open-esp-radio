@@ -30,7 +30,6 @@
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::unreachable,
     reason = "the rows no step rewrites"
 )]
 

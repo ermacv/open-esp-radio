@@ -43,15 +43,13 @@ pub fn with_mac<'l, A: Answers, M: Copy, R>(
 }
 
 /// What a run of the MAC holds and its stop needs, all over one journal: the
-/// radio's domain, the MAC's registers with its clocks taken as on, the
+/// radio's domain, the MAC's registers taken as clocked, the
 /// receive walker's registers and the two interrupt banks.
 pub struct MacParts<'l, A: Answers, M: Copy> {
     /// The radio's domain, which resets the MAC's block.
     pub radio: crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>,
     /// The MAC's registers.
     pub access: crate::system::owner::RadioAccess<JournalPlacement<'l, A, M>>,
-    /// The clocks, taken as on: nothing was written for it.
-    pub clocks: crate::radio::ieee80211::client::WifiClocksOn,
     /// The walker's registers.
     pub walker: super::WifiRxDmaRegisters<JournalPlacement<'l, A, M>>,
     /// The MAC bank's enable word.
@@ -94,12 +92,21 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
         run(MacParts {
             radio,
             access,
-            clocks: crate::radio::ieee80211::client::WifiClocksOn::for_journal(),
             walker,
             bank,
             power,
         })
     })
+}
+
+/// Wi-Fi off, its MAC's registers over `memories` of `log`.
+pub fn wifi_off<'l, A: Answers, M: Copy>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+) -> Result<crate::radio::ieee80211::client::WifiOff<JournalPlacement<'l, A, M>>, HostTooSmall> {
+    Ok(crate::radio::ieee80211::client::WifiOff::of_registers(
+        registers(log, memories)?,
+    ))
 }
 
 impl WalkerEnabled {

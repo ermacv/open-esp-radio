@@ -58,6 +58,7 @@ pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     gap: Duration::from_millis(100),
+    agreements: BankShare::new(oer_protocols_ieee80211_testing_model::MODEL_AGREEMENTS as u8),
     ring: RingUnits::constant::<{ oer_protocols_ieee80211_testing_model::MODEL_RING as u8 }>(),
     reassembly: REASSEMBLY,
 };
@@ -419,8 +420,8 @@ pub(super) struct Controller {
     pub clients: Vec<Heard>,
     /// The frames read as each was told.
     pub frames_at_client: Vec<usize>,
-    /// The times a reply of the receive agreements was told owed.
-    pub replies: u32,
+    /// The peers a reply of the receive agreements was told owed to.
+    pub replies: Vec<u8>,
 }
 
 /// A [`ClientEvent`], its peer by its index.
@@ -469,8 +470,8 @@ impl<'id> Told<'id> for Controller {
         });
     }
 
-    fn reply_owed(&mut self) {
-        self.replies += 1;
+    fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>) {
+        self.replies.push(peer.to_u8());
     }
 
     fn frame<M: RxMetadata, const PEERS: usize>(
@@ -566,7 +567,7 @@ fn fresh_numbers() -> TxNumbers {
 /// An access point's open link to `client`.
 pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
     ClientLink {
-        client,
+        client: IndividualAddress::new(Eui48::new(client)).unwrap(),
         qos: PeerQos::Qos,
         port: ModelLink { protected: false },
         numbers: fresh_numbers(),
@@ -616,7 +617,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
                 frames: Vec::new(),
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
-                replies: 0,
+                replies: Vec::new(),
             },
             micros: 1,
         }

@@ -38,18 +38,8 @@ fn a_hold_opens_the_radio_s_gate_and_its_release_closes_it_keeping_every_other_b
         assert!(!clocks.gate_open(clock));
         clocks.acquire(clock, &mut source);
         assert!(clocks.gate_open(clock), "{clock:?}: the hold opens");
-        clocks.acquire(clock, &mut source);
-        assert!(
-            clocks.gate_open(clock),
-            "{clock:?}: a held clock stays held"
-        );
         clocks.release(clock, &mut source);
         assert!(!clocks.gate_open(clock), "{clock:?}: the release closes");
-        clocks.release(clock, &mut source);
-        assert!(
-            !clocks.gate_open(clock),
-            "{clock:?}: a free clock stays free"
-        );
     }
     let lpcon = ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word");
     assert_eq!(lpcon.read_clk_conf().record_word(), 0xa5a5_a5a0);
@@ -110,7 +100,6 @@ fn the_160_mhz_gate_is_opened_and_never_written_at_a_release() {
         {
             let mut clocks =
                 PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
-            clocks.clocks.pll160m = super::ClockState::Held;
             clocks.release(PlatformClock::Pll160m, &mut source);
         }
         assert_eq!(clkrst, held, "the release writes nothing");

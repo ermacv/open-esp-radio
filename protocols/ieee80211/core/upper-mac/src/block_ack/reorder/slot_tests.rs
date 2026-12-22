@@ -16,10 +16,6 @@ fn in_order_frames_are_released_immediately() {
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
     )
     .unwrap();
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(10).unwrap()),
-        Ok(false)
-    );
     let release = reorder.ingest(frame(10, 0)).unwrap();
     assert_eq!(release.iter().collect::<std::vec::Vec<_>>(), [frame(10, 0)]);
     assert_eq!(reorder.next_sequence(), SequenceNumber::new(11).unwrap());
@@ -59,20 +55,8 @@ fn gap_is_buffered_and_then_released_in_sequence_order() {
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
     )
     .unwrap();
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(102).unwrap()),
-        Ok(true)
-    );
     assert!(reorder.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(101).unwrap()),
-        Ok(true)
-    );
     assert!(reorder.ingest(frame(101, 1)).unwrap().received == Received::Buffered);
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(100).unwrap()),
-        Ok(false)
-    );
     let release = reorder.ingest(frame(100, 0)).unwrap();
     assert_eq!(
         release.iter().collect::<std::vec::Vec<_>>(),
@@ -129,10 +113,6 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
     )
     .unwrap();
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(0).unwrap()),
-        Ok(true)
-    );
     reorder.ingest(frame(0, 1)).unwrap();
     let release = reorder.ingest(frame(0x0fff, 0)).unwrap();
     assert_eq!(
@@ -141,41 +121,6 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
     );
     let stale = reorder.ingest(frame(0x0fff, 2)).unwrap();
     assert_eq!(stale.received, Received::Rejected(frame(0x0fff, 2)));
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(0x0fff).unwrap()),
-        Ok(false)
-    );
-}
-
-#[test]
-fn retention_prediction_matches_window_advance_and_duplicate_edges() {
-    let mut reorder = RxReorderBuffer::<64, 34>::new(
-        SequenceNumber::new(10).unwrap(),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(20).unwrap()),
-        Ok(true)
-    );
-    reorder.ingest(frame(20, 0)).unwrap();
-    assert_eq!(
-        reorder.retains_on_ingest(SequenceNumber::new(20).unwrap()),
-        Err(RxReorderError::DuplicateSequence(
-            SequenceNumber::new(20).unwrap()
-        ))
-    );
-
-    let mut singleton = RxReorderBuffer::<64, 1>::new(
-        SequenceNumber::new(10).unwrap(),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<1>(),
-    )
-    .unwrap();
-    assert_eq!(
-        singleton.retains_on_ingest(SequenceNumber::new(20).unwrap()),
-        Ok(false)
-    );
-    assert!(singleton.ingest(frame(20, 0)).unwrap().received != Received::Buffered);
 }
 
 #[test]

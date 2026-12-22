@@ -17,7 +17,7 @@ use oer_hil_services_radio_pair::{
 use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_sender, target};
-use crate::ring_full::{burst_bound, went_on};
+use crate::ring_full::{burst_bound, told, went_on};
 use crate::{
     BRING_UP, FIRST_COLD, RECEIVER, SENDER, STEP, Snapshot, differ, keep, snapshot, within,
 };
@@ -187,12 +187,14 @@ pub(crate) fn again(
 
 /// The sender's frames to the receiver in one window.
 pub(crate) fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
+    let posted_at = std::time::Instant::now();
     let posted = cx.device(SENDER)?.post(Burst {
         to: To::Receiver { length: LENGTH },
         frames: FRAMES,
         gap_micros: 0,
         rate: Rate::Ofdm6M,
     })?;
+    let window_after = posted_at.elapsed();
     let windowed = cx.device(RECEIVER)?.call(
         Window {
             millis: WINDOW_MS,
@@ -201,9 +203,10 @@ pub(crate) fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
         within(WINDOW_MS),
     )?;
     let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
-    Ok(match (&windowed, frames) {
+    Ok(match (&windowed, &frames) {
         (Windowed::Counted { counts, .. }, Bursted::Sent { acknowledged, .. }) => {
-            went_on(counts, acknowledged)
+            went_on(counts, *acknowledged)
+                .map_err(|reason| format!("{reason}; {}", told(&frames, window_after)))
         }
         (windowed, frames) => Err(format!("{windowed:?}, {frames:?}")),
     })

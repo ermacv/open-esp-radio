@@ -183,7 +183,8 @@ open RF alone (`hardware()`). So nothing else holds the domain while a guard liv
 the reunion, which takes the domain's handle and the right by value, does
 not compile then. The accounting keeps which modules are held, so a hold
 of the PHY's module held already and a release of one not held change
-nothing. Wi-Fi's modules (`WifiClocksOn`) are its partition's.
+nothing. Wi-Fi's level stands on the guard (`LendsRadio`), so the PHY does not
+end while Wi-Fi is on.
 
 The operations (`target_port::owner`):
 

@@ -65,7 +65,7 @@ const ATTEMPTS: NonZeroU8 = match NonZeroU8::new(4) {
 const ETHER_TYPE: [u8; 2] = [0x88, 0xb5];
 /// An Ethernet frame of a stream: its header, then the most octets an MSDU
 /// of it carries.
-type Msdu = [u8; ETHERNET + FRAME];
+pub(super) type Msdu = [u8; ETHERNET + FRAME];
 /// An Ethernet header's octets.
 const ETHERNET: usize = 14;
 static MSDU: static_cell::ConstStaticCell<Msdu> =

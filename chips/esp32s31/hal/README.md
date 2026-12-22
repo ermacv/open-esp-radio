@@ -58,16 +58,22 @@ with exact marker counts in `oer-tools-test-layers`
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
-The Wi-Fi MAC's block reset, `RadioDomain::reset_wifi_mac_block`, is the
-radio domain's owner's: it pulses `RST_WIFIMAC` in the shared reset word and
-writes back the PHY's and the shared radio's words inside the block. Its
-proof, `MacBlockReset`, is taken by the cold preparation
-(`radio::ieee80211::init::initialize_wifi_mac`), which is the Wi-Fi owner's
-and runs on the Wi-Fi partition alone.
+Wi-Fi's level (`radio::ieee80211::client`) is one guard over what lends the
+radio's domain, the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
+modem clocks for the length of a body, and every way out of the body takes them
+down. The body is given the MAC's part, whose type says what its block is, and
+gives it back at rest: a MAC whose core is open comes back only through its
+halt and its block's reset.
+
+The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
+`WifiOn::reset_halted` after every stop): the domain pulses `RST_WIFIMAC` in the
+shared reset word and writes back the PHY's and the shared radio's words inside
+the block. The reset MAC alone has the cold preparation's proof
+(`ResetMac::into_cold`), and the preparation runs on the Wi-Fi partition.
 
 No owner of common power exists. Wi-Fi's power-up is its own three things:
-its power gate, its low-power clock (read before it is written, written back
-at its power-down) and its baseband-and-MAC reset, at every power-up. Every
+its power gate, its low-power clock (at its reset values after its power-down)
+and its baseband-and-MAC reset, at every power-up. Every
 field the radio's modules share is written only by the modem clock
 accounting, at its first hold and its last release: the modem's register bus
 clock, the active ICG code and the ICG maps are its edge of "any holder"; the
