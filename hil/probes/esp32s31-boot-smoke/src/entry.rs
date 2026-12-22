@@ -344,7 +344,6 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             interrupts.wake,
             software.irq0,
             (),
-            (),
             move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err()
                     || Tasks::supervise(spawner, supervisor).is_err()
@@ -395,7 +394,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         cycles,
     );
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _, _>(hart, router, token, irq, ())
+        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
         .unwrap_or_else(|failure| failure.reset());
     let id = u16::from(hart.id());
     if Hart1Tasks::respond(&spawner, exchange, id).is_err()

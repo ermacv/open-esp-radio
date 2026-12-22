@@ -6454,7 +6454,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("EndpointRegisters::has_data", SAMPLED_BIT),
     ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
-    ("ExecutorPlatform::is_pending", SAMPLED_BIT),
     ("FramePort::is_fault", PHASE_C),
     (
         "FramePort::is_final",
@@ -7512,11 +7511,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/platform/bootstrap/src/startup.rs",
         3,
         BY_UNOWNED_ROWS,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/executor.rs",
-        2,
-        BY_PUMP,
     ),
     (
         "soc/espressif/family/platform/runtime/src/panic.rs",
@@ -10012,12 +10006,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::infinite_loop",
         1,
         "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/executor.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one capability the run consumes",
     ),
     (
         "soc/espressif/family/platform/executor/src/executor.rs",

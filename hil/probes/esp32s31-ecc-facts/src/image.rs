@@ -164,7 +164,6 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             interrupts.wake,
             software.irq0,
             (),
-            (),
             move |spawner| {
                 if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
                     || AppTasks::host(spawner, host).is_err()

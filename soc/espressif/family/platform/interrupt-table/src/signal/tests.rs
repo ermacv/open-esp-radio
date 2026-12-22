@@ -338,53 +338,6 @@ fn each_new_fact_pends_once_and_duplicates_do_not_pend() {
 }
 
 #[test]
-fn list_pending_observation_preserves_undelivered_and_delivered_facts() {
-    enum ObserveExecutor {}
-    std::thread_local! {static OBSERVE_LIST: &'static SignalList<host::HostTask, ObserveExecutor>=Box::leak(Box::new(SignalList::new()));}
-    #[allow(
-        unsafe_code,
-        reason = "fixture owns its signal list on this test thread"
-    )]
-    // SAFETY: only this test thread accesses its fixture list and signals;
-    // pend never polls, and running is true only in this test's context.
-    unsafe impl oer_portable_memory::ExecutionContext for ObserveExecutor {
-        type Sharing = *mut ();
-        fn running() -> bool {
-            true
-        }
-    }
-    impl SignalExecutor for ObserveExecutor {
-        type Context = Self;
-        type Task = host::HostTask;
-        const SOURCE: SourceNumber = SourceNumber::new(5);
-        const INTERRUPT_MODE: bool = true;
-        fn pend(_: &'static IrqSignal<Self>) {}
-        fn list() -> &'static SignalList<host::HostTask, Self::Context> {
-            OBSERVE_LIST.with(|list| *list)
-        }
-        fn current(
-            cx: &Context<'_>,
-            _: &ContextToken<Self::Context>,
-        ) -> Result<host::HostTask, ForeignTask> {
-            Ok(host::HostTask::of(cx))
-        }
-        fn wake(task: host::HostTask, _: &ContextToken<Self::Context>) {
-            task.wake();
-        }
-    }
-    let signal = Box::leak(Box::new(IrqSignal::<ObserveExecutor>::for_host_test()));
-    let mut cx = Context::from_waker(Waker::noop());
-    assert!(signal.poll_take(&mut cx).is_pending());
-    assert_eq!(has_pending::<ObserveExecutor>(), Ok(false));
-    signal.raise(1);
-    assert_eq!(has_pending::<ObserveExecutor>(), Ok(true));
-    service::<ObserveExecutor>();
-    assert_eq!(has_pending::<ObserveExecutor>(), Ok(true));
-    assert_eq!(signal.take(), Ok(1));
-    assert_eq!(has_pending::<ObserveExecutor>(), Ok(false));
-}
-
-#[test]
 fn a_waker_of_no_task_is_refused_without_registering() {
     enum Refusing {}
     std::thread_local! {
@@ -434,7 +387,6 @@ fn a_waker_of_no_task_is_refused_without_registering() {
     // fact stays for a take.
     service::<Refusing>();
     assert_eq!(WAKES.with(Cell::get), 0);
-    assert_eq!(has_pending::<Refusing>(), Ok(false));
     assert_eq!(signal.take(), Ok(1));
 }
 

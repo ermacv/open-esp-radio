@@ -5,11 +5,9 @@ use oer_soc_espressif_family_platform_interrupt_table::BindFaultCode;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum FaultReason {
-    OutsideExecutor = 1,
     SignalContext = 2,
     ExecutorClaimed = 3,
     LinePublished = 4,
-    UrgentPublished = 6,
     CounterPublished = 7,
     CounterLatchStuck = 8,
     TimerInstalled = 9,
@@ -73,7 +71,6 @@ impl FaultReason {
         match self {
             Self::ExecutorClaimed => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::LinePublished => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::UrgentPublished => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::CounterPublished => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::CounterLatchStuck => oer_portable_diagnostics::fault::Class::UnexpectedHardware,
             Self::TimerInstalled => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
@@ -108,18 +105,15 @@ impl FaultReason {
             Self::BindingHandlerOccupied => {
                 oer_portable_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::OutsideExecutor => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
             Self::SignalContext => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
         }
     }
 
     pub(super) const fn from_code(code: u32) -> Option<Self> {
         match code {
-            1 => Some(Self::OutsideExecutor),
             2 => Some(Self::SignalContext),
             3 => Some(Self::ExecutorClaimed),
             4 => Some(Self::LinePublished),
-            6 => Some(Self::UrgentPublished),
             7 => Some(Self::CounterPublished),
             8 => Some(Self::CounterLatchStuck),
             9 => Some(Self::TimerInstalled),
@@ -153,11 +147,9 @@ impl FaultReason {
     // Only next-boot reporting calls this; fault capture records the enum code.
     pub(super) const fn name(self) -> &'static str {
         match self {
-            Self::OutsideExecutor => "OutsideExecutor",
             Self::SignalContext => "SignalContext",
             Self::ExecutorClaimed => "ExecutorClaimed",
             Self::LinePublished => "LinePublished",
-            Self::UrgentPublished => "UrgentPublished",
             Self::CounterPublished => "CounterPublished",
             Self::CounterLatchStuck => "CounterLatchStuck",
             Self::TimerInstalled => "TimerInstalled",

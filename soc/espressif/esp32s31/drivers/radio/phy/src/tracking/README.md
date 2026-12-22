@@ -25,15 +25,10 @@ source interval, not a measured maximum safe deferral.
 records its instant in the state when it ends. Protocols are not paused; the
 tracking graph brackets RF-sensitive regions with the grant-protect request.
 
-CPU admission and RF admission are separate. The shared transport and RX-gain
-drivers query cooperative CPU admission between complete atoms, using the
-50 µs atom / 1 ms poll contracts and a 900 µs admission threshold. Those are
-not universal elapsed-time cutoffs; direct TXDC/PWDET and parent loops do not
-query admission between all operations. `admit_maintenance` checks pending
-tracking state, and the exclusive mutable domain borrow serializes the
-actor's tracking and retunes. Neither this check nor grant protection checks
-a hard-window calendar or proves RF exclusion. Queued requests can postpone
-a tick without a one-period deferral bound or shift counter. There is no
+A pass is a plain function: it yields to no task of its level, and the levels
+above enter it as ever. The exclusive mutable borrow of the PHY serializes the
+actor's tracking and retunes. Neither it nor grant protection checks
+a hard-window calendar or proves RF exclusion. There is no
 protocol-selected maintenance of individual operations. See the
 [execution and timing scopes](../../README.md#runtime-sequence-and-timing).
 
@@ -190,9 +185,8 @@ from bus-admission and readiness retry backoff. Named nonzero settles up to
 adopted CPU frequency with interrupts enabled. Longer settles and all retry
 backoffs use the caller's `oer_portable_clock::Timer`, capturing the absolute deadline
 when the wait is created. An elapsed timer deadline needs no wake registration;
-a future deadline uses ordinary timer wake registration. These waits are not
-cooperative execution budgets: several completed waits may permit more hardware
-steps in one poll. The maximum
+a future deadline uses ordinary timer wake registration. Several completed
+waits may permit more hardware steps in one poll. The maximum
 poll observation must therefore be considered independently of total pause time.
 
 ## Physical ownership and errors

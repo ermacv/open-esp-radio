@@ -269,8 +269,7 @@ calls its never-returning `reset` to record the named `Fault` through the
 staged runtime's `fatal::reset_recording` on platform `P`. Successful thread execution has
 `Infallible` as its return value. Every firmware caller handles the refusal.
 
-Duplicate publication, missing comparator ownership and foreign cooperative
-context are named faults. No task, handler, comparator or
+Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or
 line owner is released on their terminal path. Four diagnostic words and the
 reason reuse the runtime's retained panic slot; the next boot prints them,
 retaining the record if console output is refused.

@@ -355,15 +355,6 @@ impl<E: SignalExecutor> SignalPend<E> {
     }
 }
 
-/// Whether a linked signal has pending or delivered facts, without consuming
-/// them. This is supplementary to ready-task accounting; a signal not polled
-/// yet is not linked, and its interrupt pend remains the admission boundary.
-pub fn has_pending<E: SignalExecutor>() -> Result<bool, ForeignContext> {
-    E::list()
-        .has_pending(&context::<E>()?.0)
-        .ok_or(ForeignContext)
-}
-
 /// Service every signal of `E` before polling its tasks. Outside `E`'s
 /// context, or during a nested state borrow, unvisited facts stay pending.
 /// Checked entry admits traversal; every cell access rechecks its context.

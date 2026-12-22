@@ -66,14 +66,8 @@ generate --chip <chip> --print <dir>` writes them to read.
   the boot clears: [zeroed storage rustdoc](../portable/memory/src/zeroed.rs)
   in [`oer-portable-memory`](../portable/memory/src/lib.rs).
 - Executor running-context storage has one slot for each facts-defined hart.
-  Executor identities remain global software-source identities; their packed
-  assignment/poll words derive hart-bit width and the unassigned sentinel
-  from `HARTS`, retaining the timestamp wrap bound in const checks.
-  Each executor publishes its composition's immutable urgent-source list before
-  polling; the source type comes from its doorbell constructor, through a
-  copyable zero-sized observation. Its list reference stays in zeroed critical
-  SRAM through `zeroed_static!`; `OnceValue` derives its unpublished zero
-  representation independently of its payload. The runtime's
+  Executor identities remain global software-source identities; each has one
+  word that names the hart that claimed it. The runtime's
   zero-sized hart token survives interrupt enable while stack-install authority
   is consumed. Each executor's tasks and wakers stay on its own hart;
   boot-smoke runs an interrupt-mode executor on hart 1, with its own timer.

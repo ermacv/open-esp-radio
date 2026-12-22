@@ -729,7 +729,6 @@ pub fn start<S: Started, H: GroupStarted>(
             &mut router,
             interrupts.wake,
             software.irq0,
-            (),
             roots,
             |spawner| {
                 starts.spawn(spawner);

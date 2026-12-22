@@ -196,6 +196,6 @@ pub fn hart1_main<H: GroupStarted>(
     observed_root!(second, Group);
     let roots = (Root::new(net.as_mut()), Root::new(second.as_mut()));
     match executor
-        .run::<Hart1Tasks, _, _, _, 1, _, _>(&hart, &mut router, wake, irq, (), roots, |_| {})
+        .run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {})
         .unwrap_or_else(|failure| failure.reset()) {}
 }

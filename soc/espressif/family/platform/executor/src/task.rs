@@ -645,14 +645,12 @@ pub(crate) fn signal_wake(task: TaskId) {
 }
 
 /// One poll round of executor `T::EXECUTOR`: each task ready when the round
-/// starts is polled once, in index order, after `before_poll`: the set's
-/// tasks, then `roots` at the indices after them. Returns whether a task is
-/// ready again.
+/// starts is polled once, in index order: the set's tasks, then `roots` at the
+/// indices after them. Returns whether a task is ready again.
 pub(crate) fn poll_round<T: Tasks, R: Roots>(
     ready: &Ready,
     current: &Current,
     roots: &mut R,
-    mut before_poll: impl FnMut(),
 ) -> bool {
     let token = PollToken::<T>::new();
     // ORDERING: Acquire, stronger than it needs: the round's set only selects
@@ -665,7 +663,6 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
         // ORDERING: Relaxed: only this executor's context writes and reads the
         // word.
         current.0.store(index, Ordering::Relaxed);
-        before_poll();
         let waker = TaskId {
             executor: const {
                 match SoftwareInterrupt::from_index(T::EXECUTOR) {
