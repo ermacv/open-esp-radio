@@ -461,11 +461,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   (`[link]` of `chips/family/facts/layers/family.toml`) are the one source of
   every input section name the code writes but `#[hot]`'s, which is
   `oer-portable-hot`'s own. What a tool extracts from a vendor's files lies
-  under `target/`, made by the tool that reads it; what it is made from is in
-  the tree once. In the tree stay `Cargo.lock`, the reviewed fingerprints of
-  the vendor's functions (`chips/<chip>/vendor/facts/provenance.toml`), which
-  are never read whole or edited by hand, and what a test reads or compares
-  with.
+  under `target/`, made by the tool that reads it; what it is made from is
+  named in the tree once, by its pin or by the tool's README. In the tree stay
+  `Cargo.lock`, the reviewed fingerprints of the vendor's functions
+  (`chips/<chip>/vendor/facts/provenance.toml`), which are never read whole or
+  edited by hand, and what a test reads or compares with.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables
