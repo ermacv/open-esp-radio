@@ -13,8 +13,9 @@ use core::mem::MaybeUninit;
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
 use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_hand_over::QueueNotify;
+use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::Brand;
-use oer_portable_memory::{Occupied, QueueNotify};
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
@@ -311,7 +312,7 @@ pub(crate) struct Questions<N: 'static> {
 }
 
 type Question<Q, A, N> =
-    oer_hil_agent::line::Line<'static, Q, A, oer_portable_memory::AtomicWaker, N>;
+    oer_hil_agent::line::Line<'static, Q, A, oer_portable_hand_over::AtomicWaker, N>;
 
 /// How long a start waited for the session, in microseconds.
 #[derive(Clone, Copy)]
@@ -510,24 +511,38 @@ where
 /// splits it once: the owner holds [`Commands`], the radio level's task
 /// [`Work`], and nothing else names them.
 pub(crate) type Handover<Q, A, N> =
-    oer_portable_memory::Exchange<Q, A, N, oer_portable_memory::AtomicWaker>;
+    oer_portable_hand_over::exchange::Exchange<Q, A, N, oer_portable_hand_over::AtomicWaker>;
 /// The owner's end of the hand-over: the console lends it to each command.
 pub(crate) type Commands<Q, A, N> =
-    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_hand_over::AtomicWaker>;
 /// The radio level's end of the hand-over.
-pub(crate) type Work<Q, A, N> =
-    oer_portable_memory::Answering<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+pub(crate) type Work<Q, A, N> = oer_portable_hand_over::exchange::Answering<
+    'static,
+    Q,
+    A,
+    N,
+    oer_portable_hand_over::AtomicWaker,
+>;
 /// The radio level's end while it owes one command's result: answering gives
 /// the end back.
-pub(crate) type Done<'e, Q, A, N> =
-    oer_portable_memory::Reply<'e, 'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+pub(crate) type Done<'e, Q, A, N> = oer_portable_hand_over::exchange::Reply<
+    'e,
+    'static,
+    Q,
+    A,
+    N,
+    oer_portable_hand_over::AtomicWaker,
+>;
 
 /// The hand-over whose radio level's end is notified by `asked`, its line's
 /// pend.
-pub(crate) const fn handover<Q, A, N: oer_portable_memory::QueueNotify>(
+pub(crate) const fn handover<Q, A, N: oer_portable_hand_over::QueueNotify>(
     asked: N,
 ) -> Handover<Q, A, N> {
-    oer_portable_memory::Exchange::with_notifies(asked, oer_portable_memory::AtomicWaker::new())
+    oer_portable_hand_over::exchange::Exchange::with_notifies(
+        asked,
+        oer_portable_hand_over::AtomicWaker::new(),
+    )
 }
 
 /// The owner's part of a restart, after the radio level's task answered

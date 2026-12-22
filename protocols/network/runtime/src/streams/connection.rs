@@ -3,9 +3,9 @@
 
 use core::pin::pin;
 
+use crate::boundary::{Receiver, Sender};
 use embassy_futures::select::{Either, select};
 use oer_portable_clock::Timer;
-use oer_portable_memory::{WakingSpscReceiver, WakingSpscSender};
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, ReceivedText, Remote};
 
@@ -159,8 +159,8 @@ pub struct Acknowledged {
 /// The half that writes.
 pub struct Writer<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> {
     voice: &'c Voice<'a, 'm, B, SIZE, UP>,
-    grants: &'c mut WakingSpscReceiver<'a, Grant<'m, B, SIZE>, UP>,
-    answers: &'c mut WakingSpscReceiver<'a, Answer, ANSWERS>,
+    grants: &'c mut Receiver<'a, Grant<'m, B, SIZE>, UP>,
+    answers: &'c mut Receiver<'a, Answer, ANSWERS>,
     asked: &'c mut Asked,
 }
 
@@ -349,8 +349,8 @@ pub enum Said<'c, 'a, 'm, B, const SIZE: usize, const READ: usize> {
 
 /// The half that reads.
 pub struct Reader<'c, 'a, 'm, B, const SIZE: usize, const DOWN: usize, const READ: usize> {
-    down: &'c mut WakingSpscReceiver<'a, Down<'m, B, SIZE>, DOWN>,
-    read: &'c WakingSpscSender<'a, Block<'m, B, SIZE>, READ>,
+    down: &'c mut Receiver<'a, Down<'m, B, SIZE>, DOWN>,
+    read: &'c Sender<'a, Block<'m, B, SIZE>, READ>,
     heard: &'c mut Heard,
 }
 
@@ -386,7 +386,7 @@ impl<'c, 'a, 'm, B, const SIZE: usize, const DOWN: usize, const READ: usize>
 /// A text the peer sent, in a block that is the connection's again once this
 /// is dropped: its window then has room for as much.
 pub struct Text<'c, 'a, 'm, B, const SIZE: usize, const READ: usize> {
-    read: &'c WakingSpscSender<'a, Block<'m, B, SIZE>, READ>,
+    read: &'c Sender<'a, Block<'m, B, SIZE>, READ>,
     /// `None` only inside `drop`, which gives it away.
     text: Option<ReceivedText<'m, B, SIZE>>,
 }

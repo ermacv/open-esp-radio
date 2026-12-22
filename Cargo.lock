@@ -1564,6 +1564,7 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-events",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
@@ -2041,6 +2042,8 @@ name = "oer-portable-hand-over"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-sync",
+ "oer-portable-waker",
 ]
 
 [[package]]
@@ -2053,9 +2056,6 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-portable-bounded",
- "oer-portable-hand-over",
- "oer-portable-sync",
- "oer-portable-waker",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2161,7 +2161,7 @@ dependencies = [
  "embassy-futures",
  "embedded-io-async",
  "oer-portable-diagnostics",
- "oer-portable-memory",
+ "oer-portable-hand-over",
  "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",
@@ -2453,6 +2453,7 @@ dependencies = [
  "embassy-futures",
  "oer-portable-clock",
  "oer-portable-events",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-time",
  "oer-portable-time-virtual",
@@ -2472,7 +2473,7 @@ dependencies = [
  "oer-portable-aes-software",
  "oer-portable-clock",
  "oer-portable-events",
- "oer-portable-memory",
+ "oer-portable-hand-over",
  "oer-portable-time",
  "oer-portable-time-virtual",
  "oer-portable-wire",
@@ -2722,7 +2723,7 @@ name = "oer-soc-espressif-esp32s31-drivers-radio-session"
 version = "0.1.0"
 dependencies = [
  "oer-portable-clock",
- "oer-portable-memory",
+ "oer-portable-hand-over",
  "oer-portable-settle",
  "oer-portable-time",
  "oer-protocols-ieee80211-wire",
@@ -3189,6 +3190,7 @@ name = "oer-soc-espressif-family-entry"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-waker",
  "static_cell",
@@ -3221,6 +3223,7 @@ dependencies = [
  "bytemuck",
  "embassy-time-driver",
  "oer-portable-clock",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
@@ -3243,6 +3246,7 @@ name = "oer-soc-espressif-family-platform-interrupt-table"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",

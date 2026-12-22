@@ -252,7 +252,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
     ));
     let (pool, brand) = claim(right, memory);
     let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());
-    let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
     let asked = Rc::new(RefCell::new(Asked::default()));
     let producer = Load {
         to: Remote {

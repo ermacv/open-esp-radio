@@ -525,7 +525,7 @@ fn main(
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(asks)) = (
         LINK.try_init(Link::new(notify)),
-        ASKS.try_init(oer_portable_memory::Exchange::new()),
+        ASKS.try_init(oer_portable_hand_over::exchange::Exchange::new()),
     ) else {
         fail(name!("radio-link"; 32));
     };
@@ -1841,7 +1841,7 @@ async fn host_task(host: Host) {
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
 /// The owner's questions of the session.
-static ASKS: static_cell::StaticCell<oer_portable_memory::Exchange<Ask, Told>> =
+static ASKS: static_cell::StaticCell<oer_portable_hand_over::exchange::Exchange<Ask, Told>> =
     static_cell::StaticCell::new();
 
 /// What the session's task is started with.

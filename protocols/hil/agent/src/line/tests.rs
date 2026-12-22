@@ -2,7 +2,7 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory::Exchange;
+use oer_portable_hand_over::exchange::Exchange;
 
 use super::Line;
 

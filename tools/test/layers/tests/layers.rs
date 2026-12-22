@@ -6764,6 +6764,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
         &[
             "oer-portable-clock",
             "oer-portable-events",
+            "oer-portable-hand-over",
             "oer-portable-memory",
             "oer-portable-time",
             "oer-protocols-network-core",
@@ -7317,7 +7318,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     ("protocols/network/core/src/owner.rs", BY_PUMP),
-    ("portable/memory/src/waking_spsc", CORRECT),
+    ("portable/hand-over/src/waking", CORRECT),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive",
         BY_RECEIVE,

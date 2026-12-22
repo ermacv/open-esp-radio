@@ -21,7 +21,8 @@ use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, Refusal};
 use oer_portable_clock::{Clock as _, Timer as _};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_memory::{Answering, QueueNotify};
+use oer_portable_hand_over::QueueNotify;
+use oer_portable_hand_over::exchange::Answering;
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
@@ -92,7 +93,7 @@ pub(crate) struct TakenDown {
 
 /// The session's end of its owner's questions.
 pub(crate) type Inbox = Answering<'static, Ask, Told>;
-type Reply<'e> = oer_portable_memory::Reply<'e, 'static, Ask, Told>;
+type Reply<'e> = oer_portable_hand_over::exchange::Reply<'e, 'static, Ask, Told>;
 
 /// The observer of the session's passes: the DAC the first temperature read
 /// found, when the first read of the turn in work ended (a pass that recalibrates

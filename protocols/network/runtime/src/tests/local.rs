@@ -18,9 +18,9 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
+use crate::boundary::Sender;
 use oer_portable_clock::Clock;
 use oer_portable_events::EventSink;
-use oer_portable_memory::WakingSpscSender;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
@@ -501,7 +501,7 @@ struct Bench<'n, B, const C: usize = 2> {
     line: LocalPort,
     script: Script,
     end: &'static LocalEnd,
-    stop: WakingSpscSender<'n, (), 1>,
+    stop: Sender<'n, (), 1>,
     clock: &'static VirtualClock,
 }
 
@@ -520,7 +520,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
     let (pool, brand) = claim(right, memory);
     let line = LocalPort::default();
     let owner = NetworkOwner::new(brand, interface, pool, line.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let end: &'static LocalEnd = Box::leak(Box::new(LocalEnd::new()));
     let script = Script::default();
     script.0.borrow_mut().end = Some(end);

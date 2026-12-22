@@ -4,11 +4,11 @@ use core::future::poll_fn;
 use core::pin::pin;
 use core::task::{Context, Poll};
 
+use crate::boundary::{Queue, Receiver};
 use embassy_futures::select::select;
 use embassy_futures::yield_now;
 use oer_portable_clock::Timer;
 use oer_portable_events::{EventSink, report};
-use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_core::{
     Broken, CommandId, CommandState, Connects, Count, Ends, Evicted, Eviction, Group, GroupsFull,
@@ -98,7 +98,7 @@ enum Returned {
 }
 
 /// The lane that stops a service: whoever holds its sender asks once.
-pub type StopLane = WakingSpscQueue<(), 1>;
+pub type StopLane = Queue<(), 1>;
 
 /// What a lending bind answers: the socket, or the refusal with its storage.
 type LendingBind<
@@ -390,7 +390,7 @@ pub struct Service<
     /// ([`Service::with_streams`]).
     seats: K,
     bound: [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
-    stop: WakingSpscReceiver<'a, (), 1>,
+    stop: Receiver<'a, (), 1>,
     /// Why [`Self::run`] ended; it serves no more once this is set.
     ended: Option<EndCause>,
     /// The socket after the last one given a block: all wait in turn when
@@ -450,7 +450,7 @@ impl<
     pub const fn new(
         owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, (), S>,
         memory: MemoryPolicy,
-        stop: WakingSpscReceiver<'a, (), 1>,
+        stop: Receiver<'a, (), 1>,
     ) -> Self {
         Self::build(owner, memory, stop, (), ())
     }
@@ -522,7 +522,7 @@ impl<
             X,
         >,
         memory: MemoryPolicy,
-        stop: WakingSpscReceiver<'a, (), 1>,
+        stop: Receiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
         seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
     ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
@@ -601,7 +601,7 @@ impl<
             S,
         >,
         memory: MemoryPolicy,
-        stop: WakingSpscReceiver<'a, (), 1>,
+        stop: Receiver<'a, (), 1>,
         producer: Q,
         end: &'a LocalEnd,
     ) -> Self {
@@ -721,7 +721,7 @@ impl<
             X,
         >,
         memory: MemoryPolicy,
-        stop: WakingSpscReceiver<'a, (), 1>,
+        stop: Receiver<'a, (), 1>,
         local: L,
         seats: K,
     ) -> Self {

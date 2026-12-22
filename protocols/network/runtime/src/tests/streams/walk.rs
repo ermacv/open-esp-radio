@@ -181,11 +181,11 @@ fn side<'n, B: Brand + 'n>(
     Net<'n, B>,
     [OneSeat<'n, B>; SEATS],
     WirePort,
-    WakingSpscSender<'n, (), 1>,
+    Sender<'n, (), 1>,
 ) {
     let (mut owner, wire, holds) = owner_at(right, station, address);
     let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let (service, seats) =
         Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
     (service, seats, wire, stop)

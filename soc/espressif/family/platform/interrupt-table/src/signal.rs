@@ -322,7 +322,7 @@ impl<E: SignalExecutor> PeerNotify<E> {
     }
 }
 
-impl<E: SignalExecutor> oer_portable_memory::QueueNotify for PeerNotify<E>
+impl<E: SignalExecutor> oer_portable_hand_over::QueueNotify for PeerNotify<E>
 where
     IrqSignal<E>: Sync,
 {

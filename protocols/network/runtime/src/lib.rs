@@ -38,6 +38,7 @@
 //! }
 //! ```
 
+mod boundary;
 mod device;
 mod diagnostics;
 mod local;

@@ -9,6 +9,7 @@ description = "Each image's static table of interrupt bindings: source from the 
 
 [dependencies]
 oer-portable-riscv = { path = "../../../../../portable/riscv" }
+oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
 oer-portable-memory = { path = "../../../../../portable/memory" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
 static_cell = "2.1.1"

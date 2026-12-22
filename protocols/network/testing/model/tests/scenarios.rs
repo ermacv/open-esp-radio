@@ -34,7 +34,7 @@ use std::task::{Context, Wake, Waker};
 use embassy_futures::select::select;
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_events::EventSink;
-use oer_portable_memory::WakingSpscSender;
+use oer_portable_hand_over::one_executor::Sender;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_network_core::{
@@ -75,7 +75,7 @@ const SECOND: u64 = 1_000_000;
 /// Passes before a scenario counts as spinning.
 const PASSES: u64 = 50_000_000;
 
-type Stopper = WakingSpscSender<'static, (), 1>;
+type Stopper = Sender<'static, (), 1>;
 type Sock<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, LANE, CREDITS>;
 type Owner<'n, B, const N: usize> =
     NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, Medium>;
@@ -335,7 +335,7 @@ impl Scenario<'_> {
             cancel_at,
             memory,
         } = self;
-        let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Service<
             'n,
             'n,

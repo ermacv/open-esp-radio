@@ -12,6 +12,7 @@ readme = "README.md"
 oer-portable-clock = { path = "../../../portable/clock" }
 embassy-futures = "0.1.2"
 oer-portable-events = { path = "../../../portable/events" }
+oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-protocols-network-core = { path = "../core" }
