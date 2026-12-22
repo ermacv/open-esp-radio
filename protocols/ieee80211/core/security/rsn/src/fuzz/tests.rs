@@ -20,7 +20,7 @@ use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use super::*;
 use crate::{
     Akm, EapolKeyFrame, OwnedEapolFrame, PtkContext, RsnInterface,
-    bip::{BipReceiver, BipTransmitter},
+    bip::{BipReceiver, transmit::BipTransmitter},
     element::validate_rsn_element,
     frames::{
         OwnedAssociationSecurityIes, OwnedRsnIe, RsnIgtk,

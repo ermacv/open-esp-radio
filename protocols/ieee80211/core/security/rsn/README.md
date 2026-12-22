@@ -12,7 +12,7 @@ execute its typed transmit and key-install requests.
 | `sae` | The station's SAE, computed inside its step, and what both sides share: the password, the keys and the Confirm; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
 | `sae::responder`, `sae::anti_clogging` | An access point's SAE exchanges with its stations, and the anti-clogging tokens |
 | `sae::computation`, `sae::token` | SAE's computation as operations of a curve engine, one at a time: the three parts of an exchange, and a network's password token |
-| `bip`, `management_ccmp` | BIP IPN allocation and replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
+| `bip`, `management_ccmp` | BIP replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
 | `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto::random::RandomSource` |
@@ -152,17 +152,13 @@ frame cannot roll it back. The station owns the bounded deferred-frame policy
 and TX ordering.
 
 
-`BipTransmitter` retains the last protected `BipPacketNumber`, a distinct
-48-bit domain from a CCMP PN. It returns `BipTransmitError::Exhausted` when
-no larger IPN remains (the IGTK must be replaced), or `InvalidFrame` for an
-invalid length or insufficient output capacity. Refusal consumes no IPN and
-leaves the frame unchanged. `BipReceiver` rejects repeats and rollbacks and
-commits its frontier only after MIC verification; repeated delivery of the
-same IGTK can only raise that frontier. Both use upper-MAC's typed
-`packet_number` mechanism, shared with CCMP. The IPN frontiers are public
-values and are not zeroized; IGTK material still zeroizes on drop. The IGTK
-epoch's owner retains its transmit state across an AP restart or channel
-move rather than reusing IPNs under the same key.
+`BipReceiver` retains the last accepted `BipPacketNumber`, a distinct 48-bit
+domain from a CCMP PN. It rejects repeats and rollbacks and commits its
+frontier only after MIC verification; repeated delivery of the same IGTK can
+only raise that frontier. It uses upper-MAC's typed `packet_number` mechanism,
+shared with CCMP. The IPN frontier is a public value and is not zeroized; IGTK
+material zeroizes on drop. No role sends a robust group-addressed frame, and
+the sender the tests use is theirs.
 
 IEEE Std 802.11-2020 9.4.2.54 defines the MME's six-octet IPN;
 12.5.4.4-.6 require strictly increasing 48-bit IPNs and rejection of a
