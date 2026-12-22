@@ -2,12 +2,11 @@
 //! adapters; images supply only their payload and flash-tuning resources.
 use oer_chips_family_boot::{
     BootFailure,
-    analog::AnalogBus,
-    cache,
-    drivers::{self, access_control, cores, entropy},
+    cache::PublishedCode,
+    drivers::{access_control, cores, entropy},
     flash::{FlashStart, FlashTiming},
     mmu,
-    wait::{BootBudget, BootDeadline, BootWait},
+    wait::{BootBudget, BootDeadline},
 };
 use oer_chips_family_drivers_system_timer::LatchStuck;
 use oer_chips_family_platform_layout::Layout;
@@ -26,8 +25,14 @@ pub trait BootProfile: Sized {
     type Brownout;
     /// The analog bus with its master's clock, off; the composition switches
     /// it on for each of its users and lends it to them.
-    type AnalogBus: AnalogBus<Fault: Into<oer_chips_family_boot::BootFailure>>;
-    type LpFast: drivers::clock::LpFastRegisters;
+    type AnalogBus;
+    /// The analog bus, on, as [`analog_on`](Self::analog_on) lends it; it
+    /// switches off when it ends.
+    type AnalogBusOn<'a>
+    where
+        Self: 'a;
+    /// LP-fast's source selector.
+    type LpFast;
     /// The clock tree's boot devices: lent to the chip's CPU clock and
     /// PSRAM drivers by [`cpu_clock`](Self::cpu_clock) and
     /// [`psram`](Self::psram), and to its flash driver, which writes the
@@ -41,14 +46,14 @@ pub trait BootProfile: Sized {
     /// The PSRAM's devices: those its driver is lent, and its MMU, which
     /// the driver retires with its loan.
     type Psram;
-    type Cache: cache::CacheSyncRegisters
-        + cache::FetchSuspendRegisters
-        + cache::SecondaryFetchRegisters;
+    /// The L1 caches: lent to the chip's cache driver, to its flash driver
+    /// for the suspension of the fetch, and to its PSRAM driver for the
+    /// window's lines.
+    type Caches;
     /// The chip's flash driver, the owner of the flash's controllers
     /// and MMU.
     type Flash;
-    /// The flash pages the timing sweep compares, and the SRAM it reads
-    /// them to: one shape.
+    /// The flash pages the timing sweep compares.
     type TuningPages: 'static;
     type WatchdogParts;
     /// The watchdogs as the bootstrap takes them over.
@@ -59,25 +64,27 @@ pub trait BootProfile: Sized {
     type SlowClock;
 
     const BUDGET: BootBudget;
-    const LP_FAST: drivers::clock::LpFastProfile<
-        <Self::LpFast as drivers::clock::LpFastRegisters>::Source,
-    >;
     const ENTROPY: entropy::Profile<
         <Self::Soc as entropy::Registers>::Noise,
         <Self::Soc as entropy::Registers>::Cutoff,
     >;
-    const CACHE: cache::CacheGeometry<<Self::Cache as cache::CacheSyncRegisters>::Map>;
-    const CACHE_SYNC: BootWait;
-    /// The waits of the suspension and resumption that open a secondary
-    /// hart's instruction bus.
-    const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
-
     fn claim() -> Option<Self::Root>;
     fn split(root: Self::Root) -> Owners<Self>;
     fn install_console(console: Self::Console) -> Result<(), &'static str>;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
+    /// Select LP-fast's source with the chip's driver and hold the switch's
+    /// settle.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn select_lp_fast(
+        clock: &mut Self::LpFast,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), BootFailure>;
+    /// Switch the analog bus on until the result ends.
+    fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
     /// The boot's last write before the jump: the RTC backstop disarmed.
     fn hand_off_watchdogs(watchdogs: Self::ArmedWatchdogs);
@@ -92,16 +99,19 @@ pub trait BootProfile: Sized {
         watchdogs: Self::Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
     ) -> Result<Self::ArmedWatchdogs, oer_chips_family_boot::BootFailure>;
+    /// Take the L1 caches with the chip's cache driver, into its known
+    /// state: the driver's word for how it found them.
+    fn take_caches(caches: &mut Self::Caches) -> &'static str;
     /// Take the flash's controllers with the chip's flash driver, over the
-    /// devices of `clock`, the fetch suspended through `cache`: what it
-    /// found and so did.
+    /// devices of `clock`, the fetch suspended through `caches` where the
+    /// driver found a difference to set up: what it found and so did.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn take_flash(
         flash: &mut Self::Flash,
         clock: &mut Self::Clock,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<FlashStart, BootFailure>;
     /// Map the pages that hold `start..end` of the flash's window to
@@ -117,14 +127,14 @@ pub trait BootProfile: Sized {
     ) -> Result<mmu::MappedImage, BootFailure>;
     /// Move the flash to its tuned clock and timing with the chip's flash
     /// driver, over the devices of `clock`, the fetch suspended through
-    /// `cache`.
+    /// `caches` for the whole sweep.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn tune_flash(
         flash: &mut Self::Flash,
         clock: &mut Self::Clock,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         tuning: Tuning<Self::TuningPages>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<FlashTiming, BootFailure>;
@@ -148,6 +158,27 @@ pub trait BootProfile: Sized {
         owner: &mut Self::SlowClock,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<oer_chips_family_boot::slow_clock::SlowClockRate, BootFailure>;
+    /// Publish the code of the `bytes` bytes from `start`, written through
+    /// the data cache, to instruction fetch with the chip's cache driver.
+    ///
+    /// # Errors
+    /// A range the caches' engine does not take, or the driver's failure.
+    fn publish(
+        caches: &mut Self::Caches,
+        start: u32,
+        bytes: u32,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<PublishedCode, BootFailure>;
+    /// Open the instruction bus of each secondary hart in `harts` with the
+    /// chip's cache driver; a hart not in it keeps its bus as it is.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn open_secondary_fetch(
+        caches: &mut Self::Caches,
+        harts: u32,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), BootFailure>;
     /// Apply the brownout policy with the chip's brownout driver, its
     /// threshold written over `bus`, lent on.
     ///
@@ -155,22 +186,22 @@ pub trait BootProfile: Sized {
     /// The driver's failure, as the bootstrap reports it.
     fn brownout(
         owner: &mut Self::Brownout,
-        bus: &mut <Self::AnalogBus as AnalogBus>::On<'_>,
+        bus: &mut Self::AnalogBusOn<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
     /// Bring the board's PSRAM up with the chip's PSRAM driver over
-    /// `psram`'s devices, `clock`, `analog` and `active` lent, and its
-    /// window's data cache dropped through `cache`: the PSRAM's bytes,
-    /// lent once.
+    /// `psram`'s devices, `clock`, `active` and the analog bus lent, the
+    /// bus on, and its window's lines dropped from the data cache through
+    /// `caches`: the PSRAM's bytes, lent once.
     ///
     /// # Errors
     /// The driver's failure, as the bootstrap reports it.
     fn psram(
         psram: Self::Psram,
         clock: &mut Self::Clock,
-        analog: &mut Self::AnalogBus,
+        analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static mut [u8], BootFailure>;
 }
@@ -186,7 +217,7 @@ pub struct Owners<B: BootProfile> {
     pub clock: B::Clock,
     pub active: B::Active,
     pub psram: B::Psram,
-    pub cache: B::Cache,
+    pub caches: B::Caches,
     pub flash: B::Flash,
     pub watchdogs: B::WatchdogParts,
     pub slow_clock: B::SlowClock,
@@ -223,16 +254,14 @@ pub struct Tuning<Pages: 'static> {
     pub flash_address: u32,
     /// The pages in the flash's window, mapped.
     pub mapped: &'static Pages,
-    /// Where the sweep reads the pages to.
-    pub scratch: &'static mut Pages,
 }
 
-/// Image-owned flash payload, cold reference and fallibly claimed SRAM scratch.
+/// Image-owned flash payload and cold reference.
 ///
 /// The payload and the tuning reference lie in one span of the flash XIP
 /// window, the reference after the payload (the bootstrap's link), which the
 /// bootstrap maps itself at `flash_image` before it reads either.
-pub struct Resources<'a, Pages: 'static, S> {
+pub struct Resources<'a, Pages: 'static> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
     pub tuning_reference: &'static Pages,
@@ -243,7 +272,6 @@ pub struct Resources<'a, Pages: 'static, S> {
     /// What the entry's PMA program left: the chain, or the write that did
     /// not read back.
     pub pma: Result<(), oer_chips_family_boot::PmaReadback>,
-    pub scratch: S,
 }
 
 /// Run the unchanged cold start through publication and the final RTC disable.
@@ -252,7 +280,7 @@ pub struct Resources<'a, Pages: 'static, S> {
 /// bootstrap opens each used secondary hart's instruction bus.
 #[cfg(target_arch = "riscv32")]
 pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
-    resources: Resources<'_, B::TuningPages, impl FnOnce() -> Option<&'static mut B::TuningPages>>,
+    resources: Resources<'_, B::TuningPages>,
 ) -> ! {
     use crate::{fail, print};
     use oer_chips_family_platform_layout::boot_stage::BootStage;
@@ -270,7 +298,7 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         mut clock,
         mut active,
         psram,
-        mut cache,
+        mut caches,
         mut flash,
         watchdogs,
         mut slow_clock,
@@ -288,22 +316,24 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         fail::<B::Port>("\r\n")
     });
     let deadline = BootDeadline::start(&monotonic, B::BUDGET);
-    checked::<B, _>(drivers::clock::select_lp_fast(
-        &mut lp_fast,
-        B::LP_FAST,
-        &deadline,
-    ));
-    drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
+    checked::<B, _>(B::select_lp_fast(&mut lp_fast, &deadline));
+    oer_chips_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, &deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
-    B::brownout(&mut brownout, &mut analog.on(), &deadline)
+    B::brownout(&mut brownout, &mut B::analog_on(&mut analog), &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
+    crate::caches_taken::<B::Port>(B::take_caches(&mut caches));
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut cache, &deadline));
+    let flash_start = checked::<B, _>(B::take_flash(
+        &mut flash,
+        &mut clock,
+        &mut caches,
+        &deadline,
+    ));
     crate::flash_started::<B::Port>(flash_start);
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, &deadline));
     crate::cpu_clock_started::<B::Port>(start);
@@ -311,9 +341,9 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let memory = checked::<B, _>(B::psram(
         psram,
         &mut clock,
-        &mut analog,
+        &mut B::analog_on(&mut analog),
         &mut active,
-        &mut cache,
+        &mut caches,
         &deadline,
     ));
     let flash_image = mmu::FlashImage {
@@ -364,37 +394,26 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
             )
             .map_err(Into::into),
     );
-    let scratch = checked::<B, _>(
-        (resources.scratch)().ok_or(oer_chips_family_boot::FlashFailure::ScratchClaimed.into()),
-    );
     let timing = checked::<B, _>(B::tune_flash(
         &mut flash,
         &mut clock,
-        &mut cache,
+        &mut caches,
         Tuning {
             capacity: resources.flash_capacity,
             flash_address: tuning.physical_start,
             mapped: resources.tuning_reference,
-            scratch,
         },
         &deadline,
     ));
     crate::flash_tuned::<B::Port>(timing);
     crate::reached::<B::Port>(BootStage::FlashTuned);
-    let published = checked::<B, _>(cache::publish_code(
-        &mut cache,
-        B::CACHE,
+    let published = checked::<B, _>(B::publish(
+        &mut caches,
         image.load_address() as u32,
         image.payload_len() as u32,
-        B::CACHE_SYNC,
         &deadline,
     ));
-    checked::<B, _>(cache::open_secondary_fetch(
-        &mut cache,
-        HARTS,
-        B::SECONDARY_FETCH_WAITS,
-        &deadline,
-    ));
+    checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, &deadline));
     crate::hand_off::<B::Port, ENTRY>(image, published, || B::hand_off_watchdogs(watchdogs))
 }
 

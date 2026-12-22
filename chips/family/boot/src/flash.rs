@@ -14,15 +14,10 @@ pub enum FlashFailure {
     Misaligned,
     /// The read reaches past the flash.
     OutsideFlash,
-    /// The bootstrap's exclusive tuning scratch was already claimed.
-    ScratchClaimed,
     /// No run of three candidates passed both reads.
     NoStableWindow,
     /// A page read back otherwise through the cache at the chosen timing.
     CacheMismatch,
-    /// The sweep failed and fetch could not be suspended again to roll it
-    /// back: the clock and the controllers stay at the sweep's.
-    RollbackUnsuspended,
 }
 
 impl FlashFailure {
@@ -31,10 +26,8 @@ impl FlashFailure {
         match self {
             Self::Misaligned => "flash-misaligned",
             Self::OutsideFlash => "flash-outside",
-            Self::ScratchClaimed => "flash-tuning-scratch-claimed",
             Self::NoStableWindow => "flash-no-stable-window",
             Self::CacheMismatch => "flash-cache-mismatch",
-            Self::RollbackUnsuspended => "flash-rollback-unsuspended",
         }
     }
 }

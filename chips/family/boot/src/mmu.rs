@@ -29,7 +29,7 @@ use core::num::NonZeroU32;
 
 use oer_portable_bounded::{Index, bits::U32};
 
-use crate::{Access, BootFailure};
+use crate::BootFailure;
 
 /// What an entry of a table holds, its page field `PAGE_BITS` wide.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,9 +48,9 @@ pub trait MmuRegisters<const ENTRIES: usize, const PAGE_BITS: u32> {
     /// The window the table serves, from its entry 0.
     const WINDOW: MmuWindow<ENTRIES, PAGE_BITS>;
     /// Select `index` and read its entry.
-    fn read_entry(&mut self, access: Access<'_>, index: Index<ENTRIES>) -> Entry<PAGE_BITS>;
+    fn read_entry(&mut self, index: Index<ENTRIES>) -> Entry<PAGE_BITS>;
     /// Select `index` and map `page` there.
-    fn write_entry(&mut self, access: Access<'_>, index: Index<ENTRIES>, page: U32<PAGE_BITS>);
+    fn write_entry(&mut self, index: Index<ENTRIES>, page: U32<PAGE_BITS>);
 }
 
 /// The virtual window an MMU table of `ENTRIES` entries serves, each entry
@@ -192,15 +192,15 @@ where
     // The two ranges have as many entries as pages.
     let entries = indices.zip(pages);
     for (index, page) in entries.clone() {
-        match registers.read_entry(Access::new(), index) {
+        match registers.read_entry(index) {
             Entry::Free => {}
             Entry::Page(mapped) if mapped == page => {}
             Entry::Page(_) | Entry::Foreign => return Err(MmuFailure::Occupied.into()),
         }
     }
     for (index, page) in entries {
-        registers.write_entry(Access::new(), index, page);
-        if registers.read_entry(Access::new(), index) != Entry::Page(page) {
+        registers.write_entry(index, page);
+        if registers.read_entry(index) != Entry::Page(page) {
             return Err(MmuFailure::Readback.into());
         }
     }

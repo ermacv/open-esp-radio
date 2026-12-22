@@ -322,8 +322,8 @@ fn boot_failure_record(error: oer_chips_family_boot::BootFailure) -> std::string
 fn a_flash_failure_is_its_reason() {
     use oer_chips_family_boot::FlashFailure;
     assert_eq!(
-        boot_failure_record(FlashFailure::ScratchClaimed.into()),
-        "OER_BOOT bootstrap=FAIL reason=flash-tuning-scratch-claimed\r\n",
+        boot_failure_record(FlashFailure::NoStableWindow.into()),
+        "OER_BOOT bootstrap=FAIL reason=flash-no-stable-window\r\n",
     );
 }
 

@@ -6,7 +6,7 @@ use oer_chips_esp32s31_ip_spi_mem_c_block::{
 };
 use oer_chips_esp32s31_knowledge::memory::{self, MMU_PAGE_BYTES};
 use oer_chips_family_boot::{
-    Access, BootFailure,
+    BootFailure,
     mmu::{Entry, FlashImage, MappedImage, MmuRegisters, MmuWindow},
 };
 use oer_portable_mmio::Placement;
@@ -34,11 +34,11 @@ struct Mmu<'a, P: Placement>(&'a mut FlashController<P>);
 impl<P: Placement> MmuRegisters<ENTRIES, PAGE_BITS> for Mmu<'_, P> {
     const WINDOW: MmuWindow<ENTRIES, PAGE_BITS> = WINDOW;
 
-    fn read_entry(&mut self, _: Access<'_>, index: EntryIndex) -> Entry<PAGE_BITS> {
+    fn read_entry(&mut self, index: EntryIndex) -> Entry<PAGE_BITS> {
         self.0.read_entry(index).map_or(Entry::Free, Entry::Page)
     }
 
-    fn write_entry(&mut self, _: Access<'_>, index: EntryIndex, page: Page) {
+    fn write_entry(&mut self, index: EntryIndex, page: Page) {
         self.0.write_entry(index, page);
     }
 }

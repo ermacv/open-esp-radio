@@ -14,6 +14,8 @@
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
+use oer_chips_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
+use oer_chips_esp32s31_ip_cache_model::{Caches, Completion as CommandEnd, Core, Fetch};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock, Reset};
 use oer_chips_esp32s31_ip_spi_mem_c_block::{
     ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
@@ -21,6 +23,7 @@ use oer_chips_esp32s31_ip_spi_mem_c_block::{
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_chips_esp32s31_ip_spi1_mem_c_model::{CommandPort as PortModel, Completion, DATA_WORDS};
 use oer_chips_esp32s31_pac::{
+    cache::{cache_divide, cache_host, dictionaries::IbusAccess, l1_icache_ctrl},
     hp_sys_clkrst::{HpSysClkrstBootClock, flash_ctrl0},
     instances,
     spi_mem_c::{
@@ -33,11 +36,10 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_chips_esp32s31_testing_models::regions;
 use oer_chips_family_boot::{
-    Access, BootFailure, FlashFailure, WaitFailure,
-    cache::{FetchSuspendRegisters, SuspendWaits},
+    BootFailure, FlashFailure, WaitFailure,
     flash::{FlashStart, FlashTiming, Words},
     mmu::{FlashImage, MmuFailure},
-    wait::BootDeadline,
+    wait::{BootDeadline, BootWait},
 };
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::bits::U32;
@@ -49,14 +51,15 @@ use oer_tools_test_journal::{
 };
 
 use crate::{
-    Flash, InputTiming, Lent, TUNING_PAGE_BYTES, TakeWaits, TuningPage, TuningRegion, TuningWaits,
-    WINDOW, read,
+    Flash, Found, InputTiming, TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion,
+    TuningWaits, WINDOW, read,
 };
 
 use super::{FLASH, Ticking, budget, wait};
 
 const SPI0: Region = regions::spi0::REGION;
 const SPI1: Region = regions::spi1::REGION;
+const CACHE: Region = regions::cache::REGION;
 const KEEPER: Region = regions::hp_sys_clkrst::REGION;
 
 /// The flash's words: each its own index, scrambled.
@@ -142,8 +145,8 @@ struct Stand {
     pulses: Cell<u32>,
     /// The interface's closes so far.
     closes: Cell<u32>,
-    /// Core 0's instruction fetch.
-    fetch: Cell<Bus>,
+    /// The caches, core 0's instruction fetch among them.
+    caches: Caches,
     /// Whether the driver runs: the test's own writes are not judged.
     driven: Cell<bool>,
     /// The candidates whose direct reads the flash answers whole; the
@@ -167,7 +170,7 @@ impl Stand {
             asserted: Cell::new(false),
             pulses: Cell::new(0),
             closes: Cell::new(0),
-            fetch: Cell::new(Bus::Open),
+            caches: Caches::new(CACHE, CommandEnd::Never),
             driven: Cell::new(false),
             direct_good: Cell::new(u16::MAX),
             applied: Cell::new(0),
@@ -219,10 +222,12 @@ impl Stand {
 
 impl Answers for Stand {
     fn written(&self, write: &Write) {
+        let command = self.caches.written(write);
+        assert_eq!(command, None, "the flash's driver syncs no cache");
         if self.driven.get() && Self::needs_rest(write) {
             assert_eq!(
-                (self.fetch.get(), self.draining.get()),
-                (Bus::Shut, Some(0)),
+                (self.caches.fetch(Core::Zero), self.draining.get()),
+                (Fetch::Suspended, Some(0)),
                 "written only with fetch suspended, the interface closed and no transfer running: \
                  {write:?}"
             );
@@ -277,7 +282,7 @@ impl Answers for Stand {
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        if let Some(word) = self.port.answer(read) {
+        if let Some(word) = self.port.answer(read).or_else(|| self.caches.answer(read)) {
             return word;
         }
         if read.region == SPI0 && read.offset == offset!(spi_smem_axi_addr_ctrl::OFFSET) {
@@ -303,12 +308,13 @@ impl Answers for Stand {
     }
 }
 
-/// The journal with its three blocks placed.
+/// The journal with its four blocks placed.
 struct Board {
     log: JournalLog<Stand>,
     spi0: JournalBlock,
     spi1: JournalBlock,
     keeper: JournalBlock,
+    cache: JournalBlock,
 }
 
 type Placed<'a> = Hooked<'a, JournalLog<Stand>>;
@@ -377,11 +383,13 @@ impl Board {
         let spi0 = log.block(SPI0, 0);
         let spi1 = log.block(SPI1, 0);
         let keeper = log.block(KEEPER, 0);
+        let cache = log.block(CACHE, 0);
         let board = Self {
             log,
             spi0,
             spi1,
             keeper,
+            cache,
         };
         for (offset, word) in SET_UP_WORDS {
             board.write(board.spi0, offset, word);
@@ -454,14 +462,41 @@ impl Board {
             .collect()
     }
 
-    /// The writes made from the journal's entry `from` on: each one's
-    /// region, byte offset and word.
+    /// How often core 0's instruction bus was shut from the journal's entry
+    /// `from` on, where it was open at that entry.
+    fn shuts(&self, from: usize) -> usize {
+        let bus = |word| {
+            let mut words = vec![word; instances::cache::SIZE / 4];
+            let (_, view) = cache_host(&mut words).expect("host memory holds it");
+            view.read_l1_icache_ctrl().l1_icache_shut_ibus0()
+        };
+        let mut before = IbusAccess::Enabled;
+        self.log
+            .accesses()
+            .iter()
+            .skip(from)
+            .filter(|access| {
+                access.direction == Direction::Write
+                    && access.region == CACHE
+                    && access.offset == offset!(l1_icache_ctrl::OFFSET)
+            })
+            .filter(|access| {
+                let now = bus(access.value);
+                let shut = before == IbusAccess::Enabled && now == IbusAccess::Disabled;
+                before = now;
+                shut
+            })
+            .count()
+    }
+
+    /// The writes made from the journal's entry `from` on, the cache's left
+    /// out: each one's region, byte offset and word.
     fn written(&self, from: usize) -> Vec<(Region, usize, u32)> {
         self.log
             .accesses()
             .iter()
             .skip(from)
-            .filter(|access| access.direction == Direction::Write)
+            .filter(|access| access.direction == Direction::Write && access.region != CACHE)
             .map(|access: &Entry| (access.region, access.offset.get() as usize, access.value))
             .collect()
     }
@@ -495,81 +530,8 @@ impl Board {
     }
 }
 
-/// The cache's fetch, whose suspension ends at once: every idle flag reads
-/// idle and the freeze's done flag follows the freeze.
-struct Fetch<'a> {
-    stand: &'a Stand,
-    frozen: bool,
-    suspensions: usize,
-    /// The suspensions that succeed; a later one never sees the sync
-    /// engine idle.
-    admitted: usize,
-}
-
-/// The instruction fetch's bus.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Bus {
-    Open,
-    Shut,
-}
-
-impl Fetch<'_> {
-    fn bus(&self) -> Bus {
-        self.stand.fetch.get()
-    }
-}
-
-impl FetchSuspendRegisters for Fetch<'_> {
-    fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
-        if shut {
-            assert_eq!(self.bus(), Bus::Open, "resumed before the next suspension");
-            self.suspensions += 1;
-        }
-        self.stand
-            .fetch
-            .set(if shut { Bus::Shut } else { Bus::Open });
-    }
-    fn autoload_enabled(&self, _: Access<'_>) -> bool {
-        false
-    }
-    fn set_autoload(&mut self, _: Access<'_>, _: bool) {}
-    fn autoload_done(&self, _: Access<'_>) -> bool {
-        true
-    }
-    fn preload_done(&self, _: Access<'_>) -> bool {
-        true
-    }
-    fn sync_done(&self, _: Access<'_>) -> bool {
-        self.suspensions <= self.admitted
-    }
-    fn lock_done(&self, _: Access<'_>) -> bool {
-        true
-    }
-    fn select_freeze_mode_zero(&mut self, _: Access<'_>) {}
-    fn set_freeze(&mut self, _: Access<'_>, frozen: bool) {
-        self.frozen = frozen;
-    }
-    fn freeze_done(&self, _: Access<'_>) -> bool {
-        self.frozen
-    }
-}
-
-const SUSPEND: SuspendWaits = SuspendWaits {
-    autoload: wait("icache-autoload"),
-    preload: wait("icache-preload"),
-    sync: wait("cache-sync-idle"),
-    lock: wait("cache-lock-idle"),
-    freeze: wait("icache-freeze"),
-    thaw: wait("icache-thaw"),
-};
-
-const TAKE: TakeWaits = TakeWaits {
-    suspend: SUSPEND,
-    idle: wait("flash-idle"),
-};
-
-const NOT_AT_REST: BootFailure = BootFailure::Wait(WaitFailure::TimedOut("flash-idle"));
-const NOT_SUSPENDED: BootFailure = BootFailure::Wait(WaitFailure::TimedOut("cache-sync-idle"));
+const IDLE: BootWait = wait("flash-idle");
+const NOT_AT_REST: WaitFailure = WaitFailure::TimedOut("flash-idle");
 
 const INTERFACE: (Region, usize) = (SPI0, spi_mem_cache_fctrl::OFFSET);
 const CLOCK: (Region, usize) = (KEEPER, flash_ctrl0::OFFSET);
@@ -579,13 +541,13 @@ const OPEN: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0x4000_0005);
 const CLOSED: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0xc000_0005);
 
 impl Board {
-    fn fetch(&self) -> Fetch<'_> {
-        Fetch {
-            stand: self.log.answers(),
-            frozen: false,
-            suspensions: 0,
-            admitted: usize::MAX,
-        }
+    fn cache(&self) -> L1Cache<Placed<'_>> {
+        L1Cache::new(cache_divide(Block::hooked(&self.log, self.cache).expect("the words")).1)
+    }
+
+    /// Core 0's instruction fetch now.
+    fn fetch(&self) -> Fetch {
+        self.log.answers().caches.fetch(Core::Zero)
     }
 
     /// `operation` of the driver under a deadline, its writes judged.
@@ -607,16 +569,15 @@ impl Board {
         result
     }
 
-    fn take(&self, fetch: &mut Fetch<'_>) -> Result<FlashStart, BootFailure> {
-        self.drive(|flash, keeper, deadline| {
-            flash.take(
-                Lent {
-                    keeper,
-                    cache: fetch,
-                },
-                TAKE,
-                deadline,
-            )
+    /// The take as the bootstrap composes it: fetch suspended for a
+    /// difference alone.
+    fn take(&self) -> Result<FlashStart, WaitFailure> {
+        self.drive(|flash, keeper, deadline| match flash.compare(keeper) {
+            Found::AsWanted(start) => Ok(start),
+            Found::Differs(difference) => {
+                let mut cache = self.cache();
+                difference.set_up(&suspend(&mut cache), IDLE, deadline)
+            }
         })
     }
 
@@ -639,6 +600,25 @@ impl Board {
     }
 }
 
+/// Core 0's fetch suspended over a cache whose every flag comes.
+fn suspend<'a, 'b>(cache: &'a mut L1Cache<Placed<'b>>) -> Suspended<'a, CORE_0, Placed<'b>> {
+    cache
+        .instruction_cache::<CORE_0>()
+        .shut()
+        .autoload_ended()
+        .ok()
+        .and_then(|shut| shut.preload_ended().ok())
+        .and_then(|shut| shut.sync_idle().ok())
+        .and_then(|shut| shut.lock_idle().ok())
+        .and_then(|quiet| {
+            quiet
+                .freeze(|freezing| freezing.frozen().map_err(drop))
+                .ok()
+        })
+        .and_then(|thawing| thawing.thawed().ok())
+        .expect("every flag comes")
+}
+
 const KEPT: FlashStart = FlashStart {
     controllers: Words::Equal,
     clock: Words::Equal,
@@ -647,10 +627,9 @@ const KEPT: FlashStart = FlashStart {
 #[test]
 fn a_take_after_the_vendor_s_loader_keeps_the_controllers_and_writes_the_keeper_s_clock_at_rest() {
     let board = Board::after_the_loader(LOADER_CLOCK);
-    let mut fetch = board.fetch();
     let from = board.entries();
     assert_eq!(
-        board.take(&mut fetch),
+        board.take(),
         Ok(FlashStart {
             controllers: Words::Equal,
             clock: Words::Differs,
@@ -659,12 +638,12 @@ fn a_take_after_the_vendor_s_loader_keeps_the_controllers_and_writes_the_keeper_
     assert_eq!(board.writes(from), [INTERFACE, CLOCK, INTERFACE]);
     assert_eq!(board.keeper().flash_clock(), START_CLOCK);
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
-    assert_eq!((fetch.suspensions, fetch.bus()), (1, Bus::Open));
+    assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
     let from = board.entries();
-    assert_eq!(board.take(&mut fetch), Ok(KEPT), "a second take");
+    assert_eq!(board.take(), Ok(KEPT), "a second take");
     assert_eq!(board.writes(from), []);
-    assert_eq!(fetch.suspensions, 1, "a take that keeps suspends nothing");
+    assert_eq!(board.shuts(from), 0, "a take that keeps suspends nothing");
 }
 
 /// The image whose page 7 shows at the window's entry 3.
@@ -712,10 +691,9 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
             Ok(0x1_0000),
             "the entry is free"
         );
-        let mut fetch = board.fetch();
         let from = board.entries();
         assert_eq!(
-            board.take(&mut fetch),
+            board.take(),
             Ok(FlashStart {
                 controllers: Words::Differs,
                 clock: Words::Equal,
@@ -727,7 +705,7 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
         assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
         assert!(!board.log.answers().asserted.get(), "the resets released");
-        assert_eq!((fetch.suspensions, fetch.bus()), (1, Bus::Open));
+        assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
         board.assert_set_up();
         // The MMU's entry is as it was mapped.
         assert_eq!(
@@ -741,7 +719,7 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         );
 
         let from = board.entries();
-        assert_eq!(board.take(&mut fetch), Ok(KEPT), "a second take");
+        assert_eq!(board.take(), Ok(KEPT), "a second take");
         assert_eq!(board.writes(from), []);
     }
 }
@@ -758,10 +736,9 @@ fn set_up_and_clock() -> Vec<(Region, usize)> {
 fn a_take_that_finds_the_controllers_and_the_clock_otherwise_brings_them_to_rest_once() {
     let board = Board::after_the_loader(LOADER_CLOCK);
     board.tuned();
-    let mut fetch = board.fetch();
     let from = board.entries();
     assert_eq!(
-        board.take(&mut fetch),
+        board.take(),
         Ok(FlashStart {
             controllers: Words::Differs,
             clock: Words::Differs,
@@ -769,7 +746,7 @@ fn a_take_that_finds_the_controllers_and_the_clock_otherwise_brings_them_to_rest
     );
     assert_eq!(board.writes(from), set_up_and_clock());
     the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
-    assert_eq!((fetch.suspensions, fetch.bus()), (1, Bus::Open));
+    assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
     assert_eq!(board.keeper().flash_clock(), START_CLOCK);
 }
@@ -825,7 +802,9 @@ fn the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(board: &Board
         .collect();
     let last = steps
         .iter()
-        .rposition(|&(direction, (region, _), _)| direction == Direction::Write && region != KEEPER)
+        .rposition(|&(direction, (region, _), _)| {
+            direction == Direction::Write && region != KEEPER && region != CACHE
+        })
         .expect("a controller is written");
     assert_eq!(opens, [last], "opened once, by the last write");
 }
@@ -839,9 +818,8 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
     });
     board.log.answers().transfers.set(NEVER);
     let found = board.word(board.spi0, spi_mem_ctrl2::OFFSET);
-    let mut fetch = board.fetch();
     let from = board.entries();
-    assert_eq!(board.take(&mut fetch), Err(NOT_AT_REST));
+    assert_eq!(board.take(), Err(NOT_AT_REST));
     assert_eq!(
         board.written(from),
         [CLOSED, OPEN],
@@ -850,7 +828,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
     assert_eq!(board.word(board.spi0, spi_mem_ctrl2::OFFSET), found);
     assert_eq!(board.keeper().flash_clock(), LOADER_CLOCK);
-    assert_eq!((fetch.suspensions, fetch.bus()), (1, Bus::Open));
+    assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     // Once its transfers end, the same take sets it up.
     board
         .log
@@ -858,23 +836,10 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
         .transfers
         .set(Transfers::EndAfterReads(2));
     assert_eq!(
-        board.take(&mut fetch).map(|start| start.controllers),
+        board.take().map(|start| start.controllers),
         Ok(Words::Differs)
     );
     board.assert_set_up();
-}
-
-#[test]
-fn a_take_whose_fetch_will_not_suspend_writes_nothing_and_fails() {
-    let board = Board::after_the_loader(LOADER_CLOCK);
-    board.tuned();
-    let mut fetch = board.fetch();
-    fetch.admitted = 0;
-    let from = board.entries();
-    assert_eq!(board.take(&mut fetch), Err(NOT_SUSPENDED));
-    assert_eq!(board.writes(from), []);
-    assert_eq!(fetch.bus(), Bus::Open, "fetch runs again");
-    assert_eq!(board.keeper().flash_clock(), LOADER_CLOCK);
 }
 
 fn read_words(board: &Board, address: u32, words: usize) -> Result<Vec<u32>, BootFailure> {
@@ -985,29 +950,24 @@ fn mapped(cache_good: u16) -> Box<[TuningPage; PAGES]> {
 }
 
 /// A sweep on `board` over the pages as the cache reads them.
-fn sweep_on(
-    board: &Board,
-    fetch: &mut Fetch<'_>,
-    mapped: &[TuningPage; PAGES],
-) -> Result<FlashTiming, BootFailure> {
+fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, BootFailure> {
     board.log.answers().applied.set(0);
-    let mut reference = region();
     board.drive(|flash, keeper, deadline| {
+        let mut cache = board.cache();
         flash.tune(
-            Lent {
-                keeper,
-                cache: fetch,
-            },
-            FLASH,
+            &suspend(&mut cache),
+            keeper,
             TuningRegion {
                 flash_address: REGION_ADDRESS,
                 mapped,
-                reference: &mut reference,
             },
-            &TIMINGS,
-            TuningWaits {
-                command: wait("flash-command"),
-                take: TAKE,
+            TuningProfile {
+                flash: FLASH,
+                timings: &TIMINGS,
+                waits: TuningWaits {
+                    command: wait("flash-command"),
+                    idle: IDLE,
+                },
             },
             deadline,
         )
@@ -1069,10 +1029,9 @@ fn assert_tuning_clock(board: &Board) {
 fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     let board = Board::after_the_loader(START_CLOCK);
     board.log.answers().direct_good.set(0b1_1111_1000); // 3..=8
-    let mut fetch = board.fetch();
     let from = board.entries();
     assert_eq!(
-        sweep_on(&board, &mut fetch, &mapped(0b11_1111_0000)), // 4..=9
+        sweep_on(&board, &mapped(0b11_1111_0000)), // 4..=9
         Ok(FlashTiming {
             index: 6,
             direct_mask: 0b1_1111_1000,
@@ -1082,9 +1041,9 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     // Twelve direct candidates, six of them cached, the chosen one.
     assert_eq!(sweep_writes(&board, from), swept(12 + 6 + 1));
     assert_eq!(
-        (fetch.suspensions, fetch.bus()),
-        (1 + 6, Bus::Open),
-        "fetch runs at each cached read"
+        (board.shuts(from), board.fetch()),
+        (1, Fetch::Open),
+        "one suspension holds the whole sweep"
     );
     assert_eq!(board.timing(), (TIMINGS[6], TIMINGS[6].extra_dummy));
     assert_tuning_clock(&board);
@@ -1108,7 +1067,7 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
 fn a_candidate_s_dummy_reaches_the_cache_s_reads_only_when_it_is_tried_through_the_cache() {
     let board = Board::after_the_loader(START_CLOCK);
     let from = board.entries();
-    assert!(sweep_on(&board, &mut board.fetch(), &mapped(0xfff)).is_ok());
+    assert!(sweep_on(&board, &mapped(0xfff)).is_ok());
     let cache_dummies: Vec<u32> = board
         .written(from)
         .windows(2)
@@ -1125,7 +1084,7 @@ fn a_candidate_s_dummy_reaches_the_cache_s_reads_only_when_it_is_tried_through_t
 fn the_sweep_s_clocks_and_dummy_inputs_keep_their_source_s_order() {
     let board = Board::after_the_loader(START_CLOCK);
     let from = board.entries();
-    assert!(sweep_on(&board, &mut board.fetch(), &mapped(0xfff)).is_ok());
+    assert!(sweep_on(&board, &mapped(0xfff)).is_ok());
     let writes = board.writes(from);
     let clock = writes
         .iter()
@@ -1159,19 +1118,15 @@ fn cache_dummy(word: u32) -> u32 {
 /// The way back in the run from `from` on, whose last writes it is: the
 /// take's set-up after one reset and the start's clock, with nothing of
 /// the sweep left.
-fn assert_rolled_back(board: &Board, fetch: &mut Fetch<'_>, from: usize) {
+fn assert_rolled_back(board: &Board, from: usize) {
     let writes = board.writes(from);
     let way_back = set_up_and_clock();
     assert!(writes.ends_with(&way_back), "{writes:?}");
     assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
     assert_eq!(board.keeper().flash_clock(), START_CLOCK);
-    assert_eq!(fetch.bus(), Bus::Open, "fetch runs again");
+    assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
     board.assert_set_up();
-    assert_eq!(
-        board.take(fetch),
-        Ok(KEPT),
-        "a take after it finds its set-up"
-    );
+    assert_eq!(board.take(), Ok(KEPT), "a take after it finds its set-up");
 }
 
 #[test]
@@ -1186,16 +1141,15 @@ fn a_sweep_without_a_stable_window_goes_back_to_the_take_s_set_up_and_clock() {
     ] {
         let board = Board::after_the_loader(START_CLOCK);
         board.log.answers().direct_good.set(direct);
-        let mut fetch = board.fetch();
         let from = board.entries();
         assert_eq!(
-            sweep_on(&board, &mut fetch, &mapped(cached)),
+            sweep_on(&board, &mapped(cached)),
             Err(BootFailure::Flash(FlashFailure::NoStableWindow))
         );
         let mut expected = swept(timings);
         expected.extend(set_up_and_clock());
         assert_eq!(sweep_writes(&board, from), expected);
-        assert_rolled_back(&board, &mut fetch, from);
+        assert_rolled_back(&board, from);
     }
 }
 
@@ -1203,37 +1157,18 @@ fn a_sweep_without_a_stable_window_goes_back_to_the_take_s_set_up_and_clock() {
 fn a_page_no_candidate_read_that_reads_back_otherwise_goes_back_too() {
     for page in 0..UNTOUCHED {
         let board = Board::after_the_loader(START_CLOCK);
-        let mut fetch = board.fetch();
         let from = board.entries();
         let mut pages = mapped(0xfff);
         pages[page][0] ^= 0x8000_0000;
         assert_eq!(
-            sweep_on(&board, &mut fetch, &pages),
+            sweep_on(&board, &pages),
             Err(BootFailure::Flash(FlashFailure::CacheMismatch)),
             "page {page}"
         );
-        // One suspension more than the sweep's: the way back's own.
-        assert_eq!(fetch.suspensions, 1 + 12 + 1);
-        assert_rolled_back(&board, &mut fetch, from);
+        // The way back runs under the sweep's own suspension.
+        assert_eq!(board.shuts(from), 1);
+        assert_rolled_back(&board, from);
     }
-}
-
-#[test]
-fn a_way_back_that_cannot_suspend_fetch_again_leaves_the_clock_and_the_controllers_and_fails() {
-    let board = Board::after_the_loader(START_CLOCK);
-    let mut fetch = board.fetch();
-    // The suspension after the first cached read times out, and so does
-    // the way back's.
-    fetch.admitted = 1;
-    let from = board.entries();
-    assert_eq!(
-        sweep_on(&board, &mut fetch, &mapped(0xfff)),
-        Err(BootFailure::Flash(FlashFailure::RollbackUnsuspended))
-    );
-    assert_eq!(sweep_writes(&board, from), swept(12 + 1));
-    assert_eq!(fetch.suspensions, 3, "the way back tried to suspend fetch");
-    assert_eq!(fetch.bus(), Bus::Open);
-    assert_tuning_clock(&board);
 }
 
 #[test]
@@ -1247,11 +1182,10 @@ fn a_sweep_whose_controllers_stop_coming_to_rest_opens_the_interface_and_fails_b
             .answers()
             .transfers
             .set(Transfers::NeverAfterCloses(closes));
-        let mut fetch = board.fetch();
         let from = board.entries();
         assert_eq!(
-            sweep_on(&board, &mut fetch, &mapped(0xfff)),
-            Err(NOT_AT_REST),
+            sweep_on(&board, &mapped(0xfff)),
+            Err(NOT_AT_REST.into()),
             "{closes} closes end"
         );
         // Then the failed write's close and the way back's, each opened.
@@ -1260,7 +1194,7 @@ fn a_sweep_whose_controllers_stop_coming_to_rest_opens_the_interface_and_fails_b
         assert_eq!(sweep_writes(&board, from), expected, "{closes} closes end");
         assert_eq!(board.written(from).last(), Some(&OPEN));
         assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
-        assert_eq!(fetch.bus(), Bus::Open, "fetch runs again");
+        assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
         match applied {
             None => assert_eq!(board.keeper().flash_clock(), START_CLOCK),
             Some(_) => assert_tuning_clock(&board),

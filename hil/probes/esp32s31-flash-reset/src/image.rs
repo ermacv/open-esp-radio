@@ -3,12 +3,12 @@
 //! parts at rest and of the clock tree's keeper, which the adoption hands
 //! the runtime. Each request runs on the boot hart.
 
+use oer_chips_esp32s31_drivers_cache::L1Cache;
 use oer_chips_esp32s31_drivers_flash::WINDOW;
 use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_chips_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::system::boot::CacheRegisters;
 use oer_chips_esp32s31_hal::system::platform::Port;
 use oer_chips_esp32s31_hal::system::root::{FlashParts, Root};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -174,7 +174,7 @@ impl service::Observer for Observing {}
 struct Owner {
     flash: Controllers,
     clocks: BootClocks,
-    cache: CacheRegisters,
+    cache: L1Cache,
 }
 
 /// Who holds the flash controllers' parts.
@@ -228,7 +228,7 @@ impl service::Commander for Owner {
         else {
             return Taken::Driven;
         };
-        match crate::words::take(parts, &mut self.clocks) {
+        match crate::words::take(parts, &mut self.clocks, &mut self.cache) {
             Some((first, second, cycles)) => Taken::Done {
                 first,
                 second,

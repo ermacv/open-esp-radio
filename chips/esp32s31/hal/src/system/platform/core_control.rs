@@ -300,13 +300,13 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
 {
     type Secondary = SecondaryHart;
     const SECONDARIES: &'static [SecondaryHart] = &Hart::SECONDARIES;
-    fn request_stall(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn request_stall(&mut self, hart: SecondaryHart) {
         self.request_stall(hart.hart());
     }
-    fn hold(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn hold(&mut self, hart: SecondaryHart) {
         self.hold(hart);
     }
-    fn clear_boot_address(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn clear_boot_address(&mut self, hart: SecondaryHart) {
         self.set_boot_address(hart, 0);
     }
 }
@@ -329,22 +329,22 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     ) {
         *hart.at_mut(stops) = Some(stopped);
     }
-    fn fence(&self, _: oer_chips_family_boot::Access<'_>) {
+    fn fence(&self) {
         oer_portable_riscv::fence();
     }
-    fn held(&self, _: oer_chips_family_boot::Access<'_>, hart: Hart) -> bool {
+    fn held(&self, hart: Hart) -> bool {
         self.held(hart)
     }
-    fn is_stalled(&self, _: oer_chips_family_boot::Access<'_>, hart: Hart) -> bool {
+    fn is_stalled(&self, hart: Hart) -> bool {
         self.is_stalled(hart)
     }
-    fn request_peer_stall(&mut self, _: oer_chips_family_boot::Access<'_>, hart: Hart) {
+    fn request_peer_stall(&mut self, hart: Hart) {
         self.request_stall(hart);
     }
-    fn request_run(&mut self, _: oer_chips_family_boot::Access<'_>, hart: Hart) {
+    fn request_run(&mut self, hart: Hart) {
         self.request_run(hart);
     }
-    fn reset_core(&mut self, _: oer_chips_family_boot::Access<'_>, hart: Hart) {
+    fn reset_core(&mut self, hart: Hart) {
         self.reset_core(hart);
     }
 }
@@ -352,24 +352,19 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
 impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     oer_chips_family_boot::drivers::cores::LaunchRegisters for CoreControlRegisters<P, Q, R, S, T>
 {
-    fn enable_cpu_clock(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn enable_cpu_clock(&mut self, hart: SecondaryHart) {
         self.enable_cpu_clock(hart);
     }
-    fn enable_clic_clock(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn enable_clic_clock(&mut self, hart: SecondaryHart) {
         self.enable_clic_clock(hart);
     }
-    fn release_reset(&mut self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) {
+    fn release_reset(&mut self, hart: SecondaryHart) {
         self.release_reset(hart);
     }
-    fn set_boot_address(
-        &mut self,
-        _: oer_chips_family_boot::Access<'_>,
-        hart: SecondaryHart,
-        entry: u32,
-    ) {
+    fn set_boot_address(&mut self, hart: SecondaryHart, entry: u32) {
         self.set_boot_address(hart, entry);
     }
-    fn boot_address(&self, _: oer_chips_family_boot::Access<'_>, hart: SecondaryHart) -> u32 {
+    fn boot_address(&self, hart: SecondaryHart) -> u32 {
         self.boot_address(hart)
     }
 }

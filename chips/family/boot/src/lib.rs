@@ -2,10 +2,6 @@
     clippy::fn_params_excessive_bools,
     reason = "the rows no step rewrites"
 )]
-#![cfg_attr(
-    test,
-    expect(clippy::struct_excessive_bools, reason = "the rows no step rewrites")
-)]
 #![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 //! Espressif bootstrap sequences over a chip's typed register traits.
 //!
@@ -17,33 +13,20 @@
 //! or the deadline is a typed [`BootFailure`]; no sequence falls back to a
 //! value it did not read.
 //!
-//! The chip HAL implements the register traits of each module with its typed
-//! field accessors, one register operation per call; this crate holds the
-//! order of the operations and contains no address. Every trait method takes
-//! an [`Access`] only this crate makes, so the traits are reached only
-//! through the sequences:
+//! The CPU clock, the caches, the flash, the PSRAM and the low-power clocks
+//! are brought up by drivers of the chip's own, over its IP blocks; this
+//! crate holds what they report to the boot, the waits they poll under and
+//! the sequences whose registers a chip HAL still implements as traits.
 //!
-//! ```compile_fail,E0624
-//! # use oer_chips_family_boot::{Access, cache::FetchSuspendRegisters};
-//! fn shut<R: FetchSuspendRegisters>(registers: &mut R) {
-//!     registers.shut_fetch(Access::new(), true); // only this crate calls the traits
-//! }
-//! ```
-//!
-//! - [`drivers`]: LP-fast, core control, SYSTIMER reading, APM and TRNG;
+//! - [`drivers`]: core control, APM and TRNG;
 //! - [`clock`]: the CPU clock's failure, a chip driver's to report;
-//! - [`cache`]: code published to instruction fetch (data written back, the
-//!   instruction caches invalidated) and instruction fetch suspended around a
-//!   flash access;
+//! - [`cache`]: the proof that code was published to instruction fetch, and
+//!   why a range was refused, a chip driver's to report;
 //! - [`mmu`]: a range mapped into free entries of an MMU table's window, each
 //!   entry read back;
 //! - [`flash`]: the flash's failure and what its take and its tuning found,
 //!   a chip driver's to report;
 //! - [`psram`]: the PSRAM's failure, a chip driver's to report.
-//!
-//! A command the hardware clears when it completes (a cache sync) starts
-//! only while none runs: its start returns [`Busy`] otherwise, writing
-//! nothing, and a sequence retries it under the command's boot wait.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -66,7 +49,6 @@ extern crate self as oer_chips_family_boot;
 extern crate std;
 
 pub mod adoption;
-pub mod analog;
 pub mod cache;
 pub mod clock;
 pub mod drivers;
@@ -86,23 +68,6 @@ pub use mmu::MmuFailure;
 pub use psram::PsramFailure;
 pub use slow_clock::SlowClockFailure;
 pub use wait::WaitFailure;
-
-/// Proof that a register call comes from this crate's sequences.
-///
-/// Every register trait method takes one by value, and only this crate
-/// makes one, so a chip PAC implements the traits but no other code calls
-/// them.
-pub struct Access<'a>(core::marker::PhantomData<&'a mut ()>);
-
-impl Access<'_> {
-    const fn new() -> Self {
-        Self(core::marker::PhantomData)
-    }
-}
-
-/// A command register reads a running command: the start wrote nothing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Busy;
 
 /// Why the boot stopped: the bootstrap reports it and halts; nothing falls
 /// back.

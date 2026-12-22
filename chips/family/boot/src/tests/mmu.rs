@@ -3,7 +3,7 @@ use std::vec::Vec;
 use oer_portable_bounded::{Index, bits::U32};
 
 use crate::{
-    Access, BootFailure, MmuFailure,
+    BootFailure, MmuFailure,
     mmu::{Entry, FlashImage, ImageRegion, MmuRegisters, MmuWindow, map},
 };
 
@@ -56,11 +56,11 @@ impl<const BASE: u32, const ENTRIES: usize, const PAGE_BITS: u32> MmuRegisters<E
         Some(window) => window,
         None => panic!("the test's window"),
     };
-    fn read_entry(&mut self, _: Access<'_>, index: Index<ENTRIES>) -> Entry<PAGE_BITS> {
+    fn read_entry(&mut self, index: Index<ENTRIES>) -> Entry<PAGE_BITS> {
         self.log.push(Op::Read(index.get()));
         self.entries[index.get()]
     }
-    fn write_entry(&mut self, _: Access<'_>, index: Index<ENTRIES>, page: U32<PAGE_BITS>) {
+    fn write_entry(&mut self, index: Index<ENTRIES>, page: U32<PAGE_BITS>) {
         self.log.push(Op::Write(index.get(), page.get()));
         if !self.drop_writes {
             self.entries[index.get()] = Entry::Page(page);

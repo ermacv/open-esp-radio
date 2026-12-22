@@ -1335,6 +1335,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-cache"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-cache-block",
+ "oer-chips-esp32s31-ip-cache-model",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-chips-family-boot",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-drivers-cpu-clock"
 version = "0.1.0"
 dependencies = [
@@ -1357,6 +1374,8 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-cache-block",
+ "oer-chips-esp32s31-ip-cache-model",
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-spi-mem-c-block",
  "oer-chips-esp32s31-ip-spi1-mem-c-block",
@@ -1377,9 +1396,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-lp-clocks"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-chips-esp32s31-ip-timg-block",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-chips-family-boot",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-cache-block",
+ "oer-chips-esp32s31-ip-cache-model",
  "oer-chips-esp32s31-ip-hp-alive-sys-block",
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-i2c-ana-mst-block",
@@ -1407,25 +1448,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-drivers-slow-clock"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
- "oer-chips-esp32s31-ip-timg-block",
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-chips-family-boot",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-clock",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-tools-test-journal",
-]
-
-[[package]]
 name = "oer-chips-esp32s31-drivers-watchdog"
 version = "0.1.0"
 dependencies = [
@@ -1450,6 +1472,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "critical-section",
+ "oer-chips-esp32s31-ip-cache-block",
  "oer-chips-esp32s31-ip-hp-alive-sys-block",
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-i2c-ana-mst-block",
@@ -1501,6 +1524,28 @@ dependencies = [
  "pin-project",
  "serde_json",
  "static_cell",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-cache-block"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-cache-model",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-cache-model"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-address-space",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
 ]
 
 [[package]]
@@ -1717,10 +1762,11 @@ name = "oer-chips-esp32s31-platform-bootstrap"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-drivers-brownout",
+ "oer-chips-esp32s31-drivers-cache",
  "oer-chips-esp32s31-drivers-cpu-clock",
  "oer-chips-esp32s31-drivers-flash",
+ "oer-chips-esp32s31-drivers-lp-clocks",
  "oer-chips-esp32s31-drivers-psram",
- "oer-chips-esp32s31-drivers-slow-clock",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-ip-pmu-block",
@@ -1734,7 +1780,6 @@ dependencies = [
  "oer-portable-time",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
- "static_cell",
 ]
 
 [[package]]
@@ -2178,9 +2223,11 @@ name = "oer-hil-probes-esp32s31-flash-reset"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-chips-esp32s31-drivers-cache",
  "oer-chips-esp32s31-drivers-flash",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-ip-cache-block",
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-spi-mem-c-block",
  "oer-chips-esp32s31-ip-spi1-mem-c-block",

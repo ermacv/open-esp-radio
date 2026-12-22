@@ -48,6 +48,7 @@ oer-portable-settle = { path = "../../../portable/settle" }
 oer-chips-esp32s31-pac = { path = "../pac" }
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-lp-aon-clkrst-block = { path = "../ip/lp-aon-clkrst/block" }
+oer-chips-esp32s31-ip-cache-block = { path = "../ip/cache/block" }
 oer-chips-esp32s31-ip-hp-alive-sys-block = { path = "../ip/hp-alive-sys/block" }
 oer-chips-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../ip/i2c-ana-mst/block" }

@@ -62,11 +62,12 @@ protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
 devices/spi-nor-flash/{facts, device}/
 chips/esp32s31/{app, hal, knowledge, pac}/
-chips/esp32s31/drivers/{aes, brownout, cpu-clock, flash, slow-clock}/
-chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
+chips/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
+    watchdog}/
+chips/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
     lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi-mem-c,
     spi1-mem-c, timg}/block/
-chips/esp32s31/ip/{memspi3, spi1-mem-c}/model/
+chips/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/

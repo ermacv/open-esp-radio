@@ -787,10 +787,9 @@ needs:
   and handoff. The bootstrap checks the physical PSRAM base before the probe
   and its flash source immediately after the probe, before header/CRC reads.
   Payload copying iterates over the checked equal-length source and destination.
-  The tuning scratch uses a fallible exclusive claim. XIP reads return the
-  rejected index and reference length rather than panicking; the sweep and
-  verification propagate the typed boot failure through their existing
-  suspended-fetch rollback. The terminal boot report emits bytes directly
+  The tuning's reference is its driver's own local. The sweep and its
+  verification propagate the typed boot failure through the driver's way
+  back, under the one suspended fetch they are lent. The terminal boot report emits bytes directly
   and keeps all boot owners on the diverging caller's stack.
 - A probe image is entered by the Blobray verifier through the exported
   symbols the vendor code calls (`_start`, `ets_delay_us`, the probe

@@ -1,14 +1,16 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_drivers_brownout as brownout;
+use oer_chips_esp32s31_drivers_cache as cache;
 use oer_chips_esp32s31_drivers_flash as flash;
+use oer_chips_esp32s31_drivers_lp_clocks::{
+    fast::{self, LpFastSource},
+    slow,
+};
 use oer_chips_esp32s31_drivers_psram as psram;
-use oer_chips_esp32s31_drivers_slow_clock as slow_clock;
-use oer_chips_esp32s31_hal::system::boot::{self, LpFastSource, XTAL_HZ};
+use oer_chips_esp32s31_hal::system::boot::{self, XTAL_HZ};
 use oer_chips_family_boot::{
-    drivers::{clock, entropy},
-    slow_clock::Hertz,
-    wait::BootWait,
+    cache::CacheFailure, drivers::entropy, slow_clock::Hertz, wait::BootWait,
 };
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
@@ -17,7 +19,7 @@ include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
 
 /// SOURCE: ESP-IDF 4d59230d `rtc_clk.c:122-126`, `soc/rtc.h:56`:
 /// `SOC_DELAY_RTC_FAST_CLK_SWITCH`, 3 µs after the selector write.
-pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
+pub const LP_FAST: fast::Profile = fast::Profile {
     source: LP_FAST_SOURCE,
     settle: const {
         match BootWait::new("lp-fast-switch", Duration::from_micros(3)) {
@@ -27,18 +29,37 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
     },
 };
 
-/// The flash take's and the timing sweep's waits.
+/// The timing sweep's waits.
 pub const TUNING_WAITS: flash::TuningWaits = flash::TuningWaits {
     command: boot::COMMAND_WAIT,
-    take: flash::TakeWaits {
-        suspend: boot::SUSPEND_WAITS,
-        idle: flash::IDLE_WAIT,
-    },
+    idle: flash::IDLE_WAIT,
 };
 
 const _: () = {
-    if !boot::BOOT_BUDGET.admits(TUNING_WAITS.take.idle) {
+    if !boot::BOOT_BUDGET.admits(flash::IDLE_WAIT) {
         panic!("the boot budget admits the wait for the flash controllers at rest");
+    }
+};
+
+const _: () = {
+    let budget = boot::BOOT_BUDGET;
+    let cache::SuspendWaits {
+        autoload,
+        preload,
+        sync,
+        lock,
+        freeze,
+        thaw,
+    } = cache::SUSPEND;
+    if !budget.admits(autoload)
+        || !budget.admits(preload)
+        || !budget.admits(sync)
+        || !budget.admits(lock)
+        || !budget.admits(freeze)
+        || !budget.admits(thaw)
+        || !budget.admits(cache::SYNC)
+    {
+        panic!("the boot budget admits the caches' waits");
     }
 };
 
@@ -102,15 +123,18 @@ const _: () = {
 
 /// The board's PSRAM: the layout's PSRAM region's size (the module's),
 /// the memory PLL's analog setting the HAL names.
-pub const PSRAM: psram::PsramProfile = psram::PsramProfile::octal(
-    const {
-        match psram::Size::new(oer_chips_esp32s31_platform_layout::LAYOUT.psram.length() as usize) {
-            Ok(size) => size,
-            Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
-        }
-    },
-    oer_chips_esp32s31_hal::system::boot::MEMORY_PLL_IR_CAL_EXT_CAP,
-);
+pub const PSRAM: psram::PsramProfile = const {
+    let size = match psram::Size::new(
+        oer_chips_esp32s31_platform_layout::LAYOUT.psram.length() as usize
+    ) {
+        Ok(size) => size,
+        Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
+    };
+    match psram::PsramProfile::octal(size, boot::MEMORY_PLL_IR_CAL_EXT_CAP) {
+        Ok(profile) => profile,
+        Err(_) => panic!("the PSRAM holds a cache line"),
+    }
+};
 
 /// The PSRAM bring-up's waits.
 pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
@@ -134,7 +158,7 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
         }
     },
     transaction: psram::TRANSACTION_WAIT,
-    cache_sync: oer_chips_esp32s31_hal::system::boot::CACHE_SYNC,
+    cache_sync: cache::SYNC,
 };
 
 const _: () = {
@@ -212,7 +236,7 @@ const _: () = {
 /// of one crystal cycle: 1 ms. The count ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
-pub const SLOW_CLOCK: slow_clock::Profile = slow_clock::Profile::new(
+pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     const {
         match Hertz::new(XTAL_HZ) {
             Some(rate) => rate,
@@ -246,7 +270,7 @@ const _: () = {
     }
 };
 
-/// Measure RC_SLOW with the slow clock's driver over its two devices: a
+/// Measure RC_SLOW with the low-power clocks' driver over its two devices: a
 /// wait that ran out is the boot's by its name, a count without a rate the
 /// slow clock's.
 ///
@@ -257,16 +281,14 @@ pub fn measure_slow_clock<C: oer_portable_clock::Clock + ?Sized>(
     (counter, clock): &mut SlowClockDevices,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<oer_chips_family_boot::slow_clock::SlowClockRate, oer_chips_family_boot::BootFailure> {
-    slow_clock::measure(counter, clock, &SLOW_CLOCK, deadline).map_err(|failure| match failure {
-        slow_clock::MeasureFailure::Wait(wait) => oer_chips_family_boot::BootFailure::Wait(wait),
-        slow_clock::MeasureFailure::Count(count) => {
-            oer_chips_family_boot::BootFailure::SlowClock(count)
-        }
+    slow::measure(counter, clock, &SLOW_CLOCK, deadline).map_err(|failure| match failure {
+        slow::MeasureFailure::Wait(wait) => oer_chips_family_boot::BootFailure::Wait(wait),
+        slow::MeasureFailure::Count(count) => oer_chips_family_boot::BootFailure::SlowClock(count),
     })
 }
 
-/// The slow clock driver's two devices: the counter and its target word.
-pub type SlowClockDevices = (slow_clock::FrequencyCounter, slow_clock::CalibrationClock);
+/// The two devices RC_SLOW is measured with: the counter and its target word.
+pub type SlowClockDevices = (slow::FrequencyCounter, slow::CalibrationClock);
 
 const _: () = {
     if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_FAST.settle)
@@ -275,6 +297,21 @@ const _: () = {
         panic!("the unchanged L3 waits fit the unchanged boot budget");
     }
 };
+
+/// The boot's failure of a range the caches' sync engine does not take.
+pub const fn lines_refused(refused: cache::LinesRefused) -> oer_chips_family_boot::BootFailure {
+    oer_chips_family_boot::BootFailure::Cache(match refused {
+        cache::LinesRefused::Empty => CacheFailure::EmptyRange,
+        cache::LinesRefused::Overflow => CacheFailure::RangeOverflow,
+        cache::LinesRefused::TooLarge => CacheFailure::RangeTooLarge,
+    })
+}
+
+/// Whether `harts`, the runtime's mask of the harts it uses, holds the
+/// second core.
+pub const fn uses_second_core(harts: u32) -> bool {
+    harts & (1 << cache::CORE_1) != 0
+}
 
 /// Apply the chip's brownout profile with its driver, the threshold over
 /// the analog bus's master, lent with its clock on.
@@ -293,16 +330,14 @@ pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
 }
 
 /// The boot's failure of the PSRAM's: a wait by its name, the analog
-/// bus's as the bus reports it, the density as the PSRAM's, the mapping's
+/// write's among them, the density as the PSRAM's, the mapping's
 /// as it is.
-pub fn psram_failure(
-    failure: psram::PsramStartFailure<oer_chips_esp32s31_hal::system::boot::AnalogFault>,
-) -> oer_chips_family_boot::BootFailure {
+pub fn psram_failure(failure: psram::PsramStartFailure) -> oer_chips_family_boot::BootFailure {
     use oer_chips_family_boot::{BootFailure, PsramFailure};
     use psram::PsramStartFailure;
     match failure {
         PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
-        PsramStartFailure::Analog(fault) => fault.into(),
+        PsramStartFailure::Analog(fault) => BootFailure::Wait(fault.exhausted),
         PsramStartFailure::UnsupportedDensity(code) => {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
         }

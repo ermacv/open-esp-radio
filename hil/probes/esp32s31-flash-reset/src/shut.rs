@@ -13,14 +13,13 @@
 //! step, before the bus opens again: the return into code fetched over it
 //! may fault, and the host then asks the next boot for the record.
 
+use oer_chips_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
 use oer_chips_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
-use oer_chips_esp32s31_hal::system::boot::{
-    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, IbusAccess, SUSPEND_WAITS,
-};
+use oer_chips_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_chips_esp32s31_hal::system::root::FlashParts;
+use oer_chips_esp32s31_ip_cache_block::{Caches, Command, IbusAccess};
 use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
-use oer_chips_family_boot::cache::{invalidate_data, resume_fetch, suspend_fetch};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
 use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
@@ -30,7 +29,7 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{read_volatile, write_volatile};
 use oer_portable_time::Duration;
 
-use crate::words::{CYCLES_A_MICROSECOND, Cycles};
+use crate::words::{CYCLES_A_MICROSECOND, Cycles, suspend};
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -278,7 +277,7 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
 /// The second page's words by loads with core 0's instruction fetch
 /// suspended, by the bootstrap's own suspension and waits, then compared
 /// with the command port's and recorded, all with the bus still shut; then
-/// the fetch resumed by the bootstrap's own resumption and what `opening`
+/// the fetch resumed by the suspension's own end and what `opening`
 /// adds, and nothing else before the return, so that a return that works
 /// shows what is enough. The bus as read back; `None` if a wait failed.
 ///
@@ -289,31 +288,34 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
 /// serves. It runs with the hart's interrupts masked.
 #[oer_portable_hot::hot(1)]
 fn load_shut(
-    cache: &mut CacheRegisters,
+    caches: &mut L1Cache,
     address: u32,
     record: &mut Record,
     opening: Opening,
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<IbusAccess> {
     record.reached(ShutStep::Suspending);
-    let resumed = match suspend_fetch(cache, SUSPEND_WAITS, deadline) {
-        Ok(suspended) => {
-            write_volatile(&mut record.while_loading, bus_code(cache.instruction_bus()));
+    let resumed = match suspend(caches, deadline) {
+        Some(suspended) => {
+            write_volatile(
+                &mut record.while_loading,
+                bus_code(suspended.instruction_bus()),
+            );
             record.reached(ShutStep::Suspended);
             let cycles = load(address, &mut record.shut);
             write_volatile(&mut record.shut_cycles, cycles);
             record.reached(ShutStep::Loaded);
             compare(record);
             record.reached(ShutStep::Compared);
-            resume_fetch(cache, suspended);
+            drop(suspended);
             Some(())
         }
-        Err(_) => {
+        None => {
             record.reached(ShutStep::Refused);
             None
         }
     };
-    let opened = cache.instruction_bus();
+    let opened = caches.instruction_cache::<CORE_0>().bus();
     match opening {
         Opening::ReadBack => {}
         Opening::ReadBackAndSettle => {
@@ -356,20 +358,22 @@ fn compare(record: &mut Record) {
 
 /// The data cache's lines of the flash page at `address` dropped.
 fn drop_lines(
-    cache: &mut CacheRegisters,
+    caches: &mut L1Cache,
     address: u32,
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<()> {
-    invalidate_data(
-        cache,
-        CACHE_GEOMETRY,
-        address,
-        PAGE_BYTES,
-        CACHE_SYNC,
-        deadline,
-    )
-    .ok()
-    .map(|_| ())
+    let lines = Lines::cover(address, PAGE_BYTES).ok()?;
+    let idle = deadline
+        .carry(cache::SYNC, caches.sync_engine(), |engine| engine.idle())
+        .ok()?;
+    let running = deadline
+        .carry(cache::SYNC, idle, |idle| {
+            idle.start(Command::Invalidate, Caches::Data, lines)
+        })
+        .ok()?;
+    deadline
+        .carry(cache::SYNC, running, |running| running.ended().map(drop))
+        .ok()
 }
 
 /// `entry` mapping `page`, read back.
@@ -389,7 +393,7 @@ fn free_entry(controller: &mut FlashController) -> Option<EntryIndex> {
 /// first free entry, which stays mapped: the next request finds another.
 pub fn read(
     blocks: &mut Blocks,
-    cache: &mut CacheRegisters,
+    caches: &mut L1Cache,
     place: &Place,
     request: ReadShut,
 ) -> ShutRead {
@@ -401,7 +405,7 @@ pub fn read(
     let Some(entry) = free_entry(&mut blocks.controller) else {
         return ShutRead::NoFreeEntry;
     };
-    match reads(blocks, cache, entry, place, request.opening, &mut record) {
+    match reads(blocks, caches, entry, place, request.opening, &mut record) {
         Ok(()) => ShutRead::Done,
         Err(failure) => ShutRead::Failed(failure),
     }
@@ -409,7 +413,7 @@ pub fn read(
 
 fn reads(
     Blocks { controller, port }: &mut Blocks,
-    cache: &mut CacheRegisters,
+    caches: &mut L1Cache,
     entry: EntryIndex,
     place: &Place,
     opening: Opening,
@@ -436,16 +440,16 @@ fn reads(
     let address = crate::window::address(entry, place.offset);
     oer_portable_riscv::interrupt_free(|| {
         map(controller, entry, place.first).ok_or(ShutFailure::Entry)?;
-        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
+        drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
         record.open_cycles = load(address, &mut record.open);
         map(controller, entry, place.second).ok_or(ShutFailure::Entry)?;
         record.kept_cycles = load(address, &mut record.kept);
-        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
-        let opened =
-            load_shut(cache, address, record, opening, &deadline).ok_or(ShutFailure::Suspension)?;
+        drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
+        let opened = load_shut(caches, address, record, opening, &deadline)
+            .ok_or(ShutFailure::Suspension)?;
         record.after_opening = bus_code(opened);
         record.reached(ShutStep::Returned);
-        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
+        drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
         record.reopened_cycles = load(address, &mut record.reopened);
         record.reached(ShutStep::Ended);
         Ok(())

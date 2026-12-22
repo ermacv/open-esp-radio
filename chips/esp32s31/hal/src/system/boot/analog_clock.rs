@@ -13,7 +13,8 @@
 //! composition owns the first and lends the second to each of its users,
 //! so the bus's clock runs no longer than each lend: the brownout's driver
 //! takes the master from it ([`AnalogBusOn::master`]) for its threshold,
-//! and the memory PLL's owner writes through the family's field port.
+//! and the PSRAM's for the memory PLL's setting, the bus on for its whole
+//! bring-up.
 //!
 //! The force (`MODEM_LPCON.CLK_CONF_FORCE_ON.CLK_I2C_MST_FO`) is not
 //! written: the vendor marks it for removal ("TODO: IDF-14678 Remove
@@ -30,18 +31,11 @@
 //! (`_regi2c_ctrl_ll_master_enable_clock`,
 //! `regi2c_ctrl_ll_master_configure_clock`).
 
-use oer_chips_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Fault, Master, Request};
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master};
 use oer_chips_esp32s31_pac::{
     dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
     modem_syscon::ModemSysconClockReset, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
-use oer_chips_family_boot::{
-    BootFailure,
-    analog::{self, FieldBus},
-    wait::{BoundedWait, WaitFailure},
-};
-use oer_portable_byte_registers::FieldValue;
-use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -145,17 +139,10 @@ pub struct AnalogBusOn<
     _clock: AnalogMasterClockOn<'a, L, S>,
 }
 
-impl<P: Placement, R: Placement, L: Placement, S: Placement> analog::AnalogBus
-    for AnalogBus<P, R, L, S>
-{
-    type Value = FieldValue<Request>;
-    type Fault = AnalogFault;
-    type On<'a>
-        = AnalogBusOn<'a, P, L, S>
-    where
-        Self: 'a;
-    /// The clock switched on, then the master lent.
-    fn on(&mut self) -> AnalogBusOn<'_, P, L, S> {
+impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, S> {
+    /// Switch the bus on: its clock, then the master lent. It switches off
+    /// when the result ends.
+    pub fn on(&mut self) -> AnalogBusOn<'_, P, L, S> {
         let clock = self.clock.on();
         AnalogBusOn {
             master: self.bus.master(),
@@ -168,32 +155,5 @@ impl<P: Placement, L: Placement, S: Placement> AnalogBusOn<'_, P, L, S> {
     /// Lend the master, its clock on, to one transaction of a driver's.
     pub const fn master(&mut self) -> Master<'_, P> {
         self.master.renew()
-    }
-}
-
-/// The boot's field port of a bus whose clock is on.
-impl<P: Placement, L: Placement, S: Placement> FieldBus for AnalogBusOn<'_, P, L, S> {
-    type Value = FieldValue<Request>;
-    type Fault = AnalogFault;
-    fn write_field<C: Clock + ?Sized>(
-        &mut self,
-        value: FieldValue<Request>,
-        wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), AnalogFault> {
-        analog_bus::write_field(self.master.renew(), value, wait).map_err(AnalogFault)
-    }
-}
-
-/// A bus write of the boot that did not end: the bus's fault, the byte it
-/// stopped at and the boot wait that ran out. The boot's own type, so that
-/// the boot's failure is made from it here.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AnalogFault(pub Fault<WaitFailure>);
-
-/// A bus write that did not end fails the boot by its named wait; the byte
-/// it stopped at is the wait's: each wait names the one field it serves.
-impl From<AnalogFault> for BootFailure {
-    fn from(fault: AnalogFault) -> Self {
-        Self::Wait(fault.0.exhausted)
     }
 }

@@ -12,14 +12,22 @@
     )
 )]
 
-//! The CPU PLL's divider pair of `LP_AON_CLKRST`: one device,
-//! [`CpllDivider`], over the PAC's `LpAonClkrstCpll` partition. The word
-//! is handed over running; its owner compares and writes it.
+//! Two devices of `LP_AON_CLKRST`, each over its PAC partition:
+//!
+//! - the CPU PLL's divider pair ([`CpllDivider`], `LpAonClkrstCpll`): the
+//!   word is handed over running; its owner compares and writes it;
+//! - LP-fast's source selector ([`LpFastClock`], `LpAonRadioClock`): the
+//!   bootstrap writes it once; the runtime's PHY holds the same partition
+//!   through its own root and reads it alone.
 
 #[cfg(test)]
 extern crate std;
 
-use oer_chips_esp32s31_pac::{instances, lp_aonclkrst::LpAonClkrstCpll};
+pub use oer_chips_esp32s31_pac::lp_aonclkrst::root_clk_conf::FastClkSel as LpFastSource;
+use oer_chips_esp32s31_pac::{
+    instances,
+    lp_aonclkrst::{LpAonClkrstCpll, LpAonRadioClock},
+};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -66,6 +74,27 @@ impl<P: Placement> CpllDivider<P> {
     }
 }
 
+/// LP-fast's source selector (`ROOT_CLK_CONF.FAST_CLK_SEL`).
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct LpFastClock<P: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>> {
+    part: LpAonRadioClock<P>,
+}
+
+impl<P: Placement> LpFastClock<P> {
+    /// The device over its partition.
+    pub const fn new(part: LpAonRadioClock<P>) -> Self {
+        Self { part }
+    }
+
+    /// Select `source` in one read-modify-write. The switch takes effect
+    /// after a settle, which is the caller's.
+    pub fn select(&mut self, source: LpFastSource) {
+        self.part.modify_root_clk_conf(|w| {
+            w.set_fast_clk_sel(source);
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::vec;
@@ -89,6 +118,23 @@ mod tests {
         ] {
             divider.set_dividers(pair);
             assert_eq!(divider.dividers(), pair);
+        }
+    }
+
+    #[test]
+    fn the_source_is_selected_and_every_other_bit_kept() {
+        for fill in [0, u32::MAX] {
+            let mut words = vec![fill; instances::lp_aon_clkrst::SIZE / 4];
+            let before = words.clone();
+            LpFastClock::new(LpAonRadioClock::host(&mut words).expect("host memory holds it"))
+                .select(LpFastSource::Xtal);
+            let word = LpAonRadioClock::host(&mut words)
+                .expect("host memory holds it")
+                .read_root_clk_conf();
+            assert_eq!(word.fast_clk_sel_variant(), Some(LpFastSource::Xtal));
+            assert_eq!(word.pll80m_clk_force_on(), fill != 0, "a neighbour is kept");
+            let changed = words.iter().zip(&before).filter(|(now, was)| now != was);
+            assert_eq!(changed.count(), 1, "one word written");
         }
     }
 }

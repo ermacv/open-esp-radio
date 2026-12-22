@@ -39,19 +39,18 @@ window after the reset may not come back: the scenario names it.
 The take is one `#[hot(1)]` function too. The driver is made of the
 controllers' parts and keeps them, since a block gives no part back: from
 the take on, the three requests that read or reset the controllers answer
-`Driven`, and the read through the window alone goes on. The fetch the
-take suspends is, in this image, nothing: no code lies in the flash (the
-runtime's is in PSRAM, the take's in SRAM) and the interrupts are masked,
-so the suspension's registers are a stand-in that writes no word and reads
-every engine idle. The rest is the product's code, unchanged: the driver
+`Driven`, and the read through the window alone goes on. The rest is
+the product's code, unchanged: the driver compares, and where it finds a
+difference the probe suspends core 0's fetch with the caches' driver, the
+take running from SRAM with the interrupts masked, and the flash's driver
 closes the cache's interface, waits under the bootstrap's own bound for
 the controller at rest, resets, writes both set-ups and the keeper's
 clock, and opens the interface. The waits' clock is the hart's cycles, and
 a take whose wait ran out answers `Failed`.
 
 The shut reads (Q3) ask whether a load reads the flash while core 0's
-instruction bus to the cache is shut, by the bootstrap's own
-`suspend_fetch` and `resume_fetch`. The entry maps one flash page and then
+instruction bus to the cache is shut, by the caches'
+driver's own suspension (`oer-chips-esp32s31-drivers-cache`) and its end. The entry maps one flash page and then
 another and stays mapped, so that the next request takes another entry, and the lines are dropped before the loads, so that a line the
 cache kept answers with other words. The function that suspends is
 `#[hot(1)]`: the runtime's code is fetched over the bus it shuts. Before it

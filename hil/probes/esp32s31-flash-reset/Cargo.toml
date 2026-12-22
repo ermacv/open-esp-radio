@@ -25,6 +25,8 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-featu
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../chips/esp32s31/ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-spi-mem-c-block = { path = "../../../chips/esp32s31/ip/spi-mem-c/block" }
 oer-chips-esp32s31-ip-spi1-mem-c-block = { path = "../../../chips/esp32s31/ip/spi1-mem-c/block" }
+oer-chips-esp32s31-ip-cache-block = { path = "../../../chips/esp32s31/ip/cache/block" }
+oer-chips-esp32s31-drivers-cache = { path = "../../../chips/esp32s31/drivers/cache" }
 oer-chips-esp32s31-drivers-flash = { path = "../../../chips/esp32s31/drivers/flash" }
 oer-chips-family-boot = { path = "../../../chips/family/boot" }
 oer-portable-bounded = { path = "../../../portable/bounded" }

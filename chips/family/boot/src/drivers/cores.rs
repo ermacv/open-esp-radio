@@ -2,22 +2,21 @@
 //! release into its entry and the retirement of its boot word.
 //! SOURCE: esp-hal 1f646c5 `soc/esp32s31/cpu_control.rs:6-96`;
 //! ESP-IDF 4d80c1b2 `system_internal.c:61-100`.
-use crate::Access;
 
 pub trait Registers {
     type Secondary: Copy + 'static;
     const SECONDARIES: &'static [Self::Secondary];
-    fn request_stall(&mut self, access: Access<'_>, hart: Self::Secondary);
-    fn hold(&mut self, access: Access<'_>, hart: Self::Secondary);
-    fn clear_boot_address(&mut self, access: Access<'_>, hart: Self::Secondary);
+    fn request_stall(&mut self, hart: Self::Secondary);
+    fn hold(&mut self, hart: Self::Secondary);
+    fn clear_boot_address(&mut self, hart: Self::Secondary);
 }
 
 /// Stall, gate and hold each secondary, then clear its ROM entry.
 pub fn contain<R: Registers>(registers: &mut R) {
     for &hart in R::SECONDARIES {
-        registers.request_stall(Access::new(), hart);
-        registers.hold(Access::new(), hart);
-        registers.clear_boot_address(Access::new(), hart);
+        registers.request_stall(hart);
+        registers.hold(hart);
+        registers.clear_boot_address(hart);
     }
 }
 
@@ -55,12 +54,12 @@ pub trait RuntimeRegisters: Registers {
     const BOOT: Self::Hart;
     fn hart(secondary: Self::Secondary) -> Self::Hart;
     fn save_stop(stops: &mut Self::Stops, hart: Self::Hart, stopped: Stopped);
-    fn fence(&self, access: Access<'_>);
-    fn held(&self, access: Access<'_>, hart: Self::Hart) -> bool;
-    fn is_stalled(&self, access: Access<'_>, hart: Self::Hart) -> bool;
-    fn request_peer_stall(&mut self, access: Access<'_>, hart: Self::Hart);
-    fn request_run(&mut self, access: Access<'_>, hart: Self::Hart);
-    fn reset_core(&mut self, access: Access<'_>, hart: Self::Hart);
+    fn fence(&self);
+    fn held(&self, hart: Self::Hart) -> bool;
+    fn is_stalled(&self, hart: Self::Hart) -> bool;
+    fn request_peer_stall(&mut self, hart: Self::Hart);
+    fn request_run(&mut self, hart: Self::Hart);
+    fn reset_core(&mut self, hart: Self::Hart);
 }
 
 /// Wait for exactly the requested status, with fences before sampling and
@@ -71,10 +70,10 @@ fn confirm<R: RuntimeRegisters>(
     stalled: bool,
     polls: u32,
 ) -> Result<(), Unconfirmed> {
-    registers.fence(Access::new());
+    registers.fence();
     for _ in 0..polls {
-        if registers.is_stalled(Access::new(), hart) == stalled {
-            registers.fence(Access::new());
+        if registers.is_stalled(hart) == stalled {
+            registers.fence();
             return Ok(());
         }
     }
@@ -86,7 +85,7 @@ pub fn stall<R: RuntimeRegisters>(
     hart: R::Hart,
     polls: u32,
 ) -> Result<(), Unconfirmed> {
-    registers.request_peer_stall(Access::new(), hart);
+    registers.request_peer_stall(hart);
     confirm(registers, hart, true, polls)
 }
 
@@ -95,15 +94,15 @@ pub fn run<R: RuntimeRegisters>(
     hart: R::Hart,
     polls: u32,
 ) -> Result<(), Unconfirmed> {
-    registers.request_run(Access::new(), hart);
+    registers.request_run(hart);
     confirm(registers, hart, false, polls)
 }
 
 pub fn state<R: RuntimeRegisters>(registers: &R, hart: R::Secondary) -> CoreState {
     let hart = R::hart(hart);
-    if registers.held(Access::new(), hart) {
+    if registers.held(hart) {
         CoreState::Held
-    } else if registers.is_stalled(Access::new(), hart) {
+    } else if registers.is_stalled(hart) {
         CoreState::Stalled
     } else {
         CoreState::Released
@@ -112,8 +111,8 @@ pub fn state<R: RuntimeRegisters>(registers: &R, hart: R::Secondary) -> CoreStat
 
 /// Request a secondary's stall, then gate its clocks and hold its reset.
 pub fn park<R: Registers>(registers: &mut R, hart: R::Secondary) {
-    registers.request_stall(Access::new(), hart);
-    registers.hold(Access::new(), hart);
+    registers.request_stall(hart);
+    registers.hold(hart);
 }
 
 /// Confirm every peer in geometry order, without sampling or stalling self.
@@ -127,7 +126,7 @@ pub fn stop_other<R: RuntimeRegisters>(
         if hart == this {
             continue;
         }
-        let confirmation = if registers.held(Access::new(), hart) {
+        let confirmation = if registers.held(hart) {
             Stopped::Held
         } else {
             stall(registers, hart, polls)?;
@@ -152,11 +151,11 @@ pub fn prepare_reset<R: RuntimeRegisters>(registers: &mut R, this: R::Hart) {
     clear_boot_addresses(registers);
     for &hart in R::HARTS {
         if hart != this {
-            registers.reset_core(Access::new(), hart);
+            registers.reset_core(hart);
             if hart == R::BOOT {
-                registers.request_run(Access::new(), hart);
+                registers.request_run(hart);
             } else {
-                registers.request_peer_stall(Access::new(), hart);
+                registers.request_peer_stall(hart);
             }
         }
     }
@@ -165,11 +164,11 @@ pub fn prepare_reset<R: RuntimeRegisters>(registers: &mut R, this: R::Hart) {
 /// The atoms of a secondary hart's release: its clocks, its global reset and
 /// its ROM boot word.
 pub trait LaunchRegisters: RuntimeRegisters {
-    fn enable_cpu_clock(&mut self, access: Access<'_>, hart: Self::Secondary);
-    fn enable_clic_clock(&mut self, access: Access<'_>, hart: Self::Secondary);
-    fn release_reset(&mut self, access: Access<'_>, hart: Self::Secondary);
-    fn set_boot_address(&mut self, access: Access<'_>, hart: Self::Secondary, entry: u32);
-    fn boot_address(&self, access: Access<'_>, hart: Self::Secondary) -> u32;
+    fn enable_cpu_clock(&mut self, hart: Self::Secondary);
+    fn enable_clic_clock(&mut self, hart: Self::Secondary);
+    fn release_reset(&mut self, hart: Self::Secondary);
+    fn set_boot_address(&mut self, hart: Self::Secondary, entry: u32);
+    fn boot_address(&self, hart: Self::Secondary) -> u32;
 }
 
 /// Release a held secondary hart into `entry`, in ESP-IDF's
@@ -197,12 +196,12 @@ pub fn release<R: LaunchRegisters>(
     polls: u32,
 ) -> Result<(), Unconfirmed> {
     run(registers, R::hart(hart), polls)?;
-    registers.enable_cpu_clock(Access::new(), hart);
-    registers.enable_clic_clock(Access::new(), hart);
-    registers.release_reset(Access::new(), hart);
-    registers.fence(Access::new());
-    registers.set_boot_address(Access::new(), hart, entry);
-    registers.fence(Access::new());
+    registers.enable_cpu_clock(hart);
+    registers.enable_clic_clock(hart);
+    registers.release_reset(hart);
+    registers.fence();
+    registers.set_boot_address(hart, entry);
+    registers.fence();
     Ok(())
 }
 
@@ -222,9 +221,9 @@ pub fn retire_boot_address<R: LaunchRegisters>(
     registers: &mut R,
     hart: R::Secondary,
 ) -> Result<(), BootWordKept> {
-    registers.set_boot_address(Access::new(), hart, 0);
-    registers.fence(Access::new());
-    match registers.boot_address(Access::new(), hart) {
+    registers.set_boot_address(hart, 0);
+    registers.fence();
+    match registers.boot_address(hart) {
         0 => Ok(()),
         readback => Err(BootWordKept { readback }),
     }
@@ -234,7 +233,7 @@ pub fn retire_boot_address<R: LaunchRegisters>(
 /// entries before issuing the system reset.
 pub fn clear_boot_addresses<R: Registers>(registers: &mut R) {
     for &hart in R::SECONDARIES {
-        registers.clear_boot_address(Access::new(), hart);
+        registers.clear_boot_address(hart);
     }
 }
 

@@ -11,7 +11,7 @@ use oer_chips_family_boot::{
 use oer_portable_clock::Clock;
 use oer_portable_mmio::Placement;
 
-use crate::{FLASH_TUNING, Flash, SET_UP};
+use crate::{FLASH_TUNING, FetchSuspended, Flash, SET_UP};
 
 /// Whose reads a candidate timing is applied to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,21 +36,23 @@ pub(crate) struct AtRest<'a, P: Placement, Q: Placement, K: Placement> {
 
 impl<P: Placement, Q: Placement> Flash<P, Q> {
     /// The controllers at rest: the cache's interface closed, then `idle`
-    /// awaited until no transfer runs in the cache-side controller. The
-    /// caller holds the instruction fetch suspended.
+    /// awaited until no transfer runs in the cache-side controller, core
+    /// 0's instruction fetch suspended.
     ///
     /// # Errors
     ///
     /// The controller did not come to rest within `idle` or `deadline`:
     /// nothing was written and the interface is open again.
-    pub(crate) fn at_rest<'a, K, C>(
+    pub(crate) fn at_rest<'a, K, S, C>(
         &'a mut self,
+        _suspended: &FetchSuspended<'_, S>,
         keeper: &'a mut BootClocks<K>,
         idle: BootWait,
         deadline: &BootDeadline<'_, C>,
     ) -> Result<AtRest<'a, P, Q, K>, WaitFailure>
     where
         K: Placement,
+        S: Placement,
         C: Clock + ?Sized,
     {
         Ok(AtRest {

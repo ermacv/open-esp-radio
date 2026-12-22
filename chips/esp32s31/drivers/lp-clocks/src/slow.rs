@@ -1,17 +1,3 @@
-#![no_std]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-
 //! RC_SLOW's measurement against the crystal, set up once by the bootstrap:
 //! timer group zero's frequency counter counts the crystal's cycles over
 //! a number of RC_SLOW's cycles.
@@ -31,9 +17,6 @@
 //! SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_time.c:100-149`
 //! (`rtc_clk_cal_internal`), which polls both ends without a limit; the
 //! bounds are the profile's.
-
-#[cfg(test)]
-extern crate std;
 
 pub use oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 pub use oer_chips_esp32s31_ip_timg_block::FrequencyCounter;

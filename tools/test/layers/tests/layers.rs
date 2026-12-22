@@ -1191,6 +1191,7 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
     ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
     ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
+    ("chips/esp32s31/ip/cache/block", Role::Ip),
     ("chips/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
     ("chips/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
     ("chips/esp32s31/ip/hp-alive-sys/block", Role::Ip),
@@ -1209,7 +1210,8 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/drivers/psram", Role::IpDriver),
     ("chips/esp32s31/drivers/flash", Role::IpDriver),
     ("chips/esp32s31/drivers/brownout", Role::IpDriver),
-    ("chips/esp32s31/drivers/slow-clock", Role::IpDriver),
+    ("chips/esp32s31/drivers/cache", Role::IpDriver),
+    ("chips/esp32s31/drivers/lp-clocks", Role::IpDriver),
     ("chips/esp32s31/drivers/watchdog", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
@@ -5187,7 +5189,7 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
 const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("chips/esp32s31/hal/src/system/boot.rs", 12),
+    ("chips/esp32s31/hal/src/system/boot.rs", 4),
     ("chips/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
@@ -6111,7 +6113,6 @@ const PHASE_C: &str = "decision: the pump, the entry and the images";
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Alarm::alarm_at", SAMPLED_BIT),
     ("Alarm::start", SAMPLED_BIT),
-    ("CacheSyncRegisters::done", SAMPLED_BIT),
     ("Count::on", "predicate: the switchable diagnostics are on"),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
@@ -6123,12 +6124,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
     ("ExecutorPlatform::is_pending", SAMPLED_BIT),
-    ("FetchSuspendRegisters::autoload_done", SAMPLED_BIT),
-    ("FetchSuspendRegisters::autoload_enabled", SAMPLED_BIT),
-    ("FetchSuspendRegisters::freeze_done", SAMPLED_BIT),
-    ("FetchSuspendRegisters::lock_done", SAMPLED_BIT),
-    ("FetchSuspendRegisters::preload_done", SAMPLED_BIT),
-    ("FetchSuspendRegisters::sync_done", SAMPLED_BIT),
     ("FramePort::is_fault", PHASE_C),
     (
         "FramePort::is_final",
@@ -6157,10 +6152,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("SamplerTimer::acknowledge", SAMPLED_BIT),
     ("SamplerTimer::alarm_at", SAMPLED_BIT),
     ("SamplerTimer::arm_after", SAMPLED_BIT),
-    ("SecondaryFetchRegisters::autoload_done", SAMPLED_BIT),
-    ("SecondaryFetchRegisters::autoload_enabled", SAMPLED_BIT),
-    ("SecondaryFetchRegisters::freeze_done", SAMPLED_BIT),
-    ("SecondaryFetchRegisters::preload_done", SAMPLED_BIT),
     (
         "SequenceSpace::precedes",
         "predicate: sequence-number order (IEEE 802.11 modulo arithmetic)",
@@ -7047,7 +7038,8 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/slow-clock", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/cache", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/lp-clocks", BY_UNOWNED_ROWS),
     ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
@@ -12271,10 +12263,13 @@ mod pac_authority {
     /// partitions over the register journal (a dev-dependency; its code
     /// names no PAC item).
     const BROWNOUT: &str = "chips/esp32s31/drivers/brownout";
-    /// The slow clock driver: its tests place the counter's and its target
-    /// word's partitions over the register journal (a dev-dependency; its
-    /// code names no PAC item).
-    const SLOW_CLOCK: &str = "chips/esp32s31/drivers/slow-clock";
+    /// The low-power clocks' driver: its tests place the counter's, its
+    /// target word's and LP-fast's selector's partitions over the register
+    /// journal (a dev-dependency; its code names no PAC item).
+    const LP_CLOCKS: &str = "chips/esp32s31/drivers/lp-clocks";
+    /// The caches' driver: its tests place the caches' partition over the
+    /// register journal (a dev-dependency; its code names no PAC item).
+    const CACHE: &str = "chips/esp32s31/drivers/cache";
     /// The watchdogs' driver: its tests place the watchdogs' and the group
     /// clocks' partitions over the register journal (a dev-dependency; its
     /// code names no PAC item).
@@ -12323,7 +12318,7 @@ mod pac_authority {
                         )
                         || (matches!(
                             owner,
-                            CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG | PSRAM | FLASH
+                            CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
                         ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
@@ -12378,6 +12373,7 @@ mod pac_authority {
             "examples/x",
             "chips/esp32s31/ip/unlisted",
             CPU_CLOCK,
+            CACHE,
         ] {
             let mut found = Vec::new();
             inspect(owner, &spec, None, &mut found);

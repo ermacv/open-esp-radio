@@ -9,6 +9,7 @@ description = "ESP32-S31 flash driver: the owner of the flash's two controllers 
 readme = "README.md"
 
 [dependencies]
+oer-chips-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-spi-mem-c-block = { path = "../../ip/spi-mem-c/block" }
 oer-chips-esp32s31-ip-spi1-mem-c-block = { path = "../../ip/spi1-mem-c/block" }
@@ -22,6 +23,7 @@ oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
+oer-chips-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-chips-esp32s31-ip-spi1-mem-c-model = { path = "../../ip/spi1-mem-c/model" }
 oer-chips-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-address-space = { path = "../../../../portable/address-space" }

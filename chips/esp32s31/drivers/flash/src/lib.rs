@@ -5,7 +5,7 @@
 //! module's flash (`devices/spi-nor-flash`) where the chip's facts wire
 //! it.
 //!
-//! - **The take** ([`Flash::take`]): one reset reaches both controllers, a
+//! - **The take** ([`Flash::compare`], [`Difference::set_up`]): one reset reaches both controllers, a
 //!   word of the clock tree's keeper, so one owner holds both and is lent
 //!   the keeper. Each block answers whether its words read as its set-up
 //!   writes them; equal in both and the clock the start's, the driver
@@ -53,13 +53,13 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_chips_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock};
 use oer_chips_esp32s31_ip_spi_mem_c_block::{self as spi0, FlashController, FlashMmuPage, SetUp};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::{self as spi1, FlashCommandPort};
 use oer_chips_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
 use oer_chips_family_boot::{
-    BootFailure, WaitFailure,
-    cache::{FetchSuspendRegisters, SuspendWaits, with_fetch_suspended},
+    WaitFailure,
     flash::{FlashStart, Words},
     wait::{BootDeadline, BootWait},
 };
@@ -80,7 +80,7 @@ mod tuning;
 pub use mmu::WINDOW;
 pub use read::{FlashGeometry, read};
 pub use spi0::InputTiming;
-pub use tuning::{TUNING_PAGE_BYTES, TuningPage, TuningRegion, TuningWaits};
+pub use tuning::{TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion, TuningWaits};
 
 /// The flash's reads the ROM reads a first image by: one for each mode
 /// an image header names.
@@ -203,58 +203,42 @@ pub const IDLE_WAIT: BootWait = const {
     }
 };
 
-/// The named waits of a take.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TakeWaits {
-    /// The fetch suspension the writes run under.
-    pub suspend: SuspendWaits,
-    /// The controllers at rest: the cache's interface closed and every
-    /// transfer in the cache-side controller ended.
-    pub idle: BootWait,
+/// A core 0 whose instruction fetch is suspended, as the operations that
+/// write the controllers require it: the flash may answer otherwise than
+/// the cache expects until its words hold again.
+pub type FetchSuspended<'a, S> = Suspended<'a, CORE_0, S>;
+
+/// How [`Flash::compare`] found the controllers.
+#[must_use = "a difference is set up"]
+pub enum Found<'a, P: Placement, Q: Placement, K: Placement> {
+    /// Every word as the take wants it: nothing is to do.
+    AsWanted(FlashStart),
+    /// Something differs, and must be set up.
+    Differs(Difference<'a, P, Q, K>),
 }
 
-/// What the take and the sweep are lent beside the driver: the keeper of
-/// the flash clock and of the controllers' reset, and the suspension of
-/// core 0's instruction fetch.
-pub struct Lent<'a, K: Placement, S> {
-    pub keeper: &'a mut BootClocks<K>,
-    pub cache: &'a mut S,
+/// What of the controllers and the flash clock differs from the take's
+/// set-up, with what writes it.
+#[must_use = "a difference is set up"]
+pub struct Difference<'a, P: Placement, Q: Placement, K: Placement> {
+    flash: &'a mut Flash<P, Q>,
+    keeper: &'a mut BootClocks<K>,
+    /// What was found, one of the two at least different.
+    start: FlashStart,
 }
 
 impl<P: Placement, Q: Placement> Flash<P, Q> {
-    /// Take the controllers as an earlier stage left them running, with
-    /// the cache fetching this image's code through them.
-    ///
-    /// The take compares the controllers' words with their set-up and the
-    /// flash clock with the start's. Equal, it writes nothing. Different,
-    /// it suspends instruction fetch and brings the controllers to rest,
-    /// once, and there sets both up (their reset first) where they
-    /// differed and writes the clock where it differed.
+    /// Compare the controllers as an earlier stage left them running, the
+    /// cache fetching this image's code through them, with their set-up,
+    /// and the flash clock with the start's. It writes nothing.
     ///
     /// On every start today the clock reads otherwise, for the vendor's
     /// loader leaves the CPLL divided by four; the difference ends when the
     /// ROM loads the bootstrap itself (tasks/709, PR 7, H and 8).
-    ///
-    /// The caller runs from internal SRAM, before any owner sets up a PLL
-    /// the flash clock may come from.
-    ///
-    /// # Errors
-    ///
-    /// The fetch did not suspend, or the controllers did not come to rest,
-    /// each by its wait's name. Then nothing is reset, neither a set-up nor
-    /// the clock is written, the interface is open and fetch runs.
-    pub fn take<K, S, C>(
-        &mut self,
-        lent: Lent<'_, K, S>,
-        waits: TakeWaits,
-        deadline: &BootDeadline<'_, C>,
-    ) -> Result<FlashStart, BootFailure>
-    where
-        K: Placement,
-        S: FetchSuspendRegisters,
-        C: Clock + ?Sized,
-    {
-        let Lent { keeper, cache } = lent;
+    pub fn compare<'a, K: Placement>(
+        &'a mut self,
+        keeper: &'a mut BootClocks<K>,
+    ) -> Found<'a, P, Q, K> {
         let start = FlashStart {
             controllers: match (self.controller.compare(&SET_UP), self.port.compare()) {
                 (spi0::Words::Equal, spi1::Words::Equal) => Words::Equal,
@@ -266,19 +250,52 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
                 Words::Differs
             },
         };
-        if start.controllers == Words::Equal && start.clock == Words::Equal {
-            return Ok(start);
+        match (start.controllers, start.clock) {
+            (Words::Equal, Words::Equal) => Found::AsWanted(start),
+            _ => Found::Differs(Difference {
+                flash: self,
+                keeper,
+                start,
+            }),
         }
-        with_fetch_suspended(cache, waits.suspend, deadline, || {
-            let mut rest = self.at_rest(keeper, waits.idle, deadline)?;
-            if start.controllers == Words::Differs {
-                rest.set_up();
-            }
-            if start.clock == Words::Differs {
-                rest.set_clock(FLASH_START);
-            }
-            Ok::<(), WaitFailure>(())
-        })??;
+    }
+}
+
+impl<P: Placement, Q: Placement, K: Placement> Difference<'_, P, Q, K> {
+    /// Bring the controllers to rest, once, and there set both up (their
+    /// reset first) where they differed and write the clock where it
+    /// differed; what was found.
+    ///
+    /// The caller runs from internal SRAM, before any owner sets up a PLL
+    /// the flash clock may come from.
+    ///
+    /// # Errors
+    ///
+    /// The controllers did not come to rest within `idle`. Then nothing is
+    /// reset, neither a set-up nor the clock is written, and the interface
+    /// is open.
+    pub fn set_up<S, C>(
+        self,
+        suspended: &FetchSuspended<'_, S>,
+        idle: BootWait,
+        deadline: &BootDeadline<'_, C>,
+    ) -> Result<FlashStart, WaitFailure>
+    where
+        S: Placement,
+        C: Clock + ?Sized,
+    {
+        let Self {
+            flash,
+            keeper,
+            start,
+        } = self;
+        let mut rest = flash.at_rest(suspended, keeper, idle, deadline)?;
+        if start.controllers == Words::Differs {
+            rest.set_up();
+        }
+        if start.clock == Words::Differs {
+            rest.set_clock(FLASH_START);
+        }
         Ok(start)
     }
 }
