@@ -173,8 +173,10 @@ starts discovery over at once.
 
 The client has no address conflict detection: an offered address is bound
 on its ACK without an ARP probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no
-DECLINE is sent. While a client runs, data and echo replies protect at most all
-neighbor entries but one, so a renewal always finds one: a send that would
+DECLINE is sent. A reply that returns another client's identifier is dropped
+(`DhcpDrop::Identifier`, RFC 6842, 3); one that returns none is taken, as
+RFC 2131's servers return none. While a client runs, data and echo replies
+protect at most all neighbor entries but one, so a renewal always finds one: a send that would
 protect an entry data does not protect yet costs a place, cached or not. Messages the client does not
 take are counted (`NetEvent::Dhcp`) and change nothing.
 
@@ -199,6 +201,9 @@ always has its place in its pool. A socket has `CREDITS` command places and a pl
 close. A place frees when its command finished and its result was read or its
 observer dropped; a dropped observer alone frees nothing, so a late end never
 reaches a later command.
+
+An ARP probe for this address, whose sender is 0.0.0.0 (RFC 5227, 2.1.1), is
+answered and enters nothing in the neighbor table.
 
 A datagram waiting for its neighbor holds a block, never a port slot. An
 accepted datagram's neighbor keeps its entry: no datagram asks another's neighbor

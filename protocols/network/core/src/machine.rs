@@ -1817,9 +1817,12 @@ impl<
         } else {
             crate::neighbor::ArpTarget::Other
         };
-        if self
-            .neighbors
-            .learn(now, packet.sender_protocol, packet.sender_hardware, target)
+        // RFC 5227, 2.1.1 and RFC 2131, 4.4.1: a probe's sender has no address
+        // yet and says 0.0.0.0, which names no neighbor.
+        if packet.sender_protocol != Ipv4Address::UNSPECIFIED
+            && self
+                .neighbors
+                .learn(now, packet.sender_protocol, packet.sender_hardware, target)
         {
             self.neighbors_moved();
         }

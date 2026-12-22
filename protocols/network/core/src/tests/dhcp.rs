@@ -1291,6 +1291,48 @@ fn an_offer_of_no_host_or_from_no_host_is_refused() {
     });
 }
 
+/// RFC 6842, 3: a reply that returns another client's identifier is for that
+/// client, whatever its 'chaddr' and 'xid' say. One that returns ours, or
+/// none, as RFC 2131's servers do, is taken.
+#[test]
+fn a_reply_to_another_identifier_is_not_ours() {
+    let ours = [1, 2, 0, 0, 0, 0, 1];
+    let identified = |kind, xid, identifier: &[u8]| {
+        let mut reply = Reply::new(kind, xid);
+        reply
+            .options
+            .push((OptionCode::CLIENT_IDENTIFIER, identifier.to_vec()));
+        reply.frame()
+    };
+    leasing!(|stack| {
+        link_up(stack, 1);
+        let xid = assert_discover(&one(stack, at(0)));
+        for other in [&[1, 2, 0, 0, 0, 0, 9][..], &ours[..6], &[0, 7]] {
+            assert_eq!(
+                give(stack, at(1), &identified(MessageType::Offer, xid, other)).0,
+                [NetEvent::Dhcp(DhcpDrop::Identifier)]
+            );
+            quiet(stack, at(1));
+        }
+        assert_eq!(
+            give(stack, at(2), &identified(MessageType::Offer, xid, &ours)).0,
+            []
+        );
+        assert_eq!(one(stack, at(2)).kind(), MessageType::Request);
+        for kind in [MessageType::Ack, MessageType::Nak] {
+            assert_eq!(
+                give(stack, at(3), &identified(kind, xid, &[0, 7])).0,
+                [NetEvent::Dhcp(DhcpDrop::Identifier)]
+            );
+        }
+        assert_eq!(
+            give(stack, at(3), &identified(MessageType::Ack, xid, &ours)).0,
+            []
+        );
+        assert!(configuration(stack).lease().is_some());
+    });
+}
+
 #[test]
 fn a_duplicate_ack_in_bound_is_unexpected() {
     leasing!(|stack| {
