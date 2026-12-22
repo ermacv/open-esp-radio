@@ -26,6 +26,7 @@ use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{
     Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
 };
+use crate::tcp::flight::Flight;
 use crate::tcp::send::Given;
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
@@ -41,10 +42,22 @@ const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 /// [`Self::open`] makes the table over it.
 ///
 /// `PLACES` connections at once, each with at most `BLOCKS` blocks given and
-/// not acknowledged and a window of `CELLS` blocks, `WAITS` pairs in
-/// TIME-WAIT, and `ANSWERS` answers owed at once to segments of no
-/// connection: one past them is not made, and its sender's next segment gets
-/// one. `LISTENERS` ports are listened on at once.
+/// not acknowledged, `SEGMENTS` segments under way, and a window of `CELLS`
+/// blocks. `WAITS` pairs are in TIME-WAIT, and `ANSWERS` answers owed at once
+/// to segments of no connection: one past them is not made, and its sender's
+/// next segment gets one. `LISTENERS` ports are listened on at once.
+///
+/// A block given is a segment at least, so there are as many records of those:
+///
+/// ```
+/// # use oer_protocols_network_core::ConnectionStorage;
+/// let _: ConnectionStorage<'_, '_, (), 64, 2, 2, 2, 2, 1, 1, 1> = ConnectionStorage::new();
+/// ```
+///
+/// ```compile_fail,E0080
+/// # use oer_protocols_network_core::ConnectionStorage;
+/// let _: ConnectionStorage<'_, '_, (), 64, 2, 2, 2, 1, 1, 1, 1> = ConnectionStorage::new();
+/// ```
 ///
 /// The numbers end here: a table is of one type whatever they are, so its code
 /// is in an image once. One of none ([`NoConnections`]) is a network without
@@ -58,11 +71,13 @@ pub struct ConnectionStorage<
     const PLACES: usize,
     const BLOCKS: usize,
     const CELLS: usize,
+    const SEGMENTS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
     const LISTENERS: usize,
 > {
     given: [Deque<Given<'m, B, SIZE>, BLOCKS>; PLACES],
+    flights: [Flight<SEGMENTS>; PLACES],
     cells: [Deque<Block<'m, B, SIZE>, CELLS>; PLACES],
     places: Vec<Place<'t, 'm, B, SIZE>, PLACES>,
     waits: Vec<Wait, WAITS>,
@@ -75,7 +90,7 @@ pub struct ConnectionStorage<
 
 /// The storage of a network without connections.
 pub type NoConnections<'t, 'm, B, const SIZE: usize> =
-    ConnectionStorage<'t, 'm, B, SIZE, 0, 1, 1, 0, 0, 0>;
+    ConnectionStorage<'t, 'm, B, SIZE, 0, 1, 1, 1, 0, 0, 0>;
 
 impl<
     't,
@@ -85,10 +100,11 @@ impl<
     const PLACES: usize,
     const BLOCKS: usize,
     const CELLS: usize,
+    const SEGMENTS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
     const LISTENERS: usize,
-> ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
+> ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, SEGMENTS, WAITS, ANSWERS, LISTENERS>
 {
     #[must_use]
     pub const fn new() -> Self {
@@ -99,6 +115,9 @@ impl<
             if PLACES != 0 && (WAITS == 0 || ANSWERS == 0) {
                 panic!("a table with places has a wait and an answer");
             }
+            if SEGMENTS < BLOCKS {
+                panic!("a block given is a segment at least");
+            }
             if store_span(SIZE, BLOCKS).is_none() || store_span(SIZE, CELLS).is_none() {
                 panic!("a store holds some octets, and less than 2^30");
             }
@@ -108,6 +127,7 @@ impl<
         }
         Self {
             given: [const { Deque::new() }; PLACES],
+            flights: [const { Flight::new() }; PLACES],
             cells: [const { Deque::new() }; PLACES],
             places: Vec::new(),
             waits: Vec::new(),
@@ -118,15 +138,19 @@ impl<
         }
     }
 
-    /// The table, with nobody in it. `secret` hides its numbers and ports from
-    /// everyone outside.
+    /// The table, with nobody in it, and the proof of what it holds. `secret`
+    /// hides its numbers and ports from everyone outside.
     pub fn open(
         &'t mut self,
         terms: TcpTerms,
         secret: Secret,
-    ) -> &'t mut Connections<'t, 'm, B, SIZE> {
+    ) -> (
+        &'t mut Connections<'t, 'm, B, SIZE>,
+        Holds<B, PLACES, BLOCKS, CELLS>,
+    ) {
         let Self {
             given,
+            flights,
             cells,
             places,
             waits,
@@ -135,17 +159,17 @@ impl<
             halves,
             table,
         } = self;
-        for (given, cells) in given.iter_mut().zip(cells) {
+        for ((given, flight), cells) in given.iter_mut().zip(flights).zip(cells) {
             let place = Place {
                 standing: Standing::Free,
-                stores: Stores::new(given, cells),
+                stores: Stores::new(given, flight.view_mut(), cells),
             };
             // As many as there are of each.
             if places.push(place).is_err() {
                 break;
             }
         }
-        table.insert(Connections {
+        let table = table.insert(Connections {
             terms,
             secret,
             places,
@@ -157,8 +181,31 @@ impl<
             ports: 0,
             ends: 0,
             opens: 0,
-        })
+        });
+        (table, Holds { of: PhantomData })
     }
+}
+
+/// The proof that the table of brand `B` has `PLACES` places, each with
+/// `BLOCKS` blocks given and a window of `CELLS`: the numbers the table's type
+/// does not have. [`ConnectionStorage::open`] alone makes one, for the table it
+/// opens, and it lasts as long as that.
+#[derive(Debug)]
+pub struct Holds<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> {
+    of: PhantomData<fn(B) -> B>,
+}
+
+impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Clone
+    for Holds<B, PLACES, BLOCKS, CELLS>
+{
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Copy
+    for Holds<B, PLACES, BLOCKS, CELLS>
+{
 }
 
 impl<
@@ -167,10 +214,24 @@ impl<
     const PLACES: usize,
     const BLOCKS: usize,
     const CELLS: usize,
+    const SEGMENTS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
     const LISTENERS: usize,
-> Default for ConnectionStorage<'_, '_, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
+> Default
+    for ConnectionStorage<
+        '_,
+        '_,
+        B,
+        SIZE,
+        PLACES,
+        BLOCKS,
+        CELLS,
+        SEGMENTS,
+        WAITS,
+        ANSWERS,
+        LISTENERS,
+    >
 {
     fn default() -> Self {
         Self::new()
@@ -653,7 +714,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// and an active open here never takes a pair a connection had lately.
     fn rest(&mut self, now: Instant, pair: Pair, resting: Resting) -> Result<(), Told> {
         if self.waits.is_full() && !self.waits.is_empty() {
-            self.waits.remove(0);
+            take_out(&mut *self.waits, 0);
         }
         self.waits
             .push(Wait {
@@ -690,7 +751,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             then: Then::End, ..
         } = segment.fields.control
         {
-            self.waits.remove(at);
+            take_out(&mut *self.waits, at);
             self.rest(now, wait.pair, wait.resting)?;
         }
         self.owe(Answer {
@@ -919,7 +980,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
                 .iter()
                 .position(own)
                 .ok_or(Told::OpeningDropped)?;
-            self.halves.remove(oldest);
+            take_out(&mut *self.halves, oldest);
         }
         let drawn = self.secret.first_number(reached.now, &pair);
         let number = match knock.after {
@@ -1008,7 +1069,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             && !half.opening.answers(fields.sequence)
         {
             // The peer begins anew: its SYN is a new one's.
-            self.halves.remove(at);
+            take_out(&mut *self.halves, at);
             return Ok(After::GoesOn);
         }
         // While the pair rests too, the SYN that began it anew may be an old
@@ -1033,7 +1094,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
                         acknowledgement,
                     },
                     Reaction::Ends(_) => {
-                        self.halves.remove(at);
+                        take_out(&mut *self.halves, at);
                         return Ok(After::Done);
                     }
                     Reaction::Stays | Reaction::Lost(_) | Reaction::Rests(_) => {
@@ -1061,7 +1122,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             .iter_mut()
             .find(|place| place.standing == Standing::Free)
             .ok_or(Told::OpeningDropped)?;
-        let half = self.halves.remove(at);
+        let half = take_out(&mut *self.halves, at).ok_or(Told::OpeningDropped)?;
         place.stores.send.begin(half.opening.first(), pool);
         place.stores.acknowledged = 0;
         let open = half.opening.settles(arrival, syn, &mut place.stores, pool);
@@ -1621,7 +1682,7 @@ pub(crate) mod sealed {
                     {
                         running
                             .state
-                            .went(now, cut, &place.stores, &running.options);
+                            .went(now, cut, &mut place.stores, &running.options);
                     }
                 }
             }
@@ -1807,7 +1868,7 @@ pub(crate) mod sealed {
                 }
             }
             self.halves.retain(|half| half.listener != id.serial);
-            self.listeners.remove(at);
+            super::take_out(&mut *self.listeners, at);
             Ok(told)
         }
 
@@ -1853,7 +1914,7 @@ pub(crate) mod sealed {
             });
             // The place was a handshake's to come: the oldest gives way.
             if self.halves.len() > self.free_places() {
-                self.halves.remove(0);
+                super::take_out(&mut *self.halves, 0);
             }
             Ok(ConnectionId {
                 place,
@@ -1884,7 +1945,8 @@ pub(crate) mod sealed {
             }
             match place.stores.send.give(block) {
                 Ok(()) => {
-                    open.gave(now, &place.stores.send, &running.options);
+                    let beside = open.beside(&place.stores.receive);
+                    open.gave(now, &place.stores.send, &running.options, beside);
                     Ok(())
                 }
                 Err(given) => refused(
@@ -1950,7 +2012,10 @@ pub(crate) mod sealed {
             match &mut running.state {
                 // RFC 9293, 3.10.4: SYN-SENT is deleted.
                 State::Opening(_) => place.end(Ending::Aborted, pool),
-                State::Open(open) => open.finish(now, &place.stores.send, &running.options),
+                State::Open(open) => {
+                    let beside = open.beside(&place.stores.receive);
+                    open.finish(now, &place.stores.send, &running.options, beside);
+                }
             }
             Ok(())
         }
@@ -1976,7 +2041,7 @@ pub(crate) mod sealed {
                     to,
                     pair: *pair,
                     says: Says::Reset {
-                        sequence: open.next(),
+                        sequence: open.next(&place.stores.send),
                         acknowledgement: None,
                     },
                 }),
@@ -2054,6 +2119,15 @@ impl Answer {
             control,
         }
     }
+}
+
+/// Take the entry at `at` out of `list`; those behind it keep their order.
+fn take_out<T>(list: &mut VecView<T>, at: usize) -> Option<T> {
+    let (first, behind) = list.get_mut(at..)?.split_first_mut()?;
+    for entry in behind.iter_mut().rev() {
+        core::mem::swap(first, entry);
+    }
+    list.pop()
 }
 
 #[cfg(test)]

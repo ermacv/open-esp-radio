@@ -9,15 +9,15 @@ mod walk;
 
 use super::*;
 use crate::{
-    Client, Connection, Fits, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said,
-    Seat, SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting, down_lane, up_lane,
+    Client, Connection, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said, Seat,
+    SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting, down_lane, up_lane,
 };
 use embassy_futures::join::join;
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{
     BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
-    Connections, Delivery, End, Ending, ListenRefused, NoServer, Secret, TcpTerms,
+    Connections, Delivery, End, Ending, Holds, ListenRefused, NoServer, Secret, TcpTerms,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -130,14 +130,14 @@ pub struct Bench<'n, B> {
     pub peer: Peer,
     pub stop: WakingSpscSender<'n, (), 1>,
     pub clock: &'static VirtualClock,
-    pub fits: Fits<B, Shares, SEATS>,
+    pub holds: Holds<B, PLACES, GIVEN, CELLS>,
 }
 
 pub fn owner_at<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     station: [u8; 6],
     address: [u8; 4],
-) -> (OneOwner<'n, B>, WirePort, Fits<B, Shares, SEATS>) {
+) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
@@ -150,12 +150,11 @@ pub fn owner_at<'n, B: Brand + 'n>(
     )
     .unwrap();
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
-    let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 4, 4, 2> =
+    let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
         Box::leak(Box::new(ConnectionStorage::new()));
-    let fits = Fits::over(storage);
-    let table = storage.open(terms, Secret::new([3, 5]));
+    let (table, holds) = storage.open(terms, Secret::new([3, 5]));
     let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
-    (owner, wire, fits)
+    (owner, wire, holds)
 }
 
 pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
@@ -163,8 +162,8 @@ pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
 }
 
 pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
-    let (mut owner, wire, fits) = owner_at(right, LOCAL, OUR_IP);
-    let kept = Kept::of(owner.pool(), fits).unwrap();
+    let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
+    let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
     let (service, seats) =
@@ -175,7 +174,7 @@ pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
         peer: Peer::on(wire),
         stop,
         clock: Box::leak(Box::new(VirtualClock::new())),
-        fits,
+        holds,
     }
 }
 

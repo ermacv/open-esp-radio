@@ -194,9 +194,9 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
         let (pool, brand) = claim(right, &mut storage);
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
-        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 1, 2, 1> =
+        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
             Box::leak(Box::new(ConnectionStorage::new()));
-        let table = storage.open(terms.unwrap(), Secret::new([seed, 9]));
+        let (table, _) = storage.open(terms.unwrap(), Secret::new([seed, 9]));
         let interface: Interface<NoServer> =
             Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let went = Rc::new(RefCell::new(Vec::new()));
@@ -535,5 +535,33 @@ fn a_large_window_is_scaled() {
         };
         let (end, _) = run(case, seed);
         assert_eq!(end.ending, Ending::Finished);
+    }
+}
+
+/// A loss costs round trips, of some milliseconds here, and not the timer's
+/// second each: with the timer and nothing else the medians were 2.4 s and
+/// 10.4 s, and are 0.5 s and 0.7 s.
+#[test]
+fn a_loss_costs_round_trips_and_not_the_timer() {
+    for (lost, most) in [(1, 1000), (3, 2000)] {
+        let mut took: Vec<_> = (0..24)
+            .map(|seed| {
+                let case = Case {
+                    air: Air {
+                        lost,
+                        twice: 0,
+                        late: 4,
+                    },
+                    ours: 300_000,
+                    theirs: 0,
+                    buffer: 60_000,
+                    reads: 60_000,
+                    ..CASE
+                };
+                run(case, seed).1
+            })
+            .collect();
+        took.sort_unstable();
+        assert!(took[12] < most, "{lost} of a hundred: {took:?}");
     }
 }

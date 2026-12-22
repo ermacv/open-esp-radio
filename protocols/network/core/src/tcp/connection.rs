@@ -15,17 +15,20 @@
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{
-    Control, Header, Segment, SegmentSize, SequenceNumber, Span, SynOptions, Then, Way, Window,
-    WindowField, WindowScale,
+    Control, Header, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber, Span, SynOptions,
+    Then, Way, Window, WindowField, WindowScale,
 };
 
 use heapless::deque::DequeView;
 
 use crate::block::{Block, Group, Pool};
+use crate::tcp::flight::FlightView;
 use crate::tcp::reno::SynWent;
 use crate::tcp::rto::Rto;
 use crate::tcp::send::Given;
-use crate::tcp::sending::{Closed, Fin, Piece, R1, Rest, Said, Sending, Settled};
+use crate::tcp::sending::{
+    Acknowledgement, Closed, Fin, Finds, Piece, R1, Repeat, Rest, Said, Sending, Settled,
+};
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore, span,
 };
@@ -97,6 +100,8 @@ pub(crate) struct Open {
     /// RCV.NXT as it was last told.
     told: SequenceNumber,
     challenged: Challenged,
+    /// How our losses are found, and whether the peer is told of its own.
+    finds: Finds,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -266,10 +271,11 @@ impl<'t, 'm, B, const SIZE: usize> Stores<'t, 'm, B, SIZE> {
     /// Over the places for the blocks given and for the window's.
     pub(crate) const fn new(
         given: &'t mut DequeView<Given<'m, B, SIZE>>,
+        flight: &'t mut FlightView,
         cells: &'t mut DequeView<Block<'m, B, SIZE>>,
     ) -> Self {
         Self {
-            send: SendStore::new(given),
+            send: SendStore::new(given, flight),
             receive: ReceiveStore::new(cells),
             acknowledged: 0,
         }
@@ -312,7 +318,12 @@ impl State {
             },
             Self::Open(open) => {
                 let piece = match &open.ours {
-                    Ours::Sending(sending) => sending.piece(&stores.send, options.coalesce),
+                    Ours::Sending(sending) => sending.piece(
+                        &open.finds,
+                        stores.send.stream(),
+                        options.coalesce,
+                        open.beside(&stores.receive),
+                    ),
                     Ours::Acknowledged(_) => None,
                 };
                 let acknowledge = matches!(open.owed, Owed::Now(_)).then_some(Cut::Acknowledge);
@@ -335,7 +346,7 @@ impl State {
             Self::Open(open) => {
                 let (sequence, then) = match cut {
                     Cut::Piece(piece) => (piece.at, piece.then),
-                    Cut::Synchronize | Cut::Acknowledge => (open.next(), Then::More),
+                    Cut::Synchronize | Cut::Acknowledge => (open.next(&stores.send), Then::More),
                 };
                 let window = Window::at_most(stores.receive.window().octets());
                 Header {
@@ -345,7 +356,7 @@ impl State {
                     window: window.field(open.scale),
                     control: Control::Stream {
                         then,
-                        sacks: oer_protocols_network_wire::tcp::SackBlocks::NONE,
+                        sacks: open.keeps(&stores.receive),
                     },
                 }
             }
@@ -357,15 +368,22 @@ impl State {
         &mut self,
         now: Instant,
         cut: Cut,
-        stores: &Stores<'_, '_, B, SIZE>,
+        stores: &mut Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) {
         match self {
             Self::Opening(opening) => opening.went(now),
             Self::Open(open) => {
+                let beside = open.beside(&stores.receive);
                 if let (Cut::Piece(piece), Ours::Sending(sending)) = (cut, &mut open.ours) {
-                    sending.went(now, piece);
-                    sending.settle(now, &stores.send, options.coalesce);
+                    sending.went(now, piece, &mut open.finds, stores.send.parts().1);
+                    sending.settle(
+                        now,
+                        &open.finds,
+                        stores.send.stream(),
+                        options.coalesce,
+                        beside,
+                    );
                 }
                 open.owed = match cut {
                     Cut::Acknowledge => open.owed.less_one(),
@@ -430,9 +448,16 @@ impl State {
                     open.owed = Owed::ONCE;
                 }
                 open.widen(stores, segment_size, free);
+                let beside = open.beside(&stores.receive);
                 if let Ours::Sending(sending) = &mut open.ours {
-                    sending.tick(now, &stores.send, options)?;
-                    sending.settle(now, &stores.send, options.coalesce);
+                    sending.tick(now, &mut open.finds, stores.send.parts().1, options)?;
+                    sending.settle(
+                        now,
+                        &open.finds,
+                        stores.send.stream(),
+                        options.coalesce,
+                        beside,
+                    );
                 }
                 Ok(())
             }
@@ -467,9 +492,9 @@ impl State {
         let under_way = match self {
             Self::Opening(_) => true,
             Self::Open(Open {
-                ours: Ours::Sending(sending),
+                ours: Ours::Sending(_),
                 ..
-            }) => sending.high() != stores.send.start(),
+            }) => stores.send.stream().flight.outstanding() != Span::ZERO,
             Self::Open(_) => false,
         };
         if under_way || self.cut(stores, options).is_some() {
@@ -560,11 +585,12 @@ impl Opening {
     }
 
     pub(crate) fn header(&self, pair: &Pair, segment_size: u16) -> Header {
-        let (acknowledgement, scales) = match self.heard {
-            Heard::Nothing => (None, true),
+        let (acknowledgement, scales, sack) = match self.heard {
+            Heard::Nothing => (None, true, true),
             Heard::Syn(syn) => (
                 Some(syn.number.plus(Span::ONE)),
                 syn.options.scale.is_some(),
+                syn.options.sack,
             ),
         };
         Header {
@@ -582,7 +608,7 @@ impl Opening {
             control: Control::Synchronize(SynOptions {
                 segment: Some(SegmentSize::new(segment_size)),
                 scale: scales.then_some(self.room.scale),
-                sack: false,
+                sack,
             }),
         }
     }
@@ -723,6 +749,13 @@ impl Opening {
             Some(peer) => (self.room.scale, peer),
             None => (WindowScale::NONE, WindowScale::NONE),
         };
+        // RFC 2018, 2: a peer that permits them is told, and tells. Ours said
+        // so already.
+        let finds = if syn.options.sack {
+            Finds::selective(now, first, &rto)
+        } else {
+            Finds::copies()
+        };
         let expects = syn.number.plus(Span::ONE);
         // A SYN that ends it is acknowledged at once. An acknowledgement ends
         // it only of a SYN of ours that told all this already.
@@ -755,6 +788,7 @@ impl Opening {
             owed,
             told,
             challenged: Challenged::Never,
+            finds,
         }
     }
 }
@@ -771,11 +805,42 @@ impl Syn {
 
 impl Open {
     /// SND.NXT.
-    pub(crate) const fn next(&self) -> SequenceNumber {
+    pub(crate) fn next<B, const SIZE: usize>(
+        &self,
+        store: &SendStore<'_, '_, B, SIZE>,
+    ) -> SequenceNumber {
         match &self.ours {
-            Ours::Sending(sending) => sending.high(),
+            Ours::Sending(_) => store.stream().flight.high(),
             Ours::Acknowledged(next) => *next,
         }
+    }
+
+    /// What the peer is told that we keep past a gap: every island, the one
+    /// that grew last first (RFC 2018, 4). There are never more than a header
+    /// holds.
+    fn keeps<B, const SIZE: usize>(&self, store: &ReceiveStore<'_, '_, B, SIZE>) -> SackBlocks {
+        let mut blocks = SackBlocks::NONE;
+        if matches!(self.finds, Finds::Selective(_)) {
+            for island in store.newest_first() {
+                let block = SackBlock {
+                    left: island.from,
+                    right: island.to,
+                };
+                if blocks.push(block).is_err() {
+                    break;
+                }
+            }
+        }
+        blocks
+    }
+
+    /// The octets of options beside a text: they come out of its segment (RFC
+    /// 9293, 3.7.1).
+    pub(crate) fn beside<B, const SIZE: usize>(
+        &self,
+        store: &ReceiveStore<'_, '_, B, SIZE>,
+    ) -> u16 {
+        self.keeps(store).length()
     }
 
     /// RCV.NXT, the peer's FIN with it.
@@ -819,6 +884,7 @@ impl Open {
         now: Instant,
         store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
+        beside: u16,
     ) {
         let closed = match self.theirs {
             Theirs::Open | Theirs::Ending(_) => Closed::First,
@@ -828,7 +894,7 @@ impl Open {
             && sending.fin() == Fin::NotAsked
         {
             sending.finish(closed);
-            sending.settle(now, store, options.coalesce);
+            sending.settle(now, &self.finds, store.stream(), options.coalesce, beside);
         }
     }
 
@@ -838,9 +904,10 @@ impl Open {
         now: Instant,
         store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
+        beside: u16,
     ) {
         if let Ours::Sending(sending) = &mut self.ours {
-            sending.settle(now, store, options.coalesce);
+            sending.settle(now, &self.finds, store.stream(), options.coalesce, beside);
         }
     }
 
@@ -900,7 +967,8 @@ impl Open {
         let Some(number) = fields.acknowledgement else {
             return Verdict::Nothing;
         };
-        if self.next().to(number) != Way::Behind && number != self.next() {
+        let next = self.next(&stores.send);
+        if next.to(number) != Way::Behind && number != next {
             // Of what was never sent.
             return Verdict::Answer;
         }
@@ -1014,11 +1082,36 @@ impl Open {
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Option<Reaction> {
         let expects = self.expects(&stores.receive);
+        let beside = self.beside(&stores.receive);
         let Ours::Sending(sending) = &mut self.ours else {
             return None;
         };
-        let next = sending.high();
-        let done = sending.acknowledged(arrival.now, number, &mut stores.send, pool);
+        let fields = &arrival.segment.fields;
+        let given = fields.window.window(self.peer_scale);
+        let blocks = match fields.control {
+            Control::Stream { sacks, .. } => sacks,
+            Control::Synchronize(_) | Control::Reset => SackBlocks::NONE,
+        };
+        // RFC 5681, 2: no text, no FIN, the last number and the same window.
+        let bare = arrival
+            .segment
+            .span()
+            .is_ok_and(|numbers| numbers == Span::ZERO);
+        let (end, flight) = stores.send.parts();
+        let next = flight.high();
+        let repeat = if bare && number == flight.first() && given == sending.given() {
+            Repeat::Yes
+        } else {
+            Repeat::No
+        };
+        let heard = Acknowledgement {
+            now: arrival.now,
+            number,
+            blocks: blocks.as_slice(),
+            repeat,
+        };
+        let done = sending.acknowledged(&heard, end, &mut self.finds, flight);
+        stores.send.frees(pool);
         stores.acknowledged = stores
             .acknowledged
             .saturating_add(u64::from(done.text.get()));
@@ -1042,13 +1135,18 @@ impl Open {
                 }
             };
         }
-        let fields = &arrival.segment.fields;
         let said = Said {
             sequence: fields.sequence,
             acknowledgement: number,
         };
-        sending.window(said, fields.window.window(self.peer_scale), &stores.send);
-        sending.settle(arrival.now, &stores.send, options.coalesce);
+        sending.window(said, given, stores.send.parts().1);
+        sending.settle(
+            arrival.now,
+            &self.finds,
+            stores.send.stream(),
+            options.coalesce,
+            beside,
+        );
         None
     }
 
@@ -1078,8 +1176,13 @@ impl Open {
                 Owed::Nothing => Owed::By(arrival.now.saturating_add(arrival.delayed_ack)),
                 Owed::By(_) | Owed::Now(_) => owed,
             },
-            // Copies count only of one number, which the text left as it was.
-            (Entered::PastGap, owed) if self.told == store.next() => owed.and_a_copy(),
+            // Copies count only of one number, which the text left as it was,
+            // and only for a peer that is told no more than that.
+            (Entered::PastGap, owed)
+                if matches!(self.finds, Finds::Copies(_)) && self.told == store.next() =>
+            {
+                owed.and_a_copy()
+            }
             _ => Owed::ONCE,
         };
     }

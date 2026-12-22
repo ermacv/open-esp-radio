@@ -7,6 +7,9 @@ use heapless::Deque;
 use oer_protocols_network_wire::checksum::Checksum;
 
 use super::{GiveRefusal, NotHeld, SendStore};
+use oer_protocols_network_wire::tcp::SequenceNumber;
+
+use crate::tcp::flight::Flight;
 use crate::tcp::tests::{Chance, number, octets, pool, span};
 use crate::{Brand, Pool, with_local_network};
 
@@ -39,6 +42,16 @@ fn cut<B, const SIZE: usize>(
     sum.map(|_| room)
 }
 
+/// The peer has everything before `to`, all of it sent.
+fn acknowledge<'m, B, const SIZE: usize, const N: usize>(
+    store: &mut SendStore<'_, 'm, B, SIZE>,
+    to: SequenceNumber,
+    pool: &mut Pool<'m, B, SIZE, N>,
+) {
+    store.parts().1.acknowledge(to, &[], |_| {});
+    store.frees(pool);
+}
+
 /// Any blocks, any acknowledgements: every octet owed can be cut again from
 /// anywhere at any length, none other can, and the blocks held are those with
 /// an octet owed.
@@ -48,7 +61,9 @@ fn any_order<const SIZE: usize, const BLOCKS: usize>(seeds: u64) {
             let mut chance = Chance(seed);
             let mut pool: Pool<'_, _, SIZE, 5> = pool(right);
             let mut places = Deque::<_, BLOCKS>::new();
-            let mut store: SendStore<'_, '_, _, SIZE> = SendStore::new(places.as_mut_view());
+            let mut flight = Flight::<4>::new();
+            let mut store: SendStore<'_, '_, _, SIZE> =
+                SendStore::new(places.as_mut_view(), flight.view_mut());
             store.begin(number(0), &mut pool);
             let (mut una, mut ends) = (0, vec![0]);
             for _ in 0..40 {
@@ -62,7 +77,7 @@ fn any_order<const SIZE: usize, const BLOCKS: usize>(seeds: u64) {
                     }
                 } else {
                     una += chance.below(end - una + 1);
-                    assert_eq!(store.acknowledge(number(una), &mut pool), Ok(()));
+                    acknowledge(&mut store, number(una), &mut pool);
                 }
                 let end = *ends.last().unwrap();
                 assert_eq!((store.start(), store.end()), (number(una), number(end)));
@@ -97,34 +112,37 @@ fn a_block_goes_home_only_when_all_of_it_is_acknowledged() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 4096, 2> = pool(right);
         let mut places = Deque::<_, 2>::new();
-        let mut store: SendStore<'_, '_, _, 4096> = SendStore::new(places.as_mut_view());
+        let mut flight = Flight::<4>::new();
+        let mut store: SendStore<'_, '_, _, 4096> =
+            SendStore::new(places.as_mut_view(), flight.view_mut());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 4096);
-        store.acknowledge(number(1500), &mut pool).unwrap();
+        acknowledge(&mut store, number(1500), &mut pool);
         assert_eq!((store.blocks(), pool.free()), (1, 1));
         assert_eq!(cut(&store, 1500, 2596), Ok(octets(1500, 4096)));
-        store.acknowledge(number(4095), &mut pool).unwrap();
+        acknowledge(&mut store, number(4095), &mut pool);
         assert_eq!(store.blocks(), 1);
-        store.acknowledge(number(4096), &mut pool).unwrap();
+        acknowledge(&mut store, number(4096), &mut pool);
         assert_eq!((store.blocks(), pool.free()), (0, 2));
     });
 }
 
 #[test]
-fn an_acknowledgement_outside_the_store_changes_nothing() {
+fn an_acknowledgement_behind_the_first_octet_changes_nothing() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 2> = pool(right);
         let mut places = Deque::<_, 2>::new();
-        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
+        let mut flight = Flight::<4>::new();
+        let mut store: SendStore<'_, '_, _, 8> =
+            SendStore::new(places.as_mut_view(), flight.view_mut());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 8);
-        store.acknowledge(number(3), &mut pool).unwrap();
-        for to in [2, 0, 9, 1 << 31] {
-            assert_eq!(store.acknowledge(number(to), &mut pool), Err(NotHeld));
+        acknowledge(&mut store, number(3), &mut pool);
+        for to in [2, 0, 3] {
+            acknowledge(&mut store, number(to), &mut pool);
             assert_eq!((store.start(), store.end()), (number(3), number(8)));
             assert_eq!(store.blocks(), 1);
         }
-        assert_eq!(store.acknowledge(number(3), &mut pool), Ok(()));
     });
 }
 
@@ -133,7 +151,9 @@ fn a_block_not_taken_comes_back() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 3> = pool(right);
         let mut places = Deque::<_, 1>::new();
-        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
+        let mut flight = Flight::<4>::new();
+        let mut store: SendStore<'_, '_, _, 8> =
+            SendStore::new(places.as_mut_view(), flight.view_mut());
         store.begin(number(0), &mut pool);
         let refused = store.give(pool.take().unwrap()).unwrap_err();
         assert_eq!(refused.reason, GiveRefusal::Empty);
@@ -155,7 +175,9 @@ fn a_store_begins_again_empty() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 2> = pool(right);
         let mut places = Deque::<_, 2>::new();
-        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
+        let mut flight = Flight::<4>::new();
+        let mut store: SendStore<'_, '_, _, 8> =
+            SendStore::new(places.as_mut_view(), flight.view_mut());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 8);
         give(&mut store, &mut pool, 8, 12);

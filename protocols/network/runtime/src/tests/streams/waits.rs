@@ -328,7 +328,7 @@ fn a_service_ends_with_a_connection_in_every_state() {
 
 fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
     let mut bench = bench(right);
-    let fits = bench.fits;
+    let holds = bench.holds;
     let [first, second, third] = bench.seats;
     let Ok([mut server]) = bench.service.listen(LISTEN, [second]) else {
         panic!("the port is free");
@@ -503,5 +503,5 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
         "{at:?}: every block is home"
     );
     assert!(ended.seats.is_empty());
-    assert!(Kept::of(&mut ended.retired.pool, fits).is_ok());
+    assert!(Kept::<_, Shares, SEATS>::of(&mut ended.retired.pool, holds).is_ok());
 }

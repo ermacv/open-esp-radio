@@ -11,6 +11,7 @@ use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
 use crate::block::{Block, Pool};
+use crate::tcp::flight::FlightView;
 
 /// One block of the stream.
 #[derive(Debug)]
@@ -26,11 +27,19 @@ pub(crate) struct Given<'m, B, const SIZE: usize> {
 /// places for.
 #[derive(Debug)]
 pub struct SendStore<'t, 'm, B, const SIZE: usize> {
-    /// The first octet not acknowledged: SND.UNA, past our SYN.
-    start: SequenceNumber,
+    /// What was sent of them: SND.UNA, past our SYN, and SND.NXT.
+    flight: &'t mut FlightView,
     /// No block of it is empty, and all but the first lie wholly past
-    /// `start`.
+    /// SND.UNA.
     pieces: &'t mut DequeView<Given<'m, B, SIZE>>,
+}
+
+/// What there is to send, for who chooses the next segment.
+#[derive(Clone, Copy)]
+pub(crate) struct Stream<'a> {
+    pub(crate) flight: &'a FlightView,
+    /// Past the last octet given.
+    pub(crate) end: SequenceNumber,
 }
 
 /// A block the store does not take, and why.
@@ -54,13 +63,14 @@ pub enum GiveRefusal {
 pub struct NotHeld;
 
 impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
-    /// An empty store over places for its blocks, before [`Self::begin`].
+    /// An empty store over places for its blocks and for what is sent of them,
+    /// before [`Self::begin`].
     #[must_use]
-    pub(crate) const fn new(pieces: &'t mut DequeView<Given<'m, B, SIZE>>) -> Self {
-        Self {
-            start: SequenceNumber::new(0),
-            pieces,
-        }
+    pub(crate) const fn new(
+        pieces: &'t mut DequeView<Given<'m, B, SIZE>>,
+        flight: &'t mut FlightView,
+    ) -> Self {
+        Self { flight, pieces }
     }
 
     /// Begin a stream whose first octet is `first`. What an earlier stream
@@ -71,12 +81,13 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
         pool: &mut Pool<'m, B, SIZE, N>,
     ) {
         self.release(pool);
-        self.start = first;
+        self.flight.begin(first);
     }
 
     /// Give every block to `pool`: the stream ends here, sent or not.
     pub fn release<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
-        self.start = self.end();
+        let end = self.end();
+        self.flight.begin(end);
         while let Some(piece) = self.pieces.pop_front() {
             pool.give(piece.block);
         }
@@ -85,13 +96,25 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     /// The first octet not acknowledged.
     #[must_use]
     pub const fn start(&self) -> SequenceNumber {
-        self.start
+        self.flight.first()
+    }
+
+    pub(crate) fn stream(&self) -> Stream<'_> {
+        Stream {
+            flight: self.flight,
+            end: self.end(),
+        }
+    }
+
+    /// Past the last octet given, and what was sent.
+    pub(crate) fn parts(&mut self) -> (SequenceNumber, &mut FlightView) {
+        (self.end(), self.flight)
     }
 
     /// The number the next octet given takes.
     #[must_use]
     pub fn end(&self) -> SequenceNumber {
-        self.pieces.back().map_or(self.start, |piece| piece.end)
+        self.pieces.back().map_or(self.start(), |piece| piece.end)
     }
 
     /// The blocks held.
@@ -163,32 +186,20 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
         Ok(sum)
     }
 
-    /// The peer has every octet before `to`. Each block that lies wholly
-    /// before it goes to `pool`.
-    ///
-    /// # Errors
-    /// [`NotHeld`]: `to` is before the first octet not acknowledged, or past
-    /// the last one given. Nothing changed.
-    pub fn acknowledge<const N: usize>(
-        &mut self,
-        to: SequenceNumber,
-        pool: &mut Pool<'m, B, SIZE, N>,
-    ) -> Result<(), NotHeld> {
-        self.ahead(to)?;
-        ahead(to, self.end())?;
-        self.start = to;
+    /// Give `pool` each block that lies wholly before SND.UNA.
+    pub(crate) fn frees<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
+        let to = self.start();
         while let Some(piece) = self
             .pieces
             .pop_front_if(|piece| ahead(piece.end, to).is_ok())
         {
             pool.give(piece.block);
         }
-        Ok(())
     }
 
     /// Whether `at` is the first octet not acknowledged or past it.
     fn ahead(&self, at: SequenceNumber) -> Result<(), NotHeld> {
-        ahead(self.start, at).map(|_| ())
+        ahead(self.start(), at).map(|_| ())
     }
 }
 

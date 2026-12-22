@@ -267,8 +267,8 @@ empty, so a core without them holds nothing of TCP.
 
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
 places, blocks, cells and the rest. `ConnectionStorage::open` checks nothing at run
-time, as its numbers were checked when it was built, and lends the table over it. The
-table's type has none of them, so tables of any sizes share one copy of the code. An
+time, as its numbers were checked when it was built, and lends the table over it, with
+`Holds`, the proof of its numbers. The table's type has none of them, so tables of any sizes share one copy of the code. An
 image whose networks differ in having TCP gives them one type too: the one without has
 the table of `NoConnections`, a storage of no place, which takes 128 octets on a 32-bit
 chip. With `NoTcp` there it would have the core and the service twice.
@@ -361,11 +361,55 @@ is a fact that the next frame says.
   three of one number go in a turn: three are what a sender without SACK repeats a
   segment on (RFC 5681, 3.2), so it needs no second turn.
 - **One timer runs for our half:** for an acknowledgement (RFC 6298), or for a
-  window that is closed or too small. After it runs out one segment goes, and
-  what was under way goes again behind it as the congestion window allows (RFC
-  5681, 3.1).
-- **A refusal of the port for good counts as a loss on the air:** the timer sends
-  the segment again.
+  window that is closed or too small; before that, for a probe or for a segment that
+  is late ("What is lost", below).
+- **A refusal of the port for good counts as a loss on the air.**
+
+### What is lost
+
+A segment sent has a record until it is acknowledged: where it ends, when it went,
+whether it went before, and how it stands, under way, kept by the peer past a gap, or
+lost. What is lost goes again before anything new.
+
+| The peer | How a loss is found | How soon |
+| --- | --- | --- |
+| permits selective acknowledgements (RFC 2018) | by time (RACK, RFC 8985, 6): a segment went before one that arrived, and is not there a quarter of the least round trip later, or at once with three past the gap | a round trip |
+| the same, and nothing behind the lost one arrives | by a probe (TLP, RFC 8985, 7), after two round trips and 200 ms more for a lone segment | three round trips |
+| does not permit them | by the third copy of an acknowledgement, and one more for each round trip (RFC 5681, 3.2, RFC 6582) | a round trip |
+| any, and no answer comes | by the retransmission timer (RFC 6298) | a second at least |
+
+- **The window comes down by half over a round trip** (PRR, RFC 9937), for both kinds
+  of peer: a segment goes for about each two that arrive. A repeat that is lost is a
+  loss again. What the timer finds leaves one segment.
+- **No peer opens the window by what it repeats:** copies count for no more than was
+  under way as the recovery began (RFC 9937, 6.2), a block for what was sent and
+  nothing else, and answers to a closed window's probe count for nothing.
+- **In a recovery no probe goes** (RFC 8985, 7.2): a repeat that is lost with nothing
+  behind it, or its answer, is the timer's to find.
+- **We tell a peer what we keep** in every segment while there is a gap, the block of
+  what came last first; a text beside them is so much shorter. What was told of is
+  kept: it is never dropped for want of memory.
+- **What the peer kept is forgotten when the timer runs out** (RFC 2018, 8): it may
+  have taken it back.
+
+`SEGMENTS` is how many may be under way at once, a record of 16 octets each. With all
+in use nothing new goes, whatever the windows allow. It is at least `BLOCKS`, or the
+storage does not build, and that many are enough for a peer whose segments are as large
+as a block. One that takes 536 octets a segment has a third of the blocks' octets under
+way then.
+
+**An application of small texts loses blocks, not records.** A `write` takes a block
+whatever its length: eight blocks are 12 KB of a full stream, and 400 octets in a round
+trip of texts of 50 each. `Coalesce::WhileUnanswered` makes one segment of such texts,
+and they lie in their blocks as before. An application with many of them gathers them in
+a block itself.
+
+Not here:
+
+- a faster growth than Reno's: RFC 9438 (CUBIC). From 20 ms of round trip on it is the
+  window and not the finding of losses that makes a lossy path slow;
+- the telling of a segment that came twice (RFC 2883). A peer's is read;
+- the undoing of a reduction that was for nothing (F-RTO, RFC 5682; Eifel, RFC 4015).
 
 ### Who may keep a connection waiting
 
@@ -396,13 +440,15 @@ says of it.
 | `PLACES`, `WAITS`, `ANSWERS`, `LISTENERS` | connections, pairs at rest, answers to strangers and ports listened on at once |
 | `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
 | `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
+| `SEGMENTS` | segments under way at once: `BLOCKS` at least, and more for peers whose segments are smaller than a block |
 | `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
 
 What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
 retransmission timeout, three segments for the first window, 500 ms between two
 challenges.
 
-A connection's place takes about 400 octets, and a handle for each of its blocks;
+A connection's place takes about 530 octets, a handle for each of its blocks and 16 for
+each of its `SEGMENTS`;
 a pair at rest takes 32, and a handshake about 150.
 
 ### What a stranger may do
@@ -425,6 +471,10 @@ Each is signed at its site with its reason.
 - The answer to a SYN is repeated for 63 seconds, not for three minutes
   (MUST-23): its peer repeats its own.
 - A segment with a bad option is dropped, and nothing is reset (MUST-7).
+- A probe's wait for a delayed acknowledgement, 200 ms, and the 300 s a least round
+  trip is believed for are numbers RFC 8985 leaves open; they are Linux 6.12's.
+- A round trip of a repeated segment says nothing while none is known (RFC 8985, 6.2,
+  step 2, has no word for it).
 - Neither ECN (SHLD-8) nor timestamps (SHLD-4) are offered.
 - One acknowledgement a turn, where SHLD-19 has one for each second segment.
 
