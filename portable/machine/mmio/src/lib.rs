@@ -41,6 +41,9 @@
 //!   read-modify-write of named bits with no code of a caller between the
 //!   read and the write. It is not `Sync`, so whoever borrows it is on its
 //!   owner's context, and no other write falls between the two.
+//! - **What orders an access.** A fence is asked of the block whose accesses
+//!   it orders ([`Block::order`], [`Fence`]): at an instance it is the
+//!   processor's instruction, over a test's hook an entry of its record.
 //! - **Field values** are the PAC's own type (`Bits` of the generated
 //!   root): a value is cut to a field only there.
 
@@ -52,7 +55,37 @@ extern crate std;
 
 use core::{cell::Cell, marker::PhantomData, ptr::NonNull};
 
+/// What a fence orders: every access it names before it against every one
+/// after it. The instructions and their sources are
+/// `oer_portable_machine_riscv`'s.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fence {
+    /// Memory and device accesses before against both after
+    /// (`fence iorw, iorw`): a hardware ownership boundary.
+    All,
+    /// Memory writes before against device writes after (`fence w, o`): what
+    /// a device write announces is in memory first.
+    MemoryThenDevice,
+    /// Device writes before against memory accesses after (`fence o, rw`):
+    /// what a device write takes down is down before memory is read.
+    DeviceThenMemory,
+}
+
+impl Fence {
+    /// The processor's instruction; on a host the compiler's fence.
+    #[inline(always)]
+    fn run(self) {
+        match self {
+            Self::All => oer_portable_machine_riscv::fence(),
+            Self::MemoryThenDevice => oer_portable_machine_riscv::fence_w_o(),
+            Self::DeviceThenMemory => oer_portable_machine_riscv::fence_o_rw(),
+        }
+    }
+}
+
 mod sealed {
+    use super::Fence;
+
     pub trait Sharing {}
 
     /// The address arithmetic of a placement; private to this crate.
@@ -68,6 +101,11 @@ mod sealed {
         /// One write of the byte register at byte `offset`: `value`'s low
         /// byte.
         fn store_byte(&self, offset: usize, value: u32);
+        /// Order the accesses round it.
+        #[inline(always)]
+        fn order(&self, fence: Fence) {
+            fence.run();
+        }
         /// A second handle on the same placement, for the parts of a split.
         fn duplicate(&self) -> Self;
         /// The placement as a read-only handle, which it is copied into.
@@ -84,6 +122,11 @@ mod sealed {
         fn store(&self, offset: usize, value: u32);
         /// One read of the byte register at byte `offset`, zero-extended.
         fn load_byte(&self, offset: usize) -> u32;
+        /// Order the accesses round it, for a [`Copies`](super::Copies).
+        #[inline(always)]
+        fn order(&self, fence: Fence) {
+            fence.run();
+        }
     }
 
     /// The word lists of the parts of one division; private to this crate.
@@ -877,6 +920,14 @@ const fn array_listed(list: &[usize], offset: usize, stride: usize, count: usize
 }
 
 impl<P: Placement, R: Registers> Block<P, R> {
+    /// Order the accesses before this call against those after it, as `fence`
+    /// says. It reaches no word; the call names the block whose accesses are
+    /// ordered, so that a test's record holds it among them.
+    #[inline(always)]
+    pub fn order(&self, fence: Fence) {
+        self.place.order(fence);
+    }
+
     /// One volatile read of the word at byte `OFFSET`, one of the block's or
     /// one it observes.
     #[inline(always)]
@@ -1309,6 +1360,14 @@ impl<P: Placement, R: SharedRegisters> Clone for Copies<P, R> {
 impl<P: Placement, R: SharedRegisters> Copy for Copies<P, R> {}
 
 impl<P: Placement, R: SharedRegisters> Copies<P, R> {
+    /// Order the accesses before this call against those after it, as `fence`
+    /// says. It reaches no word; the call names the block whose accesses are
+    /// ordered, so that a test's record holds it among them.
+    #[inline(always)]
+    pub fn order(&self, fence: Fence) {
+        sealed::Reading::order(&self.place, fence);
+    }
+
     /// One volatile read of the word at byte `OFFSET`, one of the block's or
     /// one it observes.
     #[inline(always)]
@@ -1557,6 +1616,14 @@ pub struct Part<P: Placement, R: Registers, W: Words> {
 }
 
 impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
+    /// Order the accesses before this call against those after it, as `fence`
+    /// says. It reaches no word; the call names the block whose accesses are
+    /// ordered, so that a test's record holds it among them.
+    #[inline(always)]
+    pub fn order(&self, fence: Fence) {
+        self.place.order(fence);
+    }
+
     /// One volatile read of a word the part owns or observes.
     #[inline(always)]
     pub fn read<const OFFSET: usize>(&self) -> u32 {

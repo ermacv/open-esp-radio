@@ -132,7 +132,7 @@ impl Bus {
                 Entry::Access(_) => {
                     bus.others.insert(at);
                 }
-                Entry::Mark(OnTheBus::Mark(_)) => {}
+                Entry::Mark(OnTheBus::Mark(_)) | Entry::Fence(_) => {}
             }
         }
         bus

@@ -360,6 +360,10 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
                 view.push((at, Entry::Mark(OnTheBus::Mark(mark))));
                 continue;
             }
+            Entry::Fence(fence) => {
+                view.push((at, Entry::Fence(fence)));
+                continue;
+            }
             Entry::Access(access) => access,
         };
         let Some(host) = control_word(&access) else {

@@ -301,6 +301,17 @@ pub fn render_owner(
             "{must_use}pub struct {name}<{hart}P: oer_portable_machine_mmio::Placement{default}>({inner});\n"
         ),
     );
+    // A reader orders nothing: it asks no write to be seen.
+    if !copy || copies {
+        line(
+            output,
+            format_args!(
+                "impl<{hart}P: oer_portable_machine_mmio::Placement> {name}<{hart_use}P> {{\n\
+                 /// Order the accesses before this call against those after it.\n\
+                 #[inline(always)]\npub fn order(&self, fence: oer_portable_machine_mmio::Fence) {{\nself.0.order(fence);\n}}\n}}\n"
+            ),
+        );
+    }
     if copy {
         line(
             output,

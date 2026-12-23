@@ -30,6 +30,8 @@ pub trait Hook {
     /// A byte register's store at byte `offset` of `memory`: the low byte
     /// of `value`.
     fn store_byte(&self, memory: Self::Memory, offset: usize, value: u32);
+    /// A fence among the accesses, of no memory.
+    fn fence(&self, fence: crate::Fence);
 }
 
 /// A register block's placement over one memory of a hook.
@@ -56,6 +58,10 @@ impl<'a, H: Hook> sealed::Sealed for Hooked<'a, H> {
 
     fn store_byte(&self, offset: usize, value: u32) {
         self.hook.store_byte(self.memory, offset, value);
+    }
+
+    fn order(&self, fence: crate::Fence) {
+        self.hook.fence(fence);
     }
 
     fn duplicate(&self) -> Self {
@@ -104,6 +110,10 @@ impl<H: Hook> sealed::Reading for HookedReading<'_, H> {
 
     fn load_byte(&self, offset: usize) -> u32 {
         self.hook.load_byte(self.memory, offset)
+    }
+
+    fn order(&self, fence: crate::Fence) {
+        self.hook.fence(fence);
     }
 }
 

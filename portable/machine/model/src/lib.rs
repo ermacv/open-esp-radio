@@ -23,6 +23,10 @@
 //!   it needs of the past itself, told of the writes; what one device
 //!   needs of another the composition passes, named.
 //!
+//! - A fence the code asks of one of its blocks (`Block::order`) is an entry
+//!   among the accesses it orders ([`Entry::Fence`]), so that two runs of which
+//!   one lost a fence, or has it elsewhere, differ. A fence asked of the
+//!   processor and of no block leaves nothing.
 //! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
 //!   takes its place among the accesses and takes part in equality: a
 //!   settle with its microseconds is one.
@@ -56,7 +60,7 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use core::{cell::Cell, fmt::Debug};
 
-use oer_portable_machine_mmio::hook::Hook;
+use oer_portable_machine_mmio::{Fence, hook::Hook};
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::DomainInstant;
 use oer_portable_values_address_space::{Address, Image, Offset};
@@ -202,13 +206,31 @@ pub struct Access {
     pub value: u32,
 }
 
-/// One entry of a journal's record: an access, or a mark of the test.
+/// One entry of a journal's record: an access, a fence, or a mark of the test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Entry<M> {
     /// A register access.
     Access(Access),
+    /// A fence the code asked of one of its blocks between two accesses.
+    Fence(Fence),
     /// A mark the test made between two accesses.
     Mark(M),
+}
+
+/// What stands between two accesses of a record.
+#[derive(Clone, Copy)]
+enum Between<M> {
+    Fence(Fence),
+    Mark(M),
+}
+
+impl<M> Between<M> {
+    fn entry(self) -> Entry<M> {
+        match self {
+            Self::Fence(fence) => Entry::Fence(fence),
+            Self::Mark(mark) => Entry::Mark(mark),
+        }
+    }
 }
 
 /// The mark type of a journal whose test makes no mark.
@@ -324,7 +346,7 @@ pub struct JournalLog<A: Answers, M = Unmarked> {
     time: VirtualCounter,
     accesses: Cell<Vec<Access>>,
     /// Each mark with the number of accesses made before it.
-    marks: Cell<Vec<(usize, M)>>,
+    marks: Cell<Vec<(usize, Between<M>)>>,
     /// Each label with the number of entries made before it.
     labels: Cell<Vec<(usize, &'static str)>>,
 }
@@ -379,9 +401,14 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
 
     /// Mark the record here with `mark`.
     pub fn mark(&self, mark: M) {
+        self.stand(Between::Mark(mark));
+    }
+
+    /// Put `between` after the accesses made so far.
+    fn stand(&self, between: Between<M>) {
         let at = self.count_accesses();
         let mut marks = self.marks.take();
-        marks.push((at, mark));
+        marks.push((at, between));
         self.marks.set(marks);
     }
 
@@ -393,7 +420,7 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         self.labels.set(labels);
     }
 
-    /// The accesses made so far, in order, without the marks.
+    /// The accesses made so far, in order, without the fences and the marks.
     pub fn accesses(&self) -> Vec<Access> {
         let accesses = self.accesses.take();
         let copy = accesses.clone();
@@ -401,19 +428,20 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         copy
     }
 
-    /// The record so far: the accesses and the marks, in their order.
+    /// The record so far: the accesses, the fences and the marks, in their
+    /// order.
     pub fn entries(&self) -> Vec<Entry<M>> {
         let accesses = self.accesses.take();
         let marks = self.marks.take();
         let mut entries = Vec::with_capacity(accesses.len().saturating_add(marks.len()));
         let mut pending = marks.iter().peekable();
         for (index, access) in accesses.iter().enumerate() {
-            while let Some((_, mark)) = pending.next_if(|(at, _)| *at <= index) {
-                entries.push(Entry::Mark(*mark));
+            while let Some((_, between)) = pending.next_if(|(at, _)| *at <= index) {
+                entries.push(between.entry());
             }
             entries.push(Entry::Access(*access));
         }
-        entries.extend(pending.map(|(_, mark)| Entry::Mark(*mark)));
+        entries.extend(pending.map(|(_, between)| between.entry()));
         self.accesses.set(accesses);
         self.marks.set(marks);
         entries
@@ -610,6 +638,10 @@ impl<A: Answers, M: Copy> Hook for JournalLog<A, M> {
 
     fn store_byte(&self, memory: JournalBlock, offset: usize, value: u32) {
         self.write(memory.index, handed(offset), Width::Byte, value);
+    }
+
+    fn fence(&self, fence: Fence) {
+        self.stand(Between::Fence(fence));
     }
 }
 
