@@ -142,11 +142,11 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
 ///    of `fe+0x808` (`baseband::POWER_DETECTOR_REGISTRATION_TABLE`,
 ///    `_CALIBRATION`), the rest of each word as the vendor writes it.
 ///
-/// SOURCE: the owner's word, 2026-12-14 (oer-notes `tasks/681`); the stand
-/// run of the same day (`research/681-calibration-slot-levels-2026-12-14.md`):
-/// on both boards, at every level, the fields held 0x64 and 0x50 when the
-/// level was made. From this pair's start (every word zero) the vendor
-/// writes back zero, so the difference is seen.
+/// SOURCE: the owner's word, 2026-12-14;
+/// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards, at every level,
+/// the fields held 0x64 and 0x50 when the level was made. From this pair's
+/// start (every word zero) the vendor writes back zero, so the difference is
+/// seen.
 fn expected(_case: Use, vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::{
         POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,

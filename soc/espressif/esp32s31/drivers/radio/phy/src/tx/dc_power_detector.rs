@@ -242,16 +242,16 @@ fn force_dco<
 /// the code of its least reading, and `record` keeps the fact
 /// ([`crate::record::MissedVertex`]).
 ///
-/// DEPARTURE (same result, tasks/657): the vendor scans each component
-/// code by code from two prechecks, up then down until its samples leave
-/// the least's band, and takes the band's middle, 103 to 122 measurements
-/// a pass; this search fits a parabola through three points twelve codes
+/// DEPARTURE (same result, tasks/657): the vendor scans each component code
+/// by code from two prechecks, up then down until its samples leave the
+/// least's band, and takes the band's middle, 103 to 122 measurements a
+/// pass; this search fits a parabola through three points twelve codes
 /// apart, 18 a pass from a start near the least. SOURCE: pinned esp-phy-lib
-/// `phy_txdc_cal_pwdet_new`, size 948 (the vendor's scan); the stand
-/// record of tasks/653 (oer-notes `research/653-dense-scan-2026-12-12.md`:
-/// the leakage left by the vendor's code and by the parabola's, 1 646.2
-/// and 1 646.4, sd 1.7, s31-a, channel 13); the same under another source
-/// (`research/657-loud-series-2026-12-12.md`). "Same result" is within the
+/// `phy_txdc_cal_pwdet_new`, size 948 (the vendor's scan);
+/// HW_S31_TX_DC_DENSE_SCAN_20261212 (the leakage left by the vendor's code
+/// and by the parabola's, 1 646.2 and 1 646.4, sd 1.7, s31-a, channel 13);
+/// the same under another station's traffic
+/// (HW_S31_TX_DC_UNDER_TRAFFIC_20261212). "Same result" is within the
 /// detector's noise: the two may part by a few codes, and three codes from
 /// the least read 0.182 · 3² ≈ 1.6 above it, against a reading's noise of
 /// about 2. The vendor-run comparison over a modelled parabola whose least

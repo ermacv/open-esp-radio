@@ -631,28 +631,22 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                         // SOURCE: libphy `phy_rfcal_txiq` calls
                         // `phy_pbus_set_dco` after `phy_txcal_debuge_mode_`
                         // in its Initial form (the vendor run's call marks).
-                        // REDUNDANT: the four DCO force tests, made again
-                        // with the codes the environment's entry forced
-                        // last (`fe+0x884` = ffcb/ffc9, ffcf/ffcd,
-                        // 1414b/14149, 13f4f/13f4d twice in a row;
-                        // oer-notes/research/671-five-blocks-read-2026-12-13.md,
-                        // E). On two boards the TX IQ comes out alike
-                        // without them: 100 registrations of each form a
-                        // board, in turns within one boot; the criterion,
-                        // set before the run, was the loopback
-                        // coefficient's lower field moving by less than
-                        // 0.2 code, and it moved by +0.09 (s31-b) and
+                        // REDUNDANT: the four DCO force tests, made again with
+                        // the codes the environment's entry forced last
+                        // (`fe+0x884` = ffcb/ffc9, ffcf/ffcd, 1414b/14149,
+                        // 13f4f/13f4d twice in a row, in the vendor run). On
+                        // two boards the TX IQ comes out alike without them:
+                        // 100 registrations of each form a board, in turns
+                        // within one boot; the criterion, set before the run,
+                        // was the loopback coefficient's lower field moving by
+                        // less than 0.2 code, and it moved by +0.09 (s31-b) and
                         // -0.13 (s31-a), of standard errors 0.07 and 0.09
-                        // (branch measure/714-caps-and-mark-17, radio-pair
-                        // runs 1797941548801789338 and
-                        // 1797941623370274047, 2026-12-22;
-                        // oer-notes/research/714-session-2026-12-22.md, 3).
-                        // Not known: an effect under that figure, other
-                        // boards and temperatures (24 to 29 degrees here),
-                        // and whether chance alone gave three of s31-a's
-                        // registrations without the tests a coefficient
-                        // whose upper field no other registration gave; so
-                        // the tests stay.
+                        // (HW_S31_TX_IQ_WITHOUT_DCO_TESTS_20261222). Not known:
+                        // an effect under that figure, other boards and
+                        // temperatures (24 to 29 degrees here), and whether
+                        // chance alone gave three of s31-a's registrations
+                        // without the tests a coefficient whose upper field no
+                        // other registration gave; so the tests stay.
                         crate::tx::calibration::force_dco(
                             counter,
                             registers,

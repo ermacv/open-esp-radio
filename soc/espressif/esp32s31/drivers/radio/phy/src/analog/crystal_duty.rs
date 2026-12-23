@@ -37,9 +37,9 @@ pub struct XtalDutyCalibrationParameters {
 /// vendor's state holds before any pass, its initial 0; the second pass
 /// restores the first's best.
 ///
-/// SOURCE: `phy_param[0x19f]`, 0 in the initial data; no build runs a
-/// crystal-duty calibration before the cold one
-/// (oer-notes/research/622-step1-2026-12-07.md).
+/// SOURCE: `phy_param[0x19f]`, 0 in the initial data
+/// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223); no build runs a crystal-duty
+/// calibration before the cold one.
 pub(crate) const FIRST_PASS: XtalDutyCalibrationParameters =
     XtalDutyCalibrationParameters { restore_duty: 0 };
 

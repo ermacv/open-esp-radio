@@ -133,19 +133,18 @@ where
             receive::<_, _>(timer, mode.registers, state)?;
             // REDUNDANT: the AGC's second enable (`phy_bb_init`'s, after the RX
             // table's init enabled it): its first write clears the disable bit
-            // (`AGC_ANTENNA_CONTROL` bit 29), which is clear already: no disabler
-            // runs between the two enables (`cargo blobray callers` over the
-            // pinned ROM and libphy: `phy_xpd_rf`, `phy_xpd_rf_new`,
+            // (`AGC_ANTENNA_CONTROL` bit 29), which is clear already: no
+            // disabler runs between the two enables (`cargo blobray callers`
+            // over the pinned ROM and libphy: `phy_xpd_rf`, `phy_xpd_rf_new`,
             // `phy_chip_set_chan`, `phy_chip_set_chan_offset`; tasks/622, "The
-            // second AGC enable, checked"). A build without it (tasks/717, s31-a,
-            // 2026-12-23, one cold run between eight of the build with it;
-            // oer-notes research/717-marks-session-2026-12-23.md) left the same
-            // words and received 3 000 frames at 54 Mb/s and -9 dBm as the others.
-            // Not known: whether its forced-gain pulse (`AGC_SHARED_CONTROL` set,
-            // then cleared) is needed after the RX gain, the register init and the
-            // AGC's updates rewrote the AGC's registers: it leaves no word behind
-            // it, and a strong signal does not show a lost sensitivity; so the
-            // enable stays whole.
+            // second AGC enable, checked"). A build without it
+            // (HW_S31_PHY_MARKS_20261223) left the same words and received
+            // 3000 frames at 54 Mb/s and -9 dBm as the others. Not known:
+            // whether its forced-gain pulse (`AGC_SHARED_CONTROL` set, then
+            // cleared) is needed after the RX gain, the register init and the
+            // AGC's updates rewrote the AGC's registers: it leaves no word
+            // behind it, and a strong signal does not show a lost sensitivity;
+            // so the enable stays whole.
             crate::hardware::enable_phy_agc(mode.registers);
             channel::<_, _, _>(timer, mode.registers, observer, state, request)
         },
@@ -174,30 +173,27 @@ where
     let done = super::calibration::tx_chain::<_>(timer, registers, results, record)?;
     state.apply_tx_chain_temperature();
     crate::calibration::baseband::tx_cfr(registers);
-    // REDUNDANT: the Bluetooth TX gain step at a Wi-Fi registration: a
-    // whole procedure (frequency, capacitance, TX DC, TX power, TX DC
-    // through the power detector, the gain image) whose results nothing
-    // reads after it. The vendor runs it in the PHY's common calibration,
-    // whichever radio enabled the PHY (SOURCE:
-    // HW_S31_BLUETOOTH_GAIN_STEP_20261129). A build without it (tasks/674,
-    // stand session of 2026-12-13, oer-notes
-    // research/674-report-2026-12-13.md, part B) registered done, and its
-    // 157 words and 63 analog registers after the registration and after
-    // a forced pass differed from the build with it only in words a pass
-    // itself changes. A second build without it (tasks/694, s31-a,
-    // 2026-12-18, one cold run against three of the build with it; oer-notes
-    // research/694-session-2026-12-18.md) registered done, and its 109 words
-    // and 63 analog registers at channel 13 lay within the three runs'
+    // REDUNDANT: the Bluetooth TX gain step at a Wi-Fi registration: a whole
+    // procedure (frequency, capacitance, TX DC, TX power, TX DC through the
+    // power detector, the gain image) whose results nothing reads after it.
+    // The vendor runs it in the PHY's common calibration, whichever radio
+    // enabled the PHY (SOURCE: HW_S31_BLUETOOTH_GAIN_STEP_20261129). A build
+    // without it (HW_S31_REGISTRATION_WITHOUT_BLUETOOTH_STEP_20261213)
+    // registered done, and its 157 words and 63 analog registers after the
+    // registration and after a forced pass differed from the build with it
+    // only in words a pass itself changes. A second build without it
+    // (HW_S31_REGISTRATION_MARKS_20261218) registered done, and its 109
+    // words and 63 analog registers at channel 13 lay within the three runs'
     // spread but for `RFPLL_CAPACITOR_LOW`: 0xe3, the vendor's in its two
     // runs, against 0xe2 in all three. The step cannot set that byte: it
     // runs after the frequency table is written (`rf_init`), and the
     // registration's last switch (channel 11) and the channel 13 switch
     // write the capacitor from the table; the table's entry for 2472 MHz
     // turns between 0xe2 and 0xe3 at one code of the two capacitors the
-    // table's calibration measured. Not known: the gain memory, which has
-    // no read port, and whether the build without the step measures those
-    // capacitors one code apart or the one run fell there by itself. So
-    // it stays.
+    // table's calibration measured. Not known: the gain memory, which has no
+    // read port, and whether the build without the step measures those
+    // capacitors one code apart or the one run fell there by itself. So it
+    // stays.
     super::bluetooth::bluetooth_tx_gain_init::<_, _>(
         timer,
         registers,
@@ -260,20 +256,17 @@ where
     // there, the generated tables' 71/75 here), and the saturation's enable
     // above wrote 0x800 where this one writes 0xbb8 back
     // (`AGC_SATURATION_CONTROL`, its low 19 bits). A build without it
-    // (tasks/717, s31-a, 2026-12-23; oer-notes
-    // research/717-marks-session-2026-12-23.md) ended the registration with
-    // four words of the AGC otherwise: its two initial gain indices, its
-    // parameters and the saturation's.
+    // (HW_S31_PHY_MARKS_20261223) ended the registration with four words of
+    // the AGC otherwise: its two initial gain indices, its parameters and
+    // the saturation's.
     crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
-    // REDUNDANT: the AGC's register update again: the RX table's init ran
-    // it already (`hardware::configure_phy_rx_table`), and it takes no
-    // input (`agc::update_baseband_registers`). A build without this second
-    // one (tasks/717, s31-a, 2026-12-23, one cold run between eight of the
-    // build with it; oer-notes research/717-marks-session-2026-12-23.md) left
-    // the same words and received as the others. Not known: other boards and
-    // temperatures, an effect of the writes beyond their values, and whether
-    // the steps between (saturation check, RX gain) need the first one; so
-    // both stay.
+    // REDUNDANT: the AGC's register update again: the RX table's init ran it
+    // already (`hardware::configure_phy_rx_table`), and it takes no input
+    // (`agc::update_baseband_registers`). A build without this second one
+    // (HW_S31_PHY_MARKS_20261223) left the same words and received as the
+    // others. Not known: other boards and temperatures, an effect of the
+    // writes beyond their values, and whether the steps between (saturation
+    // check, RX gain) need the first one; so both stay.
     crate::hardware::configure_phy_bb_agc_register_update(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
     Ok(())

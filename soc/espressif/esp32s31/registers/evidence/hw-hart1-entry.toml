@@ -1,0 +1,11 @@
+# SOURCE: what the rev0 ROM hands each hart; raw evidence is outside git.
+schema = 1
+
+[[sources]]
+id = "HW_S31_HART1_ENTRY_20261031"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, lease 20, a RAM-loaded probe at c8009301 (branch probe/hart1-entry-state) and JTAG, 2026-10-31: eight bounded releases of hart 1, in ESP-IDF's order with the boot word last, four through the ROM's main path and four by a boot word with bit 31 set; all eight records alike but for the path's sp, ra and cycles. Hart 1 enters with mstatus 0x9, mtvec 0x2f801703, mtvt, mscratch, mintstatus, mie, mip and gp zero, mintthresh 0x0f. PMP all zero. Through main its PMA entries 0 to 11 read 0x08000000 (disabled, not cacheable) with address 0, and 12 to 15 LP RAM RW, ROM RX, SRAM RWX and 0x40000000 with 512 MiB RX; by the direct jump all sixteen read 0x08000000, and SRAM code, stack and data work so. From the release to the probe entry's last marker: 5952 CPU cycles through main, 2607 direct. probe.elf SHA-256 d484a3656eee4bcec30dc010ef74979005999bff609c14832e1e7403b870de8c. The boots were USB downloads; not run: a flash boot, PSRAM or flash from hart 1."
+
+[[sources]]
+id = "ROM_REV0_PMA_ENTRIES_20261220"
+description = "SOURCE: Blobray over the ROM esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87: riscv_pma_init_cfg (0x2f83e82e) and riscv_pma_flash_boot_cfg (0x2f83e95e) program PMA entries 12 to 15 on the hart they run on, NAPOT, enabled and without the lock bit: LP RAM RW, ROM RX, SRAM RWX, 0x40000000 with 512 MiB RX. No writable entry covers the PSRAM."

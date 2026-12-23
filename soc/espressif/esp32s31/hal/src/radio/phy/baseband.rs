@@ -158,10 +158,10 @@ pub fn configure_noise_floor_auto(registers: &mut impl SharedPhyAccess) {
 /// Cited configuration: what the field does is not established.
 ///
 /// SOURCE: pinned `libphy.a`, `phy_chan14_mic_cfg_new`: for channel 14 it
-/// stores `(word & 0xffff9fff) | 0x2000` to `WIFI_BB + 0x400` (bits 14:13
-/// = 1); for any other channel `word | 0x6000` (bits 14:13 = 3). Its caller
+/// stores `(word & 0xffff9fff) | 0x2000` to `WIFI_BB + 0x400` (bits 14:13 =
+/// 1); for any other channel `word | 0x6000` (bits 14:13 = 3). Its caller
 /// `phy_chip_set_chan` runs it only with `phy_param[38]` set
-/// (oer-notes `research/633-channel-14-branch-cells-2026-12-12.md`).
+/// (BLOB_LIBPHY_CHANNEL_14_BRANCH_20261212).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyChannel14Field {
     /// Channel 14: bits 14:13 = 1.

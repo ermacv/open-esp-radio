@@ -1,8 +1,6 @@
 //! `register_chipv7_phy`, whole, as one procedure: its levels and the text
-//! between them, in the vendor's order (SOURCE: pinned libphy
-//! `register_chipv7_phy`, Blobray `function-records`;
-//! oer-notes/research/671-registration-path-table-2026-12-13.md, table 1
-//! and section 4).
+//! between them, in the vendor's order (SOURCE:
+//! BLOB_LIBPHY_REGISTER_CHIPV7_PHY, Blobray `function-records`).
 //!
 //! The levels, outer to inner:
 //! - [`ForceHeld`]: the common PHY control prepared and TX/RX forced;
@@ -180,15 +178,12 @@ where
 ///   294 280 instructions at `1d5010803`, and its longest path enters the
 ///   registration twice (a turn's take-down and its cold start), so one
 ///   registration is a part of that figure the report does not separate.
-/// - **What it holds off** in the pair's probes, whose radio's session runs
-///   it on the application's level: the application's other
-///   tasks (the HIL console and the watchdog's feeding task, every
-///   `RTC_WATCHDOG_FEED_PERIOD` = 1 000 ms). Their one written deadline is the RTC watchdog's,
-///   `RTC_WATCHDOG_BUDGET` = 9 000 ms: 43 ms is about 4 % of a feeding
-///   period and 0.5 % of the budget. Nothing is cut for a deadline that
-///   has no need (the owner's decision, tasks/671, 2026-12-13); the points
-///   between the vendor's families are listed for step 13 in
-///   oer-notes/research/671-yields-2026-12-13.md.
+/// - **What it holds off** in the pair's probes, whose radio's session runs it
+///   on the application's level: the application's other tasks (the HIL console
+///   and the watchdog's feeding task, every `RTC_WATCHDOG_FEED_PERIOD` = 1000 ms). Their one written deadline is the RTC watchdog's,
+///   `RTC_WATCHDOG_BUDGET` = 9 000 ms: 43 ms is about 4 % of a feeding period
+///   and 0.5 % of the budget. Nothing is cut for a deadline that has no need
+///   (the owner's decision, 2026-12-13).
 pub(super) async fn registration<T, R, O>(
     timer: &T,
     registers: &mut R,

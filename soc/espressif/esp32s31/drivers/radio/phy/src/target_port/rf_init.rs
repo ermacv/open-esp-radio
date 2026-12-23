@@ -1,7 +1,6 @@
-//! `phy_rf_init`, whole, as one procedure: its calls in the vendor's
-//! order, each a procedure or a HAL operation, its values locals of the
-//! text (SOURCE: pinned libphy `phy_rf_init`, Blobray `function-records`;
-//! oer-notes/research/671-registration-path-table-2026-12-13.md, table 1b).
+//! `phy_rf_init`, whole, as one procedure: its calls in the vendor's order,
+//! each a procedure or a HAL operation, its values locals of the text
+//! (SOURCE: pinned libphy `phy_rf_init`, Blobray `function-records`).
 
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::{

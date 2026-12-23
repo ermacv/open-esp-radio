@@ -24,9 +24,10 @@ rust-target = "riscv32imafc-unknown-none-elf"
 # section 4.1.1.1 "High-Performance CPU", feature list: "RV32IMAFC ISA",
 # "Zc extensions (Zcb, Zcmp, and Zcmt)", "Zb extensions", "Custom AI and
 # DSP extension (XespV)", "Custom hardware loop instructions (XespLoop)".
-# SOURCE: the vendor's UDP receiver built from that SDK and run on our
-# stand (notes `research/vendor-udp-rx.md`, evidence
-# `vendor-udp-rx/eb6e7b593/oer_wifi_udp_rx_peer.elf`), `Tag_RISCV_arch`:
+# SOURCE: the vendor's UDP receiver built from that SDK and run on our stand
+# (built at `eb6e7b593`; the ELF's SHA-256
+# `a9325d71f2db3d2c4487c5ae9277bf5ec92a4403bd53f40c8f19876477fc0d47`),
+# `Tag_RISCV_arch`:
 # `rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_`
 # `zaamo1p0_zalrsc1p0_zca1p0_zcb1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_`
 # `zbs1p0_xesploop1p0_xespv2p2`: its B is Zba, Zbb and Zbs.
@@ -163,10 +164,9 @@ starters = ["*Cores*::start*", "_runtime_start_h*"]
 # bootstrap's entry on the boot hart, each secondary hart's generated entry
 # on its own. The rev0 ROM hands each hart NAPOT PMA entries (hart 1 four:
 # LP RAM RW, ROM RX, SRAM RWX, 0x40000000 + 512 MiB RX) and no writable
-# PSRAM entry, so PSRAM data cannot be written (SOURCE: HW E1 of 2026-10-31,
-# oer-notes research/hw-hart1-entry-e1.md; oer-notes
-# research/rom-loads-our-first-image-2026-12-20.md §2 for the boot hart's
-# entries 12..15; ESP-IDF fff9895c
+# PSRAM entry, so PSRAM data cannot be written (SOURCE:
+# HW_S31_HART1_ENTRY_20261031; ROM_REV0_PMA_ENTRIES_20261220 for the boot
+# hart's entries 12..15; ESP-IDF fff9895c
 # `components/esp_hw_support/port/esp32s31/cpu_region_protect.c`: "without
 # setting this, psram cannot be reached"). An entry disables every entry,
 # then programs this ascending top-of-range chain, each gap between two

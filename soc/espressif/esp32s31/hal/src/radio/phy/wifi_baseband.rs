@@ -1,7 +1,7 @@
 //! The PHY's writes of `MODEM_SYSCON.WIFI_BB_CFG`, each a vendor `phy_*`
 //! function's. At the vendor every writer of the word is the PHY's; the
-//! Wi-Fi layer reaches it only through the PHY (oer-notes
-//! `research/685-the-chip-s-devices-2026-12-14.md`, the addendum).
+//! Wi-Fi layer reaches it only through the PHY
+//! (BLOB_S31_WIFI_BB_CFG_WRITERS_20261214).
 
 use crate::{radio::modem::WifiBasebandAgcUpdate, radio::phy::RadioPhyRegisters};
 

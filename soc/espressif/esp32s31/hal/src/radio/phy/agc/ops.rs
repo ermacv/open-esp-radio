@@ -215,10 +215,9 @@ pub fn enable_rf_rx_saturation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 /// initialization's own write before its saturation check.
 ///
 /// SOURCE: pinned libphy `phy_bb_init` +0xf6..+0x104 (Blobray
-/// `function-records`, pin `esp32s31/libphy`): `lw [0x2010705c]`,
-/// `or 0x4000000`, `sw`, after `phy_rx_table_init` and before
-/// `phy_rfrx_sat_rst(0)` (oer-notes/research/671-the-22-blocks-2026-12-13.md,
-/// blocks 16, 17, 19, 20).
+/// `function-records`, pin `esp32s31/libphy`): `lw [0x2010705c]`, `or
+/// 0x4000000`, `sw`, after `phy_rx_table_init` and before
+/// `phy_rfrx_sat_rst(0)`.
 pub fn set_saturation_bit_26<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     agc.wifi_bb.modify_agc_saturation_control(|w| {
         w.set_bit_26_opaque();

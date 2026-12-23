@@ -208,16 +208,15 @@ pub enum ToneSelector {
     /// `phy_txiq_cal_init`, `phy_tx_pwctrl_init_cal_new`,
     /// `phy_xtal_duty_cal`, `phy_txdc_pwdet_cal`.
     Calibration,
-    /// 0x20: the TX power's Bluetooth mode. SOURCE: pinned libphy
-    /// `phy_init.o`, the initial `.data` of `phy_param[3]`, read by
-    /// `phy_tx_pwctrl_init_cal_new`'s Bluetooth branch
-    /// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+    /// 0x20: the TX power's Bluetooth mode. SOURCE: `phy_param[3]`,
+    /// BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223, read by
+    /// `phy_tx_pwctrl_init_cal_new`'s Bluetooth branch.
     Bluetooth,
     /// 0x200: the TX DC power detector's tone. SOURCE: libphy
     /// `phy_txdc_pwdet_cal`.
     TxDcPowerDetector,
-    /// 600: the TX DC calibration's tone. SOURCE: rev0 ROM `phy_txdc_cal`
-    /// (oer-notes/research/599-tone-stop-2026-12-07.md).
+    /// 600: the TX DC calibration's tone. SOURCE: ROM_REV0_PHY_TXDC_CAL
+    /// (+0x1b2 tail-calls `phy_start_tx_tone_step(0, 600, …)`).
     TxDc,
 }
 

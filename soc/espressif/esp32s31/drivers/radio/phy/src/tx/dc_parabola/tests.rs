@@ -192,8 +192,8 @@ fn a_measurement_s_error_ends_the_search() {
 /// parabola fitted to both repeats (in tenths of a code), and the readings
 /// at the start − 12 to the start + 12.
 ///
-/// SOURCE: oer-notes `research/653-dense-scan/points.json` (SHA-256
-/// `cc457f28…`), its `tx_dense` points, each repeat one curve.
+/// SOURCE: HW_S31_TX_DC_DENSE_SCAN_20261212, the `tx_dense` points of its
+/// `points.json`, each repeat one curve.
 const CURVES: &str = include_str!("curves-653.txt");
 
 #[test]

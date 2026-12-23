@@ -6,12 +6,10 @@
 //! of the radio algorithm.
 //!
 //! The sensor's range is not set by a registration: `phy_set_tsens_range`,
-//! the one reader of `phy_param[22]` (+4; Blobray `field-accesses --offset
-//! 22 --width 1`, pins `esp32s31/libphy` and `esp32s31/rom`), is reached
-//! only through the ROM's function table (`phy_get_romfunc_addr`) and is
-//! none of the functions the registration's vendor run enters
-//! (oer-notes/research/671-registration-path-table-2026-12-13.md,
-//! section 3). Nothing here reads that cell.
+//! the one reader of `phy_param[22]`, is reached only through the ROM's
+//! function table and is none of the functions the vendor's registration
+//! enters (BLOB_LIBPHY_PHY_PARAM_READERS_20261213). Nothing here reads that
+//! cell.
 //!
 //! The sensor is a device above the PHY (`hal::peripherals::temperature_sensor`):
 //! its owner powers it and lends the powered sensor to each operation that

@@ -68,13 +68,12 @@ const LEFT_TO_THE_RESET: [Offset; 5] = [
 /// How ours differs from the vendor's `hal_deinit`, computed from the vendor's
 /// steps:
 ///
-/// 1. **Five words are left to the block's reset**
-///    ([`LEFT_TO_THE_RESET`]): the vendor zeroes three priorities and the
-///    default one's enable, sets `AUX_ENABLE` bit 0, clears the causes and asks
-///    the cold handshake again, waiting for its answer. Ours resets the whole
-///    block at every stop, which the vendor's stop does not. SOURCE: the owner's
-///    word, 2026-11-19 (oer-notes `tasks/258`), and `tasks/717`; what the reset
-///    leaves is the case `move`'s to read.
+/// 1. **Five words are left to the block's reset** ([`LEFT_TO_THE_RESET`]): the
+///    vendor zeroes three priorities and the default one's enable, sets
+///    `AUX_ENABLE` bit 0, clears the causes and asks the cold handshake again,
+///    waiting for its answer. Ours resets the whole block at every stop, which
+///    the vendor's stop does not. SOURCE: the owner's word, 2026-11-19; what
+///    the reset leaves is the case `move`'s to read.
 /// 2. **The bank's part is not cleared before the whole**: the vendor reads
 ///    the enable word, writes it with a part of the causes cleared, then writes
 ///    zero over it. Ours writes the zero alone. SOURCE: Blobray

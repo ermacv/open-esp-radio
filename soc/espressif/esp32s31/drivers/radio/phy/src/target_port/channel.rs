@@ -267,13 +267,10 @@ fn publish_wifi_gain<K, R>(
     // chain's places and published whole.
     let image = wifi_tx_gain_image(state.tx_results(), tuned, state.wifi_tx_gain_base());
     // SOURCE: `phy_wifi_set_tx_gain_new` (+0x46) skips its publication when
-    // `phy_param[7]` is not 0; that byte is 0 in the pinned `phy_init.o`'s
-    // `.data.phy_param` and nothing writes it (Blobray `field-accesses
-    // --offset 7 --width 1`, pins `esp32s31/libphy` and `esp32s31/rom`;
-    // oer-notes/research/671-registration-path-table-2026-12-13.md,
-    // section 3), so the publication is unconditional. The analysis leaves
-    // 2 544 accesses with an unknown address: a write it cannot place is
-    // not excluded.
+    // `phy_param[7]` is not 0; that byte is 0 in the initial data
+    // (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223) and no writer of it was
+    // found (BLOB_LIBPHY_PHY_PARAM_READERS_20261213, with what that reading
+    // leaves open), so the publication is unconditional.
     // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
     // nested inside this one.
     let Ok(()) = within(
@@ -323,16 +320,15 @@ fn channel_14_branch<K, R>(
             PhyChannel14Field::OtherChannel
         },
     );
-    // REDUNDANT: the TX gain's second publication, `phy_set_most_tpw`'s
-    // tail call `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. It writes
-    // the image the switch's own publication wrote (`phy_chip_set_chan_misc_new`
-    // calls the same function with the same arguments): the image reads
+    // REDUNDANT: the TX gain's second publication, `phy_set_most_tpw`'s tail
+    // call `phy_wifi_set_tx_gain_new(phy_param[0x11c], 0)`. It writes the image
+    // the switch's own publication wrote (`phy_chip_set_chan_misc_new` calls
+    // the same function with the same arguments): the image reads
     // `phy_param[0xa8..0xbc]` and `[7]`, and the ROM's `phy_wifi_get_tx_gain`
-    // adds the constant 84, not `phy_param[6]`, which `phy_set_most_tpw`
-    // stored just before (Blobray over the pinned libphy and ROM; oer-notes
-    // `research/633-channel-14-branch-cells-2026-12-12.md`). Not known:
-    // whether the hardware needs the gain memory written again after
-    // channel 14's field; only a stand run on channel 14 can show it, and
-    // none is made without the owner's word, so it stays.
+    // adds the constant 84, not `phy_param[6]`, which `phy_set_most_tpw` stored
+    // just before (BLOB_LIBPHY_CHANNEL_14_BRANCH_20261212). Not known: whether
+    // the hardware needs the gain memory written again after channel 14's
+    // field; only a stand run on channel 14 can show it, and none is made
+    // without the owner's word, so it stays.
     publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
 }

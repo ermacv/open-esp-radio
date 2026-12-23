@@ -12,7 +12,7 @@ description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad
 
 [[sources]]
 id = "S31_FLASH_RESET_RUN_WORDS_24_28"
-description = "Stand run of the probe hil/probes/esp32s31-flash-reset at bbcf7e193 on s31-c (tasks/711, Q-E1; results sha256 1680ca1aae8fe3f06acb2d64d7f2820bbd2244830a8f2325907c815f8f01d9e8): SPI0's words at +0x24 and +0x28 read 0 before the flash controller's reset, on a board whose ROM had run SPI_init, and 0 after it."
+description = "Stand run of the probe hil/probes/esp32s31-flash-reset at bbcf7e193 on s31-c, 2026-12-21 (tasks/711, Q-E1; results sha256 1680ca1aae8fe3f06acb2d64d7f2820bbd2244830a8f2325907c815f8f01d9e8): SPI0's words at +0x24 and +0x28 read 0 before the flash controller's reset, on a board whose ROM had run SPI_init, and 0 after it."
 
 [[sources]]
 id = "ROM_REV0_SPI_INIT_CACHE_FCTRL"
@@ -21,3 +21,13 @@ description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"
 description = "SOURCE: ESP-IDF 4d80c1b2 components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:126-174: mmu_ll_get_page_size and mmu_ll_set_page_size give the flash MMU's SPI_MMU_PAGE_SIZE as 0 for 256 KiB, 1 for 128 KiB, 2 for 64 KiB and 3 for 32 KiB, and the PSRAM MMU's as 0 for 64 KiB, 1 for 32 KiB, 2 for 16 KiB and 3 for 8 KiB. The rev0 ROM's Cache_FLASH_MMU_Init writes 2 (store 0x2f802ffc)."
+
+[[sources]]
+id = "HW_S31_FLASH_RESET_WORDS_20261221"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, hil-esp32s31-flash-reset at 5ab0f4661, lease 2917, 2026-12-21. The words before the flash controller's reset (AXI and APB asserted together, then released), as the vendor's loader leaves them, and after it. SPI0: CTRL 0x00ac200c, 0x802c200c; USER 0x200000c0, 0; USER1 0x6c000041, 0x5c000047; USER2 0x700000bb, 0x70000000; RD_STATUS 0, 0; CLOCK 0x80000000, 0x00030103; DIN_MODE 0x02492492, 0; DIN_NUM 0x00015555, 0; CTRL2's chip-select times 0 and 0, 1 and 1, its other fields kept; TIMING_CALI's calibration and extra dummy cleared, its clock kept. SPI1: CTRL 0x00ac200c, 0x002ca00c; CLOCK 0x80000000, 0x00030103; USER 0xf0000000, 0x80000000; USER1 0x6c000001, 0x5c000007; USER2 0x700000bb, 0x70000000; TIMING_CALI 0x0000000a, 0. The flash MMU keeps its five valid entries. The words read inside the masked stretch equal those after it. A read through the window after the reset, with no set-up, takes a load access fault (mcause 0x38000005, mtval the address read). Results SHA-256 c2caecb618e2ac8dfa34a0f387dc9dd25e12b153f222a445d4fbc839994ee739. Not shown: which of the two resets does it."
+
+[[sources]]
+id = "HW_S31_FLASH_WORDS_AT_BOOT_20261220"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a, s31-b and s31-c rev0, one cold start each under OpenOCD with breakpoints at two entries, nothing written, 2026-12-20; the three alike. At the entry of the vendor's loader, which the ROM read by a DIO, 80 MHz header: HP_SYS_CLKRST.FLASH_CTRL0 0x181 (the crystal, divider 0, 40 MHz, gates on), SPI0 CTRL2 0x2c41 (chip-select setup 1, hold 2). At the image's entry, as the loader leaves it: FLASH_CTRL0 0x7c1 (the CPLL by 4, 80 MHz), CTRL2 0x2c00 (setup 0, hold 0), USER 0x200000c0. Equal at both: SPI0's and SPI1's CTRL 0x00ac200c, CLOCK 0x80000000, USER, USER1, USER2 and SPI0's timing words. Logs SHA-256 6553b8d5ac5640ed961bbc5b20b058a4b5f5bff3e512f3e7ea64d6d9e330d14b, 64a20594c9fc0d85068ffd2479af71c5dc65e8c3a2ff81f7b95bf1d76e3590b6 and a7642e0486c004235c85eeddd07a334b8bf1cc862f3ee0867b465a7c97008cd2."

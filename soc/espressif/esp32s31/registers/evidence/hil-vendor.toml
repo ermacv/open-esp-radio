@@ -34,7 +34,7 @@ description = "../esp32s31_rust/firmware/esp32s31/app/src/bin/wifi_sta.rs wifi-s
 [[sources]]
 id = "HIL_VENDOR_HT_AMPDU_PPDU"
 kind = "unattested-hil-observation"
-description = "Earlier ESP32-S31 complete-vendor HIL final-link wrappers around libpp[pp.o]::ppAssembleAMPDU and libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu, retained in docs/esp32s31-async-boundaries.md. A two-MPDU HT20 MCS7/SGI chain had aggregate length 0x0c2e, QoS sequences 0x014/0x015, first descriptor flags 0x004c2009 after assembly, PLCP format two, HT_SIGNAL 0x8f0c2e07, DATA_LENGTH 0x70400c2e and LENGTH_CONTROL 0x00400244. A separate six-MPDU capture proved aggregate byte accounting and descriptor-count publication. The oracle-only vendor/RTOS run reached about 53.4 Mbit/s UDP; this source qualifies the finite aggregate formatter and topology, not the current open-driver throughput."
+description = "Earlier ESP32-S31 complete-vendor HIL (its date was not kept; before 2026-10-17, when the record was written) final-link wrappers around libpp[pp.o]::ppAssembleAMPDU and libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu, retained in docs/esp32s31-async-boundaries.md. A two-MPDU HT20 MCS7/SGI chain had aggregate length 0x0c2e, QoS sequences 0x014/0x015, first descriptor flags 0x004c2009 after assembly, PLCP format two, HT_SIGNAL 0x8f0c2e07, DATA_LENGTH 0x70400c2e and LENGTH_CONTROL 0x00400244. A separate six-MPDU capture proved aggregate byte accounting and descriptor-count publication. The oracle-only vendor/RTOS run reached about 53.4 Mbit/s UDP; this source qualifies the finite aggregate formatter and topology, not the current open-driver throughput."
 
 [[sources]]
 id = "HIL_VENDOR_STA_AUTH_POLICY_2026_07_28"

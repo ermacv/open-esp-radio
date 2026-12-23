@@ -112,9 +112,8 @@ impl<
         // libphy `phy_check_rx_sat` (Blobray `function-records`,
         // `0x2f82413e`..`0x2f824186`): after the work mode it reads
         // `WIFI_BB_CFG & 2` and, set, holds 1 µs, sets bit 23 of
-        // `wifi_bb+0x02c`, holds 2 µs and clears it
-        // (oer-notes/research/671-the-22-blocks-2026-12-13.md, block 18).
-        // The two settles are the take-down's bounded settles.
+        // `wifi_bb+0x02c`, holds 2 µs and clears it. The two settles are
+        // the take-down's bounded settles.
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         Ok(())
     }

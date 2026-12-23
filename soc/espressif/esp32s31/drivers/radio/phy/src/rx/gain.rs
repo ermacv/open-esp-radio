@@ -214,15 +214,14 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
         generated_table(PhyRxGainBank::Wifi).last.to_u8(),
     );
     // REDUNDANT: the IQ correction's enable, the second of three in a
-    // registration's baseband: the RX table's init's `phy_reg_init` wrote
-    // it before, the register init's `phy_reg_init` writes it after
+    // registration's baseband: the RX table's init's `phy_reg_init` wrote it
+    // before, the register init's `phy_reg_init` writes it after
     // (`hardware::configure_phy_registers`); no write between clears it by
-    // the program's calls. A build without it (tasks/717, s31-a, 2026-12-23,
-    // one cold run between eight of the build with it; oer-notes
-    // research/717-marks-session-2026-12-23.md) held the enable's bits after
-    // the registration, after a tracking pass that recalibrated and after a
-    // wake, and received as the others. Not known: other boards and
-    // temperatures, and an effect of the write beyond its value; so it stays.
+    // the program's calls. A build without it (HW_S31_PHY_MARKS_20261223)
+    // held the enable's bits after the registration, after a tracking pass
+    // that recalibrated and after a wake, and received as the others. Not
+    // known: other boards and temperatures, and an effect of the write beyond
+    // its value; so it stays.
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
     Ok(())
 }

@@ -36,7 +36,7 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/
 
 [[sources]]
 id = "HIL_S31_R1_ANALOG_CAPTURE"
-description = "Existing finite R1 calibrated-radio diagnostic capture at main 496e0be7: 40 bytes enumerated by the reviewed analog policy image. Primary cold vendor runs 1792529533499-003d8f91, 1792540281270-00109bfe and 1792540684054-0010eb5c are recorded in the pinned wifi-cold baseline. The production radio diagnostic admits this image only within its owned calibrated-radio epoch. Qualification and comparison masks are carried over exactly; no adjacent bytes, universal read safety, reset image or data-bit meaning is asserted."
+description = "Existing finite R1 calibrated-radio diagnostic capture on an ESP32-S31 rev0 at main 496e0be7, 2026-10-20: 40 bytes enumerated by the reviewed analog policy image. Primary cold vendor runs 1792529533499-003d8f91, 1792540281270-00109bfe and 1792540684054-0010eb5c are recorded in the pinned wifi-cold baseline. The production radio diagnostic admits this image only within its owned calibrated-radio epoch. Qualification and comparison masks are carried over exactly; no adjacent bytes, universal read safety, reset image or data-bit meaning is asserted."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"

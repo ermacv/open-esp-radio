@@ -178,18 +178,17 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        // VENDOR_ORDER: the frequency back to the hardware (step 32), then
-        // the BBPLL calibration disabled (step 33), though the calibration
-        // was enabled after the frequency left the hardware, so the two
-        // brackets cross and this level ends both. `cargo vendor-run wake`
-        // against `phy_wakeup_init` (BLOB_LIBPHY_PHY_WAKEUP_INIT) holds the
-        // order. A build with the two turned (tasks/717, s31-a, 2026-12-23,
-        // one cold run between eight of the build with this order; oer-notes
-        // research/717-marks-session-2026-12-23.md) woke RF five times with
-        // the same words after it and received as the others. Not known: other
-        // boards and temperatures; the two writes look independent (a field of
-        // the front end's frequency control, a field of the analog-I2C master's
-        // control word). The order stays until the owner's word.
+        // VENDOR_ORDER: the frequency back to the hardware (step 32), then the
+        // BBPLL calibration disabled (step 33), though the calibration was
+        // enabled after the frequency left the hardware, so the two brackets
+        // cross and this level ends both. `cargo vendor-run wake` against
+        // `phy_wakeup_init` (BLOB_LIBPHY_PHY_WAKEUP_INIT) holds the order. A
+        // build with the two turned (HW_S31_PHY_MARKS_20261223) woke RF five
+        // times with the same words after it and received as the others. Not
+        // known: other boards and temperatures; the two writes look independent
+        // (a field of the front end's frequency control, a field of the
+        // analog-I2C master's control word). The order stays until the owner's
+        // word.
         oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
             self.registers,
             PhyFrequencyControl::Hardware,

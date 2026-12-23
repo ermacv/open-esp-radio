@@ -971,13 +971,13 @@ enum Child {
 
 /// The pass written out in its order: the temperature measured first (the
 /// vendor's last child of `phy_param_track_tot`, before the pass here: the
-/// owner's word, 2026-12-14, oer-notes `tasks/682`), the decision made on
-/// it, then `phy_param_track_tot`'s children in its order (SOURCE: libphy
+/// owner's word, 2026-12-14), the decision made on it, then
+/// `phy_param_track_tot`'s children in its order (SOURCE: libphy
 /// `phy_param_track_tot`): the RFPLL capacitance, the Wi-Fi PHY-I2C band,
-/// the Wi-Fi TX power, the calibration tracking, each as the decision
-/// names it. Each child's answer is its part of the outcome; a step that
-/// fails ends the order there, named. Before each step, the analog bus's
-/// commands so far are kept in `commands`.
+/// the Wi-Fi TX power, the calibration tracking, each as the decision names
+/// it. Each child's answer is its part of the outcome; a step that fails
+/// ends the order there, named. Before each step, the analog bus's commands
+/// so far are kept in `commands`.
 fn vendor_pass(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>,
