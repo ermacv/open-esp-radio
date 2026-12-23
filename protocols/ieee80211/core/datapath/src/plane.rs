@@ -22,8 +22,8 @@
 //! subframes, one for a TID without an operational agreement; the frames a
 //! settlement kept count, and the hardware queue may be sending, so that the
 //! next chain is ready at this one's end. One publication lies so an access
-//! category: a TID waits while another of its category has frames that wait or
-//! are being written. What cannot be laid now waits in the network's storage ([`Waits`]).
+//! category: a TID waits while another of its category that bars it, as its caller says, has
+//! frames that wait or are being written. What cannot be laid now waits in the network's storage ([`Waits`]).
 //!
 //! [`DataPlane::publish`] asks the port to publish, an access category after
 //! another, the list of one of its TIDs with frames that wait, as its caller
@@ -913,9 +913,10 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
 
     /// Whether a buffer may be lent for the next frame of `queue`, and how long its
     /// front is: `queue`'s link has it, one publication of an access category is laid
-    /// behind the chain it has out and no more, and the frame's sequence number lies
+    /// behind the chain it has out, and the frame's sequence number lies
     /// inside its TID's window. What is lent counts as what is laid: it comes back as
-    /// frames, in their order. `goes` tells the peers whose data goes.
+    /// frames, in their order. `bars` tells which other queues of the category hold it back
+    /// while a frame of theirs waits or is being written.
     ///
     /// # Errors
     ///
@@ -923,7 +924,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     pub fn may_lend<'id, P, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        goes: impl Fn(Peer<PEERS>) -> bool,
+        bars: impl Fn(QueueId<PEERS>) -> bool,
         queue: QueueId<PEERS>,
     ) -> Result<FrontLength, Waits>
     where
@@ -937,11 +938,11 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         // that the next chain is ready at the end of this one. Another queue
         // of its category with frames that wait, or that are being written, has the
         // next chain.
-        let mut others = engaged(port, queue.category(), goes);
+        let mut others = engaged(port, queue.category());
         others.remove(queue);
         let now = port.queue(queue);
         let lent = now.lent.get();
-        if !others.is_empty()
+        if others.each().any(bars)
             || now.waiting().get().saturating_add(lent) >= linked.publication_size(tid)
         {
             return Err(Waits::Queue);

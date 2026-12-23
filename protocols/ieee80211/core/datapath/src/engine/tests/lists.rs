@@ -55,7 +55,10 @@ fn offer_each<'id, const PEERS: usize>(
 }
 
 /// Each single goes `count` times at most.
-fn transmissions<'id, L: Queues, const P: usize>(around: &mut Around<'id, L, P>, count: u8) {
+pub(super) fn transmissions<'id, L: Queues, const P: usize>(
+    around: &mut Around<'id, L, P>,
+    count: u8,
+) {
     around.rates.plan = RetryPlan::new(RetryStage {
         rate: around.rates.plan.first().rate,
         transmissions: NonZeroU8::new(count).unwrap(),

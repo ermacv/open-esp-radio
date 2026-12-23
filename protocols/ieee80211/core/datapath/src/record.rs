@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use crate::cost::{PsduOctets, aggregate_cost, single_cost};
@@ -716,18 +716,37 @@ where
 }
 
 /// The queues of `category` with a frame that waits in the port, or a buffer lent for one,
-/// of the peers whose data `goes`.
+/// of whatever peer.
 pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     category: WmmAccessCategory,
-    goes: impl Fn(Peer<PEERS>) -> bool,
 ) -> QueueSet<PEERS>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    of_category(port, category, goes, |now| {
-        now.waiting().get() != 0 || now.lent.get() != 0
-    })
+    of_category(
+        port,
+        category,
+        |_| true,
+        |now| now.waiting().get() != 0 || now.lent.get() != 0,
+    )
+}
+
+/// The buffers of `port` that are free: neither laid, in a list or a chain, nor lent.
+pub(crate) fn free<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+) -> usize
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let laid = Peer::every().flat_map(|peer| {
+        let queues = WmmUserPriority::ALL.map(|tid| QueueId::new(peer, tid));
+        queues.map(|queue| port.queue(queue).laid.get())
+    });
+    laid.fold(
+        FRAMES.saturating_sub(port.rooms_out().get()),
+        usize::saturating_sub,
+    )
 }
 
 /// The queues of `category` that hold what `holds` asks, of the peers whose data `goes`.
