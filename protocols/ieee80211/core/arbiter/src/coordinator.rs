@@ -14,8 +14,12 @@
 //!   it counts one and tells its peers to stop transmitting. The port moves
 //!   once, at the access point's TBTT where its switch is due: the station
 //!   follows the upstream at most one beacon interval late.
-//! - **The upstream goes where the access point may not follow** (a band
-//!   outside the policy's, or a channel that needs radar detection,
+//! - **The upstream goes to another band.** The station leaves it, whoever is
+//!   beside it, and the port stays: what an association derives of its band,
+//!   its rates, slot and protection, holds in that one alone. It joins anew
+//!   there, and the join meets the access point as any other does.
+//! - **The upstream goes where the access point may not follow** (a channel
+//!   that needs radar detection,
 //!   [`requires_radar_detection`]): the policy's [`ApUnservable`] decides
 //!   whether the access point stops or the station leaves the upstream.
 //! - **The upstream is lost without an announcement.** The access point
@@ -41,6 +45,7 @@ use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
+use crate::LeaveReason;
 use crate::channel::requires_radar_detection;
 
 /// What happens when the upstream goes where the access point may not
@@ -199,7 +204,7 @@ pub enum CoordinatorAction<K> {
     /// Start the access point on `channel`.
     StartAccessPoint { channel: SupportedChannel<K> },
     /// The station leaves the upstream.
-    LeaveUpstream,
+    LeaveUpstream(LeaveReason),
 }
 
 /// The actions one fact asks for, in order: at most two.
@@ -532,13 +537,22 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
         self.access_point = AccessPoint::Stopped;
     }
 
-    /// The upstream announced a move to `target` at `at`, in `mode`.
+    /// The upstream announced a move to `target` at `at`, in `mode`. One to another band
+    /// ends the link, and the port does not move.
     pub fn upstream_switch_announced(
         &mut self,
         target: SupportedChannel<K>,
         mode: ChannelSwitchMode,
         at: Instant,
     ) -> CoordinatorActions<K> {
+        if let Upstream::Connected(channel) = self.upstream
+            && channel.channel().band() != target.channel().band()
+        {
+            self.upstream = Upstream::None;
+            return CoordinatorActions::one(CoordinatorAction::LeaveUpstream(
+                LeaveReason::AnotherBand,
+            ));
+        }
         let retune = CoordinatorAction::Retune {
             channel: target,
             at,
@@ -698,7 +712,7 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             }
             ApUnservable::LeaveUpstream => {
                 self.upstream = Upstream::None;
-                CoordinatorAction::LeaveUpstream
+                CoordinatorAction::LeaveUpstream(LeaveReason::Unservable)
             }
         }
     }
