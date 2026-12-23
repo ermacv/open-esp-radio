@@ -108,8 +108,7 @@ fn only_the_irreducible_policy_items_render() {
 }
 
 /// A record that would render nothing is refused, by its name: a fixed
-/// image of fields the word's accessors write, and a zero register write
-/// of a word that is not read-observed.
+/// image of fields the word's accessors write.
 #[test]
 fn a_policy_record_that_renders_nothing_is_refused() {
     let plain_image = edited(&[(
@@ -120,25 +119,6 @@ fn a_policy_record_that_renders_nothing_is_refused() {
     let (model, policy) = load(&plain_image);
     let error = render(&model, &policy).expect_err("a plain image renders nothing");
     assert!(error.to_string().contains("set_slow_mode"), "{error}");
-
-    let plain_zero = edited(&[(
-        "policy.toml",
-        "[[fixed-register-sequences]]",
-        "[[zero-register-writes]]\nname = \"clear_command\"\nregister = \"RADIO0.RAD_COMMAND\"\nsources = [\"SRC_DRIVER\"]\n\n[[fixed-register-sequences]]",
-    )]);
-    let evidence = RegisterEvidenceSet::load_all(&plain_zero, &[at("evidence.toml")])
-        .expect("the fixture evidence loads");
-    let model = ChipModel::load(
-        &plain_zero,
-        Path::new(synthetic::DIR),
-        &at("chip.toml"),
-        &evidence,
-        &synthetic::facts_at(&plain_zero, &at("platform.toml")).expect("the fixture facts"),
-    )
-    .expect("the fixture root loads");
-    let error = ChipPolicy::load(&plain_zero, &at("policy.toml"), &model, &evidence)
-        .expect_err("a zero write of a plain word renders nothing");
-    assert!(error.to_string().contains("clear_command"), "{error}");
 }
 
 #[test]

@@ -25,7 +25,7 @@ use crate::{
     mmio::{
         BlockType, DMA_REGION, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT,
         Register, Space, VendorNarrowing, bytes,
-        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroRegisterWrite},
+        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site},
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{Addressed, TypePlan, clean, render_type},
@@ -54,8 +54,6 @@ struct UnitFile {
     #[serde(default)]
     sequences: Vec<FixedRegisterSequence>,
     #[serde(default)]
-    zero_writes: Vec<ZeroRegisterWrite>,
-    #[serde(default)]
     narrowings: Vec<VendorNarrowing>,
 }
 
@@ -66,7 +64,6 @@ struct UnitFile {
 pub struct Forms {
     pub snapshots: Vec<InterruptSnapshot>,
     pub sequences: Vec<FixedRegisterSequence>,
-    pub zero_writes: Vec<ZeroRegisterWrite>,
     pub narrowings: Vec<VendorNarrowing>,
 }
 
@@ -590,7 +587,6 @@ impl Unit {
         let mut forms = Forms {
             snapshots: std::mem::take(&mut file.snapshots),
             sequences: std::mem::take(&mut file.sequences),
-            zero_writes: std::mem::take(&mut file.zero_writes),
             narrowings: std::mem::take(&mut file.narrowings),
         };
         for snapshot in &mut forms.snapshots {
@@ -602,12 +598,7 @@ impl Unit {
         let holders = hold(&block, &forms, &reached, &cite)?;
         // A shared division reads, strobes, stores one field whole and
         // acknowledges a sample: another form writes a word others write.
-        for form in forms
-            .zero_writes
-            .iter()
-            .map(|zero| &zero.name)
-            .chain(forms.sequences.iter().map(|sequence| &sequence.name))
-        {
+        for form in forms.sequences.iter().map(|sequence| &sequence.name) {
             if holders
                 .get(form)
                 .and_then(|position| file.divisions.get(*position))
@@ -765,9 +756,6 @@ impl Unit {
                 offset_of: &offset_of,
             };
             let forms = &self.forms;
-            for zero in self.held(position, &forms.zero_writes, |zero| &zero.name) {
-                forms::render_zero(&mut body, &site, zero)?;
-            }
             for sequence in self.held(position, &forms.sequences, |sequence| &sequence.name) {
                 forms::render_sequence(&mut body, &site, sequence)?;
             }
@@ -850,10 +838,6 @@ fn hold(
         holders.insert(name.to_owned(), holder);
         Ok(())
     };
-    for zero in &forms.zero_writes {
-        begin(&zero.name, &zero.sources)?;
-        place(&zero.name, &[&zero.register])?;
-    }
     for sequence in &forms.sequences {
         begin(&sequence.name, &sequence.sources)?;
         let registers = sequence

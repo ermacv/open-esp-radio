@@ -16,7 +16,6 @@
 //!   reference's image into a fresh read;
 //! - a partition image read: on each part of the partition, a read-only
 //!   diagnostic image of the part's readable, side-effect-free words, raw.
-//! - a sourced zero publication to a read-observed word, without a load.
 //!
 //! Every other write is a sequence of field accessors and belongs to the
 //! HAL: the policy keeps no record of it. A fixed image of none of the forms
@@ -145,13 +144,6 @@ pub(super) fn render(
     let mine = |name: &str| policy.owner(name) == Some(owner.id);
     if let Some(proof) = &owner.part.hart_proof {
         return render_proven_images(body, output, site.plan, owner, policy, proof);
-    }
-    for zero in file
-        .zero_register_writes
-        .iter()
-        .filter(|zero| mine(&zero.name))
-    {
-        forms::render_zero(body, site, zero)?;
     }
     for image in file
         .fixed_register_images

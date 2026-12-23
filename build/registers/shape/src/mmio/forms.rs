@@ -6,7 +6,6 @@
 //!   acknowledged, exactly as sampled, in its clear word;
 //! - [`FixedRegisterSequence`]: the vendor's stores of whole words, one method
 //!   a step, whose order is the caller's;
-//! - [`ZeroRegisterWrite`]: a publication of zero without a load.
 //!
 //! What each may reach, the classes, the constraints and the one owner of its
 //! words, is checked with a chip's policy (`oer-build-registers-model`), the
@@ -52,17 +51,6 @@ pub struct InterruptSnapshot {
     /// which the caller selects.
     #[serde(default)]
     pub consumed_fields: Vec<String>,
-    pub sources: Vec<String>,
-}
-
-/// A sourced publication of zero to a word whose read the hardware observes,
-/// without a load.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct ZeroRegisterWrite {
-    pub name: String,
-    /// One element of a read-observed word.
-    pub register: String,
     pub sources: Vec<String>,
 }
 
@@ -256,35 +244,6 @@ pub fn doc(body: &mut String, summary: &str, register: &str, sources: &[String])
             sources.join(", ")
         ),
     );
-}
-
-/// The method that publishes zero.
-///
-/// # Errors
-///
-/// A name that is no element, or a word the owner does not write.
-pub fn render_zero(
-    body: &mut String,
-    site: &Site<'_, '_, '_>,
-    zero: &ZeroRegisterWrite,
-) -> Result<(), Error> {
-    let entity = zero.name.as_str();
-    let target = site.target(entity, &zero.register)?;
-    doc(
-        body,
-        "Publish the sourced complete zero word; its hardware effect is unqualified",
-        &zero.register,
-        &zero.sources,
-    );
-    let write = target.write(entity, site.owner, "0", 0)?;
-    line(
-        body,
-        format_args!(
-            "#[inline]\npub fn {}(&mut self) {{\n{write};\n}}\n",
-            names::ident(entity)
-        ),
-    );
-    Ok(())
 }
 
 /// A sequence's methods: one a step, or one over an element range.

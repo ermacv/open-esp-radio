@@ -631,7 +631,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | The packages that hold `unsafe` and what each argues from, lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
 | Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
-| WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](build/registers/model/README.md) |
+| WT/WTC triggers and `read-observed` words | [register model](build/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |
 | Each rule above and what holds it: the build, a stand run, a report, review or nothing | [docs/rules-and-their-checks.md](docs/rules-and-their-checks.md) |
 

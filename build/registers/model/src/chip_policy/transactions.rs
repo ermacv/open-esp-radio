@@ -41,8 +41,6 @@ impl Values {
 /// carry an acknowledgement proof. A sequence never acknowledges events.
 #[derive(Clone, Copy)]
 enum WordWrite {
-    /// A separately sourced complete zero publication, without replay.
-    Zero,
     /// A write from zero giving `written` its value.
     Store {
         written: u32,
@@ -874,13 +872,10 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 ),
             ));
         }
-        let observed = word.has(FieldClass::ReadObserved);
-        if observed && !matches!(write, WordWrite::Zero) {
+        if word.has(FieldClass::ReadObserved) {
             return Err(self.error(
                 entity,
-                ErrorKind::Register(
-                    "a read-observed word admits only a sourced zero-register-write".to_owned(),
-                ),
+                ErrorKind::Register("nothing writes a read-observed word".to_owned()),
             ));
         }
         if let WordWrite::Store { .. } = write {
@@ -901,15 +896,6 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
         };
         for field in word.fields() {
             let mask = field_mask(field);
-            if observed && matches!(write, WordWrite::Zero) {
-                self.class(
-                    entity,
-                    field,
-                    matches!(field.class, FieldClass::ReadObserved | FieldClass::ReadOnly)
-                        || stored(field.class),
-                    "a complete zero publication",
-                )?;
-            }
             if let Some((value, whole_word)) = fixed
                 && value & mask != 0
             {
@@ -919,7 +905,6 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 self.class(entity, field, allowed, "a fixed write")?;
             }
             let values = match write {
-                WordWrite::Zero => Values::Fixed(0),
                 WordWrite::Store { written, .. } if mask & written != 0 => continue,
                 WordWrite::Store { .. } => Values::Fixed(0),
                 WordWrite::Image { value, .. } | WordWrite::Sequence { value } => {
@@ -933,9 +918,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
             };
             self.constrained(entity, word, field, values)?;
         }
-        if !(word.fields().iter().any(|field| field.class.written())
-            || (observed && matches!(write, WordWrite::Zero)))
-        {
+        if !word.fields().iter().any(|field| field.class.written()) {
             return Err(self.error(
                 entity,
                 ErrorKind::Register("the word has no field a write gives a value".to_owned()),
@@ -1009,25 +992,6 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 let whole = self.whole_word_bits(entity, target, mask, &write.whole_word_bits)?;
                 self.store(entity, target, mask | whole)?;
             }
-        }
-        for write in &file.zero_register_writes {
-            let entity = write.name.as_str();
-            self.begin(entity, &write.sources)?;
-            let target = self.register(entity, &write.register)?;
-            // Any other word's zero is a write of its fields, which the
-            // generic accessors express: the record would render nothing.
-            if !self.word(entity, target)?.has(FieldClass::ReadObserved) {
-                return Err(self.error(
-                    entity,
-                    ErrorKind::Register(
-                        "a zero register write publishes zero to a read-observed word".to_owned(),
-                    ),
-                ));
-            }
-            self.element(entity, &write.register)?;
-            self.write_word(entity, target, WordWrite::Zero)?;
-            let owner = self.owner(entity, target, Some(0))?;
-            self.take(entity, &[owner], true)?;
         }
         Ok(())
     }

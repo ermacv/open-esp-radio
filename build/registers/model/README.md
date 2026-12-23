@@ -364,7 +364,7 @@ without claiming hardware read-only behavior or arbitrary writable storage.
 | --- | --- | --- |
 | `plain` | `R/W` | getter, setter and read-modify-write |
 | `read-only` | `RO`, `R`, `HRO`, `RO/SS` | getter only |
-| `read-observed` | observed reads; other write effects unqualified | getter only; no replay; separately sourced whole-word zero publication |
+| `read-observed` | observed reads; other write effects unqualified | getter only; no replay; no write |
 | `write-only` | `WO` | setter in a write from zero; no getter |
 | `write-trigger` | `WT` | `trigger_<register>_<field>` (a wider one with its value); zero in every other write; no getter |
 | `write-one-to-clear` | `WTC`, `W1C` | in a register of only such fields: a sample token and its acknowledgement; otherwise getter only |
@@ -929,15 +929,13 @@ record of it. The kinds:
 | `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
 | `partition-image-reads` | each part's readable, side-effect-free words, raw; a part that is a unit's division has none, its words being described in the unit |
 | `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
-| `zero-register-writes` (`register`) | a sourced zero publication to a `read-observed` word |
 | `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |
 | `fixed-register-sequences` | each step's whole-word image, one method a step; the HAL orders them |
 | `field-or-modifies` (`field`) | the vendor's OR of a typed reference's image into a fresh read of one pointer field |
 | `vendor-narrowings` (`field`, `value`, `from`, `arithmetic`, `description`) | the vendor's fitting of a number of its own into one field: a setter `name` on the field's register writer |
 
 A record that would render nothing is refused, so none enters the file: a
-`zero-register-write` of a word that is not `read-observed` and a
-`field-or-modify` of a field that is not a hardware pointer fail to
+`field-or-modify` of a field that is not a hardware pointer fails to
 load; a write from zero without `whole-word-bits` and a sequence
 step that is not a whole-word image cannot be written; a fixed image of
 none of the forms above fails to render, which `cargo registers validate`
@@ -986,12 +984,9 @@ empty one, one over a single element or `first` without `count` is a load
 error. An element range is its sequence's only step. Every element takes the rules of a sequence step below and one owner
 holds them all.
 
-A word containing a `read-observed` field admits only observation and a
-separately sourced `zero-register-writes` publication. The latter generates
-one complete zero store on its owner without a preceding read; it establishes
-no reset value, pending-clear effect or zero-only read domain. Generic writes,
-RMW, fixed images and sequence steps cannot reach that word. Other lanes must
-admit zero and have a stored, read-only or read-observed class.
+A word containing a `read-observed` field admits only observation: no generic
+write, read-modify-write, fixed image or sequence step reaches it, and none of
+its other fields is written.
 
 What a transaction may reach follows the field class and the word:
 
@@ -1272,7 +1267,7 @@ What a write does with the lanes it does not set:
   `consumed-event` proof, interrupt snapshots (with the consumed field as
   an `Option` argument; the token reads back its sampled `bits()` and has
   no constructor), configurations of a readable hardware-updated word
-  without a modify accessor, zero publications to a `read-observed` word,
+  without a modify accessor,
   zero-based writes with `whole-word-bits`, field-or-modifies of a
   pointer field (a typed reference's image ORed
   into a fresh read) and partition image reads (on each part of the

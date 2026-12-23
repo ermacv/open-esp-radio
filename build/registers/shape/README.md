@@ -63,7 +63,7 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
     `description`;
   - `[undivided]`, the words no division holds, with the reason. Each word
     lies in one division or is named here;
-  - `[[snapshots]]`, `[[sequences]]`, `[[zero-writes]]` and `[[narrowings]]`,
+  - `[[snapshots]]`, `[[sequences]]` and `[[narrowings]]`,
     the access forms of its words, as a chip's policy states them
     ([the policy](../model/README.md)) but with registers named as the type
     names them. Each is a method of the one division that holds every word it

@@ -110,11 +110,6 @@ name = "pulse_end"
 status = "STATUS"
 sources = ["SRC"]
 
-[[zero-writes]]
-name = "publish_raw_zero"
-register = "RAW"
-sources = ["SRC"]
-
 [[sequences]]
 name = "clear_images"
 steps = [{ register = "IMAGE%s", first = 0, count = 4, value = 0 }]
@@ -195,11 +190,7 @@ fn methods(rust: &str, division: &str) -> String {
 #[test]
 fn a_form_is_a_method_of_the_division_that_holds_its_words() {
     let unit = load(&[]).expect("the unit loads");
-    for (form, division) in [
-        ("pulse_end", "Events"),
-        ("publish_raw_zero", "Events"),
-        ("clear_images", "Driver"),
-    ] {
+    for (form, division) in [("pulse_end", "Events"), ("clear_images", "Driver")] {
         assert_eq!(
             unit.holder(form).map(|division| division.name.as_str()),
             Some(division),
@@ -208,13 +199,9 @@ fn a_form_is_a_method_of_the_division_that_holds_its_words() {
     }
     let rust = unit.render().expect("the unit renders");
     let (driver, events) = (methods(&rust, "Driver"), methods(&rust, "Events"));
-    for method in [
-        "pub fn sample_pulse_end(&self) -> PulseEndSnapshot",
-        "pub fn publish_raw_zero(&mut self)",
-    ] {
-        assert!(events.contains(method), "{method}: {events}");
-        assert!(!driver.contains(method), "{method}");
-    }
+    let sample = "pub fn sample_pulse_end(&self) -> PulseEndSnapshot";
+    assert!(events.contains(sample), "{events}");
+    assert!(!driver.contains(sample));
     assert!(driver.contains("pub fn clear_images(&mut self)"));
     assert!(!events.contains("clear_images"));
     // The narrowing is the field's writer's.
@@ -244,9 +231,7 @@ fn a_shared_division_samples_and_acknowledges_and_has_no_other_form() {
         "interrupt = \"END\"\n",
         "interrupt = \"END\"\nshared = true\n",
     );
-    let zero =
-        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
-    let unit = load(&[shared, (zero, "")]).expect("a sample with its acknowledgement is shared");
+    let unit = load(&[shared]).expect("a sample with its acknowledgement is shared");
     let events = methods(&unit.render().expect("the unit renders"), "Events");
     assert!(
         events.contains("pub fn acknowledge_pulse_end(&self, snapshot: PulseEndSnapshot)"),
@@ -254,19 +239,23 @@ fn a_shared_division_samples_and_acknowledges_and_has_no_other_form() {
     );
     assert!(events.contains("self.0.write_shared::<"), "{events}");
     assert!(!events.contains("&mut self"), "{events}");
-    refused(&[shared], "a word of a shared division");
+    // The driver's sequence writes a word others write once it is shared.
+    refused(
+        &[(
+            "registers = [\"POWER\", \"IMAGE%s\"]\n",
+            "registers = [\"POWER\", \"IMAGE%s\"]\nshared = true\n",
+        )],
+        "a word of a shared division",
+    );
 }
 
 /// A bank's status, clear and raw words are one shared division that is
-/// copied; a store of zero over the raw one is no form of it, and only a
-/// shared division is copied.
+/// copied, and only a shared division is.
 #[test]
-fn a_copied_bank_reads_its_raw_word_and_stores_nothing_over_it() {
-    let zero =
-        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+fn a_copied_bank_reads_its_raw_word() {
     let end = "interrupt = \"END\"\n";
     let copied = "interrupt = \"END\"\nshared = true\ncopy = true\n";
-    let rust = load(&[(zero, ""), (end, copied)])
+    let rust = load(&[(end, copied)])
         .expect("the unit loads")
         .render()
         .expect("the unit renders");
@@ -277,9 +266,8 @@ fn a_copied_bank_reads_its_raw_word_and_stores_nothing_over_it() {
     assert!(rust.contains("Copy for Events<P>"));
     let events = methods(&rust, "Events");
     assert!(events.contains("pub fn read_raw(&self)"), "{events}");
-    refused(&[(end, copied)], "a word of a shared division");
     let alone = "interrupt = \"END\"\ncopy = true\n";
-    refused(&[(zero, ""), (end, alone)], "only a shared division");
+    refused(&[(end, alone)], "only a shared division");
 }
 
 /// A status word that is its own clear, with bits no field declares: the
@@ -292,17 +280,15 @@ fn a_shared_acknowledgement_reads_nothing_back() {
             "",
         )
         .replacen("class = \"read-only\"", "class = \"write-one-to-clear\"", 2);
-    let zero =
-        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
     let end = "interrupt = \"END\"\n";
     let shared = format!("{end}shared = true\n");
     assert!(
-        load_type(&own, &[(zero, "")])
+        load_type(&own, &[])
             .expect("the unit loads")
             .render()
             .is_ok()
     );
-    let error = load_type(&own, &[(zero, ""), (end, &shared)])
+    let error = load_type(&own, &[(end, &shared)])
         .expect("the unit loads")
         .render()
         .expect_err("the acknowledgement is refused")
@@ -347,39 +333,36 @@ fn a_form_whose_words_no_one_division_holds_is_refused() {
     refused(
         &[
             (
-                "[\"STATUS\", \"CLEAR\", \"RAW\"]",
-                "[\"STATUS\", \"CLEAR\"]",
+                "registers = [\"POWER\", \"IMAGE%s\"]",
+                "registers = [\"POWER\"]",
             ),
             (
                 "[[snapshots]]",
-                "[undivided]\nregisters = [\"RAW\"]\nreason = \"Nobody's.\"\n\n[[snapshots]]",
+                "[undivided]\nregisters = [\"IMAGE%s\"]\nreason = \"Nobody's.\"\n\n[[snapshots]]",
             ),
         ],
-        "no division holds RAW",
+        "no division holds IMAGE",
     );
     refused(
-        &[("register = \"RAW\"", "register = \"ROW\"")],
-        "ROW is no register of the type",
+        &[("register = \"IMAGE%s\"", "register = \"IMAGES%s\"")],
+        "IMAGES%s is no register of the type",
     );
 }
 
 #[test]
 fn a_form_has_a_method_s_name_of_its_own_and_a_source() {
     refused(
-        &[("name = \"publish_raw_zero\"", "name = \"PublishRawZero\"")],
+        &[("name = \"clear_images\"", "name = \"ClearImages\"")],
+        "no lower_snake_case method or is taken",
+    );
+    refused(
+        &[("name = \"clear_images\"", "name = \"set_level_low_bits\"")],
         "no lower_snake_case method or is taken",
     );
     refused(
         &[(
-            "name = \"publish_raw_zero\"",
-            "name = \"set_level_low_bits\"",
-        )],
-        "no lower_snake_case method or is taken",
-    );
-    refused(
-        &[(
-            "register = \"RAW\"\nsources = [\"SRC\"]",
-            "register = \"RAW\"\nsources = [\"OTHER\"]",
+            "status = \"STATUS\"\nsources = [\"SRC\"]",
+            "status = \"STATUS\"\nsources = [\"OTHER\"]",
         )],
         "cites OTHER, no source of the unit",
     );
