@@ -12,13 +12,13 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::Writer;
+use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
     Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::dhcp;
-use oer_protocols_network_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_wire::icmp::{self, Echo, Notice};
 use oer_protocols_network_wire::ip::{
     Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,

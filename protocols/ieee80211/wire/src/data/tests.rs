@@ -521,15 +521,17 @@ fn malformed_payload_offsets_and_lengths_return_errors() {
     }
 }
 
+/// An MSDU keeps its Ethernet frame's addresses and EtherType, each in its
+/// place.
 #[test]
-fn an_msdu_header_parses_from_the_networks_ethernet_frame() {
-    let frame = [
-        2, 0, 0, 0, 0, 0x10, 2, 0, 0, 0, 0, 1, 0x88, 0x8e, 0xaa, 0xbb,
-    ];
-    let (header, payload) = MsduHeader::parse(&frame).unwrap();
-    assert_eq!(header.destination, Eui48::new([2, 0, 0, 0, 0, 0x10]));
-    assert_eq!(header.source, Eui48::new([2, 0, 0, 0, 0, 1]));
-    assert_eq!(header.ether_type, EtherType::new(0x888e));
-    assert_eq!(payload, [0xaa, 0xbb]);
-    assert_eq!(MsduHeader::parse(&frame[..13]), Err(MsduTooShort));
+fn an_msdu_is_named_by_its_ethernet_header() {
+    let ethernet = EthernetHeader {
+        destination: Eui48::new([2, 0, 0, 0, 0, 0x10]),
+        source: Eui48::new([2, 0, 0, 0, 0, 1]),
+        ether_type: EtherType::EAPOL,
+    };
+    let msdu = MsduHeader::from(ethernet);
+    assert_eq!(msdu.destination, ethernet.destination);
+    assert_eq!(msdu.source, ethernet.source);
+    assert_eq!(msdu.ether_type, ethernet.ether_type);
 }

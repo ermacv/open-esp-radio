@@ -68,7 +68,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::{NonZeroU8, NonZeroUsize};
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
+use oer_protocols_ieee802_wire::{EtherType, IndividualAddress, ethernet::EthernetHeader};
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
@@ -92,7 +92,6 @@ pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
-use oer_protocols_ieee80211_wire::data::MsduHeader;
 use oer_protocols_ieee80211_wire::management::AssociationId;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -1018,7 +1017,8 @@ where
             VifRole::Station => Ok(Peer(Index::FIRST)),
             VifRole::AccessPoint => {
                 let frame = network.frame(memory, network.length(memory));
-                let (msdu, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
+                let (msdu, _) =
+                    EthernetHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
                 // A frame of one client's for another, or a flood of the
                 // network behind: an access point forwards none.
                 if msdu.ether_type == EtherType::EAPOL {

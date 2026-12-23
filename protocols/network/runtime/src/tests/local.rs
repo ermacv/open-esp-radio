@@ -23,6 +23,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
     EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
@@ -35,7 +36,6 @@ use oer_protocols_network_core::{
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
-use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 

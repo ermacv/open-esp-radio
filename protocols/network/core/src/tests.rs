@@ -8,9 +8,9 @@ use std::vec::Vec;
 
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
-use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
@@ -241,7 +241,7 @@ impl FramePort for Port {
         // What the port was told is what was written: every frame any test
         // publishes checks it.
         let frame = slot.get(..length).expect("the frame fits its room");
-        let (ethernet, rest) = oer_protocols_network_wire::ethernet::EthernetHeader::parse(frame)
+        let (ethernet, rest) = oer_protocols_ieee802_wire::ethernet::EthernetHeader::parse(frame)
             .expect("a written frame starts with its Ethernet header");
         let written =
             (ethernet.ether_type == oer_protocols_ieee802_wire::EtherType::IPV4).then(|| {

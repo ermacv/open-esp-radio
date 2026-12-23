@@ -13,9 +13,9 @@ use crate::ip::IpProtocol;
 use oer_portable_values_bounded::Length;
 
 use crate::checksum::{Checksum, ChecksumField, ipv4_pseudo_header, udp_field};
-use crate::ethernet::{self, EthernetHeader};
 use crate::ip::{IPV4_HEADER_LEN, Ipv4Fields, Ipv4Numbers};
 use crate::transport::{Ports, UDP_HEADER_LEN, UdpHeader, UdpNumbers};
+use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 
 /// The octets of the three headers.
 pub const UDP_FRAME_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;

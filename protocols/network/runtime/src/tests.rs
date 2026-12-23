@@ -17,6 +17,7 @@ use core::task::{Context, Poll, Waker};
 use crate::boundary::Sender;
 use embassy_futures::yield_now;
 use oer_portable_time_model::VirtualClock;
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
     CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort, FrameSource,
@@ -29,7 +30,6 @@ use oer_protocols_network_core::{
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
-use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 

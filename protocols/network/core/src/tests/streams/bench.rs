@@ -6,12 +6,12 @@ use std::vec::Vec;
 
 use oer_portable_time_values::Duration;
 use oer_portable_values_wire::Writer;
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::dhcp::MessageType;
-use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::tcp::{
     Control, Header, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber, SynOptions, Then,
