@@ -4,7 +4,7 @@
 use oer::channel::End;
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::{CountsReader, Diagnosis, Said, Stage};
-use oer_hil_services_ethernet::{Work, Worked};
+use oer_hil_services_ethernet::{Cycles, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
 use crate::place::{Tcp, Udp};
@@ -59,20 +59,20 @@ pub async fn work<W: QueueNotify, P: QueueNotify>(
 }
 
 fn worked(counted: &Diagnosis) -> Worked {
+    let cycles = |stage| counted.ticks(stage).count();
     Worked {
         turns: counted.turns,
         walked: counted.walked,
         told: counted.told,
         materialised: counted.materialised,
-        cycles: [
-            Stage::Intake,
-            Stage::Returns,
-            Stage::Receive,
-            Stage::Notices,
-            Stage::Publish,
-            Stage::Settle,
-            Stage::Waiting,
-        ]
-        .map(|stage| counted.ticks(stage).count()),
+        cycles: Cycles {
+            intake: cycles(Stage::Intake),
+            returns: cycles(Stage::Returns),
+            receive: cycles(Stage::Receive),
+            notices: cycles(Stage::Notices),
+            publish: cycles(Stage::Publish),
+            settle: cycles(Stage::Settle),
+            waiting: cycles(Stage::Waiting),
+        },
     }
 }

@@ -231,7 +231,13 @@ fn the_image_says_what_its_network_counted() {
         with_host(image, &Leases).unwrap();
         let first = image.work().unwrap();
         assert!(first.turns > 0 && first.materialised >= 3, "{first:?}");
-        assert!(first.cycles.iter().sum::<u64>() >= u64::from(first.turns));
+        // Every reading is one tick, and each stage of a turn ends by one.
+        let turns = u64::from(first.turns);
+        let cycles = first.cycles;
+        assert_eq!(
+            [cycles.intake, cycles.receive, cycles.publish, cycles.settle],
+            [turns; 4]
+        );
         let idle = image.work().unwrap();
         assert!(idle.turns < first.turns, "{idle:?}");
     });

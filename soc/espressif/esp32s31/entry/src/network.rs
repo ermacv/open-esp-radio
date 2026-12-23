@@ -14,8 +14,9 @@ pub struct TheImage(());
 impl Once for TheImage {}
 
 impl TheImage {
-    /// The right of the image that took `_root`. The library calls this in its
-    /// start alone.
+    /// The right of the image that took `_root`. The loan proves that the root was
+    /// taken, and not that this is the first: what keeps the right one is that
+    /// this has one call, in the library's `start`.
     pub(crate) const fn of(_root: &Root) -> Self {
         Self(())
     }

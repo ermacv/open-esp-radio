@@ -25,8 +25,6 @@ use serde::{Deserialize, Serialize};
 pub const MAX_FRAME: usize = 1514;
 /// The octets of one part.
 pub const PART: usize = 512;
-/// The stages a network's turn is counted in.
-pub const STAGES: usize = 7;
 
 oer_protocols_hil_protocol::messages! {
     endpoint Give = "ethernet/give" => Given;
@@ -94,9 +92,21 @@ pub struct Worked {
     pub walked: u32,
     pub told: u32,
     pub materialised: u32,
-    /// Cycles of the network's hart in each stage of its turns: intake, returns,
-    /// receive, notices, publish, settle, and the wait's returns.
-    pub cycles: [u64; STAGES],
+    pub cycles: Cycles,
+}
+
+/// Cycles of the network's hart in each stage of its turns, and in the wait
+/// between them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Cycles {
+    pub intake: u64,
+    pub returns: u64,
+    pub receive: u64,
+    pub notices: u64,
+    pub publish: u64,
+    pub settle: u64,
+    /// What came home while the network waited.
+    pub waiting: u64,
 }
 
 oer_protocols_hil_agent::service! {
