@@ -1,5 +1,9 @@
 //! The hart geometry of 3 harts.
 
+#[expect(
+    dead_code,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/harts_3.rs"));
 }

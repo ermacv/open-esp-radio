@@ -1,5 +1,11 @@
 //! The shapes the review of the first renderer found mishandled and the hardware facts of the second.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/shapes.rs"));
 }
@@ -13,6 +19,10 @@ fn hex(word: u32) -> String {
 
 /// A typed address reaches the pointer's setter; never called, as only
 /// the hardware's placement makes one.
+#[expect(
+    dead_code,
+    reason = "compiled and never called: only the hardware makes such an address"
+)]
 fn publish(
     task: &mut radio::Task<oer_portable_machine_mmio::Host<'_>>,
     next: oer_portable_memory_dma::DmaRef<layouts::RxDescriptor>,
@@ -56,7 +66,7 @@ fn shapes_behaviour() {
         });
         println!(
             "rxctl {}",
-            hex(task.read_rxctl().append() as u32 | ((task.read_rxctl().walk() as u32) << 31))
+            hex(u32::from(task.read_rxctl().append()) | (u32::from(task.read_rxctl().walk()) << 31))
         );
         // The readable word with a write-only lane, written from zero.
         task.write_mixed(|w| {

@@ -1,5 +1,11 @@
 //! The shapes with a word of two write triggers (`RAD_KICK`) and the descriptor pointer published by a field-or-modify.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/trigger_word_and_pointer_or.rs"));
 }
@@ -15,6 +21,10 @@ fn hex(word: u32) -> String {
 
 /// The vendor's OR takes a typed reference alone; never called, as only the
 /// hardware's placement makes one.
+#[expect(
+    dead_code,
+    reason = "compiled and never called: only the hardware makes such an address"
+)]
 fn or(
     task: &mut radio::Task<oer_portable_machine_mmio::Host<'_>>,
     next: oer_portable_memory_dma::DmaRef<layouts::RxDescriptor>,

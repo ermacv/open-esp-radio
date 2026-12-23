@@ -1,5 +1,11 @@
 //! The counter's `LATCH`, a shared word of one field, one bit at 3: its whole-word stores.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/one_bit_store.rs"));
 }

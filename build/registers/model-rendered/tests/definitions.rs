@@ -1,5 +1,11 @@
 //! The chip's definitions: a dictionary `GATE` and a flag set `STATE_MAP`.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/definitions.rs"));
 }
@@ -18,7 +24,7 @@ fn carry() {
     // Radio 1's CONFIG: every field set but STATES.
     let mut second = [0x0002_0031_u32; 128];
     {
-        let (mut task, _) = radio::radio0_host(&mut memory).expect("host block");
+        let (task, _) = radio::radio0_host(&mut memory).expect("host block");
         let read = task.read_config().states();
         println!(
             "{}",

@@ -164,13 +164,13 @@ pub struct Passes {
 }
 
 /// The two passes over the packages `named`, or over the whole workspace
-/// where none is named.
+/// where none is named. Neither denies warnings itself: `[workspace.lints]`
+/// does, in every package.
 ///
 /// # Errors
 ///
 /// [`Refusal::Package`] for a name the workspace does not have.
 pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal> {
-    let warnings = ["--", "-D", "warnings"].map(String::from);
     let mut common = vec![String::from("clippy"), String::from("--all-targets")];
     let mut image = vec![String::from("clippy"), String::from("--no-deps")];
     let mut any = false;
@@ -193,8 +193,7 @@ pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal
             any = true;
         }
     }
-    common.extend(warnings.clone());
-    image.extend(warnings);
+    image.push(String::from("--"));
     image.extend(workspace.image_flags());
     Ok(Passes {
         common,
@@ -264,14 +263,7 @@ mod tests {
         assert_eq!(
             passes(&workspace, &[]),
             Ok(Passes {
-                common: words(&[
-                    "clippy",
-                    "--all-targets",
-                    "--workspace",
-                    "--",
-                    "-D",
-                    "warnings"
-                ]),
+                common: words(&["clippy", "--all-targets", "--workspace",]),
                 image: Some(words(&[
                     "clippy",
                     "--no-deps",
@@ -280,8 +272,6 @@ mod tests {
                     "-p",
                     "oer-portable-values-bounded",
                     "--",
-                    "-D",
-                    "warnings",
                     "-D",
                     "clippy::panic",
                     "-D",
@@ -308,9 +298,6 @@ mod tests {
                 "oer-tools-fw",
                 "-p",
                 "oer-ip-espressif-ecc-model",
-                "--",
-                "-D",
-                "warnings",
             ])
         );
         assert_eq!(host.image, None);

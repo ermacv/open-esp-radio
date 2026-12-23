@@ -1,5 +1,11 @@
 //! A fixed image of a hardware-updated configuration word with a trigger.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/fixed_hardware_updated.rs"));
 }

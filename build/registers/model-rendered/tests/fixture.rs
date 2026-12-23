@@ -1,5 +1,11 @@
 //! The synthetic chip as it is: every owner on host memory.
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/fixture.rs"));
 }
@@ -15,7 +21,7 @@ fn hex(word: u32) -> String {
 fn behaviour() {
     // RADIO0: the task and the interrupt handler divide one block.
     let mut memory = [0_u32; 0x40];
-    memory[0x00 / 4] = 0xab08_0000 | 0x0001_0000 | 0x0002_0000 | 0x0000_0200;
+    memory[0] = 0xab08_0000 | 0x0001_0000 | 0x0002_0000 | 0x0000_0200;
     memory[0x08 / 4] = 0b11;
     memory[0x0c / 4] = 0b11;
     memory[0x14 / 4] = 0x0000_0103;
