@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
+use crate::radio::ieee80211::registers::HostWords;
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;
-use crate::{radio::ieee80211::registers::HostWords, system::memory::dma_address::model_reference};
 use core::num::NonZeroU16;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
@@ -12,7 +12,7 @@ use oer_portable_values_bounded::bits::{U8, U16};
 const HEAD: u32 = 0x2f01_2344;
 
 fn head() -> DmaRef<WifiTxDmaDescriptor> {
-    model_reference(HEAD)
+    oer_portable_memory_dma::DmaRef::model(HEAD)
 }
 
 /// The queue's values every program of these tests carries.

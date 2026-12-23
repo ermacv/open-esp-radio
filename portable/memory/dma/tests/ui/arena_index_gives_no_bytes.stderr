@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/arena_index_gives_no_bytes.rs:43:25
+  --> tests/ui/arena_index_gives_no_bytes.rs:33:25
    |
-43 |     let _ = arena.bytes(lent); // ui-error: E0308
+33 |     let _ = arena.bytes(lent); // ui-error: E0308
    |                   ----- ^^^^ expected `&Handle<Rx>`, found `&BufferIndex<Rx>`
    |                   |
    |                   arguments to this method are incorrect

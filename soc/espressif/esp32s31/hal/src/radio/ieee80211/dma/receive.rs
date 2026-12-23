@@ -30,8 +30,11 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_memory_dma::arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span};
-use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_dma::{
+    arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span},
+    placed::SharedPlaced,
+};
+use oer_portable_memory_placement::{Occupied, zeroed::Sole};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
 use oer_portable_values_bounded::Index;
@@ -42,11 +45,9 @@ use oer_soc_espressif_family_radio_ieee80211_receive_list::{
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
-use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::system::memory::dma_static::SharedPlaced;
 
 #[cfg(test)]
 mod tests;
@@ -60,11 +61,7 @@ mod tests;
 pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
-#[repr(C)]
-#[derive(bytemuck::Zeroable)]
-pub struct RxDescriptors<const N: usize> {
-    ring: [RxDescriptor; N],
-}
+pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
 /// What the ring reads of and writes to the walker's registers.
 ///
@@ -179,50 +176,25 @@ pub enum Reload {
     Accepted,
 }
 
-/// Why a table was not placed: it has no DMA address in the space.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Unplaced;
-
 /// A ring's descriptor table, placed once: its descriptors, which the walker
-/// writes too, and their DMA addresses; a ring's views borrow it. It is
-/// `Send`: the descriptors have no other holder on the CPU.
+/// writes too, and where it reads them; a ring's views borrow it. It is
+/// `Send`: the descriptors have no other holder on the CPU. The address of a
+/// descriptor is made of its index.
 pub struct RxTable<const N: usize> {
-    descriptors: SharedPlaced<RxDescriptors<N>>,
-    /// Each ring descriptor's own address.
-    links: [DmaRef<WifiRxDmaDescriptor>; N],
-    /// The ring's first descriptor's address, the walker's BASE.
-    head: DmaRef<WifiRxDmaDescriptor>,
-    /// The ring's first address, which the walker's cursor reads against.
-    base: u32,
+    descriptors: Sole<RxDescriptors<N>>,
+    at: DmaRef<RxDescriptors<N>>,
 }
 
 impl<const N: usize> RxTable<N> {
-    /// Project the placed table in the space `S`, once.
-    ///
-    /// # Errors
-    ///
-    /// [`Unplaced`] when it has no DMA address there: the placement comes back
-    /// whole, and nothing was written.
-    pub fn place<S: DmaSpace>(
-        table: SharedPlaced<RxDescriptors<N>>,
-    ) -> Result<Self, (Unplaced, SharedPlaced<RxDescriptors<N>>)> {
-        let projected = table.projection::<S>().and_then(|projection| {
-            let addresses = projection.table(table.ring.iter().map(RxDescriptor::layout))?;
-            let mut links = [addresses.first(); N];
-            for (link, descriptor) in links.iter_mut().zip(&table.ring) {
-                *link = projection.link(descriptor.layout())?;
-            }
-            Ok((links, addresses.first(), addresses.base()))
-        });
-        match projected {
-            Ok((links, head, base)) => Ok(Self {
-                descriptors: table,
-                links,
-                head,
-                base,
-            }),
-            Err(_) => Err((Unplaced, table)),
-        }
+    /// The placed table.
+    pub fn new(table: SharedPlaced<RxDescriptors<N>>) -> Self {
+        let (descriptors, at) = table.into_parts();
+        Self { descriptors, at }
+    }
+
+    /// The ring's first address, which the walker's cursor reads against.
+    const fn base(&self) -> u32 {
+        self.at.address().get()
     }
 }
 
@@ -354,19 +326,23 @@ where
         // Every descriptor armed; all but the last linked to the next, the one
         // before the last the tail (its link zero), the last linked by none:
         // the order holds it.
-        let mut descriptor = descriptors.ring.iter();
-        let mut next = table.links.iter().skip(1).take(N.saturating_sub(2));
+        let mut descriptor = descriptors.iter().map(RxDescriptor::of);
+        let mut next = Index::<N>::every()
+            .into_iter()
+            .skip(1)
+            .take(N.saturating_sub(2))
+            .map(|at| table.at.element(at));
         let slots = ring.map(|handle| {
             let (index, buffer) = arena.lend(handle);
             if let Some(descriptor) = descriptor.next() {
-                descriptor.publish_owned(Self::ARMED, buffer, next.next().copied());
+                descriptor.publish_owned(Self::ARMED, buffer, next.next());
             }
             index
         });
         walker.fence();
         // SOURCE: HW_RX_BASE_HEAD_20261122: the walker begins at BASE after
         // its start and reads it at no other time.
-        walker.write_base(table.head);
+        walker.write_base(table.at.element(Index::FIRST));
         walker.fence();
         let ring = Occupied::fill(
             place,
@@ -448,10 +424,12 @@ where
     /// its cursor again; an observation for a probe's record of a stall,
     /// which the ring decides nothing by.
     pub fn standing(&mut self) -> Standing {
-        let base = self.table.base;
+        let base = self.table.base();
         let (last, next) = self.walker.cursor();
         let tail = self.list.tail();
-        let tail_done = tail.entry(&self.table.descriptors.ring).word0().rx_done();
+        let tail_done = RxDescriptor::of(tail.entry(&self.table.descriptors))
+            .word0()
+            .rx_done();
         let again = self.walker.cursor();
         Standing {
             last: cursor_ring_index(last, base, N),
@@ -475,9 +453,8 @@ where
     pub fn descriptor_controls(&self) -> [WifiRxDmaDescriptorControl; N] {
         self.table
             .descriptors
-            .ring
             .each_ref()
-            .map(RxDescriptor::word0)
+            .map(|layout| RxDescriptor::of(layout).word0())
     }
 
     /// One service of the ring: its order and its atoms, lent together
@@ -496,9 +473,8 @@ where
         Service {
             list,
             atoms: Atoms {
-                descriptors: &table.descriptors.ring,
-                links: &table.links,
-                base: table.base,
+                descriptors: &table.descriptors,
+                at: table.at,
                 arena: *arena,
                 slots,
                 walker,
@@ -534,9 +510,8 @@ pub struct Atoms<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
     B: Brand<Window = DmaWindow>,
 {
-    descriptors: &'r [RxDescriptor; N],
-    links: &'r [DmaRef<WifiRxDmaDescriptor>; N],
-    base: u32,
+    descriptors: &'r RxDescriptors<N>,
+    at: DmaRef<RxDescriptors<N>>,
     arena: Arena<B, BYTES>,
     slots: &'r mut [BufferIndex<B>; N],
     walker: &'r mut W,
@@ -577,6 +552,11 @@ where
         Some([run_a, run_b])
     }
 
+    /// The descriptor `at`.
+    fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_> {
+        RxDescriptor::of(at.entry(self.descriptors))
+    }
+
     fn doorbell(&mut self) -> Result<(), Unsettled> {
         let walker = &mut *self.walker;
         walker.fence();
@@ -601,19 +581,18 @@ where
 
     fn cursor(&mut self) -> Raw {
         let (last, next) = self.walker.cursor();
+        let base = self.at.address().get();
         Raw {
-            last: cursor_ring_index(last, self.base, N),
+            last: cursor_ring_index(last, base, N),
             next: match next {
                 0 => RawNext::Zero,
-                next => {
-                    cursor_ring_index(next, self.base, N).map_or(RawNext::Elsewhere, RawNext::At)
-                }
+                next => cursor_ring_index(next, base, N).map_or(RawNext::Elsewhere, RawNext::At),
             },
         }
     }
 
     fn word(&self, at: Index<N>) -> Word {
-        let word = at.entry(self.descriptors).word0();
+        let word = self.descriptor(at).word0();
         if word.rx_done() {
             Word::Done {
                 length: word.length(),
@@ -624,7 +603,7 @@ where
     }
 
     fn control(&self, at: Index<N>) -> Self::Control {
-        at.entry(self.descriptors).word0()
+        self.descriptor(at).word0()
     }
 
     fn single(&self, length: u16) -> Option<Span<B>> {
@@ -667,7 +646,7 @@ where
             return spare;
         };
         let (spare, buffer) = self.arena.lend(spare);
-        descriptor.publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
+        RxDescriptor::of(descriptor).publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
         #[expect(
             unsafe_code,
             reason = "the receive ring's release proof: a completed unit"
@@ -706,25 +685,20 @@ where
         // The run's links to each other are the walker's own path and stay;
         // the last one's becomes zero (it is then held), and for a chain the
         // one before it too (it becomes the tail).
-        unit.last().entry(self.descriptors).publish_next(None);
+        self.descriptor(unit.last()).publish_next(None);
         if unit.count() > 1 {
-            unit.last()
-                .retreat()
-                .entry(self.descriptors)
-                .publish_next(None);
+            self.descriptor(unit.last().retreat()).publish_next(None);
         }
         for offset in 0..unit.count() {
-            unit.first()
-                .advance(offset)
-                .entry(self.descriptors)
+            self.descriptor(unit.first().advance(offset))
                 .publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
         }
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
-        let first = first.read(self.links);
+        let first = self.at.element(first);
         self.walker.fence();
-        tail.entry(self.descriptors).publish_next(Some(first));
+        self.descriptor(tail).publish_next(Some(first));
         self.walker.fence();
     }
 

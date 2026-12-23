@@ -4298,6 +4298,7 @@ dependencies = [
  "oer-build-repository-checkout",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-memory-dma",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",

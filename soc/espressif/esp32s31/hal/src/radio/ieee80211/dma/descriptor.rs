@@ -9,7 +9,7 @@ use oer_portable_values_bounded::bits::U16;
 use crate::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorBuffer,
     WifiRxDmaDescriptorControl, WifiRxDmaDescriptorNext, WifiTxDmaDescriptor,
-    WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl, WifiTxDmaDescriptorNext,
+    WifiTxDmaDescriptorControl,
 };
 
 /// The bytes of one descriptor, RX or TX: the layouts share their geometry.
@@ -56,60 +56,41 @@ const _: () = {
     };
 };
 
-/// The exact three-word RX descriptor the Wi-Fi MAC's RX walker follows.
+/// One receive descriptor in the ring's table: the exact three-word layout
+/// the Wi-Fi MAC's RX walker follows, by the operations of its ring.
 ///
-/// This is deliberately not `esp_hal::dma::DmaDescriptor`: that type is
-/// padded to 16 bytes on ESP32-S31 for AXI-GDMA, while Wi-Fi walks 12-byte
-/// nodes. Its words are the generated layout's volatile cells, which can
-/// change outside Rust through DMA without leaking raw pointers into the MAC
-/// backend. Its zero bytes are the empty, software-owned descriptor `new`
-/// builds.
-#[repr(transparent)]
-#[derive(bytemuck::Zeroable)]
-pub struct RxDescriptor(WifiRxDmaDescriptor);
+/// Its words are the generated layout's volatile cells, which can change
+/// outside Rust through DMA without leaking raw pointers into the MAC
+/// backend. Zero bytes are the empty, software-owned descriptor.
+#[derive(Clone, Copy)]
+pub struct RxDescriptor<'d>(&'d WifiRxDmaDescriptor);
 
-const _: () = {
-    if !(core::mem::size_of::<RxDescriptor>() == DESCRIPTOR_BYTES as usize) {
-        panic!(
-            "build-time check: core::mem::size_of::<RxDescriptor>() == DESCRIPTOR_BYTES as usize"
-        )
-    };
-    if !(core::mem::align_of::<RxDescriptor>() == WifiRxDmaDescriptor::ALIGN) {
-        panic!(
-            "build-time check: core::mem::align_of::<RxDescriptor>() == WifiRxDmaDescriptor::ALIGN"
-        )
-    };
-};
-
-impl RxDescriptor {
-    pub(crate) fn layout(&self) -> &WifiRxDmaDescriptor {
-        &self.0
-    }
-
-    pub const fn new() -> Self {
-        Self(WifiRxDmaDescriptor::zeroed())
+impl<'d> RxDescriptor<'d> {
+    /// The descriptor `layout` holds.
+    pub const fn of(layout: &'d WifiRxDmaDescriptor) -> Self {
+        Self(layout)
     }
 
     /// The control word (word 0).
     #[inline]
-    pub fn word0(&self) -> WifiRxDmaDescriptorControl {
+    pub fn word0(self) -> WifiRxDmaDescriptorControl {
         self.0.control().read()
     }
 
     #[inline]
-    pub fn buffer_address(&self) -> u32 {
+    pub fn buffer_address(self) -> u32 {
         self.0.buffer().read().address()
     }
 
     #[inline]
-    pub fn next_address(&self) -> u32 {
+    pub fn next_address(self) -> u32 {
         self.0.next().read().address()
     }
 
     /// Writes address/link first and publishes the ownership word last.
     #[inline]
     pub(crate) fn publish_owned(
-        &self,
+        self,
         word0: WifiRxDmaDescriptorControl,
         buffer: DmaWindowAddress,
         next: Option<DmaRef<WifiRxDmaDescriptor>>,
@@ -129,7 +110,7 @@ impl RxDescriptor {
     /// feature used by compiled vendor probes.
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub fn write_word0(&self, word0: WifiRxDmaDescriptorControl) {
+    pub fn write_word0(self, word0: WifiRxDmaDescriptorControl) {
         self.0.control().write(word0);
     }
 
@@ -144,7 +125,7 @@ impl RxDescriptor {
     /// it has validated the accepted tail and prepared an unreachable append
     /// chain. Publication is completed by the MAC append-reload doorbell.
     #[inline]
-    pub(crate) fn publish_next(&self, next: Option<DmaRef<WifiRxDmaDescriptor>>) {
+    pub(crate) fn publish_next(self, next: Option<DmaRef<WifiRxDmaDescriptor>>) {
         self.0
             .next()
             .write(WifiRxDmaDescriptorNext::ZERO.with_address(next));
@@ -156,73 +137,8 @@ impl RxDescriptor {
     /// descriptors with the buffers they hold, once the frame is copied out
     /// or discarded; the order then links them behind the tail.
     #[inline]
-    pub(crate) fn publish_word0(&self, word0: WifiRxDmaDescriptorControl) {
+    pub(crate) fn publish_word0(self, word0: WifiRxDmaDescriptorControl) {
         self.0.control().write(word0);
-    }
-}
-
-impl Default for RxDescriptor {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The exact three-word TX descriptor the Wi-Fi MAC's TX engine follows; the
-/// RX descriptor's geometry with the TX control bits.
-#[repr(transparent)]
-#[derive(bytemuck::Zeroable)]
-pub struct TxDescriptor(WifiTxDmaDescriptor);
-
-const _: () = {
-    if !(core::mem::size_of::<TxDescriptor>() == DESCRIPTOR_BYTES as usize) {
-        panic!(
-            "build-time check: core::mem::size_of::<TxDescriptor>() == DESCRIPTOR_BYTES as usize"
-        )
-    };
-    if !(core::mem::align_of::<TxDescriptor>() == WifiTxDmaDescriptor::ALIGN) {
-        panic!(
-            "build-time check: core::mem::align_of::<TxDescriptor>() == WifiTxDmaDescriptor::ALIGN"
-        )
-    };
-};
-
-impl TxDescriptor {
-    pub(crate) fn layout(&self) -> &WifiTxDmaDescriptor {
-        &self.0
-    }
-
-    pub const fn new() -> Self {
-        Self(WifiTxDmaDescriptor::zeroed())
-    }
-
-    /// The control word (word 0).
-    #[inline]
-    pub fn word0(&self) -> WifiTxDmaDescriptorControl {
-        self.0.control().read()
-    }
-
-    #[inline]
-    pub fn buffer_address(&self) -> u32 {
-        self.0.buffer().read().address()
-    }
-
-    #[inline]
-    pub fn next_address(&self) -> u32 {
-        self.0.next().read().address()
-    }
-
-    /// Returns all three words to zero: no buffer, no link, not owned.
-    #[inline]
-    pub(crate) fn clear(&self) {
-        self.0.buffer().write(WifiTxDmaDescriptorBuffer::ZERO);
-        self.0.next().write(WifiTxDmaDescriptorNext::ZERO);
-        self.0.control().write(WifiTxDmaDescriptorControl::ZERO);
-    }
-}
-
-impl Default for TxDescriptor {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

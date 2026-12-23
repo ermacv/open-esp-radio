@@ -47,10 +47,7 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
-        dma::{
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-            space::ChipDma,
-        },
+        dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
         tx_queue::TxQueues,
     },
@@ -97,7 +94,6 @@ oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares.
     pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
-        as oer_soc_espressif_esp32s31_hal::system::memory::dma_static::DmaStatic
         in block "rx_ring_probe";
 }
 #[cfg(feature = "buffers-1664")]
@@ -105,7 +101,6 @@ oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares, of the decided geometry.
     pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
-        as oer_soc_espressif_esp32s31_hal::system::memory::dma_static::DmaStatic
         in block "rx_ring_probe";
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
@@ -2041,7 +2036,7 @@ impl RingParts {
     /// what the MAC handler raises.
     fn claim(seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
         let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
-        let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
+        let table = RxTable::new(table);
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let (line, resting, pend) = keeper;

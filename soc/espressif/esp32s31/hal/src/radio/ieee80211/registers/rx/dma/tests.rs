@@ -1,7 +1,7 @@
 //! The RX walker's register operations over host memory: what each writes
 //! and what it keeps.
 
-use crate::{radio::ieee80211::registers::HostWords, system::memory::dma_address::model_reference};
+use crate::radio::ieee80211::registers::HostWords;
 
 /// A memory pattern with every opaque field set, so a kept bit shows.
 const FILL: u32 = 0xa5a5_a5a5;
@@ -41,7 +41,7 @@ fn the_buffer_prefix_publishes_its_geometry_and_the_window_prefix_only() {
 fn the_descriptor_base_takes_the_typed_reference_whole() {
     let mut words = HostWords::filled(FILL);
     let mut owners = words.owners();
-    let head = model_reference(0x2f00_1240);
+    let head = oer_portable_memory_dma::DmaRef::model(0x2f00_1240);
     owners.rx_dma.write_mac_rx_descriptor_base(head);
     assert_eq!(
         owners.rx_dma.dma.read_rx_descriptor_base().address(),

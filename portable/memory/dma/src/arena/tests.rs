@@ -3,92 +3,51 @@ extern crate std;
 use std::vec::Vec;
 
 use super::*;
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
 
-struct Window;
+pub(super) struct Window;
 
 impl DmaWindow for Window {
     const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
 }
 
-/// The tests' placement: a zeroed static at a model address.
-struct HostStatic<T, const AT: u32>(ZeroedStatic<T>);
-
-#[expect(unsafe_code, reason = "the tests' placement")]
-// SAFETY: the value is the static's own, claimed once by `try_share`; the
-// model address is followed by no hardware.
-unsafe impl<T: DmaLayout, const AT: u32> PlacedStatic<T> for HostStatic<T, AT> {
-    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
-        Some((self.0.try_share()?.into_ref(), DmaRef::model(AT)))
-    }
-}
-
-macro_rules! rx_place {
+/// The tests' own placement: a static of the test's image, never published.
+macro_rules! test_static {
     (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: HostStatic<$ty, RX_BASE> = HostStatic(ZeroedStatic::new());
+        // SAFETY: the test publishes no address of it to any hardware.
+        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
     };
 }
-
-macro_rules! tx_place {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: HostStatic<$ty, TX_BASE> = HostStatic(ZeroedStatic::new());
-    };
-}
-
-type RxStatic<T> = HostStatic<T, RX_BASE>;
-type TxStatic<T> = HostStatic<T, TX_BASE>;
-
-macro_rules! floor_place {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: HostStatic<$ty, FLOOR_BASE> = HostStatic(ZeroedStatic::new());
-    };
-}
-
-type FloorStatic<T> = HostStatic<T, FLOOR_BASE>;
-const FLOOR_BASE: u32 = 0x4000_3000;
-
-macro_rules! inspect_place {
-    (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: HostStatic<$ty, INSPECT_BASE> = HostStatic(ZeroedStatic::new());
-    };
-}
-
-type InspectStatic<T> = HostStatic<T, INSPECT_BASE>;
-const INSPECT_BASE: u32 = 0x4000_4000;
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
-/// in another crate it is not (`tests/ui/arena_under_forbid.rs`).
+/// in another crate it is not.
 #[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
-    use super::{
-        FLOOR_BASE, FloorStatic, HostStatic, INSPECT_BASE, InspectStatic, RX_BASE, RxStatic,
-        TX_BASE, TxStatic, Window, ZeroedStatic,
-    };
+    use super::{DmaStatic, Window};
 
     crate::arena! {
         pub(super) Rx: window Window, count 40, size 64, floor 8,
-            placed by rx_place as RxStatic in ".dma.bss.test_rx";
+            placed by test_static in ".dma.bss.test_rx";
     }
 
     crate::arena! {
         pub(super) Tx: window Window, count 3, size 16, floor 0,
-            placed by tx_place as TxStatic in ".dma.bss.test_tx";
+            placed by test_static in ".dma.bss.test_tx";
     }
 
     crate::arena! {
         pub(super) Fl: window Window, count 3, size 32, floor 16,
-            placed by floor_place as FloorStatic in ".dma.bss.test_floor";
+            placed by test_static in ".dma.bss.test_floor";
     }
 
     crate::arena! {
         pub(super) In: window Window, count 3, size 16, floor 0,
-            placed by inspect_place as InspectStatic in ".dma.bss.test_inspect";
+            placed by test_static in ".dma.bss.test_inspect";
     }
 }
 use brands::{Fl, In, Rx, Tx};
 
-const RX_BASE: u32 = 0x4000_1000;
-const TX_BASE: u32 = 0x4000_2000;
+/// Where the host model places each storage.
+const BASE: u32 = crate::placed::host_base::<Window>();
 
 fn release<B: Brand>(lent: BufferIndex<B>, start: usize, len: usize) -> Released<B> {
     #[expect(unsafe_code, reason = "the test is the hardware")]
@@ -122,7 +81,7 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
     // Lending gives the buffer's first byte, below the floor included.
     let third = handles.remove(3);
     let (lent, address) = arena.lend(third);
-    assert_eq!(address.get(), RX_BASE + 3 * 64);
+    assert_eq!(address.get(), BASE + 3 * 64);
 
     // The hardware writes its metadata and a unit; the release names where
     // the unit begins and how long it is, and the handle gives exactly that.
@@ -153,7 +112,7 @@ fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
     arena.bytes_mut(&mut last)[3] = 0x5A;
     assert_eq!(arena.bytes(&last).get(3), Some(&0x5A));
     let (lent, address) = arena.lend(last);
-    assert_eq!(address.get(), 0x4000_2000 + 2 * 16);
+    assert_eq!(address.get(), BASE + 2 * 16);
     let back = arena.reclaim(release(lent, 0, 16));
     assert_eq!(arena.bytes(&back).len(), 16);
     assert_eq!(handles.len(), 2);
@@ -162,18 +121,18 @@ fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
 macro_rules! geometry {
     ($name:ident: $count:expr, $size:expr, $floor:expr) => {
         enum $name {}
-        #[expect(unsafe_code, reason = "geometry-only brands that never make an arena")]
-        // SAFETY: the brand has no place (`()` claims nothing);
-        // no arena is made of it.
-        unsafe impl Brand for $name {
+        impl Brand for $name {
             type Window = Window;
             const COUNT: usize = $count;
             const SIZE: usize = $size;
             const FLOOR: usize = $floor;
-            type Static = ();
-            fn place() -> &'static () {
-                &()
-            }
+            type Place = ArenaPlace<Self, 0>;
+            const PLACE: &'static DmaStatic<Self::Place> = {
+                #[expect(unsafe_code, reason = "a place of no bytes")]
+                // SAFETY: the static has no byte an address could name.
+                static NONE: DmaStatic<ArenaPlace<$name, 0>> = unsafe { DmaStatic::placed() };
+                &NONE
+            };
         }
     };
 }

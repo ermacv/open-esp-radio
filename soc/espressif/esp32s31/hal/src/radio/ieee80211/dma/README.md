@@ -34,19 +34,17 @@ publication, and later retries preserve it. Aggregate retries likewise follow
 the caller's plan. Republication after protection failure retains every MPDU
 unchanged, including its Retry bit.
 
-Every table and storage is published by its DMA addresses in a
-[`DmaSpace`](space.rs): `ChipDma` on the chip, where a field's address is its
-DMA address, and the host models' `HostDma` (test support), where it is
-`HOST_ARENA_BASE` plus the field's offset. Every storage is placed
-([`Placed`, and `SharedPlaced` where the hardware writes too](../../../system/memory/dma_static.rs)): the receive ring's table is projected once
-(`RxTable::place`), its buffers are an arena over a placed static, and a
-transmit installation takes its space when it claims its placed place
-(`TxInstallation::claim::<S>`). The
-link keeps every placed static in the DMA window and off an address with zero
-low DMA address bits (the rendered `runtime.x`), so no published address is checked
+Every storage is placed ([`Placed`, and `SharedPlaced` where the hardware writes
+too](../../../../../../../../portable/memory/dma/src/placed.rs)): the receive
+ring's table (`RxTable::new`), its buffers, an arena over a placed static, and a
+transmit installation's place (`TxInstallation::claim`). A placed value comes with
+its address, and what is published is that address or a part's, made of the
+value's type; a host model's value has a synthetic one. The
+render gives every placed static a region of the DMA window, and the script keeps
+it off an address with zero low DMA address bits (`runtime.x`), so no published address is checked
 against the window at run time; what the walker reports back (NEXT, LAST) is
-resolved against the ring. Test support supplies models of the hardware (the
-host space, the ring's model walker), never bypasses of these checks.
+resolved against the ring. Test support supplies models of the hardware (a synthetic
+address, the ring's model walker), never bypasses of these checks.
 
 ## The receive ring over the arena
 

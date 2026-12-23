@@ -23,18 +23,14 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_memory_dma::DmaLayout;
+use oer_portable_memory_dma::{DmaLayout, placed::Placed};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 
-use super::descriptor::TxDescriptor;
-use super::receive::Unplaced;
-use super::space::DmaSpace;
 use crate::layouts::{
     DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
     WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryMut,
 };
-use crate::system::memory::dma_static::Placed;
 
 #[cfg(test)]
 mod tests;
@@ -109,26 +105,15 @@ impl<const BYTES: usize> AsMut<[u8]> for TxRoom<BYTES> {
     }
 }
 
-/// The buffers, at their indices.
-#[repr(C)]
-#[derive(bytemuck::Zeroable)]
-pub struct TxBuffers<const N: usize, const BYTES: usize> {
-    at: [TxBuffer<BYTES>; N],
-}
-
-impl<const N: usize, const BYTES: usize> DmaLayout for TxBuffers<N, BYTES> {
+impl<const BYTES: usize> DmaLayout for TxBuffer<BYTES> {
     type Window = DmaWindow;
 }
 
 /// The placed value of a transmit installation: `N` buffers of MPDUs of
 /// at most `BYTES` bytes and their descriptors, one a buffer, at its
-/// index. Declared by the image with [`dma_static!`](crate::dma_static!).
-#[repr(C)]
-#[derive(bytemuck::Zeroable)]
-pub struct TxPlace<const N: usize, const BYTES: usize> {
-    buffers: TxBuffers<N, BYTES>,
-    descriptors: [TxDescriptor; N],
-}
+/// index. Declared by the image with the layout's `dma_static!`.
+pub type TxPlace<const N: usize, const BYTES: usize> =
+    ([TxBuffer<BYTES>; N], [WifiTxDmaDescriptor; N]);
 
 /// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
 /// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
@@ -198,28 +183,24 @@ impl TxExtraDelimiters {
     }
 }
 
-/// The installation's entries, a buffer's each, their descriptors and the descriptors'
-/// addresses, constants made at the claim, for its life.
+/// The installation's entries, a buffer's each, and their descriptors, with where
+/// the hardware reads them, for its life.
 pub struct TxInstallation<const N: usize, const BYTES: usize> {
     entries: [&'static mut [u8; TX_ENTRY_BYTES]; N],
-    descriptors: &'static [TxDescriptor; N],
-    addresses: [DmaRef<WifiTxDmaDescriptor>; N],
+    descriptors: &'static [WifiTxDmaDescriptor; N],
+    /// Where the hardware reads the descriptors.
+    at: DmaRef<[WifiTxDmaDescriptor; N]>,
 }
 
 impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
-    /// The installation over `place`, projected in the space `S`, built in
-    /// `into`: every descriptor zero but its buffer word, its buffer's
-    /// address. Each buffer's room is given to `rooms`, once.
-    ///
-    /// # Errors
-    ///
-    /// [`Unplaced`] when the place has no DMA address in `S`: the place
-    /// comes back whole, nothing was written and no room was given.
-    pub fn claim<'p, S: DmaSpace>(
-        into: &'p mut MaybeUninit<Self>,
+    /// The installation over `place`, built in `into`: every descriptor zero but
+    /// its buffer word, its buffer's address. Each buffer's room is given to
+    /// `rooms`, once.
+    pub fn claim(
+        into: &mut MaybeUninit<Self>,
         place: Placed<TxPlace<N, BYTES>>,
         mut rooms: impl FnMut(Index<N>, &'static mut TxRoom<BYTES>),
-    ) -> Result<Occupied<'p, Self>, (Unplaced, Placed<TxPlace<N, BYTES>>)> {
+    ) -> Occupied<'_, Self> {
         const {
             if !BYTES.is_multiple_of(4) {
                 panic!("a buffer is whole words, without padding");
@@ -229,43 +210,33 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 _ => panic!("a whole buffer fits a descriptor's size field"),
             }
         }
-        let projected = place.projection::<S>().and_then(|projection| {
-            let place = place.as_ref();
-            let first = projection.table(place.descriptors.iter().map(TxDescriptor::layout))?;
-            let mut addresses = [first.first(); N];
-            for (address, descriptor) in addresses.iter_mut().zip(&place.descriptors) {
-                *address = projection.link(descriptor.layout())?;
-            }
-            Ok((addresses, projection.link(&place.buffers)?))
-        });
-        let Ok((addresses, buffers_at)) = projected else {
-            return Err((Unplaced, place));
-        };
-        let TxPlace {
-            buffers,
-            descriptors,
-        } = place.into_inner();
+        let (buffers, descriptors) = place.split();
+        let (buffers, buffers_at) = buffers.into_parts();
+        let (descriptors, at) = descriptors.into_parts();
+        for buffer in Index::<N>::every() {
+            let descriptor = buffer.entry(descriptors);
+            let address = buffers_at.element(buffer).address();
+            descriptor
+                .buffer()
+                .write(WifiTxDmaDescriptorBuffer::ZERO.with_address(address));
+            descriptor.next().write(WifiTxDmaDescriptorNext::ZERO);
+            descriptor.control().write(WifiTxDmaDescriptorControl::ZERO);
+        }
         let mut next = 0_usize;
-        let entries = buffers.at.each_mut().map(|TxBuffer { entry, room }| {
+        let entries = buffers.each_mut().map(|TxBuffer { entry, room }| {
             // The buffers in their order: each its own index.
-            let at = Index::<N>::residue(next);
+            rooms(Index::<N>::residue(next), room);
             next = next.wrapping_add(1);
-            let descriptor = at.entry(descriptors);
-            descriptor.clear();
-            let address = buffers_at.item::<TxBuffer<BYTES>, N>(at);
-            let word = WifiTxDmaDescriptorBuffer::ZERO.with_address(address);
-            descriptor.layout().buffer().write(word);
-            rooms(at, room);
             entry
         });
-        Ok(Occupied::fill(
+        Occupied::fill(
             into,
             Self {
                 entries,
                 descriptors,
-                addresses,
+                at,
             },
-        ))
+        )
     }
 
     /// Lay the frame whose MPDU of `length` octets is written in `room`, that of
@@ -306,7 +277,7 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         let mut written = WifiTxMetadataEntryMut::new(entry);
         let control = written.control().with_mpdu_len(psdu.into());
         written.set_control(control);
-        buffer.entry(self.descriptors).layout().control().write(
+        buffer.entry(self.descriptors).control().write(
             WifiTxDmaDescriptorControl::ZERO
                 .with_size(whole.into())
                 .with_length(transfer.into())
@@ -340,9 +311,8 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     /// Link `from`, which no chain holds, to `to` on the descriptor's
     /// side: its one link word, zero for a chain's last.
     pub fn link(&mut self, from: Index<N>, to: Option<Index<N>>) {
-        let next = to.map(|to| to.read(&self.addresses));
+        let next = to.map(|to| self.at.element(to));
         from.entry(self.descriptors)
-            .layout()
             .next()
             .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
     }
@@ -355,14 +325,14 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     /// The buffer whose descriptor `buffer`'s link word names, for a test.
     #[cfg(any(test, feature = "test-support"))]
     pub fn next(&self, buffer: Index<N>) -> Option<Index<N>> {
-        let next = buffer.entry(self.descriptors).layout().next().read();
+        let next = buffer.entry(self.descriptors).next().read();
         Index::every().into_iter().find(|to| {
-            next == WifiTxDmaDescriptorNext::ZERO.with_address(Some(to.read(&self.addresses)))
+            next == WifiTxDmaDescriptorNext::ZERO.with_address(Some(self.at.element(*to)))
         })
     }
 
     /// The address of `buffer`'s descriptor: a chain's head for a start.
     pub fn head(&self, buffer: Index<N>) -> DmaRef<WifiTxDmaDescriptor> {
-        buffer.read(&self.addresses)
+        self.at.element(buffer)
     }
 }

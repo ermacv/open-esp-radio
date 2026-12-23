@@ -55,7 +55,7 @@ fails it, and so does a stale entry.
 | | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
-| DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
+| DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); a typed address has no constructor outside that package | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |

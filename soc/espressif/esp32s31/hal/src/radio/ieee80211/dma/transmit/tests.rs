@@ -15,8 +15,7 @@ use super::{
     TxPublication, TxRoom,
 };
 use crate::layouts::WifiTxMetadataEntry;
-use crate::radio::ieee80211::dma::space::HostDma;
-use crate::system::memory::dma_static::Placed;
+use oer_portable_memory_dma::placed::Placed;
 
 const COUNT: usize = 4;
 const BYTES: usize = 64;
@@ -33,13 +32,10 @@ fn installation() -> (Occupied<'static, Installation>, Rooms) {
     let place = Placed::host(place.try_take().expect("the first take"));
     let into: &'static mut MaybeUninit<Installation> = Box::leak(Box::new(MaybeUninit::uninit()));
     let mut rooms = Rooms::new();
-    let claimed = Installation::claim::<HostDma>(into, place, |at, room| {
+    let installation = Installation::claim(into, place, |at, room| {
         assert_eq!(at.get(), rooms.len(), "each once, in their order");
         rooms.push(room);
     });
-    let Ok(installation) = claimed else {
-        panic!("placed")
-    };
     assert_eq!(rooms.len(), COUNT);
     (installation, rooms)
 }
@@ -61,9 +57,9 @@ fn words(installation: &Installation) -> Vec<(u32, u32, u32)> {
         .iter()
         .map(|descriptor| {
             (
-                descriptor.word0().word(),
-                descriptor.buffer_address(),
-                descriptor.next_address(),
+                descriptor.control().read().word(),
+                descriptor.buffer().read().address(),
+                descriptor.next().read().address(),
             )
         })
         .collect()
@@ -82,10 +78,16 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
         assert_eq!((*control, *next), (0, 0));
         assert_eq!(*buffer, first + stride * u32::try_from(at).unwrap());
     }
-    // The descriptors lie after the buffers in the place.
+    // The hardware's way from the first buffer to the first descriptor is the
+    // memory's own.
+    let descriptors = installation.head(Index::FIRST).address().get();
+    let way = |to: usize, from: usize| to.wrapping_sub(from) as u32;
     assert_eq!(
-        installation.head(Index::FIRST).address().get(),
-        first + stride * u32::try_from(COUNT).unwrap()
+        descriptors.wrapping_sub(first),
+        way(
+            core::ptr::from_ref(installation.descriptors).addr(),
+            core::ptr::from_ref(&*installation.entries[0]).addr()
+        )
     );
     for (at, byte) in Index::<COUNT>::every().into_iter().zip(1_u8..) {
         let mic = if byte % 2 == 0 {
@@ -101,7 +103,8 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
         let mic = if at % 2 == 1 { 8 } else { 0 };
         let word = Index::<COUNT>::residue(at)
             .entry(installation.descriptors)
-            .word0();
+            .control()
+            .read();
         assert_eq!(*control, word.word());
         assert_eq!(
             usize::from(word.size()),
@@ -144,7 +147,7 @@ fn the_room_of_a_frame_at_its_longest_reaches_into_the_tail() {
     installation.lay(Index::FIRST, buffer, TxMic::Ccmp128, length);
     assert_eq!(buffer.mpdu, [7; BYTES]);
     assert_eq!(buffer.tail, [0; TX_TAIL_BYTES]);
-    let word = installation.descriptors[0].word0();
+    let word = installation.descriptors[0].control().read();
     assert_eq!(usize::from(word.length()), 8 + BYTES + TX_TAIL_BYTES);
 }
 

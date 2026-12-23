@@ -2,8 +2,8 @@
 //! memory").
 //!
 //! An arena is one brand's one place: `COUNT` buffers of `SIZE` bytes in the
-//! DMA window, declared once by [`arena!`](crate::arena!) and placed by the
-//! HAL's placement. Custody is a value:
+//! DMA window, declared once by [`arena!`](crate::arena!) in a
+//! [`placed`](crate::placed) static. Custody is a value:
 //!
 //! - a [`Handle`] is the CPU's: it gives the buffer's CPU bytes and nothing
 //!   else;
@@ -31,7 +31,10 @@
 
 use core::{cell::UnsafeCell, marker::PhantomData};
 
-use crate::dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
+use crate::{
+    dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress},
+    placed::DmaStatic,
+};
 
 /// The most buffers an arena has. With a buffer's at most 65 535 bytes, the
 /// place stays below 2^23 bytes ([`geometry_refusal`]) and a buffer's index
@@ -41,13 +44,11 @@ pub const MAX_BUFFERS: usize = 128;
 /// The brand of one arena: a type with one place, declared with it by
 /// [`arena!`](crate::arena!). A handle of one brand fits no other arena.
 ///
-/// # Safety
-///
-/// The constants are the geometry of the place [`Brand::place`] names,
-/// and that place is a static no other brand names. Only
-/// [`arena!`](crate::arena!) implements this trait.
-#[expect(unsafe_code, reason = "a brand names its one place")]
-pub unsafe trait Brand: Sized + 'static {
+/// An arena is made only of a place whose type names the brand
+/// ([`Arena::claim`]), and the place is a constant, one static for every use,
+/// which gives its value once: so a brand has one arena, whoever writes it.
+/// Its geometry is checked against its place where the arena is made.
+pub trait Brand: Sized + 'static {
     /// The window the place lies in.
     type Window: DmaWindow;
     /// The buffers.
@@ -56,27 +57,10 @@ pub unsafe trait Brand: Sized + 'static {
     const SIZE: usize;
     /// The offset below which no span of a buffer begins.
     const FLOOR: usize;
-    /// The placed static that holds the brand's place.
-    type Static: 'static;
-    /// The brand's one place, for its arena to claim.
-    fn place() -> &'static Self::Static;
-}
-
-/// A placed static that hands out the value it holds once, with the proof
-/// of its address in the DMA window: the HAL's placement implements it for
-/// its placed statics.
-///
-/// # Safety
-///
-/// [`PlacedStatic::claim`] gives the value of this static and no other, at
-/// most once, and the `DmaRef` it gives with it is that value's address in
-/// its window, for as long as the value lives.
-#[expect(unsafe_code, reason = "the placement proves the address of its static")]
-pub unsafe trait PlacedStatic<T: DmaLayout> {
-    /// The value and its address, the first time; `None` once claimed. It is
-    /// shared from the claim on: the hardware writes the place, and an
-    /// exclusive reference would promise that nobody else does.
-    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)>;
+    /// The brand's place: `COUNT` buffers of `SIZE` bytes.
+    type Place: DmaLayout<Window = Self::Window> + 'static;
+    /// The static that holds the brand's one place, for its arena to claim.
+    const PLACE: &'static DmaStatic<Self::Place>;
 }
 
 /// What is wrong with `B`'s geometry and its place of `BYTES` bytes, if
@@ -103,7 +87,7 @@ pub const fn geometry_refusal<B: Brand, const BYTES: usize>() -> Option<&'static
 }
 
 /// The place of a brand's buffers: `BYTES = COUNT × SIZE` bytes, all zero at
-/// the start, which never move. Its address is the HAL placement's fact.
+/// the start, which never move. Its address is the placement's fact.
 #[derive(bytemuck::Zeroable)]
 #[zeroable(bound = "")]
 #[repr(C, align(4))]
@@ -138,9 +122,9 @@ impl<B: Brand, const BYTES: usize> Clone for Arena<B, BYTES> {
 
 impl<B: Brand, const BYTES: usize> Copy for Arena<B, BYTES> {}
 
-impl<B: Brand, const BYTES: usize> Arena<B, BYTES>
+impl<B, const BYTES: usize> Arena<B, BYTES>
 where
-    B::Static: PlacedStatic<ArenaPlace<B, BYTES>>,
+    B: Brand<Place = ArenaPlace<B, BYTES>>,
 {
     /// The arena of the brand's own place and its fresh handles, the first
     /// time; `None` once the place is claimed. The arena is made from no
@@ -151,7 +135,9 @@ where
                 panic!("{}", refusal);
             }
         }
-        let (place, at) = B::place().claim()?;
+        // Shared from the claim on: the hardware writes the place.
+        let (place, at) = B::PLACE.share()?.into_parts();
+        let place = place.into_ref();
         Some((Self { place, at }, Fresh::new()))
     }
 }
@@ -227,6 +213,13 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
             span: quiet.span,
         };
         f(&handle)
+    }
+
+    /// The place's first byte, for a test that writes a lent buffer as the
+    /// hardware does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn hardware(&self) -> *mut u8 {
+        self.place.bytes.get().cast()
     }
 
     fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
@@ -494,48 +487,46 @@ impl<B: Brand> Iterator for Fresh<B> {
 }
 
 /// Declares an arena's brand together with its one place, placed by the
-/// HAL's placement macro, and the one way to take that place.
+/// macro that names the section, and the one way to take that place.
 ///
 /// ```ignore
 /// oer_portable_memory_dma::arena! {
 ///     /// The receive buffers.
 ///     pub RxBuffers: window Esp32s31DmaWindow, count 48, size 1664,
 ///         floor 64, placed by oer_soc_espressif_esp32s31_hal::dma_static
-///         as oer_soc_espressif_esp32s31_hal::system::memory::DmaStatic
 ///         in block "wifi_rx";
 /// }
 /// ```
 ///
 /// The place's static lies in an anonymous constant: nothing names it but
-/// `Brand::place`, and an arena is made only by [`Arena::claim`] from it,
-/// through the wrapper's [`PlacedStatic`]. A second static of the place's
-/// type is inert.
+/// [`Brand::PLACE`], and an arena is made only by [`Arena::claim`] from it. A
+/// second static of the place's type is inert.
 #[macro_export]
 macro_rules! arena {
     (
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+ as $($wrap:ident)::+ in $section:literal;
+            placed by $($place:ident)::+ in $section:literal;
     ) => {
         $crate::arena! {
             @at ($section)
             $(#[$meta])*
             $vis $name: window $window, count $count, size $size, floor $floor,
-                placed by $($place)::+ as $($wrap)::+;
+                placed by $($place)::+;
         }
     };
     (
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+ as $($wrap:ident)::+ in block $block:literal;
+            placed by $($place:ident)::+ in block $block:literal;
     ) => {
         $crate::arena! {
             @at (block $block)
             $(#[$meta])*
             $vis $name: window $window, count $count, size $size, floor $floor,
-                placed by $($place)::+ as $($wrap)::+;
+                placed by $($place)::+;
         }
     };
     (
@@ -543,7 +534,7 @@ macro_rules! arena {
         $(#[$meta:meta])*
         $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
             floor $floor:literal,
-            placed by $($place:ident)::+ as $($wrap:ident)::+;
+            placed by $($place:ident)::+;
     ) => {
         $(#[$meta])*
         $vis enum $name {}
@@ -554,23 +545,14 @@ macro_rules! arena {
                     zeroed in $($at)+;
             }
 
-            // SAFETY: the constants are those of `PLACE`'s type, and `PLACE`
-            // is a static of this anonymous constant, which nothing outside
-            // it names. The impl is this macro's, audited
-            // here: it writes no `allow`, so it builds in a crate that
-            // forbids `unsafe` (`tests/ui/arena_under_forbid.rs`).
-            unsafe impl $crate::arena::Brand for $name {
+            impl $crate::arena::Brand for $name {
                 type Window = $window;
                 const COUNT: usize = $count;
                 const SIZE: usize = $size;
                 const FLOOR: usize = $floor;
 
-                type Static =
-                    $($wrap)::+<$crate::arena::ArenaPlace<$name, { $count * $size }>>;
-
-                fn place() -> &'static Self::Static {
-                    &PLACE
-                }
+                type Place = $crate::arena::ArenaPlace<$name, { $count * $size }>;
+                const PLACE: &'static $crate::placed::DmaStatic<Self::Place> = &PLACE;
             }
 
             const _: () = if let Some(refusal) =

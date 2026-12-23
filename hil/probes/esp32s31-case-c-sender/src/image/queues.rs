@@ -21,7 +21,6 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TxInstallation, TxMic, TxPlace, TxPublication, TxRoom,
 };
@@ -609,10 +608,9 @@ impl Frames {
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;
         let mut rooms = [None, None];
-        let installation = Installation::claim::<ChipDma>(into, place, |at, room| {
+        let installation = Installation::claim(into, place, |at, room| {
             *at.slot(&mut rooms) = Some(room);
-        })
-        .map_err(|_| (PHASE, 3))?;
+        });
         let [Some(first), Some(second)] = rooms else {
             return Err((PHASE, 7));
         };
