@@ -32,7 +32,7 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
         client::{HaltedMac, MacAtRest, OpenMac, PreparedMac, ResetMac, WifiOff},
-        dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
+        dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled, measure_words},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
             MacColdStartConfig, MacDelayEntropy, MacSlowClockCalibration,
@@ -470,6 +470,8 @@ where
 /// What a stop gives back.
 pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
 {
+    /// MEASURE.
+    pub(crate) residue: oer_hil_services_radio_pair::Residue,
     /// The MAC at its reset: the transmit half's retirement borrows it, then
     /// the next cold preparation takes it, or it goes back at rest.
     pub(crate) mac: ResetMac,
@@ -503,10 +505,39 @@ pub(crate) async fn stop_after_edge<
 where
     B: Brand<Window = DmaWindow>,
 {
+    use oer_portable_time_contracts_settle::SettleCounter as _;
+    let mut ring = ring;
     let (halted, power) = run.halt(bank, edge, &cycles);
+    ring.measure_fill();
+    let before = ring.measure_changed();
     let mac = questions.reset.call(halted).await;
+    let words = measure_words();
+    let wait = |millis: u32| {
+        let began = cycles.sample();
+        while cycles.sample().wrapping_sub(began) < millis.wrapping_mul(320_000) {}
+    };
+    let at_once = ring.measure_changed();
+    wait(1);
+    let soon = ring.measure_changed();
+    wait(19);
+    let late = ring.measure_changed();
+    let later = measure_words();
+    ring.measure_spoil();
+    let [_, spoiled] = ring.measure_changed();
     let (parts, place) = RxRing::release(ring, &mac);
+    let [released, ..] = measure_words();
+    let changed = [before, at_once, soon, late];
     Stopped {
+        residue: oer_hil_services_radio_pair::Residue {
+            stops: 1,
+            unlike: 0,
+            words,
+            later,
+            released,
+            spoiled,
+            descriptors: changed.map(|[descriptors, _]| descriptors),
+            buffers: changed.map(|[_, buffers]| buffers),
+        },
         mac,
         parts,
         place,

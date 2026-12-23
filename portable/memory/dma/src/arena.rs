@@ -183,6 +183,17 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
+    /// MEASURE: where a lent buffer lies for the CPU, and its whole length.
+    pub fn measure_place(&self, index: &BufferIndex<B>) -> (*mut u32, usize) {
+        let start = self
+            .place
+            .bytes
+            .get()
+            .cast::<u32>()
+            .wrapping_byte_add(usize::from(index.index).wrapping_mul(B::SIZE));
+        (start, B::SIZE / 4)
+    }
+
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
         Handle {

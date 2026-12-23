@@ -1554,10 +1554,30 @@ pub enum ResetWordsRead {
         running: TakenBack,
         /// After that stop's reset.
         reset: TakenBack,
+        residue: Residue,
     },
     /// No turn has stopped the MAC since the bring-up.
     NoTurn,
     Refused(Refusal),
+}
+
+/// MEASURE: what a stop's reset leaves, summed over the stops.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Residue {
+    pub stops: u32,
+    /// The stops whose words were not the first stop's.
+    pub unlike: u32,
+    /// RX_CONTROL, BASE, NEXT, LAST, window, core gates, bank's enable: at once.
+    pub words: [u32; 7],
+    /// After 20 ms.
+    pub later: [u32; 7],
+    /// RX_CONTROL after the release.
+    pub released: u32,
+    /// The control: buffer words changed once the last of each was spoiled.
+    pub spoiled: u32,
+    /// Words changed: before the pulse, at once, at 1 ms, at 20 ms.
+    pub descriptors: [u32; 4],
+    pub buffers: [u32; 4],
 }
 
 /// The words `hal_deinit` writes in the MAC's block, by their fields.

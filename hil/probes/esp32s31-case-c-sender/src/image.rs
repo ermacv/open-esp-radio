@@ -1414,6 +1414,7 @@ async fn serving<'e, 'id>(
     let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
     let mut down = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
+    let _measure = down.residue;
     sender.retire(&mut down.mac, timer);
     // Both banks' guards end while the MAC's block is clocked: Wi-Fi goes off
     // once the MAC is home.

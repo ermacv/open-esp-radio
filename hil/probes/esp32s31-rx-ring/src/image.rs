@@ -2089,6 +2089,7 @@ struct Kept<'a> {
     first_words: Option<service::TakenBack>,
     /// The same words around the last stop.
     stop_words: Option<StopWords>,
+    residue: Option<service::Residue>,
     /// The last window's marks, written by the window where they are kept.
     marks: AirMarks,
     /// The sender the host named.
@@ -2208,6 +2209,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     } = kept.receive.stop(running, kept.own.hart()).await;
     let words = taken_back(&run.readings().taken_back_words());
     let crate::radio::Stopped {
+        residue,
         mac,
         parts,
         place,
@@ -2221,6 +2223,31 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         kept.cycles,
     )
     .await;
+    kept.residue = Some(match kept.residue {
+        None => residue,
+        Some(sum) => {
+            let add = |a: [u32; 4], b: [u32; 4]| {
+                let [a0, a1, a2, a3] = a;
+                let [b0, b1, b2, b3] = b;
+                [
+                    a0.saturating_add(b0),
+                    a1.saturating_add(b1),
+                    a2.saturating_add(b2),
+                    a3.saturating_add(b3),
+                ]
+            };
+            service::Residue {
+                stops: sum.stops.saturating_add(1),
+                unlike: sum.unlike.saturating_add(u32::from(
+                    (sum.words, sum.later, sum.released)
+                        != (residue.words, residue.later, residue.released),
+                )),
+                descriptors: add(sum.descriptors, residue.descriptors),
+                buffers: add(sum.buffers, residue.buffers),
+                ..sum
+            }
+        }
+    });
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
     drop((bank, power));
     kept.questions.home.call(mac.into()).await;
@@ -2274,6 +2301,7 @@ async fn worker(
         before: service::Counts::default(),
         first_words: None,
         stop_words: None,
+        residue: None,
         marks: AirMarks::default(),
         sender: None,
     };
@@ -2436,6 +2464,7 @@ async fn running<'x>(
                         first,
                         running,
                         reset,
+                        residue: kept.residue.unwrap_or_default(),
                     },
                     _ => service::ResetWordsRead::NoTurn,
                 })

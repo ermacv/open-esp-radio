@@ -63,6 +63,24 @@ pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
 
+/// MEASURE: a word's pattern, of its own place.
+fn measure_pattern(word: *mut u32) -> u32 {
+    (word as usize as u32).wrapping_mul(0x9e37_79b1) ^ 0xa5a5_5a5a
+}
+
+/// MEASURE: RX_CONTROL, BASE, NEXT, LAST, the window's word, the core's gates
+/// and the bank's enable.
+pub fn measure_words() -> [u32; 7] {
+    [0x80_usize, 0x84, 0x88, 0x8c, 0xc70, 0xc00, 0xc40].map(|offset| {
+        let word = (0x2010_4000 + offset) as *const u32;
+        #[expect(unsafe_code, reason = "measure")]
+        // SAFETY: measure: a word of the MAC's block, its clocks on.
+        unsafe {
+            word.read_volatile()
+        }
+    })
+}
+
 /// Where the walker's NEXT points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NextAt {
@@ -321,6 +339,66 @@ where
         walker.disable();
         walker.fence();
         WalkerEdge { _private: () }
+    }
+
+    /// MEASURE: each of the ring's memories, for `f`: whether it is a buffer,
+    /// its first word and its words.
+    fn measure_each(&self, mut f: impl FnMut(bool, *mut u32, usize)) {
+        let table = self.table.at.address().get() as usize as *mut u32;
+        f(false, table, size_of::<RxDescriptors<N>>() / 4);
+        for slot in &self.slots {
+            let (start, words) = self.arena.measure_place(slot);
+            f(true, start, words);
+        }
+    }
+
+    /// MEASURE: a pattern in every word of the ring's memories.
+    pub fn measure_fill(&mut self) {
+        self.measure_each(|_, start, words| {
+            for at in 0..words {
+                let word = start.wrapping_add(at);
+                #[expect(unsafe_code, reason = "measure")]
+                // SAFETY: measure: the word lies in the ring's own memory.
+                unsafe {
+                    word.write_volatile(measure_pattern(word));
+                }
+            }
+        });
+        of(&mut self.walker).fence();
+    }
+
+    /// MEASURE: the control: the last word of each buffer inverted.
+    pub fn measure_spoil(&mut self) {
+        self.measure_each(|buffer, start, words| {
+            if buffer {
+                let word = start.wrapping_add(words.wrapping_sub(1));
+                #[expect(unsafe_code, reason = "measure")]
+                // SAFETY: as in the fill.
+                unsafe {
+                    word.write_volatile(!word.read_volatile());
+                }
+            }
+        });
+    }
+
+    /// MEASURE: the words that differ from the pattern: descriptors, buffers.
+    pub fn measure_changed(&mut self) -> [u32; 2] {
+        of(&mut self.walker).fence();
+        let mut changed = [0_u32; 2];
+        self.measure_each(|buffer, start, words| {
+            for at in 0..words {
+                let word = start.wrapping_add(at);
+                #[expect(unsafe_code, reason = "measure")]
+                // SAFETY: as in the fill.
+                let found = unsafe { word.read_volatile() };
+                if found != measure_pattern(word) {
+                    let [descriptors, buffers] = &mut changed;
+                    let count = if buffer { buffers } else { descriptors };
+                    *count = count.saturating_add(1);
+                }
+            }
+        });
+        changed
     }
 
     /// The ring's release over the MAC at its reset, `_mac`: the walker's
