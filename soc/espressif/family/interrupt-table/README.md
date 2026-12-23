@@ -248,17 +248,17 @@ associated scheduling constants in generic const expressions in a signature.
 cargo test -p oer-soc-espressif-family-interrupt-table
 ```
 
-Signal memory admission belongs to `oer_portable_memory_placement::ExecutionContext`.
+Signal memory admission belongs to `oer_soc_espressif_family_interrupt_table::ExecutionContext`.
 `SignalExecutor` is safe and names its context; `Entered<Context>` checks
 both entry and every `ContextCell` access.
-`oer_portable_memory_placement::signal::{SignalCore, SignalList}` own the task cell, atomic facts
+`oer_soc_espressif_family_interrupt_table::signal::{SignalCore, SignalList}` own the task cell, atomic facts
 and intrusive links and carry that context type, so one context's token
 cannot access another's state.
 
 With `test-support`, `host::signal()` and `host::deferred_signal()` return
 `(owner, raiser)`. The owner is a local `&'static IrqSignal` that is !Send
 and !Sync: only its creating thread takes, polls or services payload.
-The `oer_portable_memory_placement::signal::Raiser` is Send + Sync and contains only the atomic
+The `oer_soc_espressif_family_interrupt_table::signal::Raiser` is Send + Sync and contains only the atomic
 pending-word reference. Its `raise` coalesces facts without servicing payload or invoking
 a waker; the owner services them explicitly. Raising through the local
 `Host` owner retains immediate local service; `Deferred` waits for a take

@@ -31,11 +31,6 @@ const SHARED: &[(&str, &str, &str)] = &[
         "ClaimCell",
     ),
     (
-        "portable/memory/placement/src/context_cell.rs",
-        "Sync",
-        "ContextCell",
-    ),
-    (
         "portable/memory/placement/src/once_value.rs",
         "Sync",
         "OnceValue",
@@ -51,6 +46,11 @@ const SHARED: &[(&str, &str, &str)] = &[
         "ZeroedStatic",
     ),
     ("portable/memory/waker/src/lib.rs", "Sync", "AtomicWaker"),
+    (
+        "soc/espressif/family/interrupt-table/src/context_cell.rs",
+        "Sync",
+        "ContextCell",
+    ),
     (
         "soc/espressif/family/platform/executor/src/level/place.rs",
         "Sync",

@@ -8,8 +8,8 @@ use core::{
 use std::{boxed::Box, sync::Arc, task::Wake};
 
 use super::*;
+use crate::signal::{Raiser, SignalList};
 use core::sync::atomic::{AtomicU32, Ordering};
-use oer_portable_memory_placement::signal::{Raiser, SignalList};
 
 #[cfg(oer_debug_control)]
 #[test]
@@ -63,7 +63,7 @@ std::thread_local! {
 #[expect(unsafe_code, reason = "the test executor's contract")]
 // SAFETY: the test thread alone touches its leaked signals and list;
 // the pend counts, and the test plays its executor's handler.
-unsafe impl oer_portable_memory_placement::ExecutionContext for TestExecutor {
+unsafe impl crate::ExecutionContext for TestExecutor {
     type Sharing = *mut ();
     fn running() -> bool {
         RUNNING.with(Cell::get)
@@ -350,7 +350,7 @@ fn a_waker_of_no_task_is_refused_without_registering() {
     )]
     // SAFETY: only this test thread accesses its fixture list and signals;
     // `current` refuses every waker, so no task is ever registered.
-    unsafe impl oer_portable_memory_placement::ExecutionContext for Refusing {
+    unsafe impl crate::ExecutionContext for Refusing {
         type Sharing = *mut ();
         fn running() -> bool {
             true

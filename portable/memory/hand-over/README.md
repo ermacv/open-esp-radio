@@ -25,10 +25,10 @@ is written once.
 | `W` | The ends | `Sync` | `Send` |
 |---|---|---|---|
 | `AtomicUsize`, the default | may preempt each other, or stand on two harts | the queue, for `T: Send` | the queue and its ends, for `T: Send` |
-| `Cell<usize>` | two tasks of one executor | never | the queue before its split, for `T: Send`; an end never |
+| `Cell<usize>` | are in one context, as two tasks of one executor: neither preempts the other | never | the queue before its split, for `T: Send`; an end never |
 
-`one_executor` names the second kind, with its waker in a cell too. An end that would
-leave its executor does not build, and nothing there is atomic. A queue of plain values
+`one_context` names the second kind, with its waker in a cell too. An end that would
+leave its context does not build, and nothing there is atomic. A queue of plain values
 is `Send` before its split and lies in a static as any other. A place that holds ends of
 other queues is not: it is made where it stays, in a `ZeroedStatic<MaybeUninit<_>>` or in
 the frame of the task that has it.

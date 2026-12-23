@@ -1,4 +1,4 @@
-use oer_portable_memory_placement::ExecutionContext;
+use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 
 #[cfg(not(ui_reject))]
 pub fn check<X: ExecutionContext>() -> bool { X::running() }

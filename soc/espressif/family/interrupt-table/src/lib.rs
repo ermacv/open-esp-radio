@@ -61,8 +61,14 @@
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
+mod context_cell;
+mod execution_context;
 mod link;
 pub use binding::{BindFault, Quarantined};
+pub use context_cell::{ContextCell, ContextProof};
+#[cfg(any(test, feature = "test-support"))]
+pub use execution_context::HostContext;
+pub use execution_context::{Entered, ExecutionContext, Never};
 pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
 mod here;
 pub use here::Here;
