@@ -7,7 +7,8 @@
     clippy::expect_used,
     reason = "test code: a test may panic"
 )]
-//! Unsafe Sync/Send implementations belong to memory's two homes.
+//! An unsafe implementation of `Sync` or `Send` lies with its value, as every
+//! block does; outside the cells and the DMA memory each is counted by its file.
 use std::{
     collections::BTreeMap,
     io,
@@ -17,8 +18,8 @@ use std::{
 use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
-// Exact lexical counts, including tests: remove or reduce an entry when its
-// implementations move to one of `HOMES`. No new exceptions belong here.
+// Exact lexical counts by file, tests included: a new file or another count is
+// looked at, in a probe too.
 const HOMES: [&str; 2] = ["portable/memory/dma", "portable/memory/placement"];
 const EXCEPTIONS: &[(&str, usize)] = &[
     ("soc/espressif/family/platform/executor/src/task.rs", 1),

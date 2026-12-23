@@ -55,9 +55,9 @@ twice fails to compile. For each entry the macro defines:
   mandatory `EntryProof<Self>` binds its vector handler to the cell that
   handler reads. Root Clippy rules forbid direct `Unique::new` and
   `EntryProof::new` calls; only the macro's constructor statements allow them.
-  Another entry's proof does not type-check. This is a lint policy: an
-  explicit waiver can still supply false scheduling metadata to compile-time
-  context checks. The macro also declares the table's type,
+  Another entry's proof does not type-check. This is a lint's policy, and debt:
+  an explicit waiver can still supply false scheduling metadata to compile-time
+  context checks, and nothing forbids a call of a vector by its token's name. The macro also declares the table's type,
   `InterruptTable`, and makes it every entry's `Entry::Table`: an entry, its
   table element, its class and its handler and cell come from one
   declaration, so `Router::bind` asks nothing of the table at run time.

@@ -3,8 +3,8 @@
 Owners and hardware atoms over the thin PAC (docs/architecture.md,
 "Layers"): the reset root and its partitions, typestate, register atoms,
 fixed sourced vendor write series, interrupt routing, implementations of the
-family drivers' register ports and of the platform contracts, and the DMA
-memory core. A sequence that waits, polls, retries or decides on a read value
+family drivers' register ports and of the platform contracts, and the typed
+DMA addresses with the placement of statics in their window. A sequence that waits, polls, retries or decides on a read value
 is driver code. The analog bus is the IP block
 `oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`: its device (the master and the
 command memory) and its whole transactions. Each transaction is a plain
@@ -441,7 +441,7 @@ reset are lent by `Hardware::crypto_clocks` (`EccClock`). The driver is
 `Hardware::aes`, transferred through the root's adoption resources, owns the
 unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
-a device of `ip/hp-sys-clkrst`), set up once from their source, whose owner
+a device of `esp32s31/ip/hp-sys-clkrst`), set up once from their source, whose owner
 lends AES a view of its own (`AesClock`). `into_polled` takes the router's
 `Silent<AesInterrupt>` proof, as the interrupt tells the end of a transfer by
 DMA alone and nothing transfers by DMA; `AesPolled::on` takes the clock.

@@ -56,7 +56,9 @@ for `contracts/lower-mac`, whose role `port` a backend fulfils).
 What knows less is used by what knows more, never the reverse:
 
 - `a_package_uses_its_own_root_and_those_before_it`: the order is `ROOTS`,
-  the chip's roots first, so no code of a chip uses the computer's;
+  the chip's roots first, so no code of a chip uses the computer's; that of
+  `hil/`, which stands late, is held by its roles
+  (`no_product_package_reaches_a_host_tool`);
 - `no_folders_of_one_level_use_one_another_in_a_circle`: at every level.
   Cargo refuses a circle of packages and sees none of folders;
 - `the_computers_system_takes_portable_alone` and

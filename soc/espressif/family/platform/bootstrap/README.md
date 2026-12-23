@@ -62,7 +62,7 @@ owner before it lends the slice. Copyable range observations grant no loan.
 Staging retains the payload loan through publication and handoff.
 
 The L1 caches are the chip's driver (on the S31, `drivers/cache` on
-`ip/cache`). The binding suspends the fetch of core 0 through it around the
+`esp32s31/ip/cache`). The binding suspends the fetch of core 0 through it around the
 flash's set-up, where the take found a difference, and once around the whole
 sweep, and lends the suspension to the flash's driver; it publishes the
 staged code (`BootProfile::publish`) and opens a secondary hart's bus
@@ -70,16 +70,16 @@ staged code (`BootProfile::publish`) and opens a secondary hart's bus
 caches' sync engine and drops its window's lines after it mapped them.
 
 LP-fast's source is selected by the chip's driver (`drivers/lp-clocks` on
-`ip/lp-aon-clkrst`), called by the binding's `BootProfile::select_lp_fast`.
+`esp32s31/ip/lp-aon-clkrst`), called by the binding's `BootProfile::select_lp_fast`.
 The S31 slow clock is measured by the same driver (`drivers/lp-clocks`
 on timer group zero's frequency counter, `ip/espressif/timg`, and its target word,
-`CalibrationClock` of `ip/hp-sys-clkrst`), called by the binding's
+`CalibrationClock` of `esp32s31/ip/hp-sys-clkrst`), called by the binding's
 `BootProfile::slow_clock`; the runner prints the rate and arms the RTC
 watchdog's hold from it. The driver's failure is the boot's
 (`BootFailure::Wait` or `BootFailure::SlowClock`).
 
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
-IP block, `ip/lp-ana`), called by the binding's `BootProfile::brownout` with
+IP block, `esp32s31/ip/lp-ana`), called by the binding's `BootProfile::brownout` with
 the binding's mode 0, threshold 7, reset and flash/RF power-down profile; its
 failure is the boot's (`BootFailure`). No handler is installed and runtime
 does not reconfigure the detector.
