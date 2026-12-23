@@ -9652,7 +9652,12 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         0,
         BY_SMALL_BLOCKS,
     ),
-    ("soc/espressif/family/platform/executor", 0, 0, BY_STARTS),
+    (
+        "soc/espressif/family/platform/executor",
+        0,
+        0,
+        BY_COMPARATOR,
+    ),
     ("soc/espressif/family/interrupt-table", 0, 1, BY_STARTS),
     (
         "soc/espressif/family/platform/runtime",
