@@ -522,6 +522,26 @@ fn a_peers_holes_given_up_leave_its_agreements_running() {
     assert_eq!(bench.ready(), [(1, 101)], "the other peer's gap alone");
 }
 
+/// A hole that opens after every one was given up has its whole time: nothing of
+/// the last one's is left running.
+#[test]
+fn a_hole_after_those_given_up_waits_its_own_time() {
+    let mut bench = Bench::<1, 8, 8>::new();
+    bench.agreed(0, 0);
+    let half = GAP.as_micros() / 2;
+    assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
+    bench.at += half;
+    bench.store.give_up_holes(peer(0), &mut bench.events);
+    assert_eq!(bench.ready(), [(0, 101)]);
+    assert_eq!(bench.receive(0, 0, 103, Free), Went::Retained);
+    bench.at += half;
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [], "the first hole's time is over, not its");
+    bench.at += half;
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [(0, 103)]);
+}
+
 #[test]
 fn events_follow_the_reorders_decisions() {
     let mut bench = Bench::<1, 8, 8>::new();
