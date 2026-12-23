@@ -85,11 +85,6 @@ impl Memory {
 
 #[test]
 fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
-    let empty = ClaimCell::<HostRegisters<'_>>::new();
-    assert_eq!(
-        operate(&empty, |words| state(words, Hart::SECONDARIES[0])),
-        Err(CoresError::NotInstalled)
-    );
     let mut memory = Memory::new(0);
     let cell = memory.cell();
     assert_eq!(
@@ -555,12 +550,11 @@ mod launch {
         // Only hart 1's proof makes its controller: hart 0's would reach
         // its own CLIC through hart 1's parts, and does not type-check
         // (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
-        assert_eq!(grant.hart(), 1);
+        let _: crate::system::platform::interrupt_controller::InterruptGrant<_, 1, _, _> = grant;
     }
 
     #[test]
     fn hart_1_sets_its_own_level_bits_when_it_builds_its_controller() {
-        use oer_soc_espressif_family_interrupt_table::Controller as _;
         let mut memory = held();
         let cell = memory.cell();
         let mut permit = Permit::new(&[]);
@@ -569,8 +563,7 @@ mod launch {
         let controller = released
             .take_interrupts()
             .expect("the grant")
-            .into_controller_with(oer_portable_machine_riscv::OnHart::host());
-        assert_eq!(controller.hart(), 1);
+            .into_controller(oer_portable_machine_riscv::OnHart::host());
         drop(controller);
         drop(released);
         let (_, config) =
@@ -658,12 +651,20 @@ mod launch {
     }
 
     #[test]
-    fn unavailable_words_refuse_before_any_write() {
-        let empty = ClaimCell::<HostRegisters<'_>>::new();
+    fn words_a_fatal_path_holds_refuse_before_any_write() {
+        let mut memory = held();
+        let cell = memory.cell();
+        assert!(
+            cell.hold(
+                crate::system::cores::key(crate::system::platform::BOOT_HART),
+                |_| ()
+            )
+            .is_ok()
+        );
         let mut permit = Permit::new(&[9]);
         assert_eq!(
-            start_with(&empty, permit.permit(), causes(0x17), entry()).err(),
-            Some(StartError::Cores(CoresError::NotInstalled))
+            start_with(&cell, permit.permit(), causes(0x17), entry()).err(),
+            Some(StartError::Cores(CoresError::Stopped))
         );
         assert_eq!(permit.routed(), 1);
     }

@@ -8,7 +8,7 @@ use std::boxed::Box;
 use std::string::String;
 
 use oer::channel::{Channel, End};
-use oer::network::core::{ImageNetwork, ImageNetworks, Once};
+use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::{Reading, ReadingClock, Said};
 use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream};
 use oer_hil_scenarios_network::{Case, Device, with_host};
@@ -16,6 +16,7 @@ use oer_hil_services_ethernet::{
     Carrier, Commander as _, Frame, Give, Given, Observer as _, Take, Taken, Work, Worked,
 };
 use oer_portable_memory_placement::zeroed::zeroed;
+use oer_portable_memory_placement::{Rights, Test};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
@@ -24,9 +25,8 @@ use crate::place::{Ends, Made, Places, network};
 use crate::port::{DEPTH, HostPort};
 use crate::services::{Asks, Host};
 
+/// Whose the rights of these tests are.
 struct ThisImage;
-
-impl Once for ThisImage {}
 
 /// A clock whose every reading is one tick further.
 struct Ticking(u64);
@@ -107,7 +107,7 @@ impl Device for InMemory<'_> {
     }
 }
 
-type Tcp = crate::place::Tcp<ImageNetwork<ThisImage>>;
+type Tcp = crate::place::Tcp<ImageNetwork<Test<ThisImage>>>;
 
 /// Run `test` with the image's composition.
 fn in_memory<R>(test: impl FnOnce(&mut InMemory<'_>) -> R) -> R {
@@ -126,9 +126,13 @@ fn in_memory_with<R>(
     let asks = Asks(counted.take_application().unwrap());
 
     // The boot's zeroes, as the image has them.
-    let place: &'static mut Places<ImageNetwork<ThisImage>, HostPort<Notify, Notify>, Ticking> =
-        Box::leak(Box::new(zeroed()));
-    let (right, _) = ImageNetworks::of(ThisImage).next();
+    let place: &'static mut Places<
+        ImageNetwork<Test<ThisImage>>,
+        HostPort<Notify, Notify>,
+        Ticking,
+    > = Box::leak(Box::new(zeroed()));
+    let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
+    let right = NetworkClaim::of(right);
     let port = HostPort::new(wire.take_second().unwrap());
     let Made { service, ends } = network(right, place, port, Ticking(0), 7).unwrap();
     let Ends { udp, tcp, counts } = ends;

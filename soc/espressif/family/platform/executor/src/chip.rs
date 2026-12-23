@@ -4,7 +4,7 @@
 //! instructions.
 
 pub(crate) use crate::binding::Binding;
-use crate::{Failure, Fault, SoftwareInterrupt};
+use crate::{Fault, SoftwareInterrupt};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart};
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
@@ -19,8 +19,6 @@ pub(crate) type Counter<P> = <P as ExecutorPlatform>::Counter;
 pub(crate) type Comparators<P> = <P as ExecutorPlatform>::Comparators;
 /// The system timer of binding `B`'s port.
 type SystemTimer<B> = crate::systimer::SystemTimer<PortOf<B>>;
-/// The comparators of a published counter, or the refused timer.
-type CounterSetup<B> = Result<Comparators<PortOf<B>>, Failure<PortOf<B>, SystemTimer<B>>>;
 
 /// The software interrupts an executor can own.
 pub(crate) const SOFTWARE_INTERRUPT_COUNT: usize = crate::task::EXECUTORS as usize;
@@ -77,10 +75,13 @@ pub(crate) fn interrupt_level() -> u8 {
 /// latch has settled within its bound ([`system_timer::check`]).
 ///
 /// # Errors
-/// A latch that does not settle returns the complete timer to its caller.
-pub(crate) fn install_counter<B: Binding>(systimer: SystemTimer<B>) -> CounterSetup<B> {
+/// [`Fault::CounterLatchStuck`]: the latch does not settle, and nothing is
+/// published.
+pub(crate) fn install_counter<B: Binding>(
+    systimer: SystemTimer<B>,
+) -> Result<Comparators<PortOf<B>>, Fault> {
     if system_timer::check(&systimer.counter).is_err() {
-        return Err(Failure::new(Fault::CounterLatchStuck, systimer));
+        return Err(Fault::CounterLatchStuck);
     }
     if B::storage().counter.set(systimer.counter).is_err() {
         Fault::CounterPublished.reset::<PortOf<B>>();

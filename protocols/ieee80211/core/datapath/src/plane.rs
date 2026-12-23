@@ -66,13 +66,14 @@ use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::{Eui48, ethernet::EthernetHeader};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
-    Contention, EdcaParameterSet, Ieee80211Capabilities, InterfaceRole, Joins, MpduLength,
-    NoBuffer, OpenGate, PortRate, Ppdu, Publish, Published, RemainingLifetime, RetryPlan,
+    Contention, EdcaParameterSet, Ieee80211Capabilities, InterfaceRole, Joins, Laying, MpduLength,
+    NotLaid, OpenGate, PortRate, Ppdu, Publish, Published, RemainingLifetime, RetryPlan,
     RxMetadata, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxQueue,
-    TxResponse, TxTypes, WindowExponent,
+    TxResponse, TxTypes, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -853,7 +854,8 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// in the order it goes, and keeps its Sequence Number, its Retry bit and
     /// its attempts. An open link's have no packet number and stay as they are.
     /// Its caller waited for every chain written under the key to end, so no
-    /// aggregate has frames of both.
+    /// aggregate has frames of both. A frame that has no buffer to be written in is
+    /// lost, and the TID's window moves past it.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3 (a packet number is used once with
     /// one temporal key) and 9.7.3 (the MPDUs of an A-MPDU have one Key ID,
@@ -863,26 +865,46 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     ///
     /// [`NotRenumbered`]: some may still have a number of the old key, and none
     /// of the queue may go.
-    pub(crate) fn renumber<'id, P, const BYTES: usize, const FRAMES: usize>(
-        &self,
+    pub(crate) fn renumber<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
         queue: QueueId<PEERS>,
         port: &mut P,
         numbers: &mut CcmpTxPacketNumber,
+        events: &mut E,
     ) -> Result<(), NotRenumbered>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
     {
         // Without a link nothing of the peer waits.
-        let Some(link) = self.link_of(queue.peer()) else {
+        let Some(linked) = self.linked_mut(queue.peer()) else {
             return Ok(());
         };
+        let header = &linked.link.header;
         let mut spent = Ok(());
-        port.rewrite(queue, |_record, mpdu| match numbers.allocate() {
-            Ok(number) => link
-                .header
-                .renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE)),
-            Err(_) => spent = Err(NotRenumbered),
+        // The oldest that still waits, and whether one was lost.
+        let mut oldest = None;
+        let mut lost = false;
+        port.rewrite(queue, |record, found| match found {
+            Waiting::Mpdu(mpdu) => {
+                oldest = oldest.or(Some(record.sequence));
+                match numbers.allocate() {
+                    Ok(number) => {
+                        header.renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE));
+                    }
+                    Err(_) => spent = Err(NotRenumbered),
+                }
+            }
+            Waiting::Lost => {
+                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                lost = true;
+            }
         });
+        if lost {
+            let tid = queue.tid();
+            let head = oldest.unwrap_or_else(|| linked.numbers.next(tid));
+            linked.passed(tid, head);
+        }
         spent
     }
 
@@ -923,10 +945,9 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// Lay the `offered` MSDU to its peer into the port as one MPDU of the
     /// port's link: its front written from the link's template, with the
     /// next sequence number of its TID and, on a protected link,
-    /// the CCMP header of `key`'s next packet number. No sequence number is
-    /// drawn for an MSDU that waits or is refused; a packet number is drawn
-    /// before the port's buffer is asked for, and one the port had no buffer
-    /// for is skipped. A frame that waits behind a chain holds its access
+    /// the CCMP header of `key`'s next packet number. The port lends a buffer first,
+    /// and both numbers are drawn as the frame is laid in it: none is
+    /// drawn for an MSDU that waits or is refused. A frame that waits behind a chain holds its access
     /// category's next publication while its peer's data `goes`.
     pub fn intake<'id, I, P, const BYTES: usize, const FRAMES: usize>(
         &mut self,
@@ -965,7 +986,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         if let (DataProtection::Ccmp(()), None) = (protection, &key) {
             return Intake::Refused(IntakeRefusal::NoKey);
         }
-        let Ok((ethernet, payload)) = EthernetHeader::parse(frame) else {
+        let Ok((_, payload)) = EthernetHeader::parse(frame) else {
             return Intake::Refused(IntakeRefusal::ShortFrame);
         };
         let mic = match protection {
@@ -973,7 +994,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
             DataProtection::Ccmp(()) => CCMP_MIC_LEN,
         };
         let prefix = header.prefix_len();
-        let mpdu = prefix.checked_add(payload.len());
+        let mpdu = prefix.get().checked_add(payload.len());
         let (Some(_), Some(length), Some(psdu)) = (
             mpdu.and_then(MpduLength::<P::Caps>::new),
             mpdu.and_then(|mpdu| Length::<BYTES>::new(mpdu).ok()),
@@ -997,45 +1018,60 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         if !others.is_empty() || port.queue(queue).waiting().get() >= linked.publication_size(tid) {
             return Intake::Wait(Waits::Queue);
         }
-        let ccmp = match (protection, key) {
-            (DataProtection::Open, _) => None,
-            (DataProtection::Ccmp(()), Some(key)) => match key.allocate() {
-                Ok(packet_number) => {
-                    Some(CcmpHeader::new(packet_number, CcmpKeyId::PAIRWISE).encode())
+        let Ok(mut room) = port.lend(queue, prefix) else {
+            return Intake::Wait(Waits::Buffers);
+        };
+        crate::mpdu::fill(&mut room, frame);
+        let link = &linked.port;
+        let numbers = &mut linked.numbers;
+        let generation = linked.generation;
+        let laid = port.lay::<I, _>(room, |queue, octets| {
+            // Its Ethernet header lies at the end of the front's octets.
+            let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
+                return Err(IntakeRefusal::ShortFrame);
+            };
+            let ethernet = EthernetHeader::from_bytes(ethernet);
+            let ccmp = match (protection, key) {
+                (DataProtection::Open, _) => None,
+                (DataProtection::Ccmp(()), Some(key)) => {
+                    let Ok(number) = key.allocate() else {
+                        return Err(IntakeRefusal::PacketNumberExhausted);
+                    };
+                    Some(CcmpHeader::new(number, CcmpKeyId::PAIRWISE).encode())
                 }
-                Err(_) => return Intake::Refused(IntakeRefusal::PacketNumberExhausted),
-            },
-            (DataProtection::Ccmp(()), None) => return Intake::Refused(IntakeRefusal::NoKey),
-        };
-        let record = Frame {
-            sequence,
-            link: linked.generation,
-            psdu,
-            admitted: now,
-            attempts: 0,
-            singles: 0,
-        };
-        let laid = port.lay::<I>(queue, &linked.port, record, |buffer| {
-            let mut front = [0_u8; FRONT];
+                (DataProtection::Ccmp(()), None) => return Err(IntakeRefusal::NoKey),
+            };
+            let sequence = numbers.counter(queue.tid()).take();
             let fields = DataHeaderFields {
                 msdu: ethernet.into(),
                 sequence_number: sequence,
-                priority: tid,
+                priority: queue.tid(),
             };
+            let mut front = [0_u8; FRONT];
             write_front(&mut front, &header, fields, ccmp);
-            // The front is flush against the end of its array: the MPDU is
-            // its last `prefix` octets, then the payload.
-            let front = front.into_iter().skip(FRONT.saturating_sub(prefix));
-            crate::mpdu::lay(buffer, front, payload);
-            length
+            // The front is flush against the end of its array, and ends with the
+            // octets it was lent.
+            for (place, octet) in octets.iter_mut().rev().zip(front.into_iter().rev()) {
+                *place = octet;
+            }
+            Ok(Laying {
+                link,
+                record: Frame {
+                    sequence,
+                    link: generation,
+                    psdu,
+                    admitted: now,
+                    attempts: 0,
+                    singles: 0,
+                },
+                length,
+            })
         });
         match laid {
-            Ok(()) => {
-                // The number the MPDU carries is drawn now that it is laid.
-                linked.numbers.counter(tid).take();
-                Intake::Taken(tid)
-            }
-            Err(NoBuffer) => Intake::Wait(Waits::Buffers),
+            Ok(()) => Intake::Taken(tid),
+            Err(NotLaid::Refused(reason)) => Intake::Refused(reason),
+            // Its link ended while the buffer was out.
+            Err(NotLaid::Disowned) => Intake::Refused(IntakeRefusal::NoLink),
         }
     }
 
@@ -1109,6 +1145,13 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         match port.publish(queue, &mut publication) {
             Published::Sent => return Attempt::Went,
             Published::Busy => return Attempt::Busy,
+            Published::Lost(record) => {
+                report(events, || DataEvent::DataLost(DataLoss::BufferLost));
+                if let Some(linked) = self.linked_mut(queue.peer()) {
+                    linked.passed(queue.tid(), record.sequence.wrapping_add(1));
+                }
+                return Attempt::Dropped;
+            }
             Published::Nothing => {}
         }
         let (loss, sequence) = match publication.head {

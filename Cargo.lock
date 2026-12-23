@@ -2842,6 +2842,7 @@ name = "oer-portable-memory-placement"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
 ]
@@ -3229,6 +3230,7 @@ version = "0.1.0"
 dependencies = [
  "embassy-futures",
  "heapless",
+ "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -3616,6 +3618,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-riscv",
+ "oer-portable-memory-placement",
  "oer-portable-memory-waker",
  "oer-portable-records-diagnostics",
  "oer-portable-records-trace",
@@ -3689,7 +3692,6 @@ dependencies = [
  "oer-soc-espressif-family-radio-phy",
  "oer-soc-espressif-family-radio-power",
  "oer-tools-test-ui-cases",
- "static_cell",
 ]
 
 [[package]]
@@ -3909,6 +3911,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
+ "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-registers-analog-i2c",
 ]

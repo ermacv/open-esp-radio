@@ -89,6 +89,8 @@ pub trait Port: Sized {
     type CpuClock: CpuClock;
     type Console;
     type CoreControl;
+    /// The cores' owner, which the installation of the core control makes.
+    type Cores;
     type Debug;
     type Resources;
     /// The watchdogs as the reset's claim splits them, not yet written.
@@ -97,14 +99,15 @@ pub trait Port: Sized {
     type ArmedWatchdogs;
     type Output;
 
-    fn install_console(console: Self::Console) -> Result<(), InitError>;
-    fn install_core_control(core: Self::CoreControl) -> Result<(), InitError>;
-    fn publish_debug_status(debug: Self::Debug) -> Result<(), InitError>;
+    fn install_console(console: Self::Console);
+    fn install_core_control(core: Self::CoreControl) -> Self::Cores;
+    fn publish_debug_status(debug: Self::Debug);
     /// Publish the interrupt observers/configuration and assemble the remaining
     /// owners after watchdog arming, the CPU clock's owner among them, at
     /// rest. No cold-start register owner is returned.
     fn finish(
         resources: Self::Resources,
+        cores: Self::Cores,
         watchdogs: Self::ArmedWatchdogs,
         cpu: CpuHz,
         cpu_clock: Self::CpuClock,
@@ -122,38 +125,19 @@ pub struct Owners<P: Port> {
     pub resources: P::Resources,
 }
 
-/// Why adoption could not install the image's platform owners.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InitError {
-    ConsoleInstalled,
-    CoreControlInstalled,
-    DebugStatusPublished,
-    /// The CPU clock is one no settle can be counted on.
-    CpuClock(UnsupportedCpuClock),
-}
-
-impl InitError {
-    /// Stable diagnostic spelling; images retain their existing report format.
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::ConsoleInstalled => "console-installed",
-            Self::CoreControlInstalled => "core-control-installed",
-            Self::DebugStatusPublished => "debug-status-published",
-            Self::CpuClock(unsupported) => unsupported.reason(),
-        }
-    }
-}
-
-/// Adopt existing clocks and install runtime owners in the original order:
-/// the CPU clock's sample, the console, the core control and the debug
-/// status, then `arm_watchdogs`, the chip's arming step, then the port's
-/// finish. This neither resets/remaps PSRAM nor starts a second cold boot.
-/// The output is hardware for a session or a staged runner, not a staged
-/// `Runtime`. A refusal before the arming leaves the watchdogs unwritten.
+/// Adopt existing clocks and install runtime owners: the core control, then
+/// `arm_watchdogs`, the chip's arming step, then the CPU clock's sample, the console
+/// and the debug status, then the port's finish. This neither resets/remaps PSRAM nor
+/// starts a second cold boot. The output is hardware for a session or a staged runner,
+/// not a staged `Runtime`.
+///
+/// # Errors
+/// [`UnsupportedCpuClock`]. The chip can be reset by then and its watchdog is armed, so
+/// a refusal never ends in a halt.
 pub fn initialize<P: Port>(
     owners: Owners<P>,
     arm_watchdogs: impl FnOnce(P::Watchdogs) -> P::ArmedWatchdogs,
-) -> Result<P::Output, InitError> {
+) -> Result<P::Output, UnsupportedCpuClock> {
     let Owners {
         cpu_clock,
         console,
@@ -162,12 +146,14 @@ pub fn initialize<P: Port>(
         watchdogs,
         resources,
     } = owners;
-    let cpu = adopt_cpu_clock(&cpu_clock).map_err(InitError::CpuClock)?;
-    P::install_console(console)?;
-    P::install_core_control(core_control)?;
-    P::publish_debug_status(debug)?;
+    // First what a refusal below needs: the words its fatal path resets the chip with,
+    // and a watchdog that does it where they do not.
+    let cores = P::install_core_control(core_control);
     let watchdogs = arm_watchdogs(watchdogs);
-    Ok(P::finish(resources, watchdogs, cpu, cpu_clock))
+    let cpu = adopt_cpu_clock(&cpu_clock)?;
+    P::install_console(console);
+    P::publish_debug_status(debug);
+    Ok(P::finish(resources, cores, watchdogs, cpu, cpu_clock))
 }
 
 #[cfg(test)]

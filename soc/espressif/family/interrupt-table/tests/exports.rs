@@ -132,7 +132,7 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
         ),
         (
             "direct-proof",
-            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<TimerIrq> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
+            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<TimerIrq, TimerToken> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
         ),
         (
             "direct-vector",

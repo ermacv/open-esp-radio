@@ -17,11 +17,11 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduCapabilities, AmpduLengthTable, AmpduRate, BackoffDraw,
     BackoffSource, BlockAckReport, ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet,
-    GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PhyFormat,
-    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueNow,
-    RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
-    Settlement, SingleEnd, SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca,
-    TxOutcome, TxPort, TxTypes,
+    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer,
+    NotLaid, OpenGate, PhyFormat, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection,
+    Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan,
+    RetryStage, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
+    SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
@@ -51,7 +51,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Book, Chain, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Port as BookPort,
-    Settled as ChainSettled,
+    Room, Settled as ChainSettled,
 };
 
 const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
@@ -211,6 +211,7 @@ impl<C, S, A> DeviceTypes for Model<C, S, A> {
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
+    type Memory = Vec<u8>;
     type Laid = ();
 }
 
@@ -251,17 +252,23 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
     fn lay<I: InterfaceRole>(
         &mut self,
         buffer: Index<BUFFERS>,
+        memory: &mut Vec<u8>,
         _link: &(),
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
+        length: Length<BYTES>,
     ) {
-        let bytes = buffer.slot(&mut self.buffers);
-        *bytes = [0; BYTES];
-        *buffer.slot(&mut self.lengths) = write(bytes).get();
+        buffer.slot(&mut self.buffers).copy_from_slice(memory);
+        *buffer.slot(&mut self.lengths) = length.get();
     }
 
-    fn rewrite(&mut self, (buffer, ()): (Index<BUFFERS>, ()), write: impl FnOnce(&mut [u8])) {
+    fn rewrite(
+        &mut self,
+        (buffer, ()): (Index<BUFFERS>, ()),
+        memory: &mut Vec<u8>,
+        write: impl FnOnce(&mut [u8]),
+    ) {
         let length = buffer.read(&self.lengths);
-        write(&mut buffer.slot(&mut self.buffers)[..length]);
+        write(&mut memory[..length]);
+        buffer.slot(&mut self.buffers).copy_from_slice(memory);
     }
 }
 
@@ -332,7 +339,7 @@ type Chips<'id> =
 /// The plane's transmit side: the book and the device lent together, with
 /// the capabilities and the layout of the model's installation.
 struct Transmit<'a, 'id> {
-    book: BookPort<'a, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
+    book: BookPort<'a, QueueId<1>, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
     brand: PhantomData<Plans<'id>>,
 }
 
@@ -343,6 +350,7 @@ impl<'id> PortBase<'id> for Transmit<'_, 'id> {
 
 impl TxTypes for Transmit<'_, '_> {
     type Link<I: InterfaceRole> = ();
+    type Room = Room<Vec<u8>, BUFFERS>;
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -358,20 +366,38 @@ impl<'id>
         BUFFERS,
     > for Transmit<'_, 'id>
 {
-    fn lay<I: InterfaceRole>(
-        &mut self,
-        queue: QueueId<1>,
-        link: &(),
-        record: Frame,
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
-    ) -> Result<(), NoBuffer> {
-        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I>(
+    fn lend(&mut self, queue: QueueId<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lend(
             &mut self.book,
             queue,
-            link,
-            record,
+            front,
+        )
+    }
+
+    fn lay<'l, I: InterfaceRole, T>(
+        &mut self,
+        room: Self::Room,
+        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<'l, (), Frame, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>> {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I, T>(
+            &mut self.book,
+            room,
             write,
         )
+    }
+
+    fn unused(&mut self, room: Self::Room) {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::unused(
+            &mut self.book,
+            room,
+        );
+    }
+
+    fn disown(&mut self, queue: QueueId<1>) {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::disown(
+            &mut self.book,
+            queue,
+        );
     }
 
     fn publish<K: Ieee80211Capabilities>(
@@ -383,7 +409,7 @@ impl<'id>
             AggregatePlan<'id, ModelCaps>,
             K,
         >,
-    ) -> Published {
+    ) -> Published<Frame> {
         self.book.publish(queue, publication)
     }
 
@@ -422,7 +448,7 @@ impl<'id>
         )
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Frame, &mut [u8])) {
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Frame, Waiting<'_>)) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
             &mut self.book,
             queue,
@@ -615,7 +641,12 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             };
             let mut place = MaybeUninit::uninit();
             let hardware = ByCategory::from_fn(queue_of);
-            let book = Book::<Frame, (), BUFFERS, QUEUES, TIDS>::place(&mut place, hardware);
+            let book = Book::<QueueId<1>, Frame, Vec<u8>, (), BUFFERS, QUEUES, TIDS>::place(
+                &mut place, hardware,
+            );
+            for at in Index::<BUFFERS>::every() {
+                book.give(at, vec![0; BYTES]);
+            }
             let mut device = Chips::new();
             let tx = Transmit {
                 book: BookPort {

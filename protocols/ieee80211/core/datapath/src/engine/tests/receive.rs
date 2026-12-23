@@ -1773,6 +1773,11 @@ fn a_retry_beside_its_waiting_frame<'id>(
         ..RxRefusals::default()
     };
     assert_eq!(refusals(&mut *engine), expected);
+    assert_eq!(
+        around.port.places_held(),
+        2,
+        "the network has the two, and both retries went back"
+    );
 }
 
 /// A retry heard before the first of it is taken, both behind a hole, passes the

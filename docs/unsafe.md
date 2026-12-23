@@ -237,14 +237,22 @@ construction. The proof is neither `Send` nor `Sync`, so it stays on its hart.
 
 ### Places and hand-overs: `portable/memory`
 
-These blocks argue from their own fields alone. A state word says who may reach
-the value now, and the private fields let nobody else write it.
+These blocks argue from their own fields alone, or from a right given by value. A
+state word says who may reach the value now, and the private fields let nobody else
+write it.
 
-- `placement::ClaimCell`: one value, installed once, lent to one holder at a
-  time. The one that wins the exchange from `FREE` has the only `&mut`; another
-  is refused and never waits.
-- `placement::OnceValue`: written by the one that claims it, read after its
-  release by all; until then a reader finds nothing.
+- `placement::Right`: a program's series of rights begins once (`Rights::begin`,
+  which the PAC's one claim of the chip calls) and gives each right once, so a right
+  is a value of which there is one (`Single`).
+- `placement::Place`: memory that names its right. The right is given up for the
+  memory, so the place is opened once and holds no flag.
+- `placement::ClaimCell`: one value, lent to one holder at a time. A cell that names
+  a `Single` type is filled for a value of it, which is given up: nobody fills it
+  twice, and it refuses nothing. One that names none is installed by the first that
+  asks. The one that wins the exchange from `FREE` has the only `&mut`; another is
+  refused and never waits.
+- `placement::OnceValue`: written by the one that has its `Single` value, or that
+  claims it, and read after its release by all; until then a reader finds nothing.
 - `placement::Occupied`: a filled place. Its unique borrow of the place proves
   that the place holds the value, and only its end gives the place back empty.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
@@ -303,6 +311,9 @@ the table has no operation, so no code can call it; what the table's macro must
 call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 `unsafe fn`.
 
+- An entry's token exists once: the table makes its tokens for the program's one
+  right to them. The token is the right to its entry's cell (`Single`), so
+  `Router::bind` fills the cell and refuses nothing.
 - A vector reaches its entry's part and the witness of the call,
   `Here<'_, E>`, which lives as long as the call. The witness proves the hart:
   only that hart's table, made from the facts, names the vector.

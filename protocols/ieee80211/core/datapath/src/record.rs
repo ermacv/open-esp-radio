@@ -389,6 +389,46 @@ where
     T: FnMut(QueueId<PEERS>) -> Option<u16>,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
+        self.settled(record, BufferIs::Here)
+    }
+
+    fn lost(&mut self, record: &mut Frame) {
+        // It leaves whatever is answered.
+        let _: Delivery = self.settled(record, BufferIs::Lost);
+    }
+
+    fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
+        // A transmission of the frame went without its ACK: its next send
+        // is a retransmission (IEEE Std 802.11-2020, 9.2.4.1.6). A frame
+        // whose MPDU never reached the air (a CTS timeout before it) goes
+        // as it was. The MPDU the book lends holds its two Frame Control
+        // octets; a shorter one keeps what it holds.
+        if record.reached_air()
+            && let Some(field) = mpdu.first_chunk_mut::<2>()
+        {
+            set_retry_bit(field);
+        }
+    }
+}
+
+/// Where the buffer of a chain's frame is, which its port says.
+#[derive(Clone, Copy)]
+enum BufferIs {
+    /// The port's: the frame may be kept.
+    Here,
+    /// Not the port's: the frame leaves, delivered or lost.
+    Lost,
+}
+
+impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
+where
+    Caps: Ieee80211Capabilities,
+    E: EventSink<DataEvent>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
+    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+{
+    /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
+    fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
         let tally = &mut self.tally;
         let position = tally.went;
         tally.went = tally.went.saturating_add(1);
@@ -479,6 +519,10 @@ where
                 .is_none_or(|retry| record.attempts >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
         };
+        let loss = loss.or(match buffer {
+            BufferIs::Here => None,
+            BufferIs::Lost => Some(DataLoss::BufferLost),
+        });
         match loss {
             Some(loss) => {
                 report(self.events, || DataEvent::DataLost(loss));
@@ -491,19 +535,6 @@ where
                 tally.moves = tally.moves.kept(record.sequence);
                 Delivery::Kept
             }
-        }
-    }
-
-    fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
-        // A transmission of the frame went without its ACK: its next send
-        // is a retransmission (IEEE Std 802.11-2020, 9.2.4.1.6). A frame
-        // whose MPDU never reached the air (a CTS timeout before it) goes
-        // as it was. The MPDU the book lends holds its two Frame Control
-        // octets; a shorter one keeps what it holds.
-        if record.reached_air()
-            && let Some(field) = mpdu.first_chunk_mut::<2>()
-        {
-            set_retry_bit(field);
         }
     }
 }

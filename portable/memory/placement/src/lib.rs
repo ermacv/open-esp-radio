@@ -6,7 +6,8 @@
 //! This crate knows of no chip, executor, network stack or allocator; crates
 //! above use its safe capabilities alone. [`zeroed`] gives
 //! statics in regions the boot zeroes an initializer that is all zero bytes;
-//! [`ClaimCell`] lends one value to one holder at a time, without waiting,
+//! [`Place`] gives a static's memory once, for the program's one right to it
+//! ([`Rights`]). [`ClaimCell`] lends one value to one holder at a time, without waiting,
 //! until one keeps it for good.
 //! [`OnceValue`] is written once and lends its value from then on.
 //! [`retained`] holds records in memory
@@ -21,8 +22,12 @@ mod claim_cell;
 mod occupied;
 mod once_value;
 pub mod retained;
+mod right;
 pub mod zeroed;
 
-pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
+pub use claim_cell::{Asked, Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use occupied::Occupied;
 pub use once_value::OnceValue;
+#[cfg(any(test, feature = "test-support"))]
+pub use right::Test;
+pub use right::{Next, Place, Placed, Program, Right, Rights, Single};

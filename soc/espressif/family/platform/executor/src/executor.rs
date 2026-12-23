@@ -3,7 +3,7 @@ use core::{marker::PhantomData, task::Context};
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 use oer_soc_espressif_family_interrupt_table::signal::SignalList;
 
-use crate::{Failure, Fault};
+use crate::Fault;
 use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, Here, SourceNumber,
@@ -179,14 +179,11 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// image's interrupt table, whose entry names
     /// [`wake_handler::<B, SWI, _>`](wake_handler) on this core. `init`
     /// starts the first tasks; every root is ready for the first round
-    /// ([`Roots`](crate::task::Roots), `()` for none).
-    ///
-    /// # Errors
-    /// A refused route returns its token and part in quarantine. A foreign
+    /// ([`Roots`](crate::task::Roots), `()` for none). It never returns. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
     #[expect(
         clippy::infinite_loop,
-        reason = "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal"
+        reason = "the executor runs for good; `Infallible` says so to a caller, as `!` is a terminal path's"
     )]
     pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
@@ -196,10 +193,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         part: W::Part,
         mut roots: R,
         init: impl FnOnce(&Spawner<T>),
-    ) -> Result<
-        core::convert::Infallible,
-        Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<W>>,
-    >
+    ) -> core::convert::Infallible
     where
         Self: SignalExecutor,
         T: Tasks<Binding = B, Mode = Thread>,
@@ -220,9 +214,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         };
         crate::hart_binding::check::<H, W>();
         let _ = (self.not_send, self.binding);
-        let _bound = router
-            .bind(wake, part)
-            .map_err(|held| Failure::new(Fault::binding(&held), held))?;
+        crate::hart_binding::unasked(router.bind(wake, part));
         claim_core::<B>(SWI);
         init(&Spawner::new());
         let ready = const { SoftwareInterrupt::constant::<SWI>() }.at(&READY);
@@ -327,19 +319,15 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
     /// another handler, or another set's round, fails to compile. Signal declarations check their
     /// direction from the table entries. The spawner starts `T`'s tasks.
     ///
-    /// # Errors
-    /// A refused route returns its token and part in quarantine. A foreign
-    /// hart's entry fails at compile time; duplicate startup records a fault.
+    /// A foreign hart's entry fails at compile time; duplicate startup records a
+    /// fault.
     pub fn start<T, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
         router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
-    ) -> Result<
-        Spawner<T>,
-        Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<W>>,
-    >
+    ) -> Spawner<T>
     where
         T: Tasks<Binding = B, Mode = InterruptMode>,
         W: oer_soc_espressif_family_interrupt_table::ExecutorEntry<Handler = Round<T>>
@@ -366,10 +354,8 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
         // ORDERING: Release: the core's claim above is seen by a round or a
         // pend on any hart whose `Acquire` load finds `true`.
         INTERRUPT_MODE[usize::from(SWI)].store(true, Ordering::Release);
-        let _bound = router
-            .bind(wake, part)
-            .map_err(|held| Failure::new(Fault::binding(&held), held))?;
-        Ok(Spawner::new())
+        crate::hart_binding::unasked(router.bind(wake, part));
+        Spawner::new()
     }
 }
 

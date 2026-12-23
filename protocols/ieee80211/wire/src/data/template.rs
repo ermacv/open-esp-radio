@@ -10,6 +10,7 @@ use crate::frame::{DataDirection, MacHeader, QosAckPolicy, QosControl};
 use crate::qos::WmmUserPriority;
 use crate::security::LinkProtection;
 use crate::sequence::SequenceNumber;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
 /// The prefix of every data MPDU of one link: the MAC header, the CCMP
@@ -133,16 +134,18 @@ impl DataHeaderTemplate {
         IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
     /// The length of the prefix [`Self::write_before`] writes.
-    pub const fn prefix_len(&self) -> usize {
+    pub const fn prefix_len(&self) -> Length<{ Self::MAX_PREFIX_LEN }> {
         const LEGACY_OPEN: usize = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const QOS_OPEN: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const LEGACY_CCMP: usize =
             IEEE80211_LEGACY_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         match (self.peer_qos(), self.protection) {
-            (PeerQos::NonQos, LinkProtection::Open) => LEGACY_OPEN,
-            (PeerQos::Qos, LinkProtection::Open) => QOS_OPEN,
-            (PeerQos::NonQos, LinkProtection::Ccmp) => LEGACY_CCMP,
-            (PeerQos::Qos, LinkProtection::Ccmp) => Self::MAX_PREFIX_LEN,
+            (PeerQos::NonQos, LinkProtection::Open) => Length::constant::<LEGACY_OPEN>(),
+            (PeerQos::Qos, LinkProtection::Open) => Length::constant::<QOS_OPEN>(),
+            (PeerQos::NonQos, LinkProtection::Ccmp) => Length::constant::<LEGACY_CCMP>(),
+            (PeerQos::Qos, LinkProtection::Ccmp) => {
+                Length::constant::<{ DataHeaderTemplate::MAX_PREFIX_LEN }>()
+            }
         }
     }
 
@@ -204,7 +207,7 @@ impl DataHeaderTemplate {
             }
         }
         // The prefix is at most `MAX_PREFIX_LEN`, which `N` holds.
-        let at = N.saturating_sub(self.prefix_len());
+        let at = N.saturating_sub(self.prefix_len().get());
         let header = self.header(fields);
         let octets = self.octets(&header, fields.msdu.ether_type);
         for (place, octet) in headroom.iter_mut().skip(at).zip(octets) {
@@ -223,6 +226,7 @@ impl DataHeaderTemplate {
         // The CCMP header lies between the MAC header and LLC/SNAP.
         let at = self
             .prefix_len()
+            .get()
             .saturating_sub(CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN);
         for (place, octet) in mpdu.iter_mut().skip(at).zip(ccmp.encode()) {
             *place = octet;
@@ -359,7 +363,7 @@ mod tests {
                         let length = encoded(peer_qos, protection, fields, &mut expected);
                         let mut written = [0xee; 64];
                         let header = template.write_before(fields, &mut written);
-                        assert_eq!(template.prefix_len(), length);
+                        assert_eq!(template.prefix_len().get(), length);
                         assert_eq!(written[64 - length..], expected[..length]);
                         assert!(written[..64 - length].iter().all(|octet| *octet == 0xee));
                         // The returned header is the one decoded from the
@@ -413,7 +417,7 @@ mod tests {
         for (peer_qos, protection) in MODES {
             let template =
                 DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
-            let length = template.prefix_len();
+            let length = template.prefix_len().get();
             assert!(length <= DataHeaderTemplate::MAX_PREFIX_LEN);
             let fields = DataHeaderFields {
                 msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::new(0x0800)),

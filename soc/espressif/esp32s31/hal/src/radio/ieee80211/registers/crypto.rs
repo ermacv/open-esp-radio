@@ -535,6 +535,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     }
 
     /// Invalidate and zero all ten words of one hardware key entry.
+    /// The MAC takes a key as a frame begins: a frame that runs at the clear
+    /// still lands after it as plain text, and one that begins later does not
+    /// land (HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223).
     pub fn clear_mac_key_entry(&mut self, index: MacKeyEntryIndex) {
         let control = &mut self.mac.wifi_mac_crypto_control;
         let mut validity = key_entry_validity(control);

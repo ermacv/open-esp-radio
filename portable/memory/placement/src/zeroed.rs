@@ -118,6 +118,11 @@ impl<T> ZeroedStatic<T> {
 /// ```
 pub struct Sole<T: 'static>(&'static T);
 
+// It is sent as the value is: a second one would stay behind on the thread the
+// value left, and a value that stays on its thread stays with it.
+oer_portable_values_bounded::lacks!(Sole<()>: Clone, Copy);
+oer_portable_values_bounded::lacks!(Sole<*mut ()>: Send);
+
 #[expect(unsafe_code, reason = "the one reference goes where its value may")]
 // SAFETY: a `Sole` is made only by its static's one claim and is neither
 // `Clone` nor `Copy`; `deref` lends no longer than it is borrowed, and

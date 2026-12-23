@@ -188,6 +188,8 @@ pub trait SecondaryStart: Platform {
     /// interrupt controller's parts, inert until the hart makes its
     /// controller from them.
     type Interrupts: Send;
+    /// The proof that code runs on the hart whose grant this platform releases.
+    type OnHart;
     /// A secondary hart's interrupt controller, which only that hart makes
     /// and which never leaves it.
     type Controller;
@@ -223,23 +225,10 @@ pub trait SecondaryStart: Platform {
     /// Move the released hart's interrupt grant out, once; `None` after.
     fn interrupts(released: &mut Self::Released) -> Option<Self::Interrupts>;
 
-    /// Make the hart's interrupt controller from its grant, on the hart
-    /// itself: its local controller is reachable only from its own hart.
-    ///
-    /// # Errors
-    ///
-    /// [`ForeignHart`] on another hart than the grant's; nothing is written.
-    fn controller(interrupts: Self::Interrupts) -> Result<Self::Controller, ForeignHart>;
-}
-
-/// An interrupt grant made into a controller on another hart than its own:
-/// its local controller's words would reach the running hart's controller.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ForeignHart {
-    /// The hart that ran the call.
-    pub actual: usize,
-    /// The grant's hart.
-    pub expected: usize,
+    /// Make the hart's interrupt controller from its grant, for the proof that
+    /// the code runs on that hart: its local controller is reachable only from
+    /// its own hart.
+    fn controller(interrupts: Self::Interrupts, hart: Self::OnHart) -> Self::Controller;
 }
 
 /// The executor's platform: the source identities of the software
