@@ -22,6 +22,7 @@ use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 
 use bytemuck::Zeroable;
+
 /// Whose a right is: invariant, so no other's stands for it.
 type Of<N> = PhantomData<fn(N) -> N>;
 

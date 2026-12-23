@@ -47,6 +47,7 @@ use core::{
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
+
 /// The executor field of a level waker's crossed-wake fault: no executor's.
 #[cfg(feature = "chip")]
 const LEVEL_TASK: u8 = u8::MAX;
