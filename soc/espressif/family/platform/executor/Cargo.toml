@@ -20,6 +20,7 @@ chip = [
 
 [dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-records-contracts-observer = { path = "../../../../../portable/records/contracts/observer" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 static_cell = "2.1.1"

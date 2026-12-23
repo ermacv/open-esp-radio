@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use crate::note::Note;
 use crate::record::{self, EncodeError, MAX_PAYLOAD, PreviousPanic, Record};
-use oer_portable_records_trace::Event;
+use oer_portable_records_contracts_observer::Event;
 
 pub const PREFIX: &[u8] = b"OER-DIAG:01";
 

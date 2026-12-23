@@ -231,13 +231,17 @@ impl<B: Binding> Waits for B {
         Duration::from_micros(now::<B>())
     }
     fn register(at: Duration, task: TaskId) -> Registration {
-        register::<B, _>(at.as_micros(), task, &oer_portable_records_trace::Noop)
+        register::<B, _>(
+            at.as_micros(),
+            task,
+            &oer_portable_records_contracts_observer::Noop,
+        )
     }
 }
 
 /// Register `task`'s deadline `at` in its executor's queue, in that executor's
 /// context alone.
-fn register<B: Binding, O: oer_portable_records_trace::Observer>(
+fn register<B: Binding, O: oer_portable_records_contracts_observer::Observer>(
     at: u64,
     task: TaskId,
     observer: &O,
@@ -498,7 +502,7 @@ fn mark(swi: SoftwareInterrupt) -> impl FnMut(u8) {
 
 /// After `slot`'s queue changed: program its comparator (the writer) or
 /// publish its next deadline to the writer.
-fn rearm<B: Binding, O: oer_portable_records_trace::Observer>(
+fn rearm<B: Binding, O: oer_portable_records_contracts_observer::Observer>(
     swi: SoftwareInterrupt,
     assignment: Assignment,
     slot: &mut Slot,
@@ -549,7 +553,7 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
     #[cfg(oer_trace)]
     let observer = T::observer();
     #[cfg(not(oer_trace))]
-    let observer = oer_portable_records_trace::Noop;
+    let observer = oer_portable_records_contracts_observer::Noop;
     let _ = with_slot::<B, _>(swi, |slot| {
         // ORDERING: AcqRel, stronger than it needs: the flag carries only
         // itself (the alarm fired, for the trace); the queue's deadlines are
@@ -626,8 +630,8 @@ where
     }
 }
 
-impl<B: Binding, O: oer_portable_records_trace::Observer + Send + Sync + 'static> Driver
-    for TimeDriver<B, O>
+impl<B: Binding, O: oer_portable_records_contracts_observer::Observer + Send + Sync + 'static>
+    Driver for TimeDriver<B, O>
 {
     #[inline]
     fn now(&self) -> u64 {
@@ -638,7 +642,7 @@ impl<B: Binding, O: oer_portable_records_trace::Observer + Send + Sync + 'static
         #[cfg(oer_trace)]
         let observer = &self.observer;
         #[cfg(not(oer_trace))]
-        let observer = &oer_portable_records_trace::Noop;
+        let observer = &oer_portable_records_contracts_observer::Noop;
         schedule::<B>(waker, |task| register::<B, _>(at, task, observer));
     }
 }

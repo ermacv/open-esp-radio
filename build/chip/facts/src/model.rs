@@ -1249,13 +1249,25 @@ pub struct Part {
 }
 
 /// The `[module]` table: the module that carries the part, with the
-/// devices it fits (its flash).
+/// devices it fits (its flash) and its antenna.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Module {
     pub name: String,
     #[serde(default)]
     pub devices: Vec<LayerDevice>,
+    /// The antenna its radio's power limits count with; none for a module
+    /// whose facts name no gain.
+    #[serde(default)]
+    pub antenna: Option<Antenna>,
+}
+
+/// The `[module.antenna]` table: the antenna the module is used with.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Antenna {
+    /// Its gain over an isotropic antenna, in hundredths of a dBi.
+    pub gain_mbi: i32,
 }
 
 /// The `[board]` table: the board that carries the module, with the

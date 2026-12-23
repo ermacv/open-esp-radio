@@ -115,6 +115,17 @@ pub fn flash_capacity(facts: &Facts) -> Result<String> {
     Ok(format!("{bytes}u32\n"))
 }
 
+/// The module's antenna gain in hundredths of a dBi (`[module.antenna]`), as
+/// the board's crate `include!`s it: an `i32` literal.
+pub fn antenna_gain(facts: &Facts) -> Result<String> {
+    let antenna = facts
+        .module
+        .as_ref()
+        .and_then(|module| module.antenna)
+        .ok_or_else(|| format!("{}: the power limits need the module's antenna", facts.id))?;
+    Ok(format!("{}i32\n", antenna.gain_mbi))
+}
+
 /// The flash offset the bootstrap's XIP window base shows, as the
 /// bootstrap's `include!` reads it (a `u32` literal), and the tracked file
 /// it is read from: the application partition of the chip's partition
@@ -783,6 +794,18 @@ mod tests {
         assert!(flash_capacity(&facts).is_err());
         facts.module = None;
         assert!(flash_capacity(&facts).is_err());
+    }
+
+    #[test]
+    fn the_antenna_gain_is_the_module_s_and_is_never_made_up() {
+        let mut facts = tracked("esp32s31");
+        facts.module.as_mut().unwrap().antenna =
+            Some(oer_build_chip_facts::Antenna { gain_mbi: -40 });
+        assert_eq!(antenna_gain(&facts).unwrap(), "-40i32\n");
+        facts.module.as_mut().unwrap().antenna = None;
+        assert!(antenna_gain(&facts).is_err());
+        facts.module = None;
+        assert!(antenna_gain(&facts).is_err());
     }
 
     #[test]
