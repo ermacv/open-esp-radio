@@ -901,11 +901,7 @@ for the owner and the handler, with the sample and its acknowledgement.
 A shared part asks for `copy` itself: it is not what every shared part becomes
 (an executor's software line is shared, and its one value is what the executor
 takes). A copy is harmless because its reads have no effect and its stores
-change nothing another holder relies on: a clear by ones of what it has read. A
-raw word with a store of its own is therefore no word of a copied part. The
-store is the owner's division's, and the shared division reads the word through
-`observes`: a reading without an effect of a word another part holds. A unit's
-division may observe so; a shared part of the policy observes nothing.
+change nothing another holder relies on: a clear by ones of what it has read.
 
 Two holders that sample at once may both report one event. It does not happen
 where the owner clears only while the handler's line is closed, which its driver
