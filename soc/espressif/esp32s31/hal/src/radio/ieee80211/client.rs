@@ -257,8 +257,8 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 }
 
 /// MEASURE: the words about a reset, eight starts of twelve.
-pub static MEASURE: [core::sync::atomic::AtomicU32; 100] =
-    [const { core::sync::atomic::AtomicU32::new(0) }; 100];
+pub static MEASURE: [core::sync::atomic::AtomicU32; 61] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 61];
 
 /// MEASURE: a word.
 pub fn measure_word(at: u32) -> u32 {

@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
 /// The most power, clock and reset words one reading of them holds.
-pub(crate) const POWER_READINGS: usize = 140;
+pub(crate) const POWER_READINGS: usize = 96;
 
 /// The power, clock and reset words of one point.
 pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
