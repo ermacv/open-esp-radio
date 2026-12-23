@@ -294,7 +294,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     let host = start.take();
     let mut observing = (oer_hil_agent::profile::served(host.sampler), Observing);
     let mut commanding = (NoCommand, host.owner);
-    match oer_hil_agent::serve::<_, Requests, _, _, _>(
+    // Pinned where it is made: awaited by value it would cross this poll's frame.
+    match core::pin::pin!(oer_hil_agent::serve::<_, Requests, _, _, _>(
         host.console,
         host.boot,
         host.records,
@@ -305,7 +306,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
             commander: &mut commanding,
         },
         Ended::Console,
-    )
+    ))
     .await
     {
         Err(Ended::Console) => fail(name!("console"; 32)),
