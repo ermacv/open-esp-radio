@@ -4,8 +4,10 @@
 //! instructions.
 
 pub(crate) use crate::binding::Binding;
+use core::num::NonZeroU64;
+
 use crate::{Fault, SoftwareInterrupt};
-use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart};
+use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, InvalidHart};
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 
@@ -29,10 +31,16 @@ pub(crate) fn current_core<B: Binding>() -> usize {
     current_hart::<B>().get()
 }
 
+/// The hart the architectural ID names. An ID no word of 32 bits holds names none.
+#[inline(always)]
+fn running_hart() -> Result<Hart, InvalidHart> {
+    Hart::new(u32::try_from(oer_portable_machine_riscv::hart_id()).unwrap_or(u32::MAX))
+}
+
 /// Validate the architectural ID before selecting any per-hart state.
 #[inline(always)]
 pub(crate) fn current_hart<B: Binding>() -> Hart {
-    match Hart::new(oer_portable_machine_riscv::hart_id() as u32) {
+    match running_hart() {
         Ok(hart) => hart,
         Err(_fault) => {
             // HW_PANIC_SOURCE: invalid-hart
@@ -58,7 +66,7 @@ pub(crate) fn current_hart<B: Binding>() -> Hart {
 /// round and pend validates the hart through [`current_hart`] first.
 #[inline(always)]
 pub(crate) fn checked_hart() -> Option<Hart> {
-    Hart::new(oer_portable_machine_riscv::hart_id() as u32).ok()
+    running_hart().ok()
 }
 
 /// The interrupt level the caller runs at: the CLIC's `mintstatus.mil`,
@@ -98,7 +106,12 @@ pub(crate) fn install_counter<B: Binding>(
 pub(crate) fn now<B: Binding>() -> u64 {
     B::storage().counter.get().map_or(0, |counter| {
         system_timer::read(counter).unwrap_or_else(|unverified| unverified.floor)
-            / PortOf::<B>::TICKS_PER_MICROSECOND
+            / const {
+                match NonZeroU64::new(PortOf::<B>::TICKS_PER_MICROSECOND) {
+                    Some(ticks) => ticks,
+                    None => panic!("a microsecond is a tick of the counter or more"),
+                }
+            }
     })
 }
 

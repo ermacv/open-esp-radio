@@ -31,6 +31,18 @@ impl Phase {
     }
 }
 
+/// The kind of `executor`'s `phase`: the platform's 64 to 95. A wider pair, which none
+/// of the crate's callers makes, wraps.
+const fn kind(executor: u8, phase: u8) -> Kind {
+    Kind::new(
+        Domain::Platform,
+        executor
+            .wrapping_mul(8)
+            .wrapping_add(phase)
+            .wrapping_add(64),
+    )
+}
+
 /// The event kind carries the bounded executor and phase; both payload words
 /// remain available for timestamps. Platform kinds 64..95 are reserved here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,7 +57,7 @@ impl<const E: u8, const P: u8> Event for Timer<E, P> {
         if E >= 4 || P >= 8 {
             panic!("timer event context is bounded");
         }
-        Kind::new(Domain::Platform, 64 + E * 8 + P)
+        kind(E, P)
     };
     const CHANNEL: Channel = <super::Activity as Event>::CHANNEL;
     fn encode(&self) -> [u32; 2] {
@@ -77,7 +89,7 @@ impl Observation {
         // Compare complete kinds: another domain's equal local code is not ours.
         (0..4).find_map(|executor| {
             (0..8).find_map(|phase| {
-                if E::KIND != Kind::new(Domain::Platform, 64 + executor * 8 + phase) {
+                if E::KIND != kind(executor, phase) {
                     return None;
                 }
                 let [at_micros, value] = event.encode();

@@ -45,6 +45,7 @@ mod manifest;
 pub mod panic_budget;
 pub mod probe;
 pub mod sizes;
+mod stack_reviews;
 mod stacks;
 pub mod staged;
 mod strict;
@@ -158,6 +159,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     let installed = installed_trap::declared(parent, &spec.root, &spec.application.package)?;
+    let reviews = stack_reviews::declared(parent, &spec.root, &spec.application.package)?;
     // The bundle's output is this build's alone; the host's file system
     // holds it.
     let lease = exclusion::lease(&spec.output)?;
@@ -178,6 +180,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
             harts: &harts,
             stacks: &stacks,
             installed: &installed,
+            reviews: &reviews,
             panics: &panics,
             hot,
         },

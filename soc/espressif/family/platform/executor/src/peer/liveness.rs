@@ -163,18 +163,15 @@ impl LivenessError {
                 deadline,
                 completed,
             }) => {
-                let micros = deadline.as_micros();
+                let [low, high] = crate::words::halves(deadline.as_micros());
                 (
                     FaultReason::LivenessOverdue,
-                    [sequence, micros as u32, (micros >> 32) as u32, completed],
+                    [sequence, low, high, completed],
                 )
             }
             Self::RequestOverdue(RequestOverdue { channel, deadline }) => {
-                let micros = deadline.as_micros();
-                (
-                    FaultReason::PeerUnanswered,
-                    [channel, micros as u32, (micros >> 32) as u32, 2],
-                )
+                let [low, high] = crate::words::halves(deadline.as_micros());
+                (FaultReason::PeerUnanswered, [channel, low, high, 2])
             }
             Self::Foreign(_) => (FaultReason::SignalContext, [0, 0, 0, 0]),
             Self::Occupied { sequence } => (FaultReason::LivenessBroken, [1, sequence, 0, 0]),

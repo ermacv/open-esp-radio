@@ -752,6 +752,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 stack_guard: oer_build_chip_profile::policy::StackGuard::Placed,
                 hot: None,
                 installed_traps: Vec::new(),
+                stack_reviews: Vec::new(),
             })
             .unwrap()
             .as_bytes(),
@@ -837,6 +838,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 stack_guard: oer_build_chip_profile::policy::StackGuard::Placed,
                 hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
                 installed_traps: Vec::new(),
+                stack_reviews: Vec::new(),
             })
             .unwrap()
             .as_bytes(),

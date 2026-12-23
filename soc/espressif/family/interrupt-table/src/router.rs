@@ -231,7 +231,7 @@ const fn nth<V: Copy>(all: &[V], n: usize) -> Option<V> {
             return Some(*first);
         }
         rest = tail;
-        at += 1;
+        at = at.wrapping_add(1);
     }
     None
 }

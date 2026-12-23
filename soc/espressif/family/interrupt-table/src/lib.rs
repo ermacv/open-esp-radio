@@ -1,7 +1,3 @@
-#![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the start of every program without a radio"
-)]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
 //! handler class, declared once with [`interrupt_table!`].
@@ -60,10 +56,6 @@
 //! enable_timer_interrupt(&bound);
 //! ```
 #![no_std]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the start of every program without a radio"
-)]
 
 mod context_cell;
 mod execution_context;
@@ -179,7 +171,7 @@ const _: () = {
     if offset_of!(Binding, handler) != 8 {
         panic!("a binding's handler is at byte 8")
     }
-    if size_of::<Binding>() != 8 + size_of::<usize>() {
+    if size_of::<Binding>() != size_of::<usize>().wrapping_add(8) {
         panic!("a binding is eight bytes and a handler word")
     }
 };
@@ -219,7 +211,7 @@ const _: () = {
     if offset_of!(TaskBinding, handler) != size_of::<usize>() {
         panic!("a level task's handler is its second word")
     }
-    if size_of::<TaskBinding>() != 2 * size_of::<usize>() {
+    if size_of::<TaskBinding>() != size_of::<[usize; 2]>() {
         panic!("a level task is two words")
     }
 };
@@ -1048,14 +1040,9 @@ pub mod __private {
     pub unsafe fn vector<E: crate::Entry>(
         handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>),
     ) {
-        match E::PROOF
+        E::PROOF
             .cell()
-            .lend(|part| handler(part, crate::Here::new()))
-        {
-            // Empty before the binding, lent to a call this one interrupted:
-            // nothing runs.
-            Ok(()) | Err(_) => {}
-        }
+            .visit(|part| handler(part, crate::Here::new()));
     }
 
     /// A type-specific handler/cell mapping. No conversion between entries.
@@ -1297,10 +1284,10 @@ pub mod __private {
             return Err(why);
         }
         let mut rest = entries;
-        let mut position = 0;
+        let mut position = 0_usize;
         while let [entry, tail @ ..] = rest {
             rest = tail;
-            position += 1;
+            position = position.wrapping_add(1);
             if !entry.present {
                 continue;
             }
@@ -1310,23 +1297,27 @@ pub mod __private {
             if entry.binding.hart >= lines.harts {
                 return Err("an entry's hart is no hart of the image");
             }
-            let mut executors = 0;
+            let mut executors = 0_usize;
             let mut others = entries;
-            let mut other_position = 0;
+            let mut other_position = 0_usize;
             while let [other, tail @ ..] = others {
                 others = tail;
-                other_position += 1;
-                let same = other_position == position;
+                other_position = other_position.wrapping_add(1);
+                let lists = if other_position == position {
+                    Lists::One
+                } else {
+                    Lists::Two
+                };
                 if !other.present {
                     continue;
                 }
-                if !same
+                if matches!(lists, Lists::Two)
                     && other.binding.line == entry.binding.line
                     && other.binding.hart == entry.binding.hart
                 {
                     return Err("two entries share a line and hart");
                 }
-                if twice(entry.sources, other.sources, same) {
+                if twice(entry.sources, other.sources, lists) {
                     return Err("two entries, or one part, list a source twice");
                 }
                 if other_position > position
@@ -1347,7 +1338,7 @@ pub mod __private {
                     && other.binding.hart == entry.binding.hart
                     && matches!(other.binding.class, Class::Executor)
                 {
-                    executors += 1;
+                    executors = executors.wrapping_add(1);
                 }
             }
             match entry.binding.class {
@@ -1376,10 +1367,10 @@ pub mod __private {
     /// handlers and the application runs its one task and nothing else.
     pub const fn check_tasks(entries: &[Declared]) -> Result<(), &'static str> {
         let mut rest = entries;
-        let mut position = 0;
+        let mut position = 0_usize;
         while let [entry, tail @ ..] = rest {
             rest = tail;
-            position += 1;
+            position = position.wrapping_add(1);
             if !entry.present {
                 continue;
             }
@@ -1395,10 +1386,10 @@ pub mod __private {
                 );
             }
             let mut others = entries;
-            let mut other_position = 0;
+            let mut other_position = 0_usize;
             while let [other, more @ ..] = others {
                 others = more;
-                other_position += 1;
+                other_position = other_position.wrapping_add(1);
                 if other_position == position
                     || !other.present
                     || other.binding.hart != entry.binding.hart
@@ -1453,18 +1444,28 @@ pub mod __private {
 
     /// Whether `sources` lists a source twice.
     pub const fn repeats(sources: &[SourceNumber]) -> bool {
-        twice(sources, sources, true)
+        twice(sources, sources, Lists::One)
     }
 
-    /// Whether a source of `first` is one of `second`'s, the same list's
-    /// other positions when `same`.
-    const fn twice(first: &[SourceNumber], second: &[SourceNumber], same: bool) -> bool {
+    /// Whether two lists of sources that are compared are one list.
+    #[derive(Clone, Copy)]
+    enum Lists {
+        One,
+        Two,
+    }
+
+    /// Whether a source of `first` is one of `second`'s, or, of one list, of its
+    /// other positions.
+    const fn twice(first: &[SourceNumber], second: &[SourceNumber], lists: Lists) -> bool {
         let mut rest = first;
         while let [source, tail @ ..] = rest {
             rest = tail;
             // Within one list only the later positions: each pair once,
             // and never a source with itself.
-            let mut others = if same { tail } else { second };
+            let mut others = match lists {
+                Lists::One => tail,
+                Lists::Two => second,
+            };
             while let [other, more @ ..] = others {
                 others = more;
                 if other.is(*source) {

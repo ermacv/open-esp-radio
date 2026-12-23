@@ -429,6 +429,15 @@ image (`oer_build_image_checks::roots::check_installed`): `entry` and
 and `holder`'s words as its declaration's, and `entry`'s depth joins every
 bound of the image, since it may be taken on whatever stack is current
 (`build/image/stack/README.md`).
+
+An image that brings assembly of its own reviews it under
+`[package.metadata.open-radio]`: `stack-reviews = [{ symbols = ["<function>"],
+source = "<file>", reason = "<why it has no frame record>" }]`. The compiler gives
+such a function no frame record, so without a review no bound that reaches it is
+proven. A review gives no size: the analysis reads the frames from the machine code.
+It names functions of the image's own assembly alone, each once, and none the
+family's reviews name.
+
 The SRAM limits the stacks. `interrupt-stack.txt` reports the bound,
 percentage margin, guard, allocated bytes and source per hart; the usable
 budget is the actual linked allocation minus that hart's guard. A task stack

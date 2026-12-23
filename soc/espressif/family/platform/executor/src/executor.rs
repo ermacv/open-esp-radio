@@ -131,8 +131,13 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
 /// One poll round of executor `T::EXECUTOR`, in its context: whether a task
 /// is ready again.
 fn poll_tasks<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots>(roots: &mut R) -> bool {
-    let swi = T::EXECUTOR;
-    crate::task::poll_round::<T, R>(&READY[usize::from(swi)], &CURRENT[usize::from(swi)], roots)
+    let swi = const {
+        match SoftwareInterrupt::from_index(T::EXECUTOR) {
+            Some(swi) => swi,
+            None => panic!("software interrupt is out of range"),
+        }
+    };
+    crate::task::poll_round::<T, R>(swi.at(&READY), swi.at(&CURRENT), roots)
 }
 
 /// The core an executor's word names: none before its start.
@@ -143,12 +148,12 @@ fn assigned_core(core: usize) -> Option<usize> {
 /// Claim executor `swi` for the current core.
 ///
 /// A duplicate claim records the core that holds it and resets.
-fn claim_core<B: Binding>(swi: u8) {
+fn claim_core<B: Binding>(swi: SoftwareInterrupt) {
     // ORDERING: AcqRel on success: the `Release` half publishes the core to
     // the other harts' `Acquire` loads in `pend` and `admit_wake`; the
     // `Acquire` half reads nothing, the word being unassigned before. Acquire
     // on failure, stronger than it needs: the core found is only recorded.
-    EXECUTOR_CORE[usize::from(swi)]
+    swi.at(&EXECUTOR_CORE)
         .compare_exchange(
             UNASSIGNED_CORE,
             current_core::<B>(),
@@ -157,7 +162,7 @@ fn claim_core<B: Binding>(swi: u8) {
         )
         .unwrap_or_else(|core| {
             Fault::ExecutorClaimed {
-                executor: swi,
+                executor: swi as u8,
                 core,
             }
             .reset::<PortOf<B>>()
@@ -211,7 +216,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         crate::hart_binding::check::<H, W>();
         let _ = (self.not_send, self.binding);
         crate::hart_binding::unasked(router.bind(wake, part));
-        claim_core::<B>(SWI);
+        claim_core::<B>(const { SoftwareInterrupt::constant::<SWI>() });
         init(&Spawner::new());
         let ready = const { SoftwareInterrupt::constant::<SWI>() }.at(&READY);
         for root in T::COUNT..crate::task::root_end::<T, R>() {
@@ -229,7 +234,9 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
             // the ready marks follows that fence: it finds the mark and does
             // not sleep. Across harts this rests on the software line's two
             // hardware preconditions (`software_line.rs`), as every raise does.
-            WORK_PENDING.0[usize::from(SWI)].store(0, Ordering::Release);
+            const { SoftwareInterrupt::constant::<SWI>() }
+                .at(&WORK_PENDING.0)
+                .store(0, Ordering::Release);
             as_running::<B, T>(SWI, || {
                 crate::time_driver::service::<B, T>(const { SoftwareInterrupt::constant::<SWI>() });
                 // Raised signals wake their tasks before the round; a signal
@@ -344,12 +351,14 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
         };
         crate::hart_binding::check::<H, W>();
         let _ = self._line;
-        claim_core::<B>(SWI);
+        claim_core::<B>(const { SoftwareInterrupt::constant::<SWI>() });
         // Published before the source is enabled, so the first handler polls
         // and a pend raises its interrupt.
         // ORDERING: Release: the core's claim above is seen by a round or a
         // pend on any hart whose `Acquire` load finds `true`.
-        INTERRUPT_MODE[usize::from(SWI)].store(true, Ordering::Release);
+        const { SoftwareInterrupt::constant::<SWI>() }
+            .at(&INTERRUPT_MODE)
+            .store(true, Ordering::Release);
         crate::hart_binding::unasked(router.bind(wake, part));
         Spawner::new()
     }
@@ -577,12 +586,11 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
 }
 
 fn wait_for_work<B: Binding, T: Tasks<Binding = B>, const SWI: u8>() {
+    let swi = const { SoftwareInterrupt::constant::<SWI>() };
     oer_portable_machine_riscv::interrupt_free(|| {
         // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
         // ready mark the waker wrote before it is seen by `any` below.
-        if WORK_PENDING.0[usize::from(SWI)].load(Ordering::Acquire) == 0
-            && !READY[usize::from(SWI)].any()
-        {
+        if swi.at(&WORK_PENDING.0).load(Ordering::Acquire) == 0 && !swi.at(&READY).any() {
             crate::chip::wait_for_interrupt::<B, T>();
         }
     });

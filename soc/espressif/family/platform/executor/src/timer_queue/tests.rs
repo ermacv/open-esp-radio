@@ -71,21 +71,21 @@ fn self_wakes_keep_future_alarms_armed_and_fired_alarms_reconcile_the_queue() {
     let mut queue = WakeQueue::new();
     let mut woken = Woken::default();
     assert_eq!(
-        queue.alarm_deadline(false),
+        queue.alarm_deadline(Alarm::Quiet),
         None,
         "empty self-wake needs no write"
     );
     queue.schedule_wake(start + 20, 0, now, woken.wake());
-    assert_eq!(queue.alarm_deadline(false), Some(start + 20));
+    assert_eq!(queue.alarm_deadline(Alarm::Quiet), Some(start + 20));
     queue.schedule_wake(start + 50, 1, now, woken.wake());
     queue.dispatch_expired(now(), woken.wake());
     assert_eq!(
-        queue.alarm_deadline(false),
+        queue.alarm_deadline(Alarm::Quiet),
         None,
         "later timer and self-wake retain the alarm"
     );
     assert_eq!(
-        queue.alarm_deadline(true),
+        queue.alarm_deadline(Alarm::Came),
         Some(start + 20),
         "an acknowledged alarm must be rearmed even if the deadline is unchanged"
     );
@@ -93,22 +93,22 @@ fn self_wakes_keep_future_alarms_armed_and_fired_alarms_reconcile_the_queue() {
         .advance(Duration::from_micros(20))
         .expect("virtual advance");
     queue.dispatch_expired(now(), woken.wake());
-    assert_eq!(queue.alarm_deadline(true), Some(start + 50));
+    assert_eq!(queue.alarm_deadline(Alarm::Came), Some(start + 50));
     assert_eq!(woken.take(), [0]);
     clock
         .advance(Duration::from_micros(30))
         .expect("virtual advance");
     queue.dispatch_expired(now(), woken.wake());
-    assert_eq!(queue.alarm_deadline(true), Some(u64::MAX));
+    assert_eq!(queue.alarm_deadline(Alarm::Came), Some(u64::MAX));
     assert_eq!(woken.take(), [1]);
     assert_eq!(
-        queue.alarm_deadline(false),
+        queue.alarm_deadline(Alarm::Quiet),
         None,
         "drained timers do not cause repeated writes"
     );
     queue.schedule_wake(start + 80, 0, now, woken.wake());
     assert_eq!(
-        queue.alarm_deadline(false),
+        queue.alarm_deadline(Alarm::Quiet),
         Some(start + 80),
         "a later registration rearms normally"
     );
