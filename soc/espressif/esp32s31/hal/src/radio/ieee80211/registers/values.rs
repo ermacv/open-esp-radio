@@ -6,7 +6,7 @@
 
 /// The MAC interface selector: the model's `INTERFACE` dictionary, which
 /// every interface field of the MAC takes.
-pub use oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::Interface as MacInterface;
+pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 
 /// The interface's selector in a TX queue's `PLCP1.BSSID_SELECT`, which the
 /// model leaves a number: the HAL writes the interface's own value there.
@@ -24,7 +24,7 @@ pub use oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::Interface as Mac
 pub(crate) const fn interface_bssid_select(
     interface: MacInterface,
 ) -> oer_portable_values_bounded::bits::U32<
-    { oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::BSSID_SELECT_WIDTH },
+    { oer_ip_espressif_wifi_mac_block::registers::plcp1::BSSID_SELECT_WIDTH },
 > {
     match interface {
         MacInterface::Station => oer_portable_values_bounded::bits::U32::constant::<0>(),
@@ -37,7 +37,7 @@ pub(crate) const fn interface_bssid_select(
 /// The interface's element of the four-entry interface register arrays.
 pub const fn interface_index(
     interface: MacInterface,
-) -> oer_portable_values_bounded::Index<{ oer_soc_espressif_esp32s31_pac::wifi_mac::config::COUNT }>
+) -> oer_portable_values_bounded::Index<{ oer_ip_espressif_wifi_mac_block::registers::config::COUNT }>
 {
     match interface {
         MacInterface::Station => oer_portable_values_bounded::Index::constant::<0>(),
@@ -89,7 +89,7 @@ pub struct WifiRxCsiControlMask(u32);
 impl WifiRxCsiControlMask {
     /// CSI appending enabled by hal_mac_set_csi.
     pub const APPEND: Self = Self(
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_csi_control::CsiAppendEnable::Enabled
+        oer_ip_espressif_wifi_mac_block::registers::rx_csi_control::CsiAppendEnable::Enabled
             .register_bits(),
     );
 
@@ -125,7 +125,7 @@ pub struct WifiDescriptorAddressLow(u32);
 impl WifiDescriptorAddressLow {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::DESCRIPTOR_ADDRESS_LOW_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::control_n::DESCRIPTOR_ADDRESS_LOW_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -139,7 +139,7 @@ impl WifiDescriptorAddressLow {
     /// The value of a 20-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::DESCRIPTOR_ADDRESS_LOW_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::control_n::DESCRIPTOR_ADDRESS_LOW_WIDTH },
         >,
     ) -> Self {
         Self(bits.get())
@@ -155,14 +155,14 @@ impl WifiDescriptorAddressLow {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacPti(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
     >,
 );
 
 impl MacPti {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_MAX;
 
     /// Preserve a shared coexistence priority in the MAC field. The entire
     /// source domain must fit the generated field geometry at compile time.
@@ -183,7 +183,7 @@ impl MacPti {
     /// The value of a 4-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
         >,
     ) -> Self {
         Self(bits)
@@ -198,7 +198,7 @@ impl MacPti {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::default_control::WIFI_DEFAULT_PTI_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::default_control::WIFI_DEFAULT_PTI_WIDTH },
     > {
         self.0
     }
@@ -208,13 +208,13 @@ impl MacPti {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacAssociationId(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::ASSOCIATION_ID_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::bssid_high::ASSOCIATION_ID_WIDTH },
     >,
 );
 
 impl MacAssociationId {
     pub const MIN: u32 = 0x00000001;
-    pub const MAX: u32 = oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::ASSOCIATION_ID_MAX;
+    pub const MAX: u32 = oer_ip_espressif_wifi_mac_block::registers::bssid_high::ASSOCIATION_ID_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -237,7 +237,7 @@ impl MacAssociationId {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::ASSOCIATION_ID_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::bssid_high::ASSOCIATION_ID_WIDTH },
     > {
         self.0
     }
@@ -247,14 +247,16 @@ impl MacAssociationId {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacMinimumMpduStartSpacing(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH },
+        {
+            oer_ip_espressif_wifi_mac_block::registers::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH
+        },
     >,
 );
 
 impl MacMinimumMpduStartSpacing {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::bssid_high::MINIMUM_MPDU_START_SPACING_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -272,7 +274,7 @@ impl MacMinimumMpduStartSpacing {
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
             {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH
+                oer_ip_espressif_wifi_mac_block::registers::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH
             },
         >,
     ) -> Self {
@@ -288,7 +290,9 @@ impl MacMinimumMpduStartSpacing {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH },
+        {
+            oer_ip_espressif_wifi_mac_block::registers::bssid_high::MINIMUM_MPDU_START_SPACING_WIDTH
+        },
     > {
         self.0
     }
@@ -298,14 +302,14 @@ impl MacMinimumMpduStartSpacing {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacHeBssColor(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::BSS_COLOR_WIDTH },
     >,
 );
 
 impl MacHeBssColor {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::BSS_COLOR_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -322,7 +326,7 @@ impl MacHeBssColor {
     /// The value of a 6-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::BSS_COLOR_WIDTH },
         >,
     ) -> Self {
         Self(bits)
@@ -337,7 +341,7 @@ impl MacHeBssColor {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::multi_bssid_control::BSS_COLOR_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::BSS_COLOR_WIDTH },
     > {
         self.0
     }
@@ -347,14 +351,16 @@ impl MacHeBssColor {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacHeDefaultPacketExtensionDuration(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH },
+        {
+            oer_ip_espressif_wifi_mac_block::registers::he_default_control::DEFAULT_PE_DURATION_WIDTH
+        },
     >,
 );
 
 impl MacHeDefaultPacketExtensionDuration {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::he_default_control::DEFAULT_PE_DURATION_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -372,7 +378,7 @@ impl MacHeDefaultPacketExtensionDuration {
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
             {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH
+                oer_ip_espressif_wifi_mac_block::registers::he_default_control::DEFAULT_PE_DURATION_WIDTH
             },
         >,
     ) -> Self {
@@ -388,7 +394,9 @@ impl MacHeDefaultPacketExtensionDuration {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::he_default_control::DEFAULT_PE_DURATION_WIDTH },
+        {
+            oer_ip_espressif_wifi_mac_block::registers::he_default_control::DEFAULT_PE_DURATION_WIDTH
+        },
     > {
         self.0
     }
@@ -398,14 +406,14 @@ impl MacHeDefaultPacketExtensionDuration {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacHePacketPaddingDuration(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::BPSK_DURATION_WIDTH },
     >,
 );
 
 impl MacHePacketPaddingDuration {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::BPSK_DURATION_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -422,7 +430,7 @@ impl MacHePacketPaddingDuration {
     /// The value of a 5-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::BPSK_DURATION_WIDTH },
         >,
     ) -> Self {
         Self(bits)
@@ -437,7 +445,7 @@ impl MacHePacketPaddingDuration {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::he_packet_padding::BPSK_DURATION_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::he_packet_padding::BPSK_DURATION_WIDTH },
     > {
         self.0
     }
@@ -486,7 +494,7 @@ oer_portable_values_bounded::members! {
 
 impl MacTxQueueIndex {
     pub const MIN: u32 = 0;
-    pub const MAX: u32 = oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::COUNT as u32 - 1;
+    pub const MAX: u32 = oer_ip_espressif_wifi_mac_block::registers::control_n::COUNT as u32 - 1;
     pub const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
 
     pub const fn new(value: u32) -> Option<Self> {
@@ -533,7 +541,7 @@ impl From<MacTxQueueIndex> for usize {
     }
 }
 const _: () = {
-    if oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::COUNT != MacTxQueueIndex::ALL.len() {
+    if oer_ip_espressif_wifi_mac_block::registers::control_n::COUNT != MacTxQueueIndex::ALL.len() {
         panic!("ordinary queue identities must cover the generated geometry");
     }
 };
@@ -542,13 +550,13 @@ const _: () = {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacTxPtiCount(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::pti::COUNT_WIDTH },
     >,
 );
 
 impl MacTxPtiCount {
     pub const MIN: u32 = 0x00000000;
-    pub const MAX: u32 = oer_soc_espressif_esp32s31_pac::wifi_mac::pti::COUNT_MAX;
+    pub const MAX: u32 = oer_ip_espressif_wifi_mac_block::registers::pti::COUNT_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -561,7 +569,7 @@ impl MacTxPtiCount {
     /// The value of a 12-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::pti::COUNT_WIDTH },
         >,
     ) -> Self {
         Self(bits)
@@ -576,7 +584,7 @@ impl MacTxPtiCount {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::pti::COUNT_WIDTH },
     > {
         self.0
     }
@@ -591,7 +599,7 @@ impl MacKeyEntryIndex {
     /// The first entry, which an open frame names (`MacTxKey`).
     pub const ZERO: Self = Self(0);
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::entry_peer_control::COUNT as u32 - 1;
+        oer_ip_espressif_wifi_mac_block::registers::entry_peer_control::COUNT as u32 - 1;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -615,7 +623,7 @@ pub struct MacRxBlockAckEntryIndex(u32);
 impl MacRxBlockAckEntryIndex {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::COUNT as u32 - 1;
+        oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT as u32 - 1;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -642,7 +650,7 @@ impl MacRxBlockAckEntryIndex {
 pub struct MacExtraSoftApRxBlockAckEntryIndex(
     oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::extra_softap_rx_block_ack_control::INDEX_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::extra_softap_rx_block_ack_control::INDEX_WIDTH
         },
     >,
 );
@@ -650,7 +658,7 @@ pub struct MacExtraSoftApRxBlockAckEntryIndex(
 impl MacExtraSoftApRxBlockAckEntryIndex {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::COUNT as u32 - 1;
+        oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::COUNT as u32 - 1;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -674,7 +682,7 @@ impl MacExtraSoftApRxBlockAckEntryIndex {
         self,
     ) -> oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::extra_softap_rx_block_ack_control::INDEX_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::extra_softap_rx_block_ack_control::INDEX_WIDTH
         },
     > {
         self.0
@@ -685,14 +693,14 @@ impl MacExtraSoftApRxBlockAckEntryIndex {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MacRxBlockAckTid(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::TID_WIDTH },
     >,
 );
 
 impl MacRxBlockAckTid {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::TID_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -709,7 +717,7 @@ impl MacRxBlockAckTid {
     /// The value of a 4-bit field, which the range holds whole.
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::TID_WIDTH },
         >,
     ) -> Self {
         Self(bits)
@@ -724,7 +732,7 @@ impl MacRxBlockAckTid {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_control::TID_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_control::TID_WIDTH },
     > {
         self.0
     }
@@ -735,7 +743,7 @@ impl MacRxBlockAckTid {
 pub struct MacRxBlockAckStartingSequence(
     oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
         },
     >,
 );
@@ -743,7 +751,7 @@ pub struct MacRxBlockAckStartingSequence(
 impl MacRxBlockAckStartingSequence {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_current_sequence::SEQUENCE_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -761,7 +769,7 @@ impl MacRxBlockAckStartingSequence {
     pub const fn from_bits(
         bits: oer_portable_values_bounded::bits::U32<
             {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
+                oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
             },
         >,
     ) -> Self {
@@ -778,7 +786,7 @@ impl MacRxBlockAckStartingSequence {
         self,
     ) -> oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH
         },
     > {
         self.0
@@ -790,7 +798,7 @@ impl MacRxBlockAckStartingSequence {
 pub struct MacRxBlockAckWindow(
     oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH
         },
     >,
 );
@@ -798,7 +806,7 @@ pub struct MacRxBlockAckWindow(
 impl MacRxBlockAckWindow {
     pub const MIN: u32 = 0x00000001;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_peer_tail_and_policy::WINDOW_MAX;
+        oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_peer_tail_and_policy::WINDOW_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -822,7 +830,7 @@ impl MacRxBlockAckWindow {
         self,
     ) -> oer_portable_values_bounded::bits::U32<
         {
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH
+            oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH
         },
     > {
         self.0

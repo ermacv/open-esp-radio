@@ -8,6 +8,7 @@ buffer address and the link to the next node of a chain."""
 size = 12
 align = 4
 same-geometry-as = "WIFI_RX_DMA_DESCRIPTOR"
+placement = ["dma-window"]
 
 [layout.review]
 sources = ["PROMOTED_LMAC_TX", "PROMOTED_TX_AMPDU", "HIL_OPEN_STA_RATE_CONTROL_2026_07_30"]

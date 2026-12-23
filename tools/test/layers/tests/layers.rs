@@ -8108,7 +8108,14 @@ fn compatibility_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     if ident_at(tokens, at)? != "use" {
         return None;
     }
-    if ident_at(tokens, at + 1).is_some_and(|root| root.ends_with("_pac")) {
+    // The registers' generated names, a PAC's or a unit's, under the HAL's own.
+    let generated = ident_at(tokens, at + 1).is_some_and(|root| {
+        root.ends_with("_pac")
+            || (root.starts_with("oer_ip_")
+                && root.ends_with("_block")
+                && ident_at(tokens, at + 4).is_some_and(|module| module == "registers"))
+    });
+    if generated {
         return None;
     }
     let public = ident_at(tokens, at.checked_sub(1)?).is_some_and(|word| word == "pub")
@@ -9522,8 +9529,6 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
     "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
-    // The transmit queues' probe keeps each queue's words as they lie.
-    "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
     // The flash reset probe keeps the flash controllers' words before and
     // after the reset.
     "hil/probes/esp32s31-flash-reset/src/words.rs",
@@ -10408,10 +10413,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs::Settling.end",
-        BY_RADIO_PROBES,
-    ),
-    (
         "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.first_words",
         RECORD,
     ),
@@ -11034,6 +11035,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "ip/espressif/timg/block/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
+    ),
+    (
+        "ip/espressif/wifi-mac/block/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",

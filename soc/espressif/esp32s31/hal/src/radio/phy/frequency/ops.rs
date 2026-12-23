@@ -599,7 +599,7 @@ pub fn configure_channel_cbw<P: PhyPlacement>(
 /// it back after the MAC's block reset, which clears it; the baseband's
 /// words are outside that block.
 pub(crate) fn write_channel_tx_offset<P: oer_portable_machine_mmio::Placement>(
-    wifi_mac: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<P>,
+    wifi_mac: &mut oer_ip_espressif_wifi_mac_block::registers::ChannelOffset<P>,
     width: PhyChannelWidth,
 ) {
     let tx_offset = channel_cbw_fields(width).tx_offset;

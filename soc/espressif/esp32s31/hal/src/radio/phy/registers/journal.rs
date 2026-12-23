@@ -234,7 +234,7 @@ fn domain<'l, A: Answers, M: Copy>(
         )?),
     };
     let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {
-        shared_radio_init_control: pac::wifi_mac::SharedRadioInitControl::new(Block::hooked(
+        shared_radio_init_control: modules::wifi_mac::RadioInit::new(Block::hooked(
             log,
             memories.wifi_mac,
         )?),
@@ -270,6 +270,12 @@ pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<Re
     Some(part.read_modem_ctrl0().reg_modem_clk_en())
 }
 
+/// The modules the parts lie in: the PAC's, and the MAC's unit's.
+mod modules {
+    pub(super) use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+    pub(super) use oer_soc_espressif_esp32s31_pac::*;
+}
+
 /// The parts over a journal's memories: the PHY's registers, the analog
 /// bus and the temperature sensor's device.
 struct Parts<'l, A: Answers, M: Copy> {
@@ -289,7 +295,7 @@ fn parts<A: Answers, M: Copy>(
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
             $(
-                let $name = pac::$module::$part::new(Block::hooked(log, memories.$memory)?);
+                let $name = modules::$module::$part::new(Block::hooked(log, memories.$memory)?);
             )*
         };
     }
@@ -299,12 +305,12 @@ fn parts<A: Answers, M: Copy>(
         phy_agc_oracle_wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx @ wifi_bb_brx,
         phy_baseband_config_oracle_fe: fe::PhyBasebandConfigOracleFe @ fe,
         phy_baseband_config_oracle_wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb @ wifi_bb,
-        phy_baseband_config_oracle_wifi_mac: wifi_mac::PhyBasebandConfigOracleWifiMac @ wifi_mac,
+        phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate @ wifi_mac,
         phy_clock_oracle_fe: fe::PhyClockOracleFe @ fe,
         phy_clock_oracle_wifi_bb: wifi_bb::PhyClockOracleWifiBb @ wifi_bb,
         phy_frequency_channel_oracle_fe: fe::PhyFrequencyChannelOracleFe @ fe,
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb @ wifi_bb,
-        phy_frequency_channel_oracle_wifi_mac: wifi_mac::PhyFrequencyChannelOracleWifiMac @ wifi_mac,
+        phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset @ wifi_mac,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio @ hp_sys_clkrst,
         pmu_radio: pmu::PmuRadio @ pmu,
         pmu_active_ck_power: pmu::PmuActiveCkPower @ pmu,

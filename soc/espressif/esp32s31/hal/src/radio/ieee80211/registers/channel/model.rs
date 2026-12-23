@@ -8,9 +8,9 @@
 
 use core::cell::Cell;
 
+use oer_ip_espressif_wifi_mac_block::registers::control;
 use oer_portable_machine_model::{Answers, Read, RunInstant, Write, offset};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::control;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// How long the MAC stays busy after its stop request.

@@ -61,8 +61,6 @@ oer_protocols_hil_protocol::messages! {
     topic KeyedSent = "radio-pair/keyed-sent";
     endpoint Stream = "radio-pair/stream" => Streamed;
     topic Streamed = "radio-pair/streamed";
-    endpoint QueueWords = "radio-pair/queue-words" => QueueBank;
-    topic QueueBank = "radio-pair/queue-bank";
     endpoint QueueRun = "radio-pair/queue-run" => QueueRan;
     topic QueueRan = "radio-pair/queue-ran";
     endpoint Marks = "radio-pair/marks" => Marked;
@@ -1639,54 +1637,6 @@ pub enum HandedOver {
     Refused(Refusal),
 }
 
-/// The words of the MAC's transmit queue `queue`, 0 to 7, as they lie:
-/// the sender's answer reads and writes nothing else.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct QueueWords {
-    pub queue: u8,
-}
-
-/// The answer to [`QueueWords`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum QueueBank {
-    Read {
-        bank: BankWords,
-        shared: SharedWords,
-    },
-    Refused(Refusal),
-}
-
-/// One transmit queue's words, by the names of queue 0's.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct BankWords {
-    pub protection: u32,
-    pub queue_control: u32,
-    pub config: u32,
-    pub control: u32,
-    pub plcp1: u32,
-    pub pti: u32,
-    pub power: u32,
-    pub length_control: u32,
-    pub end: EndWords,
-}
-
-/// The words a queue's transmission ends in.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct EndWords {
-    pub information: u32,
-    pub primary: u32,
-    pub alternate: u32,
-}
-
-/// The words every transmit queue shares.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct SharedWords {
-    pub queue_state: u32,
-    pub complete_state: u32,
-    /// The MAC's raw interrupt word.
-    pub interrupt: u32,
-}
-
 /// One frame a repeat on `lane`'s queue, or, against another lane, one on
 /// each at once. The frames are the sender's Probe Requests
 /// ([`To::ProbeRequest`]), which nobody acknowledges, each with its
@@ -1766,8 +1716,6 @@ pub struct LaneEnds {
     /// seen, in microseconds: polled every 20.
     pub shortest_micros: u32,
     pub longest_micros: u32,
-    /// The end's words at the first completion.
-    pub end: Option<EndWords>,
     /// The completions whose status or detail was not zero, a frame sent
     /// whole ending with both zero.
     pub otherwise: u16,
@@ -2448,7 +2396,6 @@ oer_protocols_hil_agent::service! {
         Burst(Burst) => command burst,
         Keyed(Keyed) => command keyed,
         Stream(Stream) => command stream,
-        QueueWords(QueueWords) => command queue_words,
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
     }

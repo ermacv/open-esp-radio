@@ -724,7 +724,9 @@ pub struct MacInterruptEventRegisters {
 
 impl oer_portable_machine_mmio::InterruptSource for MacInterruptEventRegisters {
     const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEvents as oer_portable_machine_mmio::InterruptSource>::SOURCE;
+        <oer_ip_espressif_wifi_mac_block::registers::InterruptEvents<
+            oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::WifiMac>,
+        > as oer_portable_machine_mmio::InterruptSource>::SOURCE;
 }
 
 impl MacInterruptEventRegisters {

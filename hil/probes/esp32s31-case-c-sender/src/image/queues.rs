@@ -1,7 +1,6 @@
-//! The MAC's transmit queues one by one: what stands behind
-//! banks 4 to 7. Their words read as they lie ([`words`]), and frames sent
-//! on them alone or against another queue ([`Frames::run`]), beside queues 0
-//! to 3, which the HAL programs and starts.
+//! The MAC's transmit queues one by one: frames sent on banks 4 to 7
+//! alone or against another queue ([`Frames::run`]), beside queues 0 to 3,
+//! which the HAL programs and starts.
 //!
 //! Queues 4 to 7 have no operation in the HAL, so the probe writes their
 //! words itself, by the register model's fields and in the order
@@ -15,6 +14,7 @@ use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
@@ -31,8 +31,7 @@ use oer_soc_espressif_esp32s31_hal::types::{
     MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxPowerTable, MacTxProgram, MacTxProtection,
     MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
 };
-use oer_soc_espressif_esp32s31_pac::wifi_mac;
-use service::{BankWords, EndWords, LaneEnds, Order, QueueRan, QueueRun, SharedWords};
+use service::{LaneEnds, Order, QueueRan, QueueRun};
 
 /// A frame's octets, without its FCS.
 const OCTETS: usize = 100;
@@ -59,20 +58,22 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
 
+/// Where the words lie.
+type Mac = oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::WifiMac>;
+/// One division's words there.
+type Words<R> = oer_portable_machine_mmio::Block<Mac, R>;
+
 /// The MAC's transmit words, all eight queues'.
 struct Blocks {
-    common: wifi_mac::WifiMacTxCommon,
-    control: wifi_mac::WifiMacTxQueueControl,
-    vector: wifi_mac::WifiMacTxQueueVector,
-    completion: wifi_mac::WifiMacTxCompletion,
-    high: wifi_mac::WifiMacTxHighQueues,
+    common: wifi_mac::TxCommon<Mac>,
+    control: wifi_mac::TxQueueControl<Mac>,
+    completion: wifi_mac::TxCompletion<Mac>,
+    high: wifi_mac::TxHighQueues<Mac>,
     /// `BANK_CONTROL%s`: queues 4 to 7's `LENGTH_CONTROL`.
-    antenna: wifi_mac::WifiMacAntennaInit,
+    antenna: wifi_mac::AntennaInit<Mac>,
     /// `QUEUE_CONTROL%s`.
-    suffix: wifi_mac::WifiMacHeInitSuffix,
-    /// `TX_QUEUE_INFORMATION_Q0` to `_Q7`.
-    information: wifi_mac::WifiMacBlockAck,
-    events: wifi_mac::WifiMacInterruptEvents,
+    suffix: wifi_mac::HeInitSuffix<Mac>,
+    events: wifi_mac::InterruptEvents<Mac>,
 }
 
 /// Where a queue's bank lies in the model's arrays.
@@ -148,63 +149,29 @@ impl Blocks {
         // address with no reference to memory; what a descriptor's address
         // names is this module's own installation, which a stop or an end
         // takes back before it is written again.
-        let ((common, control, vector, completion), (high, antenna, suffix, information, events)) = unsafe {
+        let ((common, control, completion), (high, antenna, suffix, events)) = unsafe {
             oer_portable_machine_mmio::assume_owned::<(
                 (
-                    wifi_mac::WifiMacTxCommonClaim,
-                    wifi_mac::WifiMacTxQueueControlClaim,
-                    wifi_mac::WifiMacTxQueueVectorClaim,
-                    wifi_mac::WifiMacTxCompletionClaim,
+                    Words<wifi_mac::TxCommonWords>,
+                    Words<wifi_mac::TxQueueControlWords>,
+                    Words<wifi_mac::TxCompletionWords>,
                 ),
                 (
-                    wifi_mac::WifiMacTxHighQueuesClaim,
-                    wifi_mac::WifiMacAntennaInitClaim,
-                    wifi_mac::WifiMacHeInitSuffixClaim,
-                    wifi_mac::WifiMacBlockAckClaim,
-                    wifi_mac::WifiMacInterruptEventsClaim,
+                    Words<wifi_mac::TxHighQueuesWords>,
+                    Words<wifi_mac::AntennaInitWords>,
+                    Words<wifi_mac::HeInitSuffixWords>,
+                    Words<wifi_mac::InterruptEventsWords>,
                 ),
             )>()
         };
         Self {
-            common: wifi_mac::WifiMacTxCommon::new(common),
-            control: wifi_mac::WifiMacTxQueueControl::new(control),
-            vector: wifi_mac::WifiMacTxQueueVector::new(vector),
-            completion: wifi_mac::WifiMacTxCompletion::new(completion),
-            high: wifi_mac::WifiMacTxHighQueues::new(high),
-            antenna: wifi_mac::WifiMacAntennaInit::new(antenna),
-            suffix: wifi_mac::WifiMacHeInitSuffix::new(suffix),
-            information: wifi_mac::WifiMacBlockAck::new(information),
-            events: wifi_mac::WifiMacInterruptEvents::new(events),
-        }
-    }
-
-    /// The words `queue`'s transmission ends in, as they lie.
-    fn end(&self, queue: Index<8>) -> EndWords {
-        let results = &self.information;
-        let information = match queue.get() {
-            0 => results.read_tx_queue_information_q0().record_word(),
-            1 => results.read_tx_queue_information_q1().record_word(),
-            2 => results.read_tx_queue_information_q2().record_word(),
-            3 => results.read_tx_queue_information_q3().record_word(),
-            4 => results.read_tx_queue_information_q4().record_word(),
-            5 => results.read_tx_queue_information_q5().record_word(),
-            6 => results.read_tx_queue_information_q6().record_word(),
-            _ => results.read_tx_queue_information_q7().record_word(),
-        };
-        let (primary, alternate) = match bank(queue) {
-            Bank::Low(_, at) => (
-                self.completion.read_primary(at).record_word(),
-                self.completion.read_alternate(at).record_word(),
-            ),
-            Bank::High(at) => (
-                self.high.read_tx_queues_7_4_primary(at).record_word(),
-                self.high.read_tx_queues_7_4_alternate(at).record_word(),
-            ),
-        };
-        EndWords {
-            information,
-            primary,
-            alternate,
+            common: wifi_mac::TxCommon::new(common),
+            control: wifi_mac::TxQueueControl::new(control),
+            completion: wifi_mac::TxCompletion::new(completion),
+            high: wifi_mac::TxHighQueues::new(high),
+            antenna: wifi_mac::AntennaInit::new(antenna),
+            suffix: wifi_mac::HeInitSuffix::new(suffix),
+            events: wifi_mac::InterruptEvents::new(events),
         }
     }
 
@@ -224,39 +191,6 @@ impl Blocks {
             Status::Sent
         } else {
             Status::Other
-        }
-    }
-
-    /// `queue`'s bank, as it lies.
-    fn words(&self, queue: Index<8>) -> BankWords {
-        let queue_control = self
-            .suffix
-            .read_queue_control(queue_control(queue))
-            .record_word();
-        let end = self.end(queue);
-        match bank(queue) {
-            Bank::Low(_, at) => BankWords {
-                protection: self.control.read_protection(at).record_word(),
-                queue_control,
-                config: self.control.read_config(at).record_word(),
-                control: self.control.read_control_n(at).record_word(),
-                plcp1: self.vector.read_plcp1(at).record_word(),
-                pti: self.vector.read_pti(at).record_word(),
-                power: self.vector.read_power(at).record_word(),
-                length_control: self.vector.read_length_control(at).record_word(),
-                end,
-            },
-            Bank::High(at) => BankWords {
-                protection: self.high.read_tx_queues_7_4_protection(at).record_word(),
-                queue_control,
-                config: self.high.read_tx_queues_7_4_config(at).record_word(),
-                control: self.high.read_tx_queues_7_4_control(at).record_word(),
-                plcp1: self.high.read_tx_queues_7_4_plcp1(at).record_word(),
-                pti: self.high.read_tx_queues_7_4_pti(at).record_word(),
-                power: self.high.read_tx_queues_7_4_power(at).record_word(),
-                length_control: self.antenna.read_bank_control(at).record_word(),
-                end,
-            },
         }
     }
 
@@ -574,19 +508,6 @@ fn program(
     }))
 }
 
-/// The words of `queue` and the shared ones, read as they lie.
-pub(super) fn words(queue: Index<8>) -> (BankWords, SharedWords) {
-    let blocks = Blocks::open();
-    (
-        blocks.words(queue),
-        SharedWords {
-            queue_state: blocks.common.read_queue_state().record_word(),
-            complete_state: blocks.common.read_complete_state().record_word(),
-            interrupt: blocks.events.sample_mac_interrupt_raw().bits(),
-        },
-    )
-}
-
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
@@ -720,7 +641,6 @@ impl Frames {
                     running.ended = match blocks.risen(queue) {
                         Risen::Completion => {
                             let interrupt = *interrupt.get_or_insert_with(|| blocks.interrupt());
-                            let words = blocks.end(queue);
                             let status = blocks.status(queue);
                             blocks.disable(queue);
                             blocks.acknowledge(queue);
@@ -729,7 +649,6 @@ impl Frames {
                                 micros,
                                 interrupt,
                                 status,
-                                words,
                             })
                         }
                         Risen::Collision => Some(Ended::Collided(blocks.stop(queue, timer))),

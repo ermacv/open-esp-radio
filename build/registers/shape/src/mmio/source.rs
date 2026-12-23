@@ -604,6 +604,11 @@ pub struct PointerEncoding {
     /// Type-local field supplying high address bits, when hardware has one.
     #[serde(default)]
     pub high_field: Option<String>,
+    /// Zero in the field says that there is no address, so nothing the
+    /// hardware is given may lie where the encoding is zero: the first address
+    /// of a memory whose low bits alone the field holds.
+    #[serde(default)]
+    pub zero_is_none: bool,
 }
 
 /// A type-local status-to-clear relation; several status views may share a clear.

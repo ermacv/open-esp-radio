@@ -8,11 +8,11 @@
 
 use core::num::NonZeroU16;
 
-use oer_portable_values_bounded::Length;
-use oer_portable_values_bounded::bits::{U8, U16, U32};
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{
+use oer_ip_espressif_wifi_mac_block::registers::{
     config, data_length, he_su_signal_a1, ht_descriptor_counts, plcp1, protection,
 };
+use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::bits::{U8, U16, U32};
 
 use crate::radio::ieee80211::dma::transmit::TxPsdu;
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;

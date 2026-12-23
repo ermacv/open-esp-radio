@@ -138,14 +138,6 @@ id = "ROM_REV0_PHY_RX11BLR_CFG"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_rx11blr_cfg at 0x2f8253b8 size 0x38"
 
 [[sources]]
-id = "ROM_REV0_PHY_CCA_CONTROL"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_disable_cca at 0x2f827498 size 0x32 and phy_enable_cca at 0x2f8274ca size 0x26"
-
-[[sources]]
-id = "ROM_REV0_PHY_SIFS_REG_INIT"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_sifs_reg_init at 0x2f828532 size 0x44"
-
-[[sources]]
 id = "ROM_REV0_PHY_CLOCK_FORCE"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_force_txrx_off at 0x2f827bb0 size 0x66, phy_set_txclk_en at 0x2f827cd2 size 0x24 and phy_set_rxclk_en at 0x2f827cf6 size 0x20"
 
@@ -188,26 +180,6 @@ description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125
 [[sources]]
 id = "ROM_REV0_PHY_WAIT_I2C_SDM_STABLE"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_wait_i2c_sdm_stable at 0x2f823e76 size 0x4a"
-
-[[sources]]
-id = "ROM_REV0_WDEV_APPEND_RX_BLOCKS"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete rom[]::wDev_AppendRxBlocks at 0x2f838a7e size 0x132, including descriptor rearm/sentinels and live old_tail.next publication. Its reload suffix performs a bounded in-function wait for RX_CONTROL bit 0 to clear and, without returning or introducing a scheduler boundary, reads and compares the complete 32-bit RX_NEXT_DESCRIPTOR word with zero, reads RX_LAST_DESCRIPTOR only when that complete word is zero, and repairs RX_DESCRIPTOR_BASE only when the accepted LAST is not the newly appended tail. This uninterrupted whole-word NEXT -> conditional LAST ordering is an observed vendor fact; it is distinct from the low-address LAST -> NEXT completion-frontier observation used by the Rust ring owner."
-
-[[sources]]
-id = "ROM_REV0_HAL_MAC_RX_GATE"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete rom[]::hal_mac_rx_enable at 0x2f8386c0 size 0x14 and rom[]::hal_mac_rx_disable at 0x2f8386d4 size 0x12; set and clear RX_CONTROL bit 31"
-
-[[sources]]
-id = "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete rom[]::hal_mac_rx_get_last_dscr at 0x2f8386a2 size 0x1e; joins RX_LAST_DESCRIPTOR low 20 bits with RX_DESCRIPTOR_HIGH_WINDOW high 12 bits"
-
-[[sources]]
-id = "ROM_REV0_PHY_GET_MAX_PWR"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_get_max_pwr at 0x2f8249fe size 0x54, phy_get_target_pwr at 0x2f824976 size 0x88, phy_rate_to_index at 0x2f82491e size 0x58, phy_wifi_get_target_power at 0x2f8270fa size 0x22 and phy_get_chan_target_power at 0x2f826da4 size 0x98. Each max-power query first sets bit 14 and replaces bits 13:8 with 0x15 at 0x20107428 through separate RMWs, derives two quarter-unit target powers from live PHY calibration/channel state, clamps each to 84, arithmetic-shifts both right by two and writes two signed bytes."
-
-[[sources]]
-id = "ROM_REV0_MAC_TX_SET_TB"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete rom[]::mac_tx_set_hesig at 0x2f8350a8 size 0x1e2, rom[]::mac_tx_set_tb at 0x2f834f82 size 0x126, rom[]::mac_tx_set_mplen at 0x2f836b1a size 0x156, rom[]::hal_he_get_mplen_addr_start at 0x2f836a8e size 0x46, rom[]::hal_he_get_mplen_addr_end at 0x2f836ad4 size 0x46 and rom[]::wifi_he_get_hetb_tid_bitmap at 0x2f839386 size 0x28. The ROM independently reproduces the same fixed-address Trigger queue, MU-EDCA, software-BSR, ready-bitmap, MPDU-link and tail writes as the blob. The newer blob adds only allocation diagnostics and a terminal-frame assertion/log around this bounded hardware transaction."
 
 [[sources]]
 id = "ROM_REV0_HE_MAX_APEP"

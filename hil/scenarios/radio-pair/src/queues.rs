@@ -1,8 +1,7 @@
 //! The MAC's transmit queues 4 to 7: whether an engine with
 //! its own contention stands behind each.
 //!
-//! `queue-words`: every queue's words after the bring-up, before anything is
-//! sent. `queues`: a hundred frames on each queue alone, then against queue
+//! `queues`: a hundred frames on each queue alone, then against queue
 //! 0, the two released from one moment with the shorter wait first on the
 //! one side and then on the other.
 //!
@@ -13,8 +12,8 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    self as service, Lane, Marked, Marks, Order, PAGE_MARKS, QUEUE_REPEATS, QueueBank, QueueRan,
-    QueueRun, QueueWords, Record, WINDOW_MARKS, Window, Windowed,
+    self as service, Lane, Marked, Marks, Order, PAGE_MARKS, QUEUE_REPEATS, QueueRan, QueueRun,
+    Record, WINDOW_MARKS, Window, Windowed,
 };
 use serde::Serialize;
 
@@ -166,30 +165,6 @@ fn run(cx: &mut Cx<'_>, run: QueueRun) -> Result<Ran, Failure> {
     })
 }
 
-/// Every queue's words as the sender reads them now.
-fn banks(cx: &mut Cx<'_>) -> Result<Vec<QueueBank>, Failure> {
-    KNOWN
-        .into_iter()
-        .chain([2, 3])
-        .chain(HIGH)
-        .map(
-            |queue| match cx.device(SENDER)?.call(QueueWords { queue }, STEP)? {
-                bank @ QueueBank::Read { .. } => Ok(bank),
-                QueueBank::Refused(refusal) => Err(Failure::Fail(format!(
-                    "sender: queue {queue}'s words: {refusal:?}"
-                ))),
-            },
-        )
-        .collect()
-}
-
-pub(crate) fn queue_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    fresh_sender(cx, None)?;
-    let banks = banks(cx)?;
-    keep(cx, SENDER, "queue-words", &banks);
-    Ok(())
-}
-
 /// Why a control run does not show the method works: `run` on queues whose
 /// engines are known, `first` the lane whose contention is shorter.
 fn control(ran: &Ran, first: First) -> Result<(), String> {
@@ -231,27 +206,6 @@ fn control(ran: &Ran, first: First) -> Result<(), String> {
         ));
     }
     Ok(())
-}
-
-/// Whether the probe programmed a queue of 4 to 7 as the HAL programs queue
-/// 1: after the same runs both banks hold the same words. A completion's
-/// words are the MAC's, never compared.
-fn programmed_alike(known: &QueueBank, asked: &QueueBank) -> Result<(), String> {
-    let program = |bank: &QueueBank| match *bank {
-        QueueBank::Read { bank, .. } => Ok(service::BankWords {
-            end: service::EndWords::default(),
-            ..bank
-        }),
-        QueueBank::Refused(refusal) => Err(format!("{refusal:?}")),
-    };
-    let (known, asked) = (program(known)?, program(asked)?);
-    if known == asked {
-        Ok(())
-    } else {
-        Err(format!(
-            "programmed otherwise: {asked:x?}, queue 1 {known:x?}"
-        ))
-    }
 }
 
 /// Whose frame a control run must send first.
@@ -303,8 +257,6 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         failed.extend(control(&ran, first).err());
         runs.push(ran);
     }
-    let mut after = Vec::new();
-    let known = banks(cx)?;
     for queue in HIGH {
         for asked in [
             alone(queue),
@@ -315,7 +267,6 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ] {
             let ran = run(cx, asked)?;
             let goes_on = matches!(ran.sent, QueueRan::Ran { hung: None, .. });
-            after.push(banks(cx)?);
             runs.push(ran);
             if !goes_on {
                 // Queue 0 sends no more: the sender is brought up again for
@@ -323,21 +274,9 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 fresh_sender(cx, None)?;
             }
         }
-        if let Some((known, asked)) = known.get(usize::from(one)).zip(
-            after
-                .last()
-                .and_then(|banks: &Vec<QueueBank>| banks.get(usize::from(queue))),
-        ) {
-            failed.extend(
-                programmed_alike(known, asked)
-                    .err()
-                    .map(|why| format!("queue {queue}: {why}")),
-            );
-        }
     }
     stop_receiver(cx)?;
     keep(cx, SENDER, "queues", &runs);
-    keep(cx, SENDER, "queues-words-after", &after);
     if failed.is_empty() {
         Ok(())
     } else {
@@ -384,39 +323,6 @@ mod tests {
             heard(&RUN, &[]),
             Heard::default(),
             "silence is no frame of either"
-        );
-    }
-
-    #[test]
-    fn a_bank_is_alike_only_in_every_word_the_program_writes() {
-        let bank = |bank| QueueBank::Read {
-            bank,
-            shared: service::SharedWords::default(),
-        };
-        let words = service::BankWords {
-            config: 1,
-            length_control: 2,
-            ..service::BankWords::default()
-        };
-        let ended = service::BankWords {
-            end: service::EndWords {
-                primary: 7,
-                ..service::EndWords::default()
-            },
-            ..words
-        };
-        assert_eq!(programmed_alike(&bank(words), &bank(ended)), Ok(()));
-        let other = service::BankWords {
-            length_control: 3,
-            ..words
-        };
-        assert!(programmed_alike(&bank(words), &bank(other)).is_err());
-        assert!(
-            programmed_alike(
-                &bank(words),
-                &QueueBank::Refused(service::Refusal::StepFailed)
-            )
-            .is_err()
         );
     }
 

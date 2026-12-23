@@ -9,11 +9,11 @@ use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
 use core::marker::PhantomData;
 
 use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
-use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_bounded::{Index, Set};
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{
+use oer_ip_espressif_wifi_mac_block::registers::{
     control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
 };
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, Set};
 
 use crate::radio::ieee80211::registers::{
     MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
@@ -289,13 +289,13 @@ impl MacTxProtection {
     /// The request's `PROTECTION%s.SOFTWARE_CTS` value.
     pub(crate) const fn software_cts(
         self,
-    ) -> oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts {
+    ) -> oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts {
         match self {
             Self::CtsToSelf => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::Requested
+                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::Requested
             }
             Self::None | Self::RtsCts => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None
+                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None
             }
         }
     }
@@ -303,13 +303,13 @@ impl MacTxProtection {
     /// The request's `PROTECTION%s.SOFTWARE_RTS` value.
     pub(crate) const fn software_rts(
         self,
-    ) -> oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts {
+    ) -> oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts {
         match self {
             Self::RtsCts => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::Requested
+                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::Requested
             }
             Self::None | Self::CtsToSelf => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::None
+                oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::None
             }
         }
     }
@@ -356,13 +356,13 @@ impl MacLegacyTxResponse {
     const fn plcp_format(self) -> PlcpFormat {
         match self {
             Self::None => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::NoResponse
+                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::NoResponse
             }
             Self::Ack => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::AckResponse
+                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::AckResponse
             }
             Self::BlockAck => {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::BlockAckResponse
+                oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::BlockAckResponse
             }
         }
     }
@@ -433,22 +433,22 @@ pub enum MacHtMcs {
 }
 
 impl MacHtMcs {
-    const fn signal_mcs(self) -> oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs {
+    const fn signal_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs {
         match self {
-            Self::Mcs0 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs0,
-            Self::Mcs1 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs1,
-            Self::Mcs2 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs2,
-            Self::Mcs3 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs3,
-            Self::Mcs4 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs4,
-            Self::Mcs5 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs5,
-            Self::Mcs6 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs6,
-            Self::Mcs7 => oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Mcs::Mcs7,
+            Self::Mcs0 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs0,
+            Self::Mcs1 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs1,
+            Self::Mcs2 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs2,
+            Self::Mcs3 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs3,
+            Self::Mcs4 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs4,
+            Self::Mcs5 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs5,
+            Self::Mcs6 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs6,
+            Self::Mcs7 => oer_ip_espressif_wifi_mac_block::registers::ht_signal::Mcs::Mcs7,
         }
     }
 
     /// The MCS's `DATA_LENGTH%s.HT40_MCS` value: the same index.
-    const fn ht40_mcs(self) -> oer_soc_espressif_esp32s31_pac::wifi_mac::data_length::Ht40Mcs {
-        use oer_soc_espressif_esp32s31_pac::wifi_mac::data_length::Ht40Mcs;
+    const fn ht40_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::data_length::Ht40Mcs {
+        use oer_ip_espressif_wifi_mac_block::registers::data_length::Ht40Mcs;
         match self {
             Self::Mcs0 => Ht40Mcs::Mcs0,
             Self::Mcs1 => Ht40Mcs::Mcs1,
@@ -462,7 +462,7 @@ impl MacHtMcs {
     }
 }
 
-pub use oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::{
+pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
     FecCoding, GuardInterval, HtChannelWidth, RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
 };
 
@@ -580,18 +580,18 @@ pub enum MacHeMcs {
 }
 
 impl MacHeMcs {
-    const fn signal_mcs(self) -> oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs {
+    const fn signal_mcs(self) -> oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs {
         match self {
-            Self::Mcs0 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs0,
-            Self::Mcs1 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs1,
-            Self::Mcs2 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs2,
-            Self::Mcs3 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs3,
-            Self::Mcs4 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs4,
-            Self::Mcs5 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs5,
-            Self::Mcs6 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs6,
-            Self::Mcs7 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs7,
-            Self::Mcs8 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs8,
-            Self::Mcs9 => oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Mcs::Mcs9,
+            Self::Mcs0 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs0,
+            Self::Mcs1 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs1,
+            Self::Mcs2 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs2,
+            Self::Mcs3 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs3,
+            Self::Mcs4 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs4,
+            Self::Mcs5 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs5,
+            Self::Mcs6 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs6,
+            Self::Mcs7 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs7,
+            Self::Mcs8 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs8,
+            Self::Mcs9 => oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Mcs::Mcs9,
         }
     }
 }
@@ -1068,7 +1068,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn write_mac_tx_timeout(
         &mut self,
         queue: MacTxQueueIndex,
-        timeout: U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::config::TIMEOUT_WIDTH }>,
+        timeout: U32<{ oer_ip_espressif_wifi_mac_block::registers::config::TIMEOUT_WIDTH }>,
     ) {
         self.mac
             .wifi_mac_tx_queue_control
@@ -1173,7 +1173,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         queue: MacTxQueueIndex,
         rts_rate: RtsRate,
         ht20_eof_count: U32<
-            { oer_soc_espressif_esp32s31_pac::wifi_mac::length_control::HT20_EOF_COUNT_WIDTH },
+            { oer_ip_espressif_wifi_mac_block::registers::length_control::HT20_EOF_COUNT_WIDTH },
         >,
     ) {
         self.mac
@@ -1266,7 +1266,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
                 vector_format:
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Legacy,
+                    oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::Legacy,
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
@@ -1345,10 +1345,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             head,
             match parameters.format {
                 MacHtTxFormat::SingleMpdu => {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HtSingleMpdu
+                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HtSingleMpdu
                 }
                 MacHtTxFormat::Ampdu(_) => {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HtAmpdu
+                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HtAmpdu
                 }
             },
         );
@@ -1359,7 +1359,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 rate: parameters.rate.plcp_rate(),
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
-                vector_format: oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Ht,
+                vector_format: oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::Ht,
                 channel_width: parameters.rate.channel_width,
             },
         );
@@ -1381,11 +1381,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_length(parameters.length.get())
                 .set_smoothing()
                 .set_not_sounding(
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding,
+                    oer_ip_espressif_wifi_mac_block::registers::ht_signal::NotSounding::NotSounding,
                 )
                 .set_required_one()
                 .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu(_)))
-                .set_stbc(oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::Stbc::None.into())
+                .set_stbc(oer_ip_espressif_wifi_mac_block::registers::ht_signal::Stbc::None.into())
                 .set_fec_coding(FecCoding::Bcc)
                 .set_short_gi(parameters.rate.guard_interval);
         });
@@ -1478,10 +1478,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             head,
             match parameters.format {
                 MacHeTxFormat::Smpdu => {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HeSmpdu
+                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HeSmpdu
                 }
                 MacHeTxFormat::Ampdu(_) => {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HeAmpdu
+                    oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat::HeAmpdu
                 }
             },
         );
@@ -1492,7 +1492,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 rate: parameters.rate.plcp_rate(),
                 key_entry_index: parameters.queue.key.field(),
                 interface: parameters.queue.interface,
-                vector_format: oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::VectorFormat::He,
+                vector_format: oer_ip_espressif_wifi_mac_block::registers::plcp1::VectorFormat::He,
                 channel_width: HtChannelWidth::Mhz20,
             },
         );
@@ -1507,17 +1507,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // descriptor counts.
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
         vectors.modify_he_su_signal_a1(bank, |w| {
-            w.set_format(oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Format::HeSu)
+            w.set_format(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Format::HeSu)
                 .set_beam_change()
-                .set_uplink(oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Uplink::Uplink)
+                .set_uplink(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Uplink::Uplink)
                 .set_mcs(parameters.rate.mcs.signal_mcs().into())
                 .assign_dcm(parameters.rate.dcm.field())
                 .set_bss_color(parameters.bss_color.field())
                 .set_vector_required_14()
                 .set_spatial_reuse(parameters.spatial_reuse.field())
-                .set_bandwidth(oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::Bandwidth::Mhz20.into())
+                .set_bandwidth(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::Bandwidth::Mhz20.into())
                 .set_gi_ltf(parameters.rate.guard_interval_and_ltf)
-                .set_nsts_and_midamble_periodicity(oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into())
+                .set_nsts_and_midamble_periodicity(oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into())
                 .set_vector_required_high(U32::constant::<0x3f>());
         });
         vectors.modify_he_su_signal_a2_length(bank, |w| {
@@ -1558,7 +1558,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     .set_minimum_mpdu_length_cbw40(spacing)
                     .set_minimum_mpdu_length_cbw80(spacing)
                     .set_software_cts(
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None,
+                        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
                     );
             });
 
@@ -1822,10 +1822,10 @@ pub struct MacTxDetachStuck;
 /// The fields of one PLCP1%s publication.
 #[derive(Clone, Copy)]
 struct Plcp1 {
-    legacy_signal: U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::LEGACY_SIGNAL_WIDTH }>,
+    legacy_signal: U32<{ oer_ip_espressif_wifi_mac_block::registers::plcp1::LEGACY_SIGNAL_WIDTH }>,
     rate: PlcpRate,
     key_entry_index:
-        U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::plcp1::KEY_ENTRY_INDEX_WIDTH }>,
+        U32<{ oer_ip_espressif_wifi_mac_block::registers::plcp1::KEY_ENTRY_INDEX_WIDTH }>,
     interface: MacInterface,
     vector_format: VectorFormat,
     channel_width: HtChannelWidth,
