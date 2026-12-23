@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
-#![deny(clippy::mem_forget)]
 
 //! Source-only ESP32-S31 shared RF/PHY ownership frontier.
 //!

@@ -38,6 +38,10 @@ fn clock() -> u64 {
         Ok(unix_millis) => unix_millis,
         Err(cause) => {
             eprintln!("{cause}");
+            #[expect(
+                clippy::exit,
+                reason = "the stage's task 8 removes it: the service ends through `main`"
+            )]
             std::process::exit(FAILED);
         }
     }
@@ -127,6 +131,10 @@ pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Resu
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
+        #[expect(
+            clippy::exit,
+            reason = "the stage's task 8 removes it: the service ends through `main`"
+        )]
         std::process::exit(0);
     });
     service.serve(listener)?;

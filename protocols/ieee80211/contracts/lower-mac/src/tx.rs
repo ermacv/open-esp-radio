@@ -592,9 +592,10 @@ impl<R> RetryPlan<R> {
 
     /// The transmissions the plan makes at most.
     pub fn transmissions(&self) -> u16 {
-        self.stages()
-            .map(|stage| u16::from(stage.transmissions.get()))
-            .sum()
+        // Four stages of at most 255: no sum of them saturates.
+        self.stages().fold(0_u16, |total, stage| {
+            total.saturating_add(u16::from(stage.transmissions.get()))
+        })
     }
 
     /// The plan's first `transmissions` transmissions: its stages in order,

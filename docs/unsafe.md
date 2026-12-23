@@ -12,14 +12,13 @@ it:
   `#![forbid(unsafe_code)]`. The layer test `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`
   (`tools/test/layers`) checks each library and executable root against the
   boundary below. Sans-IO membership is defined in [architecture](architecture.md).
-- A crate below the boundary starts with
-  `#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]` (a probe
-  that holds no `unsafe` forbids it;
-  `every_crate_below_the_unsafe_boundary_denies_unsafe_code_at_its_root`),
-  permits unsafe
-  code only through documented item- or module-level allowances and retains
-  `unsafe_op_in_unsafe_fn = "deny"` from `[workspace.lints]`. Being below is
-  not blanket permission to add unsafe operations.
+- The workspace's first list denies `unsafe_code`, `unsafe_op_in_unsafe_fn` and
+  `clippy::undocumented_unsafe_blocks` to every package, its tests included, so
+  the root of a crate below the boundary says nothing of them
+  (`no_crate_root_repeats_a_listed_lint`). Such a crate permits unsafe code only
+  by an expectation at the item or the module, with its reason; a probe that
+  holds none may forbid it. Being below is not blanket permission to add unsafe
+  operations.
 - A macro another crate expands emits no `allow(unsafe_code)`: `forbid`
   refuses that attribute even from a foreign macro (E0453), while the lint
   does not fire on the macro's own unsafe code. A crate that expands its own

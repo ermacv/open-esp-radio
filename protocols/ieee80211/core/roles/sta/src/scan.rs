@@ -272,8 +272,4 @@ pub fn best_matching_ssid_and_security<'a>(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::let_underscore_must_use,
-    reason = "a result dropped in a test loses no product's value"
-)]
 mod tests;

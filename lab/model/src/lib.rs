@@ -22,13 +22,10 @@
 //! the ROM's reset lines ([`rom`]), the reference peers' lines ([`peer_line`]),
 //! `uhubctl`'s report ([`hubs`]) and the equipment reports ([`equipment`]).
 
-#![expect(
-    clippy::string_slice,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::string_slice, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
 

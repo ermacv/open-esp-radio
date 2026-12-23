@@ -121,13 +121,6 @@ fn hmac_sha1(password: &[u8], first: &[u8], second: &[u8]) -> [u8; 20] {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        clippy::arithmetic_side_effects,
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )]
     use super::*;
     use sha1::Sha1;
 

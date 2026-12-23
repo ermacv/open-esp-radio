@@ -8,7 +8,7 @@
 //! these operations.
 #![expect(
     clippy::arithmetic_side_effects,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
 

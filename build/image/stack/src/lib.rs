@@ -24,46 +24,40 @@
 //! [`Reason::needs`] names the proof that would close it.
 #![expect(
     clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::cast_sign_loss, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::unwrap_used,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![cfg_attr(
     not(test),
     expect(
         clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
+        reason = "the sites are the host line's debt"
     )
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::match_wildcard_for_single_variants,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
-#![expect(
-    clippy::cast_lossless,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::cast_lossless, reason = "the sites are the host line's debt")]
 #![forbid(unsafe_code)]
 
 pub mod archive;

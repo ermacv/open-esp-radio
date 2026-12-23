@@ -79,9 +79,12 @@ pub struct TimeDriver<B, O> {
 
 impl<B, O> TimeDriver<B, O> {
     /// The driver, which the image declares once.
-    #[expect(
-        clippy::new_without_default,
-        reason = "the one driver is a static, built in a const context"
+    #[cfg_attr(
+        not(oer_trace),
+        expect(
+            clippy::new_without_default,
+            reason = "the one driver is a static, built in a const context"
+        )
     )]
     pub const fn new(#[cfg(oer_trace)] observer: O) -> Self {
         Self {

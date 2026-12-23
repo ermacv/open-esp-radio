@@ -299,7 +299,7 @@ impl<const N: usize> RsnTxFrame<N> {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
+        reason = "the fields of the one frame it writes"
     )]
     fn build(
         interface: RsnInterface,

@@ -1,9 +1,6 @@
-#![allow(
+#![expect(
     clippy::disallowed_macros,
-    clippy::panic,
     clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
     reason = "test support that asserts: an engine that breaks a case panics with what it observed, so its test fails"
 )]
 //! The shared conformance cases of every AES-128 engine's RFC 3394 unwrap

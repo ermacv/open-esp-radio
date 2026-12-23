@@ -8,10 +8,8 @@
 #![expect(clippy::cast_sign_loss, reason = "the rows no step rewrites")]
 #![expect(clippy::let_underscore_must_use, reason = "the rows no step rewrites")]
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
-#![deny(clippy::mem_forget)]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
