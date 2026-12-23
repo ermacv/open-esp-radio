@@ -315,13 +315,13 @@ pub enum Answers {
 pub enum Expected<C> {
     /// From one call's steps alone: the expectation stands in a whole run
     /// too, wherever the vendor's run calls the function.
-    OfCall(fn(&[Step]) -> Vec<Step>),
+    Call(fn(&[Step]) -> Vec<Step>),
     /// From the pair's case as well, which a whole run does not name: there
     /// a call of the function is compared as any other.
-    OfCase(fn(C, &[Step]) -> Vec<Step>),
+    Case(fn(C, &[Step]) -> Vec<Step>),
     /// From a value the pair's start states and a whole run's own steps
     /// hold: the pair's, and that of one call in a whole run.
-    OfStart {
+    Start {
         pair: fn(&[Step]) -> Vec<Step>,
         in_run: fn(&[Step]) -> Vec<Step>,
     },
@@ -436,14 +436,14 @@ impl<C: Copy> Pair<C> {
     /// The pair as it stands in a whole run, where its expectation does.
     const fn standing(&self) -> Option<Standing> {
         match self.expected {
-            Expected::OfCall(expected)
-            | Expected::OfStart {
+            Expected::Call(expected)
+            | Expected::Start {
                 in_run: expected, ..
             } => Some(Standing {
                 name: self.name,
                 expected,
             }),
-            Expected::OfCase(_) => None,
+            Expected::Case(_) => None,
         }
     }
 
@@ -547,10 +547,8 @@ impl<C: Copy> Pair<C> {
             vendor.extend(ran.answer.map(Step::Answer));
         }
         let expected = match self.expected {
-            Expected::OfCall(expected) | Expected::OfStart { pair: expected, .. } => {
-                expected(&vendor)
-            }
-            Expected::OfCase(expected) => expected(case, &vendor),
+            Expected::Call(expected) | Expected::Start { pair: expected, .. } => expected(&vendor),
+            Expected::Case(expected) => expected(case, &vendor),
         };
         Ok(Ran {
             ours_end,

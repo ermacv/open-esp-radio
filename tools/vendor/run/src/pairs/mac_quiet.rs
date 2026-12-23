@@ -41,7 +41,7 @@ pub const PAIR: Pair<Idle> = Pair {
         "the activity is not read before the request",
         "the poll of the activity has a bound",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 /// The models: no device answers for the MAC, whose words are as written.

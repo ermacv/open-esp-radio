@@ -57,7 +57,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         "the peripheral (SAR) analog I2C's power and reset are the sensor's",
         "the SDM poll counts its samples, not the MAC's time",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 /// The vendor's argument: `true` for the registration's call.

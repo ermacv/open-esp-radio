@@ -86,7 +86,7 @@ pub const PAIR: Pair<Case> = Pair {
         "the DAC at reset is primed to DAC 5",
         "each side selects from the range it entered with",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 /// The models of `case`: every analog register reads `case.dac` until

@@ -49,7 +49,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the control's two bytes are not read at the entry",
         "the exit writes the registration's byte in place of the read ones",
     ],
-    expected: super::Expected::OfStart {
+    expected: super::Expected::Start {
         pair: |vendor| expected(REGISTRATION, vendor),
         in_run: |vendor| expected(found(vendor), vendor),
     },

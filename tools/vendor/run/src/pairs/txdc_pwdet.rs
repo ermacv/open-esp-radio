@@ -50,7 +50,7 @@ pub const PAIR: Pair<Use> = Pair {
         "the two fields are not read at the entry",
         "the exit writes the registration's values in place of the read ones",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 /// Every function `phy_txdc_cal_pwdet_init` calls, answered: the pair is

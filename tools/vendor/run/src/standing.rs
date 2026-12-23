@@ -100,7 +100,7 @@ fn regions(blocks: &[Block], calls: &[Range<usize>]) -> Vec<Region> {
             .filter(|block| !inside(block))
             .take_while(|block| block.vendor.end <= vendor.start)
             .last();
-        let last = blocks.iter().filter(inside).next_back().or(before);
+        let last = blocks.iter().rfind(inside).or(before);
         out.push(Region {
             ours: ours(vendor.start, before)..ours(vendor.end, last),
             vendor,

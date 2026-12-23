@@ -125,7 +125,7 @@ pub const PAIR: Pair<Case> = Pair {
     run_ours,
     answered: &[],
     differences: &["the PPDU lasts up to the PHY's 5.484 ms, not 3.5 ms"],
-    expected: super::Expected::OfCase(expected),
+    expected: super::Expected::Case(expected),
 };
 
 /// The models: neither side asks a device anything.

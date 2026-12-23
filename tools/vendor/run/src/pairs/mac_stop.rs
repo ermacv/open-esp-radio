@@ -40,7 +40,7 @@ pub const PAIR: Pair<Ran> = Pair {
         "the priorities, the default priority's enable, the statistics' clear, the causes' clear and the cold handshake are left to the block's reset",
         "the bank's part is not cleared before the whole",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 fn run_ours<'c>(

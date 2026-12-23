@@ -51,7 +51,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",
     ],
-    expected: super::Expected::OfCall(expected),
+    expected: super::Expected::Call(expected),
 };
 
 /// The vendor's function takes no argument.

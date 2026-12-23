@@ -254,7 +254,7 @@ with it step by step, as the pair compares its own runs, time included:
   is compared here.
 - An expectation over a whole run has that call's steps alone. Where a pair's
   start states a value the run has of its own, the pair says how the steps show
-  it (`Expected::OfStart`); one that needs its case (`Expected::OfCase`) does
+  it (`Expected::Start`); one that needs its case (`Expected::Case`) does
   not stand in a whole run.
 
 ## Declarations
