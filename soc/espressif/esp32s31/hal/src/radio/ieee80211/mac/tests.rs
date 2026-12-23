@@ -3,8 +3,6 @@
 
 extern crate std;
 
-use std::vec::Vec;
-
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 
@@ -173,35 +171,6 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
         );
         assert_eq!(parted, None, "{busy:?}");
     }
-}
-
-/// A chain's start over the journal: the queue's words, a fence, the store of
-/// ENABLE and VALID alone, and a fence. Everything the chain's descriptors and
-/// the queue's words say is written before the MAC is let at them.
-#[test]
-fn a_chain_is_published_between_two_fences() {
-    use oer_portable_machine_mmio::Fence;
-    use oer_portable_machine_model::Entry;
-
-    let mut log = Log::new(busy_for(0));
-    let entries = over(&mut log, 0, |log, mac| {
-        crate::radio::ieee80211::registers::tx::tests::start_legacy(mac.registers);
-        log.entries()
-    });
-    let fence = |entry: &Entry<Unmarked>| *entry == Entry::Fence(Fence::All);
-    let runs: Vec<_> = entries.split(fence).collect();
-    let [program, publication, after] = runs.as_slice() else {
-        panic!("two fences: {entries:?}");
-    };
-    assert!(!program.is_empty() && !publication.is_empty() && after.is_empty());
-    let words: Vec<_> = publication
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Access(access) => Some(access.offset),
-            _ => None,
-        })
-        .collect();
-    assert!(words.windows(2).all(|pair| pair.first() == pair.last()));
 }
 
 /// The walker's cursor over the journal: LAST, a fence, NEXT, a fence.

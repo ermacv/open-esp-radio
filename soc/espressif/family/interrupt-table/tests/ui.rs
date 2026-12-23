@@ -23,17 +23,14 @@ fn signal_raisers_are_checked_during_codegen() {
         ),
     )
     .expect("write isolated compiler manifest");
-    // A handler below its executor, and one above it, each built through a
+    // A handler of the executor's hart, and one of another, each built through a
     // runtime constructor.
-    let (case, expected) = (
-        "handler_direction",
-        "a signal handler must be above its executor",
-    );
+    let (case, expected) = ("handler_hart", "a signal and its raiser must share a hart");
     let source = format!(
         "use oer_soc_espressif_family_interrupt_table::signal::{{FromHandler, IrqSignal, host::Deferred}};\n\
          include!(\"{}/tests/ui/support/table.rs\");\n\
          #[cfg(ui_reject)]\n\
-         pub fn runtime() -> IrqSignal<Deferred> {{ IrqSignal::new::<FromHandler<WakeToken>, ExecutorToken>() }}\n\
+         pub fn runtime() -> IrqSignal<Deferred> {{ IrqSignal::new::<FromHandler<OtherHartToken>, ExecutorToken>() }}\n\
          #[cfg(not(ui_reject))]\n\
          pub fn runtime() -> IrqSignal<Deferred> {{ IrqSignal::new::<FromHandler<IrqToken>, ExecutorToken>() }}\n",
         manifest.display()

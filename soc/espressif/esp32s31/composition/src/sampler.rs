@@ -457,6 +457,7 @@ pub use chip::{Opened, SamplerTimer, Storage, Timer, Timer0, Timer1};
 #[cfg(target_arch = "riscv32")]
 mod chip {
     use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused};
+    use oer_portable_machine_riscv::OnHart;
     use oer_portable_memory_placement::ClaimCell;
     use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
@@ -464,7 +465,7 @@ mod chip {
         Timg1Timer1Parts, Timg1Timer1Program,
     };
     use oer_soc_espressif_family_interrupt_table::{
-        Bound, Controller, Entry, EventAuthority, InterruptSources, Router, Table,
+        Controller, Entry, InterruptSources, Leaves, LineByte, Router, Table,
     };
     use static_cell::ConstStaticCell;
 
@@ -476,16 +477,8 @@ mod chip {
         /// The program and interrupt parts, the timer stopped and a stale
         /// event discarded.
         fn quiet(parts: Self::Parts) -> (Self::Program, Self::Interrupt);
-        fn arm_after(
-            program: &mut Self::Program,
-            target: Duration,
-            authority: &impl EventAuthority<Self::Interrupt>,
-        ) -> Result<(), TargetRefused>;
-        fn alarm_at(
-            program: &mut Self::Program,
-            target: Duration,
-            authority: &impl EventAuthority<Self::Interrupt>,
-        ) -> Result<(), TargetRefused>;
+        fn arm_after(program: &mut Self::Program, target: Duration) -> Result<(), TargetRefused>;
+        fn alarm_at(program: &mut Self::Program, target: Duration) -> Result<(), TargetRefused>;
         fn disarm(program: &mut Self::Program);
         /// Acknowledge the handler's event; whether it was pending.
         fn acknowledge(interrupt: &mut Self::Interrupt) -> bool;
@@ -510,20 +503,14 @@ mod chip {
         fn arm_after(
             program: &mut Timg1AlarmProgram,
             target: Duration,
-            authority: &impl EventAuthority<Timg1AlarmInterrupt>,
         ) -> Result<(), TargetRefused> {
-            program
-                .arm_after(target, authority)
-                .map_err(|_| TargetRefused)
+            program.arm_after(target).map_err(|_| TargetRefused)
         }
         fn alarm_at(
             program: &mut Timg1AlarmProgram,
             target: Duration,
-            authority: &impl EventAuthority<Timg1AlarmInterrupt>,
         ) -> Result<(), TargetRefused> {
-            program
-                .alarm_at(target, authority)
-                .map_err(|_| TargetRefused)
+            program.alarm_at(target).map_err(|_| TargetRefused)
         }
         fn disarm(program: &mut Timg1AlarmProgram) {
             program.disarm();
@@ -553,20 +540,14 @@ mod chip {
         fn arm_after(
             program: &mut Timg1Timer1Program,
             target: Duration,
-            authority: &impl EventAuthority<Timg1Timer1Interrupt>,
         ) -> Result<(), TargetRefused> {
-            program
-                .arm_after(target, authority)
-                .map_err(|_| TargetRefused)
+            program.arm_after(target).map_err(|_| TargetRefused)
         }
         fn alarm_at(
             program: &mut Timg1Timer1Program,
             target: Duration,
-            authority: &impl EventAuthority<Timg1Timer1Interrupt>,
         ) -> Result<(), TargetRefused> {
-            program
-                .alarm_at(target, authority)
-                .map_err(|_| TargetRefused)
+            program.alarm_at(target).map_err(|_| TargetRefused)
         }
         fn disarm(program: &mut Timg1Timer1Program) {
             program.disarm();
@@ -579,19 +560,18 @@ mod chip {
         }
     }
 
-    /// The timer's program part with the handler's binding.
-    pub struct Timer<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer = Timer0> {
+    /// The timer's program part, its line open.
+    pub struct Timer<T: SamplerTimer = Timer0> {
         program: T::Program,
-        bound: Bound<I>,
     }
 
-    impl<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer> Alarm for Timer<I, T> {
+    impl<T: SamplerTimer> Alarm for Timer<T> {
         fn start(&mut self, target: Duration) -> Result<(), TargetRefused> {
-            T::arm_after(&mut self.program, target, &self.bound)
+            T::arm_after(&mut self.program, target)
         }
 
         fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused> {
-            T::alarm_at(&mut self.program, target, &self.bound)
+            T::alarm_at(&mut self.program, target)
         }
 
         fn disarm(&mut self) {
@@ -605,27 +585,19 @@ mod chip {
 
     /// What [`Storage::init`] gives: the sampler and the right to its first
     /// session.
-    pub type Opened<I, T, const N: usize> = (Sampler<'static, Timer<I, T>, N>, Idle<Timer<I, T>>);
+    pub type Opened<T, const N: usize> = (Sampler<'static, Timer<T>, N>, Idle<Timer<T>>);
 
-    type ChipHandler<I, T, const N: usize> = Handler<'static, Timer<I, T>, N>;
+    type ChipHandler<T, const N: usize> = Handler<'static, Timer<T>, N>;
 
     /// The sampler's storage, for `N` samples of three words: place it once in
     /// the image's critical data, as the handler reaches it. `T` is the timer
     /// it ticks on.
-    pub struct Storage<
-        I: Entry<Part = T::Interrupt> + 'static,
-        const N: usize,
-        T: SamplerTimer = Timer0,
-    > {
-        queues: ConstStaticCell<Queues<Timer<I, T>, N>>,
-        handler: ClaimCell<ChipHandler<I, T, N>>,
+    pub struct Storage<const N: usize, T: SamplerTimer = Timer0> {
+        queues: ConstStaticCell<Queues<Timer<T>, N>>,
+        handler: ClaimCell<ChipHandler<T, N>>,
     }
 
-    impl<I, const N: usize, T> Storage<I, N, T>
-    where
-        I: Entry<Part = T::Interrupt> + 'static,
-        T: SamplerTimer,
-    {
+    impl<const N: usize, T: SamplerTimer> Storage<N, T> {
         pub const fn new() -> Self {
             Self {
                 queues: ConstStaticCell::new(Queues::new()),
@@ -634,21 +606,24 @@ mod chip {
         }
 
         /// Stop the timer, discard a stale event and bind the handler on
-        /// `router`'s hart. `None` when the storage was initialized before.
-        pub fn init<const H: u8, Tb: Table>(
+        /// `router`'s hart, its line open for the program's life. `None` when the
+        /// storage was initialized before.
+        pub fn init<I, const H: u8, C: Controller, Tb: Table>(
             &'static self,
             parts: T::Parts,
-            router: &mut Router<impl Controller, H, Tb>,
+            hart: &OnHart<H>,
+            router: &Router<C, H, Tb>,
             token: I,
-        ) -> Option<Opened<I, T, N>>
+        ) -> Option<Opened<T, N>>
         where
-            I: Entry<Table = Tb>,
+            C::Byte: LineByte<H>,
+            I: Entry<Part = T::Interrupt, Table = Tb, Byte = C::Byte>,
         {
             let (program, interrupt) = T::quiet(parts);
             let queues = self.queues.try_take()?;
-            let bound = router.bind(token, interrupt);
+            router.bind(token, interrupt).open_for_good(hart);
             // The timer stands still: no tick comes before a session.
-            let (sampler, idle, handler) = queues.split(Timer { program, bound });
+            let (sampler, idle, handler) = queues.split(Timer { program });
             if self.handler.install(handler).is_err() {
                 return None;
             }
@@ -656,7 +631,7 @@ mod chip {
         }
 
         /// The interrupt: the image's table entry calls it with its part.
-        pub fn interrupt(&self, part: &mut T::Interrupt) {
+        pub fn interrupt(&self, part: &mut T::Interrupt) -> Leaves {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`
             // in bits 23:16), and the staged entry (`vectors.s`), which
             // restores `mepc` and `mcause` only on exit: with no level
@@ -675,14 +650,11 @@ mod chip {
                 // Before the handler is installed no session runs.
                 self.handler.visit(|handler| handler.tick(at));
             }
+            Leaves::Over
         }
     }
 
-    impl<I, const N: usize, T> Default for Storage<I, N, T>
-    where
-        I: Entry<Part = T::Interrupt> + 'static,
-        T: SamplerTimer,
-    {
+    impl<const N: usize, T: SamplerTimer> Default for Storage<N, T> {
         fn default() -> Self {
             Self::new()
         }

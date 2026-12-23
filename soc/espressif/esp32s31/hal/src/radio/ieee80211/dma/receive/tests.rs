@@ -1258,3 +1258,5 @@ fn the_ring_s_parts_the_ring_and_its_place_are_send() {
     send::<Occupied<'static, RxRing<cold::Rx, BYTES, RING, Walker>>>();
     send::<&'static mut MaybeUninit<RxRing<cold::Rx, BYTES, RING, Walker>>>();
 }
+
+mod start;

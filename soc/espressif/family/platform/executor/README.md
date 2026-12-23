@@ -23,10 +23,8 @@ the start's handle, at the task's first poll, in its own context, and the future
 The executor keeps one ready bit per task (at most `MAX_TASKS`), polls each
 task ready when a round starts once, by a direct call per task, and drops a
 finished task's future in place. A task woken during a round waits for the
-next one, after the executor's timers and signals. An interrupt-mode
-executor's tasks may start from a lower context: the start claims the slot,
-writes the start and only then sets its bit; only the start crosses
-contexts, so it is `Send`, and the future need not be. Every waker has one vtable, the binding's, whose data is the executor and the task's
+next one, after the executor's timers and signals. A start and its future stay in the
+executor's context, so neither need be `Send`. Every waker has one vtable, the binding's, whose data is the executor and the task's
 index, never a pointer; the timer queue keeps one deadline per task by that
 index. Each task's poll is one direct call of its never-inlined instance of
 `task::poll_task`, whose zero-sized first parameter, `task::PollBoundary`,
@@ -60,7 +58,7 @@ port's published lines, counter latch and comparator writer, the one
 `static` waker vtable. An image whose tasks still wait through `embassy-time` declares its time driver with `time_driver!`,
 which exports the Embassy time driver's `_embassy_time_now` and
 `_embassy_time_schedule_wake` symbols. The signal lists and memory contexts
-(`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an
+(`ThreadContext<SWI>`) name no binding, since an
 image links one.
 
 ## A level's task
@@ -73,8 +71,7 @@ stage (`Empty`, `Started`, `Running`, `Ended`), the start's slot, the storage of
 the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
 the output.
 
-- `bind` takes the entry's token: the router binds the line disabled and
-  gives its pend, which goes to the slot once, and its control (enable,
+- `bind` takes the entry's token: the router gives the closed line's pend, which goes to the slot once, and its control (enable,
   disable, clear). The owner's handle, `LevelLine`, holds the place's owner
   side, the control and a pend, and stays in its owner's place: every
   transition takes it by `&mut`, the order kept by two zero-sized proofs,
@@ -144,9 +141,8 @@ dropped. A handle dropped untaken drops the start.
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
 the image's contexts on one core: the radio's interrupts at the `radio` level
 (P4 in the application's grid), the radio's level task at P2, the application below
-both. No image starts an interrupt-mode executor. The table declares
-named levels once. Signal declarations check each handler above its receiving
-executor, or each raising task below it.
+both. The table declares
+named levels once.
 Equal CLIC levels on one hart cannot preempt each other.
 
 Portable protocol policy cannot depend on this execution domain. The
@@ -171,12 +167,8 @@ million wakes each way at once lost none (`HW_S31_FROM_CPU_ACROSS_HARTS_20261223
 ## Harts
 
 Each executor starts with its hart's `Hart<H>` (from that hart's interrupt
-enable) and const-checks that its table entry names hart `H`. An
-interrupt-mode executor's entry names the type `Round<Tasks>` as its handler,
-and `InterruptExecutor::start` binds only an entry whose round is that of the
-tasks it starts, a type check (`tests/chip-ui/executor_round.rs`); an executor
-runs on any hart that has its own router, including a secondary hart's
-interrupt-mode executor on its own `FROM_CPU` line routed to that hart's
+enable) and const-checks that its table entry names hart `H`. An executor
+runs on any hart that has its own router, on a `FROM_CPU` line routed to that hart's
 bank. Each executor's ready mask and task slots are its own, as the running
 context is its hart's.
 
@@ -201,7 +193,7 @@ requires the family driver's latch atoms on the platform port's counter owner;
 HAL performs no retry. S31 selects 16 ticks per microsecond. Alarm
 interrupts never borrow the comparator writer or a task's timer queue.
 Successful `init` returns the affine, hart-local `Time<B>`;
-each additional `bind` borrows it. A timer binding cannot precede initialization.
+each `grant` borrows it. A timer binding cannot precede initialization.
 `Time::timer` lends the hart's tasks a `Timer<'_, B>` (`Copy`, not `Send`), which
 waits in the queue of the task that polls it, and `Time::clock` gives a
 `SystemClock<B>` (`Copy`, `Send`, `'static`), which only reads. A wait polled with a
@@ -212,7 +204,8 @@ borrows the same authority on the writer's hart, publishes the assignment
 and binds the comparator in the writer's bank, and returns an affine,
 `Send` `AlarmGrant<B, SWI, Entry>`; on the alarm entry's hart,
 `AlarmGrant::bind(&Hart<H>, router)` checks the entry's hart against `H` at
-compile time, routes the alarm with that hart's router and gives the timer of its tasks. The alarm's
+compile time, binds the alarm by that hart's router, opens its line for good and gives the
+timer of its tasks. The alarm's
 handler there acknowledges only its own bit; the writer remains the one
 writer of the SYSTIMER configuration. That executor's timer latency past a
 deadline adds, as stated parts and not measured numbers, the cross-hart
@@ -243,7 +236,7 @@ claims hardware.
 `init` and `ComparatorWriter::adopt` refuse a counter whose latch does not settle, with
 `Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
 records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
-refuses nothing, so `bind`, `AlarmGrant::bind` and `InterruptExecutor::start` do not, and
+refuses nothing, so `AlarmGrant::bind` does not, and
 `Executor::run` never returns.
 
 Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or

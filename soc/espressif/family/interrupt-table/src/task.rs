@@ -1,7 +1,7 @@
 //! A level's task as an entry of the table: its part has no source and no
 //! state, its vector enters its host (an executor's level, outside this
-//! crate), and the router binds its line disabled, giving the line's two
-//! bytes to the one that starts and retires the task.
+//! crate), and the router gives the line's two bytes, the line closed, to the one
+//! that starts and retires the task.
 
 use core::marker::PhantomData;
 
@@ -95,13 +95,13 @@ pub unsafe trait TaskLineControl<const H: u8> {
     fn clear(&mut self, hart: &OnHart<H>);
 }
 
-/// A controller of hart `H` that binds a task line and gives its pend and
-/// its control.
+/// A controller of hart `H` that gives a task line's pend and its control.
 ///
 /// # Safety
 ///
-/// `bind_task_line` leaves the line disabled on `H`, and gives a control of
-/// that line: no other control or line binding writes its bytes after it.
+/// `task_line` gives a control of the line that [`Controller::wire_task`] wrote and left
+/// closed on `H`: no other control and no [`Controller::byte`] of that line is made, for
+/// the router asks once an entry, and a line has one.
 #[expect(
     unsafe_code,
     reason = "a level's task rests on its line being disabled"
@@ -111,12 +111,6 @@ pub unsafe trait TaskController<const H: u8>: Controller {
     type TaskPend: TaskLinePend<H>;
     /// A task line's control.
     type TaskControl: TaskLineControl<H>;
-    /// Bind `line` as a level task's at `control`'s level: hardware-vectored,
-    /// positive-edge, its pending byte cleared, and left disabled; its pend
-    /// and its control, once.
-    fn bind_task_line(
-        &mut self,
-        line: Self::Line,
-        control: oer_portable_machine_riscv::clic::Control,
-    ) -> (Self::TaskPend, Self::TaskControl);
+    /// The pend and the control of `line`, once.
+    fn task_line(&self, line: Self::Line) -> (Self::TaskPend, Self::TaskControl);
 }

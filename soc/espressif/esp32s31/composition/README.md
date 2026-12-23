@@ -73,9 +73,9 @@ executor entries. The nominal `Console` implements async Read/Write, and `Pads`
 retains the independent right to disconnect USB. Early output and lost-record
 accounting keep the HAL's existing exclusive writer protocol.
 
-`sampler::Storage<I, N, T>` is a sampler of the program counter on a TIMG1 timer
+`sampler::Storage<N, T>` is a sampler of the program counter on a TIMG1 timer
 `T` (`Timer0` on hart 0, `Timer1` on hart 1) for an image that binds its
-entry `I` above the levels it wants to see. T1's handler takes its entry
+entry above the levels it wants to see. T1's handler takes its entry
 as the event: its interrupt part strobes T1's acknowledgement and cannot
 read the group's status words. Between `start`
 and the tick after `stop` the timer runs an absolute schedule: tick `k` is due

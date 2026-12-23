@@ -3190,7 +3190,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."CONTROL"]
-sources = ["OPEN_DRIVER_PROMISCUOUS_RX_FRONTIER", "BLOB_LIBPP_MAC_CHANNEL_SWITCH", "BLOB_LIBPP_PM_TX_BLOCK_20260927"]
+sources = ["HW_WIFIMAC_WORDS_ABOUT_A_START_20261223", "OPEN_DRIVER_PROMISCUOUS_RX_FRONTIER", "BLOB_LIBPP_MAC_CHANNEL_SWITCH", "BLOB_LIBPP_PM_TX_BLOCK_20260927"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -11230,6 +11230,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "CONTROL"
 offset = 0xcac
+reset = { value = 0x0 }
 description = "Cold promiscuous initialization writes zero. libpp[hal_mac.o]::hal_mac_deinit records bits 13 and 14 as TX/RX activity and sets bit 12 plus bits 23:16; hal_mac_init with WIFI_PS_NONE clears that same stop-request mask."
 
 [[registers.fields]]

@@ -2,7 +2,7 @@
 //! into static slots of their own future types, and polled by index.
 //!
 //! - A task set ([`Tasks`]) belongs to one executor, named by its software
-//!   interrupt and its mode ([`Thread`] or [`Interrupt`]); its tasks start
+//!   interrupt; its tasks start
 //!   only through that executor's [`Spawner`] and are polled only by it.
 //! - Each task has one [`Task`] slot, which a start fills once: a second
 //!   start of the same task is refused with [`AlreadyStarted`]. A finished
@@ -15,14 +15,10 @@
 //!   the executor and the task's index, never a pointer, and waking it sets
 //!   the task's bit and pends its executor.
 //!
-//! A start may run in a lower context than the executor that polls the task
-//! (an interrupt-mode executor's tasks start from the application). The starter
-//! claims the slot, writes the task's start and only then publishes it and
-//! sets the
-//! task's bit, so a poll that preempts the start finds no task to poll. The
-//! executor makes the future in place, around the start's handle
-//! ([`TaskHost`], [`Given`]), at the task's first poll, in its own context: only the start crosses contexts, so an interrupt-mode
-//! executor's starts are `Send` ([`Admits`]) and its futures need not be.
+//! The starter claims the slot, writes the task's start and only then publishes it
+//! and sets the task's bit. The executor makes the future in place, around the
+//! start's handle ([`TaskHost`], [`Given`]), at the task's first poll. A start and its
+//! future stay in the executor's context, so neither need be `Send`.
 //!
 //! Each task's poll boundary, its instance of the never-inlined `poll_task`,
 //! takes a zero-sized [`PollBoundary`] parameter: the image checks find
@@ -54,23 +50,6 @@ pub const MAX_TASKS: u8 = 8;
 
 /// The software interrupts an executor can run on.
 pub(crate) const EXECUTORS: u8 = 4;
-
-/// The mode of an executor polling in thread mode ([`crate::Executor`]): its
-/// tasks start and run in the one context that runs the executor.
-pub struct Thread(PhantomData<*mut ()>);
-
-/// The mode of an executor polling in its software interrupt's handler
-/// ([`crate::InterruptExecutor`]): its tasks may start from another context,
-/// so their starts are `Send`.
-pub struct Interrupt(());
-
-/// Whether an executor of this mode takes a task's start `M` from its
-/// starter. A thread-mode executor's starts run in its own context; an
-/// interrupt-mode executor's run in any, so the start moves to the polling
-/// context and is `Send`. The future is made there and never moves.
-pub trait Admits<M> {}
-impl<M> Admits<M> for Thread {}
-impl<M: Send> Admits<M> for Interrupt {}
 
 /// A task as its slot knows it: its start, and its future, which its
 /// executor makes around the start's handle at the task's first poll.
@@ -108,8 +87,6 @@ pub trait Wakes: Sized + 'static {
 pub trait Tasks: Sized + 'static {
     /// The chip binding of the executor.
     type Binding: Wakes;
-    /// [`Thread`] or [`Interrupt`].
-    type Mode;
     /// The executor's software interrupt.
     const EXECUTOR: u8;
     /// How many tasks the set declares.
@@ -124,7 +101,7 @@ pub trait Tasks: Sized + 'static {
 }
 
 /// A task set that extends `Base`: declared by [`tasks!`](crate::tasks)
-/// with `extends Base`, on `Base`'s executor and mode, it holds `Base`'s
+/// with `extends Base`, on `Base`'s executor, it holds `Base`'s
 /// tasks first, at their own indices, and its own after them. Running the
 /// executor with the extending set polls both; `Base`'s tasks start through
 /// [`Spawner::base`].
@@ -136,7 +113,7 @@ pub trait Tasks: Sized + 'static {
 /// fails the build where a right would cross.
 /// (`tests/extends.rs` builds a set that implements it for another
 /// executor's set and sees the build fail.)
-pub trait Extends<Base: Tasks>: Tasks<Binding = Base::Binding, Mode = Base::Mode> {}
+pub trait Extends<Base: Tasks>: Tasks<Binding = Base::Binding> {}
 
 /// The right to poll the tasks of `T`, which only `T`'s executor holds, for
 /// one poll at a time.
@@ -173,14 +150,10 @@ impl<T: Tasks> PollToken<T> {
 }
 
 /// The start right of the tasks of `T`, which only `T`'s executor gives out.
-/// It is `Send` for an interrupt-mode executor, whose tasks may start from
-/// another context, and stays in the executor's context otherwise.
+/// It stays in the executor's context.
 pub struct Spawner<T: Tasks> {
-    _tasks: PhantomData<Starts<T>>,
+    _tasks: PhantomData<(*mut (), T)>,
 }
-
-/// What a spawner's marker holds: the set, and its mode's thread bounds.
-type Starts<T> = (fn() -> T, <T as Tasks>::Mode);
 
 impl<T: Tasks> Spawner<T> {
     pub(crate) const fn new() -> Self {
@@ -190,7 +163,7 @@ impl<T: Tasks> Spawner<T> {
     }
 
     /// The start right of the tasks of the set `T` extends, which run on
-    /// `T`'s executor, in the same mode.
+    /// `T`'s executor.
     pub const fn base<B: Tasks>(&self) -> Spawner<B>
     where
         T: Extends<B>,
@@ -209,16 +182,13 @@ impl<T: Tasks> Spawner<T> {
 
     /// Start `task` with `start`, written in place: the executor calls it at
     /// the task's first poll, in its own context, and polls the future it
-    /// returns in place. An interrupt-mode executor's start may run in
-    /// another context than its polls, so `start`, which crosses to them, is
-    /// `Send` ([`Admits`]); the future never leaves the executor's context.
+    /// returns in place. Neither leaves the executor's context.
     ///
     /// # Errors
     /// The task has started already.
     pub fn start<H>(&self, task: &'static Task<H, T>, start: H::Start) -> Result<(), AlreadyStarted>
     where
         H: TaskHost,
-        T::Mode: Admits<H::Start>,
     {
         task.claim()?.publish(start);
         wake::<T::Binding>(TaskId {
@@ -264,9 +234,8 @@ pub struct Task<H: TaskHost, T> {
 // executor holds (directly, or as the base token of a set extending `T`,
 // which `PollToken::base` gives only where both sets name one executor, a
 // check at monomorphization), in its one context, which makes the future from the start
-// and polls it there. A start comes from another context than that only
-// through a `Send` spawner, of an interrupt-mode executor, which takes only a
-// `Send` start (`Admits`); the future never leaves the executor's context.
+// and polls it there. A start comes from that context too: the spawner, which
+// alone starts a task, is not `Send`.
 unsafe impl<H: TaskHost, T> Sync for Task<H, T> {}
 
 impl<H: TaskHost, T: Tasks> Task<H, T> {
@@ -646,7 +615,7 @@ pub(crate) const fn root_end<T: Tasks, R: Roots>() -> u8 {
     }
 }
 
-/// Futures a thread-mode executor polls where they are: pinned in the frame
+/// Futures an executor polls where they are: pinned in the frame
 /// of the function that runs it, which never returns. They are the image's
 /// own futures, whose types only the image knows (its application and the
 /// services sized for it), so no static slot names them.
@@ -770,8 +739,8 @@ use tests::ready;
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::tasks! {
-///     /// The tasks of an executor polled in its interrupt.
-///     pub(crate) RadioTasks: InterruptExecutor<Esp32s31, 2> {
+///     /// The application's tasks.
+///     pub(crate) RadioTasks: Executor<Esp32s31, 0> {
 ///         /// The radio system's actor.
 ///         radio_actor: &'static mut Actor = radio_actor;
 ///         #[cfg(feature = "timers")]
@@ -781,22 +750,15 @@ use tests::ready;
 /// RadioTasks::radio_actor(&radio, actor)?;
 /// ```
 ///
-/// The set's executor is `InterruptExecutor<B, N>` or `Executor<B, N>` of
-/// the chip binding `B`; its table entry's handler is the type
-/// `Round<Set>`, its run is `Executor::<B, N>::run::<Set, …>`.
+/// The set's executor is `Executor<B, N>` of the chip binding `B`; its run is
+/// `Executor::<B, N>::run::<Set, …>`.
 #[macro_export]
 macro_rules! tasks {
     (
         $(#[$set_attr:meta])*
-        $vis:vis $set:ident : InterruptExecutor < $binding:ty, $executor:literal > $(extends $base:path)? { $($tasks:tt)* }
-    ) => {
-        $crate::tasks!(@set [$(#[$set_attr])*] [$vis] $set [$binding] [$crate::task::Interrupt] $executor [$($base)?] { $($tasks)* });
-    };
-    (
-        $(#[$set_attr:meta])*
         $vis:vis $set:ident : Executor < $binding:ty, $executor:literal > $(extends $base:path)? { $($tasks:tt)* }
     ) => {
-        $crate::tasks!(@set [$(#[$set_attr])*] [$vis] $set [$binding] [$crate::task::Thread] $executor [$($base)?] { $($tasks)* });
+        $crate::tasks!(@set [$(#[$set_attr])*] [$vis] $set [$binding] $executor [$($base)?] { $($tasks)* });
     };
     // The base's tasks come first; its index range and poll are delegated.
     (@first []) => { 0 };
@@ -808,8 +770,8 @@ macro_rules! tasks {
             return;
         }
     };
-    (@extends [] $set:ident [$binding:ty] [$mode:ty] $executor:literal) => {};
-    (@extends [$base:path] $set:ident [$binding:ty] [$mode:ty] $executor:literal) => {
+    (@extends [] $set:ident [$binding:ty] $executor:literal) => {};
+    (@extends [$base:path] $set:ident [$binding:ty] $executor:literal) => {
         impl $crate::task::Extends<$base> for $set {}
         const _: () = {
             if <$base as $crate::task::Tasks>::EXECUTOR != $executor {
@@ -818,7 +780,7 @@ macro_rules! tasks {
         };
     };
     (
-        @set [$($set_attr:tt)*] [$vis:vis] $set:ident [$binding:ty] [$mode:ty] $executor:literal [$($base:path)?] {
+        @set [$($set_attr:tt)*] [$vis:vis] $set:ident [$binding:ty] $executor:literal [$($base:path)?] {
             $(@observer: $observer:expr;)?
             $(
                 $(#[$attr:meta])*
@@ -833,7 +795,6 @@ macro_rules! tasks {
 
         impl $crate::task::Tasks for $set {
             type Binding = $binding;
-            type Mode = $mode;
             $(
                 #[cfg(oer_trace)]
                 fn observer() -> impl $crate::__observer::Observer { $observer }
@@ -899,7 +860,7 @@ macro_rules! tasks {
             const FIRST_TASK: u8 = $crate::tasks!(@first [$($base)?]);
         }
 
-        $crate::tasks!(@extends [$($base)?] $set [$binding] [$mode] $executor);
+        $crate::tasks!(@extends [$($base)?] $set [$binding] $executor);
         $crate::tasks!(@slots $set [super::$set::FIRST_TASK] $($(#[$attr])* $name;)*);
     };
     (@slots $set:ident [$index:expr]) => {};

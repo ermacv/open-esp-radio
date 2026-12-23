@@ -16,15 +16,11 @@
 //!   ready mask and the binding's one waker.
 //! - `Executor<B, SWI>` runs its tasks in thread mode, woken by its software
 //!   interrupt, whose entry names `wake_handler::<B, SWI, _>`.
-//! - `InterruptExecutor<B, SWI>` polls its tasks in its software interrupt's
-//!   handler, whose table entry names the type `Round<Tasks>`, at that interrupt's level.
-//!   Signal declarations check
-//!   their direction against the entries' levels and harts when the image compiles.
 //! - A wake of a task works from any hart: it marks the task and raises its
 //!   executor's software interrupt, the one way from hart to hart. So a task asks
 //!   one on another hart as one on its own, through a hand-over of
 //!   `oer-portable-memory-hand-over`.
-//! - The time driver (`init`, `bind`, and `grant` for an executor on
+//! - The time driver (`init`, and `grant` for an executor on
 //!   another hart than the writer's) gives each executor its own timer
 //!   queue and SYSTIMER comparator, whose alarm (`alarm_interrupt::<B, N, _>`) only
 //!   acknowledges and pends; one executor writes the SYSTIMER registers. No
@@ -36,7 +32,7 @@ pub mod observation;
 pub mod idle;
 pub use idle::{IdleAccount, IdleReading};
 
-/// Each hart's idle account ([`idle`]): its thread-mode executor's wait for
+/// Each hart's idle account ([`idle`]): its executor's wait for
 /// an interrupt keeps it, in a build of the `cpu-load` class alone.
 #[cfg(all(feature = "chip", oer_cpu_load))]
 pub static IDLE: [IdleAccount; oer_soc_espressif_family_contracts_platform::HARTS] =
@@ -100,13 +96,11 @@ mod words;
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage, TimeDriver};
 #[cfg(feature = "chip")]
-pub use executor::{
-    Executor, InterruptContext, InterruptExecutor, Round, ThreadContext, wake_handler,
-};
+pub use executor::{Executor, ThreadContext, wake_handler};
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, Time, alarm_interrupt, bind, grant, init};
+pub use time_driver::{AlarmGrant, Time, alarm_interrupt, grant, init};
 #[cfg(any(feature = "chip", test))]
 pub use timer::{SystemClock, Timer};
 

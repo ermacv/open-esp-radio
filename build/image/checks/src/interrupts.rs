@@ -1248,7 +1248,7 @@ pub(crate) mod tests {
         let entry = |core| TableEntry {
             kind: oer_build_image_stack::Kind::Routed {
                 source: 7,
-                class: Class::Executor,
+                class: Class::LevelTask,
             },
             line: 16,
             level: 2,

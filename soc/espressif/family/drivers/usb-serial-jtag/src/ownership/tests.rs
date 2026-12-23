@@ -79,8 +79,6 @@ impl Occupancy {
 }
 
 impl EndpointRegisters for Counting<'_> {
-    type Interrupt = crate::fake::Irq;
-
     fn has_room(&self) -> bool {
         true
     }
@@ -106,11 +104,7 @@ impl EndpointRegisters for Counting<'_> {
         0
     }
 
-    fn enable_events(
-        &mut self,
-        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
-    ) {
-    }
+    fn enable_events(&mut self) {}
 }
 
 fn installed(block: &Shared) -> Ownership<Parts<Task>> {

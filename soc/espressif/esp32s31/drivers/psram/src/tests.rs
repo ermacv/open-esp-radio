@@ -234,8 +234,8 @@ fn on_the_bus(log: &Log) -> Vec<(usize, AnalogCommand)> {
     bus_view(&log.entries())
         .into_iter()
         .filter_map(|(at, entry)| match entry {
-            Entry::Access(_) | Entry::Mark(OnTheBus::Mark(_)) => None,
             Entry::Mark(OnTheBus::Command(command)) => Some((at.get(), command)),
+            _ => None,
         })
         .collect()
 }

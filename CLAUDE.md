@@ -184,7 +184,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   leaves it, and the other user is named at the site with its `SOURCE:`. A
   block has one owner, which alone resets it: when it takes it, and where
   nothing else ends a use or erases what it left. An end goes in one order:
-  the block's interrupts masked and cleared; what runs outside its reset, or
+  the block's line closed, then its interrupts masked and cleared; what runs outside its reset, or
   must be asked before one, stopped by writes; the reset, its clock on, where
   it is needed; what the pulse leaves on or spares written; its gate and its
   power in the reverse of the start. No gate closes over what still runs or
@@ -250,7 +250,16 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   to switch off what idles is the application's policy value. The HAL
   gives a device and its atoms; a procedure with a table or a
   decision is a driver's, never the HAL's. A field of a shared word
-  has one writer. A device reached only through its user's partition,
+  has one writer. A block has every word of its own interrupts. Their enable
+  is its owner's alone: one constant at its start for every channel it lends,
+  zero at its end. Raw, status and clear are its owner's and its handler's,
+  where a read changes nothing and a clear is a write of ones. The way to the
+  hart is another's: the right to a handler, one value, is the enable byte of
+  its line. A block takes it in where it is put together and gives it back
+  where it is taken apart. Without it the block is another type, which polls
+  and has no operation that waits for its handler. A line is open for as long
+  as a guard of a running block; its one other writer is its own entry, which
+  only closes it. A device reached only through its user's partition,
   a user that switches on a device it does not own, a field with two
   writers, a record that a device is on and a value outside a device
   that stands for its state are debt to remove, never a precedent to
@@ -372,15 +381,23 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   between the handlers and the application are one task, which serves them
   in an order written in it and holds the level's state by `&mut`. At most
   one of them waits in the middle of its work; the others run to their end
-  at each entry. A source's interrupt handler shares no state with
-  anything: it reads and acknowledges its hardware, latches what it read
-  and pends. The strict code of a hardware handler and of the terminal
+  at each entry. The routes, the triggers and the levels of a hart's lines
+  are one constant, written once at its start with every line closed; no code
+  writes them after it. A line no handler has stays closed, and its one shared
+  entry closes it again, records it and returns. A source's interrupt handler
+  shares no state with anything: it reads its hardware, clears exactly what it
+  read, latches it and pends, and it says what it leaves. It writes no enable
+  of a block. What stands after its clear, and an entry that saw nothing,
+  closes the handler's own line, which only the holder of its right opens
+  again. The strict code of a hardware handler and of the terminal
   path (the exception entry, the panic entry and hook, the fatal reset)
   touches no cached data: what it reaches lies in SRAM. A machine has one entry, its level's task,
   however many sources feed it; what must react sooner than the
   application is the task of a level below the handlers. A driver's
   handler, its levels' tasks and its port's task are on one hart; only the
-  network stack may be on another. Several tasks on one level between the
+  network stack may be on another. No task of the radio awaits an answer of
+  another hart: it tells, and is asked. What two harts write lies in SRAM, and
+  no hart polls a word of cached memory. Several tasks on one level between the
   handlers and the application, and work cut into steps so that they may
   share it, are debt to remove, never a precedent to repeat. A signal
   names its raisers at compile time; a raising handler sits strictly above
