@@ -145,7 +145,6 @@ impl StartError {
     pub const fn observations(self) -> [u32; 3] {
         match self {
             Self::NotSecondary { hart } => [1, hart as u32, 0],
-            Self::Cores(CoresError::NotInstalled) => [2, 0, 0],
             Self::Cores(CoresError::Stopped) => [2, 1, 0],
             Self::Cores(CoresError::Unconfirmed) => [2, 2, 0],
             Self::NotHeld { state } => [
@@ -188,6 +187,7 @@ fn secondary(entry: SecondaryEntry) -> Result<SecondaryHart, StartError> {
 
 /// The ordered start over `cell`'s words.
 pub(super) fn start_with<
+    W,
     P: Placement,
     Q: Placement,
     R: Placement,
@@ -199,7 +199,7 @@ pub(super) fn start_with<
     K: Placement,
     G: LineStores<1>,
 >(
-    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
+    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, W>,
     permit: LaunchPermit<M, L, C, K, G>,
     causes: ResetCauses,
     entry: SecondaryEntry,
@@ -264,6 +264,7 @@ pub(super) fn start_with<
 
 /// Clear the released hart's boot word over `cell`'s words.
 pub(super) fn retire_with<
+    W,
     P: Placement,
     Q: Placement,
     R: Placement,
@@ -273,7 +274,7 @@ pub(super) fn retire_with<
     K: Placement,
     G: LineStores<1>,
 >(
-    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
+    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, W>,
     released: &mut Released<M, K, G>,
 ) -> Result<(), StartError> {
     operate(cell, |words| {

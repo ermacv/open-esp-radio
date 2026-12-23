@@ -13,7 +13,7 @@ static WRITER: ConstStaticCell<Writer> = ConstStaticCell::new(Writer::new());
 oer::entry!(boot);
 
 fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
-    let mut aes = p.aes.open(&mut boot)?;
+    let mut aes = p.aes.open(&mut boot);
     let mut crypto = p.crypto.on();
     let console = Console::open(p.console, &mut boot)?;
     let evidence = boot.evidence();

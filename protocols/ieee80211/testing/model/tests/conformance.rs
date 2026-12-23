@@ -4,10 +4,10 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
-    FrameSet, InterfaceRole, Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish,
-    Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement,
-    SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
-    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
+    FrameSet, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools, Ppdu, Protection,
+    Publish, Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent,
+    Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll,
+    StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -121,6 +121,8 @@ impl<R> Settlement<R> for Leave {
         Delivery::Leaves
     }
 
+    fn lost(&mut self, _record: &mut R) {}
+
     fn retry(&mut self, _record: &R, _mpdu: &mut [u8]) {}
 }
 
@@ -198,12 +200,7 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         }
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
-        self.port
-            .lay::<I>(category, &ModelLink { key: None }, 0, |buffer| {
-                buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
-                Length::new(suite::QOS_DATA.len()).unwrap()
-            })
-            .expect("a buffer is free");
+        lay_one::<I, _, _>(&mut self.port, category, ModelLink { key: None }, 0);
         let mut one = One(single(&self.port));
         assert_eq!(
             self.port.publish(category, &mut one),
@@ -748,21 +745,32 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
     );
 }
 
+/// Lay the suite's QoS Data frame on `category` for `link`, with `record`: a front and
+/// no payload.
+fn lay_one<I: InterfaceRole, L: Served, R: Copy>(
+    port: &mut ModelPort<'_, L, MODEL_PLACES, R>,
+    category: WmmAccessCategory,
+    link: ModelLink,
+    record: R,
+) {
+    let front = Length::constant::<{ suite::QOS_DATA.len() }>();
+    let room = port.lend(category, front).expect("a buffer is free");
+    let laid = port.lay::<I, ()>(room, |_, octets| {
+        octets.copy_from_slice(&suite::QOS_DATA);
+        Ok(Laying {
+            link: &link,
+            record,
+            length: Length::new(octets.len()).unwrap(),
+        })
+    });
+    assert_eq!(laid, Ok(()));
+}
+
 /// Lay one frame on `category` for the station's `link` and publish it as
 /// a single.
 fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, link: ModelLink) {
-    model
-        .port
-        .lay::<Station>(
-            category,
-            &link,
-            suite::transmit::Record::laid(7),
-            |buffer| {
-                buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
-                Length::new(suite::QOS_DATA.len()).unwrap()
-            },
-        )
-        .expect("a buffer is free");
+    let record = suite::transmit::Record::laid(7);
+    lay_one::<Station, _, _>(&mut model.port, category, link, record);
     let mut one = One(single(&model.port));
     assert_eq!(
         model.port.publish(category, &mut one),
@@ -837,6 +845,16 @@ fn a_kept_frame_fails_when_the_model_loses_its_record() {
     transmitting(|model, _| {
         model.port.fault(Fault::RecordUnwritten);
         suite::transmit::a_kept_frame_stays_at_the_front_as_rewritten(model);
+    });
+}
+
+/// The disowned buffer's case fails on a model whose queue keeps its buffers.
+#[test]
+#[should_panic(expected = "it begins anew")]
+fn a_disowned_buffer_fails_when_its_queue_keeps_it() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::DisownForgotten);
+        suite::transmit::a_disowned_buffer_is_nobodys(model);
     });
 }
 

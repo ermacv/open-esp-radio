@@ -3,16 +3,21 @@
 //! single's `S` and an aggregate's `A`.
 //!
 //! The buffers, their book and the hardware queues are the port's side.
-//! The engine lays a frame (it writes the bytes it is lent for the call),
-//! publishes the frames at a queue's head, settles each chain that ended
-//! and withdraws, or writes what waits again for another key; it sees no buffer, handle, index or view. A record is
-//! the engine's: the port carries it and gives it back, and never reads it.
+//! The engine is lent a buffer for a queue's next frame ([`TxPort::lend`]). Whoever
+//! writes the frame's payload holds it meanwhile, on another task too. The engine
+//! then lays the frame, writing its front, or gives the buffer back unused. It
+//! publishes the frames at a queue's head, settles each chain that ended and
+//! withdraws, or writes what waits again for another key. It sees no buffer by its
+//! index and holds no list of what it was lent: the port knows for which queue each
+//! buffer is out. A record is the engine's: the port carries it and gives it back,
+//! and never reads it.
 //! A publication is the engine's too: the port gives it to its hardware as
 //! the rate and the format of the PPDU, carries it with the chain and gives
 //! it back with the chain's end, so that the engine keeps nothing of what
 //! is on the air.
 
 use oer_portable_values_bounded::{Index, Length};
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 use crate::{AggregateOutcome, ChainLength, InterfaceRole, SingleOutcome};
@@ -49,9 +54,52 @@ impl TxQueuePlace<4> for WmmAccessCategory {
     }
 }
 
-/// No buffer is free: nothing was laid.
+/// No buffer is free: nothing was lent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoBuffer;
+
+/// The length of a frame's front: what the engine writes before the payload, from
+/// the MPDU's first octet. It is the queue's link's, and stands for that link's life.
+pub type FrontLength = Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }>;
+
+/// One buffer of a port, lent: whoever holds it writes the payload. It goes back to
+/// its port once, laid or unused, and one that is let go is lost to the port until
+/// its retirement, which waits for it.
+pub trait FrameRoom {
+    /// The length of the front it was lent with, after which the payload begins.
+    fn front(&self) -> FrontLength;
+    /// The octets of the MPDU's room, from its first.
+    fn octets(&mut self) -> &mut [u8];
+}
+
+/// A frame as the engine lays it in a buffer that came back.
+pub struct Laying<'l, L, R, const BYTES: usize> {
+    /// Its link.
+    pub link: &'l L,
+    /// The engine's record of it.
+    pub record: R,
+    /// Its MPDU's length: the front the buffer was lent with, and the payload.
+    pub length: Length<BYTES>,
+}
+
+/// Why a frame was not laid. Its buffer is free.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotLaid<T> {
+    /// The buffer was for nobody any more ([`TxPort::disown`]).
+    Disowned,
+    /// The engine refused the frame.
+    Refused(T),
+}
+
+/// A frame that waits, as its port finds it for a rewrite.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Waiting<'m> {
+    /// Its MPDU, of the length it was laid with, which stays.
+    Mpdu(&'m mut [u8]),
+    /// Its buffer is not the port's: a fault of the port's own book. The frame has
+    /// left its queue and goes nowhere.
+    Lost,
+}
 
 /// A PPDU of a publication, with what the engine gives it: a single
 /// MPDU's `S` or an aggregate's `A`.
@@ -72,9 +120,9 @@ pub enum Joins {
     No,
 }
 
-/// What a publication did.
+/// What a publication did, of frames with the records `R`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Published {
+pub enum Published<R> {
     /// A chain went.
     Sent,
     /// Nothing went: the queue holds no frame, or the publication chose
@@ -83,6 +131,9 @@ pub enum Published {
     /// The queue's hardware queue has a chain out: nothing went; its
     /// settlement comes first.
     Busy,
+    /// Nothing went: the buffer of the queue's head is not the port's, a fault of the
+    /// port's own book. The frame of this record has left its queue and goes nowhere.
+    Lost(R),
 }
 
 /// The engine's publication of one queue's head, asked of the records in
@@ -154,6 +205,10 @@ pub trait Settlement<R> {
     /// frame [`Delivery::Kept`] rests in its queue with what the settlement
     /// wrote in it (its attempts).
     fn frame(&mut self, record: &mut R) -> Delivery;
+    /// The next frame of the chain, asked in place of [`Self::frame`]: its buffer is
+    /// not the port's, a fault of the port's own book, so it cannot be marked for
+    /// another send. It leaves its queue, whatever the peer did with it.
+    fn lost(&mut self, record: &mut R);
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
     /// Retry bit set (IEEE Std 802.11-2020, 9.2.4.1.6), in `mpdu`, its
     /// bytes, of the length it was laid with, which stays.
@@ -175,6 +230,8 @@ pub enum HardwareIs {
 /// chain out of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueNow<const FRAMES: usize> {
+    /// The buffers lent for the queue's next frames, not come back.
+    pub lent: Length<FRAMES>,
     /// The frames in the queue's list, the chain out's among them.
     pub laid: Length<FRAMES>,
     /// The frames of the chain out of this queue, at its list's head until
@@ -196,6 +253,8 @@ pub trait TxTypes {
     /// The link of the interface `I` a frame is laid for: it names the
     /// interface the frame goes as and whether a key protects it.
     type Link<I: InterfaceRole>;
+    /// One of its buffers, lent.
+    type Room: FrameRoom;
     /// The evidence of a single's acknowledgement.
     type Ack;
     /// The evidence of an aggregate's BlockAck.
@@ -221,19 +280,40 @@ pub type SentOf<P, S, A> =
 pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, const FRAMES: usize>:
     TxTypes
 {
-    /// Lay a frame of `link` at the tail of `queue`: `write` writes its
-    /// MPDU into the buffer it is lent for the call and answers its length.
+    /// Lend a free buffer for the next frame of `queue`, whose front is `front`
+    /// long. It counts for the queue ([`QueueNow::lent`]) until it comes back.
     ///
     /// # Errors
     ///
-    /// [`NoBuffer`]: nothing written, `write` not called.
-    fn lay<I: InterfaceRole>(
+    /// [`NoBuffer`]: none is free.
+    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer>;
+
+    /// `room` came back with its payload written: lay its frame at the tail of the
+    /// queue it was lent for. `write` is given that queue and the octets of the
+    /// front, as many as the buffer was lent with: it reads what the payload's writer
+    /// left in them, writes the front over them and answers the frame.
+    ///
+    /// The front's length is one value, the lending's: a link's front stands for the
+    /// link's life, and a link that ended has disowned its buffers.
+    ///
+    /// # Errors
+    ///
+    /// [`NotLaid`]: the buffer is free. `write` is not called for one that nobody
+    /// owns.
+    fn lay<'l, I: InterfaceRole, T>(
         &mut self,
-        queue: Q,
-        link: &Self::Link<I>,
-        record: R,
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
-    ) -> Result<(), NoBuffer>;
+        room: Self::Room,
+        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<'l, Self::Link<I>, R, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>>
+    where
+        Self::Link<I>: 'l;
+
+    /// `room` came back unused: it is free.
+    fn unused(&mut self, room: Self::Room);
+
+    /// The buffers lent for `queue` are nobody's from now on: each is free as it comes
+    /// back, and its frame is not laid. The queue begins anew, with nothing lent.
+    fn disown(&mut self, queue: Q);
 
     /// Send the frames at the head of `queue` as `publication` chooses: the
     /// head's record names the PPDU, and an aggregate takes each next frame
@@ -244,7 +324,7 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
         &mut self,
         queue: Q,
         publication: &mut impl Publish<R, S, A, K>,
-    ) -> Published;
+    ) -> Published<R>;
 
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the
@@ -275,5 +355,5 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// with, which stays. It is for a frame that goes on under another key,
     /// whose packet number it takes. What the hardware reads is not touched, the
     /// frames of a chain out: so it is never refused, whatever is on the air.
-    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, &mut [u8]));
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, Waiting<'_>));
 }

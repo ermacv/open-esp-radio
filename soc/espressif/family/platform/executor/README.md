@@ -265,12 +265,11 @@ claims hardware.
 
 ## Setup and invariant failures
 
-`init`, `bind`, `AlarmGrant::bind`, `ComparatorWriter::adopt`, `InterruptExecutor::start` and
-`Executor::run` return `Result` for counter-latch and routing refusals. A
-`Failure<P, T>` retains its inputs in quarantine even when dropped; the image
-calls its never-returning `reset` to record the named `Fault` through the
-staged runtime's `fatal::reset_recording` on platform `P`. Successful thread execution has
-`Infallible` as its return value. Every firmware caller handles the refusal.
+`init` and `ComparatorWriter::adopt` refuse a counter whose latch does not settle, with
+`Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
+records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
+refuses nothing, so `bind`, `AlarmGrant::bind` and `InterruptExecutor::start` do not, and
+`Executor::run` never returns (`Infallible`).
 
 Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or
 line owner is released on their terminal path. Four diagnostic words and the

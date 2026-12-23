@@ -136,38 +136,6 @@ fn the_interrupt_registers_and_the_installed_parts_can_move_between_contexts() {
 }
 
 #[test]
-fn a_duplicate_console_is_a_typed_root_failure_and_retains_the_first_owner() {
-    let (mut first, mut first_pads) = (memory(0), memory(0));
-    let (mut second, mut second_pads) = (memory(0), memory(0));
-    let (mut first_bus, mut first_phy) = clocks(0);
-    let (mut second_bus, mut second_phy) = clocks(0);
-    let ownership = super::Ownership::new();
-    super::install_in(
-        &ownership,
-        ConsoleRegisters::host(&mut first, &mut first_pads, &mut first_bus, &mut first_phy)
-            .unwrap(),
-    )
-    .unwrap();
-    let error = super::install_in(
-        &ownership,
-        ConsoleRegisters::host(
-            &mut second,
-            &mut second_pads,
-            &mut second_bus,
-            &mut second_phy,
-        )
-        .unwrap(),
-    )
-    .unwrap_err();
-    assert_eq!(error, super::Installed);
-    let (mut endpoint, _, _) = parts(ownership.retire().unwrap());
-    endpoint.push(0x42);
-    drop(ownership);
-    assert_eq!(first[0], 0x42, "the original owner remains installed");
-    assert_eq!(second[0], 0, "the refused owner is never used");
-}
-
-#[test]
 fn an_early_record_waits_ten_milliseconds_at_the_fastest_cpu_and_eight_times_that_at_the_crystal() {
     // The patience is ten milliseconds of the 320 MHz CPU.
     assert_eq!(

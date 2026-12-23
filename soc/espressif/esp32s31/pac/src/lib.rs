@@ -126,15 +126,17 @@ pub use generated::*;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use oer_portable_memory_placement::{Program, Rights};
+
 /// Whether the root's one claim was taken.
 static TAKEN: AtomicBool = AtomicBool::new(false);
 
-/// Every partition of the claimed register blocks, the first time it is
-/// called; `None` after.
+/// Every partition of the claimed register blocks, and the program's rights to its
+/// places, the first time it is called; `None` after.
 ///
 /// The PAC is the only code that constructs these blocks: no other crate
 /// of an image reaches the claimed words.
-pub fn take() -> Option<ownership::Partitions> {
+pub fn take() -> Option<(ownership::Partitions, Rights<Program>)> {
     if TAKEN.swap(true, Ordering::AcqRel) {
         return None;
     }
@@ -152,5 +154,9 @@ pub fn take() -> Option<ownership::Partitions> {
     // element `h` of a hart-local part is accessed only on hart `h`, which
     // the HAL's per-hart grant enforces.
     let claims = unsafe { oer_portable_machine_mmio::assume_owned::<ownership::Claims>() };
-    Some(ownership::partition(claims))
+    #[expect(unsafe_code, reason = "the program's rights begin with its chip")]
+    // SAFETY: `TAKEN` lets this run once in the program's life, and no other code
+    // begins a series.
+    let rights = unsafe { Rights::begin() };
+    Some((ownership::partition(claims), rights))
 }

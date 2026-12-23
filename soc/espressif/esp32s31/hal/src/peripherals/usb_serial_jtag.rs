@@ -22,6 +22,8 @@
 
 use core::marker::PhantomData;
 
+use crate::system::root::rights::ConsoleParts;
+use oer_portable_memory_placement::Right;
 use oer_portable_records_diagnostics::{Note, Patience, Written};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{
@@ -165,7 +167,10 @@ impl ConsoleRegisters {
 }
 
 /// The holder of the chip's block.
-static OWNERSHIP: Ownership<ConsoleRegisters> = Ownership::new();
+static OWNERSHIP: Ownership<ConsoleRegisters, Right<ConsoleParts>> = Ownership::new();
+
+/// The console's parts and the right to install them, as the root gives them.
+pub type ConsoleSetup = (ConsoleRegisters, Right<ConsoleParts>);
 
 /// The driver's task registers.
 pub type ConsoleEndpoint = UsbEndpoint;
@@ -341,18 +346,10 @@ impl<P: Placement> InterruptRegisters for UsbInterrupt<P> {
     }
 }
 
-/// The console's parts were installed before.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Installed;
-
 /// Install the console's parts for the early writer, the fatal note and
 /// the driver, once, from the reset root.
-pub fn install(registers: ConsoleRegisters) -> Result<(), Installed> {
-    install_in(&OWNERSHIP, registers)
-}
-
-fn install_in<T: Console>(ownership: &Ownership<T>, registers: T) -> Result<(), Installed> {
-    ownership.install(registers).map_err(|_| Installed)
+pub fn install((registers, right): ConsoleSetup) {
+    OWNERSHIP.fill(right, registers);
 }
 
 /// Writes `note` as one `OER-DIAG:01` line through the early writer, or

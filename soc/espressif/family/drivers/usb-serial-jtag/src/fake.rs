@@ -113,11 +113,10 @@ oer_soc_espressif_family_interrupt_table::__fake_controller!();
 /// A real router-issued proof over the fake's unrouted source.
 pub(crate) fn silent() -> oer_soc_espressif_family_interrupt_table::Silent<Irq> {
     oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(
-        FakeController::new(0),
+        FakeController::<0>::new(),
         oer_soc_espressif_family_interrupt_table::NoBindings,
     )
-    .and_then(|router| router.silent())
-    .expect("the empty table leaves the fake USB source silent")
+    .silent()
 }
 
 impl InterruptRegisters for Irq {

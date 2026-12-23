@@ -124,59 +124,22 @@ pub use oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff as _
 /// this through its existing boot-failure path, with interrupts disabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootError {
-    /// The controller belongs to another hart.
-    WrongHart { actual: usize, expected: usize },
     /// The current hart has no runtime interrupt stack.
     NoInterruptStack { hart: usize },
     /// The linker-provided stack guard cannot be encoded as an aligned NAPOT region.
     InvalidStackGuard { bottom: usize, bytes: usize },
-    /// Vector CSRs no longer name the runtime's checked entries.
-    ForeignVectors,
-    /// Controller geometry, configuration, routes or lines failed verification.
-    InterruptController(oer_soc_espressif_family_interrupt_table::Error),
 }
 
 impl BootError {
     /// The boot-failure reason carried by the image's diagnostic record.
     pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
-            Self::WrongHart { .. } => oer_portable_records_diagnostics::name!("interrupt-hart"; 32),
             Self::NoInterruptStack { .. } => {
                 oer_portable_records_diagnostics::name!("interrupt-stack"; 32)
             }
             Self::InvalidStackGuard { .. } => {
                 oer_portable_records_diagnostics::name!("interrupt-stack-guard"; 32)
             }
-            Self::ForeignVectors => {
-                oer_portable_records_diagnostics::name!("interrupt-vectors"; 32)
-            }
-            Self::InterruptController(
-                oer_soc_espressif_family_interrupt_table::Error::WrongControlBits { .. },
-            ) => oer_portable_records_diagnostics::name!("interrupt-control-bits"; 32),
-            Self::InterruptController(
-                oer_soc_espressif_family_interrupt_table::Error::WrongInterruptCount { .. },
-            ) => oer_portable_records_diagnostics::name!("interrupt-count"; 32),
-            Self::InterruptController(
-                oer_soc_espressif_family_interrupt_table::Error::WrongLevelBits { .. },
-            ) => oer_portable_records_diagnostics::name!("interrupt-level-bits"; 32),
-            Self::InterruptController(_) => {
-                oer_portable_records_diagnostics::name!("interrupt-table"; 32)
-            }
-        }
-    }
-}
-
-impl From<oer_soc_espressif_family_interrupt_table::Error> for BootError {
-    fn from(error: oer_soc_espressif_family_interrupt_table::Error) -> Self {
-        Self::InterruptController(error)
-    }
-}
-
-impl From<oer_soc_espressif_family_contracts_platform::ForeignHart> for BootError {
-    fn from(error: oer_soc_espressif_family_contracts_platform::ForeignHart) -> Self {
-        Self::WrongHart {
-            actual: error.actual,
-            expected: error.expected,
         }
     }
 }
@@ -232,8 +195,7 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
     ///
     /// # Errors
     ///
-    /// A wrong hart, missing interrupt stack, invalid stack guard, or controller
-    /// disagreement with its chip facts or the image's table returns [`BootError`].
+    /// A missing interrupt stack or an invalid stack guard returns [`BootError`].
     #[cfg(target_arch = "riscv32")]
     pub(crate) fn adopt<
         B: AdoptsBootstrapMapping,
@@ -244,23 +206,15 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
         mut self,
         interrupt_table: T,
         interrupts: I,
-        controller: impl FnOnce(
-            I,
-        )
-            -> Result<C, oer_soc_espressif_family_contracts_platform::ForeignHart>,
+        controller: impl FnOnce(I, oer_portable_machine_riscv::OnHart<BOOT_HART>) -> C,
         board: B,
     ) -> Result<(B::Mapping, Adopted<C, T>), BootError> {
         panic::report_previous_fault::<P>();
         let mapping = oer_soc_espressif_family_boot::adoption::adopt_mapping(board, &self.proof);
-        let controller = controller(interrupts).map_err(BootError::from)?;
-        let actual = usize::from(controller.hart());
-        let expected = oer_soc_espressif_family_contracts_platform::BOOT_HART.get();
-        if actual != expected {
-            return Err(BootError::WrongHart { actual, expected });
-        }
+        let controller = controller(interrupts, self.admission.hart().on_hart());
         stacks::install_interrupt_stack(&mut self.admission)?;
         let router =
-            oer_soc_espressif_family_interrupt_table::Router::install(controller, interrupt_table)?;
+            oer_soc_espressif_family_interrupt_table::Router::install(controller, interrupt_table);
         // Interrupts are disabled and trigger 0 is the runtime's; the
         // generated table names this checked hart's stack guard.
         #[cfg(stack_guard)]
@@ -325,37 +279,30 @@ impl<
         &mut self.router
     }
 
-    /// Check the hart's vectors, routes and lines and hand global interrupt
-    /// enable (`mstatus.MIE`) to this hart's executor; the router stays the
+    /// Hand global interrupt enable (`mstatus.MIE`) to this hart's executor; the
+    /// router stays the
     /// image's, for bindings made later. Stack-install authority ends, while
     /// the returned hart token authorizes local executor startup.
     ///
     /// Safe at any point after [`adoption::run`]: adoption silenced every
     /// source and disabled every line, and a source is routed again only by
-    /// binding its entry, after its handler holds its part.
-    ///
-    /// # Errors
-    /// [`BootError`] when vector CSRs, controller geometry, configuration,
-    /// routes or lines disagree. Global interrupt enable stays disabled.
+    /// binding its entry, after its handler holds its part. The vectors are the
+    /// adoption's, the routes and the lines the router's: each has one writer, so
+    /// nothing is read back here and nothing is refused.
     #[cfg(target_arch = "riscv32")]
     pub fn enable_interrupts(
         self,
-    ) -> Result<
-        (
-            oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
-            Hart<H>,
-        ),
-        BootError,
-    > {
-        stacks::verify_current_hart_vectors()?;
-        self.router.verify()?;
+    ) -> (
+        oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
+        Hart<H>,
+    ) {
         #[expect(unsafe_code, reason = "the boot path admits the hart's interrupts")]
         // SAFETY: the boot path of this hart, which took its one admission:
         // nothing relies on the mask.
         unsafe {
             oer_portable_machine_riscv::enable_interrupts();
         }
-        Ok((self.router, self.admission.into_hart()))
+        (self.router, self.admission.into_hart())
     }
 }
 

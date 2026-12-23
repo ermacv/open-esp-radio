@@ -12,7 +12,7 @@ use oer_portable_values_bounded::{Index, Length};
 
 use super::{
     TX_TAIL_BYTES, TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPlace,
-    TxPublication,
+    TxPublication, TxRoom,
 };
 use crate::layouts::WifiTxMetadataEntry;
 use crate::radio::ieee80211::dma::space::HostDma;
@@ -24,28 +24,34 @@ const MPDU: usize = 24;
 
 type Installation = TxInstallation<COUNT, BYTES>;
 
-fn installation() -> Occupied<'static, Installation> {
+/// The rooms the claim gave, each at its buffer's index.
+type Rooms = Vec<&'static mut TxRoom<BYTES>>;
+
+fn installation() -> (Occupied<'static, Installation>, Rooms) {
     let place: &'static ZeroedStatic<TxPlace<COUNT, BYTES>> =
         Box::leak(Box::new(ZeroedStatic::new()));
     let place = Placed::host(place.try_take().expect("the first take"));
     let into: &'static mut MaybeUninit<Installation> = Box::leak(Box::new(MaybeUninit::uninit()));
-    let Ok(installation) = Installation::claim::<HostDma>(into, place) else {
+    let mut rooms = Rooms::new();
+    let claimed = Installation::claim::<HostDma>(into, place, |at, room| {
+        assert_eq!(at.get(), rooms.len(), "each once, in their order");
+        rooms.push(room);
+    });
+    let Ok(installation) = claimed else {
         panic!("placed")
     };
-    installation
+    assert_eq!(rooms.len(), COUNT);
+    (installation, rooms)
 }
 
-/// An MPDU of [`MPDU`] bytes, each `byte`, over a buffer whose every byte
-/// was `0xee` before.
-fn frame(byte: u8) -> impl FnOnce(&mut [u8]) -> Length<BYTES> {
-    move |bytes: &mut [u8]| {
-        assert_eq!(bytes.len(), BYTES, "the MPDU's room, without its tail");
-        bytes.fill(0xee);
-        for cell in bytes.iter_mut().take(MPDU) {
-            *cell = byte;
-        }
-        Length::constant::<MPDU>()
-    }
+/// An MPDU of [`MPDU`] bytes, each `byte`, written in `room`, whose every byte
+/// was `0xee` before: its length.
+fn frame(room: &mut TxRoom<BYTES>, byte: u8) -> Length<BYTES> {
+    let bytes = room.as_mut();
+    assert_eq!(bytes.len(), BYTES, "the MPDU's room, without its tail");
+    bytes.fill(0xee);
+    bytes[..MPDU].fill(byte);
+    Length::constant::<MPDU>()
 }
 
 /// Each descriptor's three words.
@@ -67,7 +73,7 @@ use oer_portable_machine_mmio::LayoutWord;
 
 #[test]
 fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control_word() {
-    let mut installation = installation();
+    let (mut installation, mut rooms) = installation();
     let stride = u32::try_from(size_of::<TxBuffer<BYTES>>()).unwrap();
     assert_eq!(stride as usize, 8 + BYTES + TX_TAIL_BYTES);
     let claimed = words(&installation);
@@ -87,7 +93,9 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
         } else {
             TxMic::None
         };
-        installation.lay(at, mic, frame(byte));
+        let room = &mut *rooms[at.get()];
+        let length = frame(room, byte);
+        installation.lay(at, room, mic, length);
     }
     for (at, (control, buffer, next)) in words(&installation).iter().enumerate() {
         let mic = if at % 2 == 1 { 8 } else { 0 };
@@ -109,9 +117,9 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
         assert_eq!(*buffer, claimed[at].1, "the buffer word is the claim's");
         assert_eq!(*next, 0, "no link before a send");
     }
-    for (at, (buffer, byte)) in installation.buffers.at.iter().zip(1_u8..).enumerate() {
+    for (at, (buffer, byte)) in rooms.iter().zip(1_u8..).enumerate() {
         let mic = if at % 2 == 1 { 8 } else { 0 };
-        let entry = WifiTxMetadataEntry::new(&buffer.entry);
+        let entry = WifiTxMetadataEntry::new(installation.entries[at]);
         assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + mic + 4);
         assert!(!entry.control().single());
         assert_eq!(entry.delimiters().deli_num(), 0);
@@ -129,12 +137,11 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
 
 #[test]
 fn the_room_of_a_frame_at_its_longest_reaches_into_the_tail() {
-    let mut installation = installation();
-    installation.lay(Index::FIRST, TxMic::Ccmp128, |bytes| {
-        bytes.fill(7);
-        Length::constant::<BYTES>()
-    });
-    let buffer = &installation.buffers.at[0];
+    let (mut installation, mut rooms) = installation();
+    let buffer = &mut *rooms[0];
+    buffer.mpdu.fill(7);
+    let length = Length::constant::<BYTES>();
+    installation.lay(Index::FIRST, buffer, TxMic::Ccmp128, length);
     assert_eq!(buffer.mpdu, [7; BYTES]);
     assert_eq!(buffer.tail, [0; TX_TAIL_BYTES]);
     let word = installation.descriptors[0].word0();
@@ -143,8 +150,9 @@ fn the_room_of_a_frame_at_its_longest_reaches_into_the_tail() {
 
 #[test]
 fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
-    let mut installation = installation();
-    installation.lay(Index::FIRST, TxMic::None, frame(1));
+    let (mut installation, mut rooms) = installation();
+    let length = frame(rooms[0], 1);
+    installation.lay(Index::FIRST, rooms[0], TxMic::None, length);
     installation.publish(
         Index::FIRST,
         TxPublication {
@@ -152,13 +160,13 @@ fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
             delimiters: TxExtraDelimiters::new(3),
         },
     );
-    let entry = WifiTxMetadataEntry::new(&installation.buffers.at[0].entry);
+    let entry = WifiTxMetadataEntry::new(installation.entries[0]);
     assert!(entry.control().single());
     assert_eq!(entry.delimiters().deli_num(), 3);
     assert_eq!(entry.delimiters().cbw40_deli_num(), 3);
     assert_eq!(usize::from(entry.control().mpdu_len()), MPDU + 4);
     installation.publish(Index::FIRST, TxPublication::default());
-    let entry = WifiTxMetadataEntry::new(&installation.buffers.at[0].entry);
+    let entry = WifiTxMetadataEntry::new(installation.entries[0]);
     assert!(!entry.control().single());
     assert_eq!(entry.delimiters().deli_num(), 0);
     assert_eq!(entry.delimiters().cbw40_deli_num(), 0);
@@ -166,7 +174,7 @@ fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
 
 #[test]
 fn a_link_writes_the_next_descriptor_s_address_and_the_last_link_zero() {
-    let mut installation = installation();
+    let (mut installation, _) = installation();
     let second = Index::<COUNT>::residue(1);
     installation.link(Index::FIRST, Some(second));
     installation.link(second, None);
@@ -183,37 +191,40 @@ fn a_link_writes_the_next_descriptor_s_address_and_the_last_link_zero() {
 
 #[test]
 fn a_rewrite_lends_the_mpdu_and_leaves_the_entry_and_the_control_word() {
-    let mut installation = installation();
-    let psdu = installation.lay(Index::FIRST, TxMic::None, frame(2));
+    let (mut installation, mut rooms) = installation();
+    let length = frame(rooms[0], 2);
+    let psdu = installation.lay(Index::FIRST, rooms[0], TxMic::None, length);
     let before = words(&installation);
-    let entry = installation.buffers.at[0].entry;
-    let mpdu = installation.mpdu(Index::FIRST, psdu);
+    let entry = *installation.entries[0];
+    let mpdu = rooms[0].laid(psdu);
     assert_eq!(mpdu.len(), MPDU, "what was laid, not the room");
     mpdu[1] |= 0x08;
-    assert_eq!(installation.buffers.at[0].mpdu[1], 2 | 0x08);
-    assert_eq!(installation.buffers.at[0].entry, entry);
+    assert_eq!(rooms[0].mpdu[1], 2 | 0x08);
+    assert_eq!(*installation.entries[0], entry);
     assert_eq!(words(&installation), before);
 }
 
 #[test]
 fn a_buffer_s_bytes_are_its_entry_its_mpdu_and_its_tail_as_they_lie() {
-    let mut installation = installation();
+    let (mut installation, mut rooms) = installation();
     let second = Index::<COUNT>::residue(1);
-    let psdu = installation.lay(second, TxMic::Ccmp128, frame(3));
-    let mpdu = installation.mpdu(second, psdu);
+    let length = frame(rooms[1], 3);
+    let psdu = installation.lay(second, rooms[1], TxMic::Ccmp128, length);
+    let mpdu = rooms[1].laid(psdu);
     assert_eq!(mpdu.len(), MPDU, "without the MIC's room");
     mpdu[0] = 9;
-    let bytes = installation.bytes(second);
-    assert_eq!(bytes.entry, &installation.buffers.at[1].entry);
+    let entry = installation.entry(second);
+    let bytes = &*rooms[1];
+    assert_eq!(entry, &*installation.entries[1]);
     assert_eq!(bytes.mpdu[0], 9);
     assert_eq!(bytes.mpdu[1..MPDU], [3; MPDU - 1]);
     // The MIC's room after the MPDU is zeroed by the lay; the rest of the
     // room is the writer's.
     assert_eq!(bytes.mpdu[MPDU..MPDU + 8], [0; 8]);
     assert_eq!(bytes.mpdu[MPDU + 12..], [0xee; BYTES - MPDU - 12]);
-    assert_eq!(bytes.tail, &[0; TX_TAIL_BYTES]);
+    assert_eq!(bytes.tail, [0; TX_TAIL_BYTES]);
     // Another buffer's bytes are its own: untouched.
-    let first = installation.bytes(Index::FIRST);
-    assert_eq!(first.mpdu, &[0; BYTES]);
-    assert_eq!(first.entry, &[0; 8]);
+    let first = &*rooms[0];
+    assert_eq!(first.mpdu, [0; BYTES]);
+    assert_eq!(installation.entry(Index::FIRST), &[0; 8]);
 }

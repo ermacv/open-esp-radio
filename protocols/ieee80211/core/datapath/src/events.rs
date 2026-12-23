@@ -54,4 +54,7 @@ pub enum DataLoss {
     /// Its link was held longest of those with a frame laid, and another's
     /// data needed its buffer.
     HeldTooLong,
+    /// Its buffer was not the port's when it was to go or to be written again: a fault
+    /// of the port's own book. It never goes with what another wrote in it.
+    BufferLost,
 }

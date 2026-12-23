@@ -1,7 +1,9 @@
 //! One value its holders take turns with, without waiting, until one keeps
 //! it for good.
 //!
-//! A [`ClaimCell`] holds a value installed once ([`ClaimCell::install`]).
+//! A [`ClaimCell`] holds a value put in once: by the one right its type names
+//! ([`ClaimCell::fill`]), or, where it names none, by a call that may be refused
+//! ([`ClaimCell::install`]).
 //! While it is free, a caller borrows it for one call ([`ClaimCell::lend`]),
 //! moves it out for good ([`ClaimCell::take`]) or keeps it for good in the
 //! cell and borrows it for one last call ([`ClaimCell::seal`]), or keeps it
@@ -18,9 +20,12 @@
 
 use core::{
     cell::UnsafeCell,
+    marker::PhantomData,
     mem::MaybeUninit,
     sync::atomic::{AtomicU8, Ordering},
 };
+
+use crate::Single;
 
 #[cfg(test)]
 mod tests;
@@ -109,8 +114,13 @@ pub struct Held<R> {
     pub first: bool,
 }
 
-/// One value, installed once, lent to one call at a time until it is taken
-/// out or sealed for good.
+/// A cell that names no right: whoever fills it asks, and may be refused
+/// ([`ClaimCell::install`]).
+#[derive(Debug)]
+pub enum Asked {}
+
+/// One value, put in once, lent to one call at a time until it is taken
+/// out or sealed for good. `G` is the right that fills it.
 ///
 /// The value may reach another context than the one that installed it:
 ///
@@ -120,25 +130,18 @@ pub struct Held<R> {
 /// // `Rc` cannot leave the context that made it.
 /// static CELL: ClaimCell<std::rc::Rc<()>> = ClaimCell::new();
 /// ```
-pub struct ClaimCell<T> {
+pub struct ClaimCell<T, G = Asked> {
     state: AtomicU8,
     value: UnsafeCell<MaybeUninit<T>>,
+    right: PhantomData<fn(G)>,
 }
 
 // SAFETY: every reference to the value comes from one exchange of `state`
-// that admits a single caller (INSTALLING, LENT, TAKEN or SEALED), on any
-// core, and the value moves between contexts only as `T: Send` permits.
-unsafe impl<T: Send> Sync for ClaimCell<T> {}
+// that admits a single caller (INSTALLING, LENT, TAKEN or SEALED), or is the
+// one right's to an empty cell, on any core, and the value moves between contexts only as `T: Send` permits.
+unsafe impl<T: Send, G> Sync for ClaimCell<T, G> {}
 
 impl<T> ClaimCell<T> {
-    /// The empty cell.
-    pub const fn new() -> Self {
-        Self {
-            state: AtomicU8::new(EMPTY),
-            value: UnsafeCell::new(MaybeUninit::uninit()),
-        }
-    }
-
     /// Move `value` into the cell; it is free from now on.
     ///
     /// # Errors
@@ -165,6 +168,58 @@ impl<T> ClaimCell<T> {
         // that takes FREE with `Acquire`.
         self.state.store(FREE, Ordering::Release);
         Ok(())
+    }
+}
+
+impl<T, G: Single> ClaimCell<T, G> {
+    /// Move `value` into the cell, for the right the cell names; it is free from
+    /// now on. There is one such right, so nothing refuses it:
+    ///
+    /// ```compile_fail,E0382
+    /// use oer_portable_memory_placement::{ClaimCell, Program, Right};
+    /// static CELL: ClaimCell<u32, Right<Program>> = ClaimCell::new();
+    /// fn twice(right: Right<Program>) {
+    ///     CELL.fill(right, 1);
+    ///     CELL.fill(right, 2);
+    /// }
+    /// ```
+    ///
+    /// A cell that names a right is filled by it alone:
+    ///
+    /// ```compile_fail,E0599
+    /// use oer_portable_memory_placement::{ClaimCell, Program, Right};
+    /// static CELL: ClaimCell<u32, Right<Program>> = ClaimCell::new();
+    /// CELL.install(1);
+    /// ```
+    ///
+    /// ```
+    /// use oer_portable_memory_placement::{ClaimCell, Program, Right};
+    /// static CELL: ClaimCell<u32, Right<Program>> = ClaimCell::new();
+    /// fn once(right: Right<Program>) {
+    ///     CELL.fill(right, 1);
+    /// }
+    /// ```
+    pub fn fill(&self, right: G, value: T) {
+        drop(right);
+        // SAFETY: a value of `G` comes to be once in the program's life
+        // (`Single`) and is used up here, and nothing else fills a cell that names
+        // one: this is the one write of the place. The state is still EMPTY, which
+        // no other call leaves, so no reference to the place exists.
+        unsafe { (*self.value.get()).write(value) };
+        // ORDERING: Release: the value written above is seen by the claim that
+        // takes FREE with `Acquire`.
+        self.state.store(FREE, Ordering::Release);
+    }
+}
+
+impl<T, G> ClaimCell<T, G> {
+    /// The empty cell.
+    pub const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(EMPTY),
+            value: UnsafeCell::new(MaybeUninit::uninit()),
+            right: PhantomData,
+        }
     }
 
     /// Run `f` on the value, which is free again when `f` returns. Never
@@ -299,13 +354,13 @@ impl<T> ClaimCell<T> {
     }
 }
 
-impl<T> Default for ClaimCell<T> {
+impl<T, G> Default for ClaimCell<T, G> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T> Drop for ClaimCell<T> {
+impl<T, G> Drop for ClaimCell<T, G> {
     fn drop(&mut self) {
         let state = *self.state.get_mut();
         if matches!(state, FREE | SEALED) || state >= HELD {

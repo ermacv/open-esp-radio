@@ -39,7 +39,7 @@ hart itself (its CLIC is reachable only from it, `HW1_S31_CLIC_20261026`),
 installs a router over it that silences the hart's bank and disables its
 lines, and returns the hart's `Adopted<C, H>`. Like the boot hart's, it
 lends the router with `Hart<H>` for executor startup, and
-`enable_interrupts` checks the hart's vectors, routes and lines, consumes
+`enable_interrupts` consumes
 pre-admission authority and returns the router with `Hart<H>`. Each hart has
 one grant, so one controller and one router. `SecondaryHandoff::idle`
 leaves a hart masked with its grant unused.
@@ -73,10 +73,9 @@ adopted one makes a settle longer and never shorter.
 Adoption makes the boot hart's controller from its grant
 (`adoption::Binding::controller`, on the boot hart), installs the SRAM
 interrupt stack and vectors, silences sources and disables lines through
-that controller. Geometry and level-bit
-mismatches return `BootError`. The returned `Adopted` lends its router and
-affine hart token for executor setup. `enable_interrupts` checks vectors,
-routes and lines, consumes pre-admission authority and returns the router
+that controller. The returned `Adopted` lends its router and
+affine hart token for executor setup. `enable_interrupts` reads back
+nothing the adoption wrote: it consumes pre-admission authority and returns the router
 with that same hart. [Interrupt-table](../../interrupt-table/README.md) owns
 binding and its `Bound`/`Silent` event authority.
 

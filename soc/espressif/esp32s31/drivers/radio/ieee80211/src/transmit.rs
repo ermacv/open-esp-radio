@@ -6,7 +6,8 @@
 //! writes the buffers and the queues and keeps what only its hardware
 //! holds, in its place ([`TxAir`]): the chain each queue carries. What each
 //! call writes:
-//! - a lay ([`Device::lay`]): the frame, through the installation, open or
+//! - a lay ([`Device::lay`]): what goes around the MPDU, which its queue's writers
+//!   wrote in the buffer's room ([`TxRoom`]), through the installation, open or
 //!   with the MIC its link names ([`TxLink`]); its answer ([`TxLaid`]), the
 //!   interface the frame goes as and its PSDU, the book keeps for the start;
 //! - a link: each frame's entry fields of the PPDU and its descriptor's
@@ -54,7 +55,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPsdu, TxPublication,
+    TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPsdu, TxPublication, TxRoom,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
@@ -473,6 +474,7 @@ where
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
+    type Memory = &'static mut TxRoom<BYTES>;
     type Laid = TxLaid<BYTES>;
 }
 
@@ -564,25 +566,27 @@ where
     fn lay<I: InterfaceRole>(
         &mut self,
         buffer: Index<N>,
+        room: &mut &'static mut TxRoom<BYTES>,
         link: &TxLink<I>,
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
+        length: Length<BYTES>,
     ) -> TxLaid<BYTES> {
         TxLaid {
             interface: interface(I::ROLE),
-            psdu: self.installation.lay(buffer, link.mic, write),
+            psdu: self.installation.lay(buffer, room, link.mic, length),
         }
     }
 
     fn rewrite(
         &mut self,
-        (buffer, laid): (Index<N>, TxLaid<BYTES>),
+        (_, laid): (Index<N>, TxLaid<BYTES>),
+        room: &mut &'static mut TxRoom<BYTES>,
         write: impl FnOnce(&mut [u8]),
     ) {
         // The descriptor's control word and the entry stay as the lay wrote
         // them: the MAC leaves them unchanged through a completion
         // (tasks/701, the singles' run of 2026-12-21: 0 of 320 completed
         // frames changed).
-        write(self.installation.mpdu(buffer, laid.psdu));
+        write(room.laid(laid.psdu));
     }
 }
 

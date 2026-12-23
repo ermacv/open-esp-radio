@@ -1,7 +1,5 @@
-//! Executor failures retain their observations and quarantine every owner.
+//! Executor failures, each with its observations.
 
-use core::marker::PhantomData;
-use oer_soc_espressif_family_interrupt_table::Error;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
 /// Source observations of an executor or time-driver invariant failure.
@@ -31,11 +29,6 @@ pub enum Fault {
         executor: u8,
         comparator: u8,
     },
-    Binding(oer_soc_espressif_family_interrupt_table::BindFault),
-    Route {
-        executor: u8,
-        error: Error,
-    },
     /// A task's waker was woken on another hart than its executor's.
     WakerCrossedHarts {
         executor: u8,
@@ -56,13 +49,6 @@ impl Fault {
                 owner,
                 current,
             })
-    }
-
-    #[cfg(feature = "chip")]
-    pub(crate) fn binding<E: oer_soc_espressif_family_interrupt_table::Entry>(
-        held: &oer_soc_espressif_family_interrupt_table::Quarantined<E>,
-    ) -> Self {
-        Self::Binding(held.fault)
     }
 
     /// A bounded diagnostic, without formatting or loss of source words.
@@ -107,8 +93,6 @@ impl Fault {
                 FaultReason::MissingComparator,
                 [executor.into(), comparator.into(), 0, 0],
             ),
-            Self::Route { executor, error } => route_diagnostic(executor, error),
-            Self::Binding(fault) => (FaultReason::BindingHandlerOccupied, fault.observations()),
         }
     }
 
@@ -128,122 +112,10 @@ impl Fault {
     }
 }
 
-/// A refused setup keeps its inputs permanently quarantined, even if the
-/// caller drops the failure. No retry or owner-recovery authority is issued.
-/// `P` is the platform whose fatal path [`Failure::reset`] takes.
-pub struct Failure<P, T> {
-    pub fault: Fault,
-    #[expect(
-        clippy::disallowed_types,
-        reason = "kept owners: the start of every program without a radio removes them"
-    )]
-    owners: core::mem::ManuallyDrop<T>,
-    platform: PhantomData<fn() -> P>,
-}
-
-impl<P, T> Failure<P, T> {
-    #[expect(
-        clippy::disallowed_types,
-        reason = "kept owners: the start of every program without a radio removes them"
-    )]
-    pub(crate) fn new(fault: Fault, owners: T) -> Self {
-        Self {
-            fault,
-            owners: core::mem::ManuallyDrop::new(owners),
-            platform: PhantomData,
-        }
-    }
-
-    #[expect(
-        clippy::disallowed_types,
-        reason = "kept owners: the start of every program without a radio removes them"
-    )]
-    pub(crate) fn map_owners<U>(self, map: impl FnOnce(T) -> U) -> Failure<P, U> {
-        Failure::new(
-            self.fault,
-            map(core::mem::ManuallyDrop::into_inner(self.owners)),
-        )
-    }
-}
-
-#[cfg(feature = "chip")]
-impl<P: oer_soc_espressif_family_contracts_platform::Platform, T> Failure<P, T> {
-    /// The image terminates setup while retaining every refused input.
-    pub fn reset(self) -> ! {
-        self.fault.reset::<P>()
-    }
-}
-
-impl<P, T> core::fmt::Debug for Failure<P, T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Failure")
-            .field("fault", &self.fault)
-            .finish_non_exhaustive()
-    }
-}
-
-fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
-    let executor = executor.into();
-    match error {
-        Error::WrongControlBits { actual, expected } => (
-            FaultReason::RouteWrongControlBits,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongInterruptCount { actual, expected } => (
-            FaultReason::RouteWrongInterruptCount,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongLevelBits { actual, expected } => (
-            FaultReason::RouteWrongLevelBits,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongHart { hart, current } => (
-            FaultReason::RouteWrongHart,
-            [executor, hart.into(), current.into(), 0],
-        ),
-        Error::ForeignRoute { source, line } => (
-            FaultReason::RouteForeignRoute,
-            [executor, source.get().into(), line.into(), 0],
-        ),
-        Error::WrongLine {
-            line,
-            observed,
-            expected,
-        } => (
-            FaultReason::RouteWrongLine,
-            [executor, line.into(), observed.record(), expected.record()],
-        ),
-        Error::NoSuchLevel { level } => (
-            FaultReason::RouteNoSuchLevel,
-            [executor, level.into(), 0, 0],
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     extern crate std;
     use super::*;
-    use core::cell::Cell;
-
-    #[test]
-    fn refused_and_remapped_inputs_are_never_released() {
-        struct Owner<'a>(&'a Cell<u32>);
-        impl Drop for Owner<'_> {
-            fn drop(&mut self) {
-                self.0.set(self.0.get() + 1);
-            }
-        }
-        let drops = Cell::new(0);
-        let failure = Failure::<(), _>::new(Fault::CounterLatchStuck, Owner(&drops));
-        let failure = failure.map_owners(|owner| (owner, 7));
-        assert_eq!(failure.fault, Fault::CounterLatchStuck);
-        assert_eq!(
-            drops.get(),
-            0,
-            "dropping a refusal cannot release its owner"
-        );
-    }
 
     #[test]
     fn a_wake_on_another_hart_than_its_executors_is_a_fault() {
@@ -257,26 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn route_fault_keeps_every_source_observation() {
-        let fault = Fault::Route {
-            executor: 3,
-            error: Error::WrongHart {
-                hart: 0xfe,
-                current: 0xfd,
-            },
-        };
-        assert_eq!(
-            fault.diagnostic(),
-            (FaultReason::RouteWrongHart, [3, 254, 253, 0])
-        );
-        let fault = Fault::Route {
-            executor: 3,
-            error: Error::ForeignRoute {
-                source: oer_soc_espressif_family_interrupt_table::SourceNumber::new(168),
-                line: 20,
-            },
-        };
-        assert_eq!(fault.diagnostic().1, [3, 168, 20, 0]);
+    fn a_fault_keeps_every_source_observation() {
         let fault = Fault::ExecutorClaimed {
             executor: 2,
             core: 1,
@@ -284,24 +137,6 @@ mod tests {
         assert_eq!(
             fault.diagnostic(),
             (FaultReason::ExecutorClaimed, [2, 1, 0, 0])
-        );
-    }
-
-    #[test]
-    fn a_wrong_line_keeps_the_line_s_word_and_the_expectation() {
-        use oer_soc_espressif_family_interrupt_table::{LineExpectation, LineObservation};
-        assert_eq!(
-            route_diagnostic(
-                2,
-                Error::WrongLine {
-                    line: 17,
-                    observed: LineObservation::of_word(0x3f02_0101),
-                    expected: LineExpectation::Bound(
-                        oer_portable_machine_riscv::clic::Control::level::<3, 3>()
-                    ),
-                }
-            ),
-            (FaultReason::RouteWrongLine, [2, 17, 0x3f02_0101, 0x15f])
         );
     }
 }

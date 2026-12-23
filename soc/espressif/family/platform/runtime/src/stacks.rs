@@ -135,13 +135,6 @@ pub fn stack_bytes(hart: oer_soc_espressif_family_contracts_platform::Hart) -> u
     hart.at(&crate::layout::stack_symbols()).task.len()
 }
 
-/// The current hart's id.
-#[cfg(target_arch = "riscv32")]
-#[inline(always)]
-fn current_hart() -> usize {
-    oer_portable_machine_riscv::hart_id()
-}
-
 /// The vector registers `hart` dispatches through: `mtvec` (the exception
 /// entry in CLIC mode) and `mtvt` (the hart's table).
 #[cfg(target_arch = "riscv32")]
@@ -152,24 +145,18 @@ fn vectors_of(hart: usize) -> (usize, usize) {
     (mtvec, mtvt)
 }
 
-/// Install this pre-admission hart's interrupt stack and vectors. The token
-/// cannot cross harts or survive interrupt admission. Reinstallation before
+/// Install this pre-admission hart's interrupt stack and vectors. The token is
+/// the proof of the hart: it is made on it, cannot leave it and does not survive
+/// interrupt admission. Reinstallation before
 /// admission preserves the original paint. Interrupts remain disabled.
 ///
 /// # Errors
-/// A different current hart, missing allocation or invalid guard is a boot error.
+/// A missing allocation or an invalid guard is a boot error.
 #[cfg(target_arch = "riscv32")]
 pub fn install_interrupt_stack<const H: u8>(
     admission: &mut crate::PreAdmission<H>,
 ) -> Result<(), crate::BootError> {
     let hart = usize::from(admission.hart().id());
-    let actual = current_hart();
-    if actual != hart {
-        return Err(crate::BootError::WrongHart {
-            actual,
-            expected: hart,
-        });
-    }
     // Safe architectural APIs can change MIE even while a token is held.
     // Mask here as well; the local token excludes an interrupt-context caller.
     oer_portable_machine_riscv::disable_interrupts();
@@ -199,22 +186,6 @@ pub fn install_interrupt_stack<const H: u8>(
     // `mscratch`. Interrupts stay disabled, so no trap sees the registers
     // change.
     unsafe { oer_portable_machine_riscv::install_trap_stack(mtvec, mtvt, top) };
-    Ok(())
-}
-
-/// Return a boot error unless the current hart dispatches through the runtime's vectors:
-/// `mtvec` names the exception entry in CLIC mode and `mtvt` the hart's
-/// table. The static stack analysis checks the table's entries (each swaps
-/// `sp` to the interrupt stack before its first memory access and returns
-/// through the checked exit); this keeps that check true of the registers
-/// the hart dispatches through.
-#[cfg(target_arch = "riscv32")]
-pub(crate) fn verify_current_hart_vectors() -> Result<(), crate::BootError> {
-    let mtvec = oer_portable_machine_riscv::read_mtvec();
-    let mtvt = oer_portable_machine_riscv::read_mtvt();
-    if (mtvec, mtvt) != vectors_of(current_hart()) {
-        return Err(crate::BootError::ForeignVectors);
-    }
     Ok(())
 }
 

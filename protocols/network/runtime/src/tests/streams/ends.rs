@@ -298,3 +298,46 @@ fn a_port_is_listened_on_as_long_as_it_has_a_seat() {
         assert_eq!(ended.retired.pool.free(), POOL);
     });
 }
+
+/// Two seats, each of a listener of its own.
+struct EachListens;
+
+impl Plan<2> for EachListens {
+    const SEATS: [Share; 2] = [const { Share::new(2, 4, 2).unwrap() }; 2];
+    const WAITING: Waiting = Waiting::new(2, 2).unwrap();
+    const DATAGRAMS: usize = DATAGRAMS;
+}
+
+/// A service has a listener for each of its seats: two of two ports, and who
+/// comes to the last of them is served.
+#[test]
+fn every_seat_may_have_a_listener_of_its_own() {
+    with_local_network(|right| {
+        let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
+        wire.0.borrow_mut().switches.on(WireSwitch::Answers);
+        let kept = Kept::<_, EachListens, 2>::of(owner.pool(), holds).unwrap();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
+        let (mut service, [first, last]): (Net<'_, _>, _) =
+            Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
+        let one = Listen {
+            waiting: 1,
+            ..LISTEN
+        };
+        let other = Listen { port: 8080, ..one };
+        let Ok([other]) = service.listen(other, [first]) else {
+            panic!("the first seat has its listener");
+        };
+        let Ok([mut server]) = service.listen(one, [last]) else {
+            panic!("the last seat has its own");
+        };
+        let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let mut peer = Peer::on(wire);
+        let (ended, ()) = drive(service, stop, clock, async {
+            let (connection, _) = join(server.accept(), peer.connects(4000)).await;
+            assert!(connection.is_ok());
+            drop(connection);
+            drop((other, server));
+        });
+        assert_eq!(ended.retired.pool.free(), POOL);
+    });
+}

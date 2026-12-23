@@ -350,6 +350,76 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
     }
 }
 
+/// Fragments of one lane, each when it comes.
+type Sent<'a> = Vec<(Fragment<'a>, Instant)>;
+
+/// A refused fragment gives its context back: as many of each kind of refusal as
+/// there are contexts, which anybody may send, and an MSDU is still put together in
+/// each of them.
+#[test]
+fn refused_fragments_leave_every_context() {
+    const N: usize = 2;
+    let long = [1; 1500];
+    let head = msdu(&[7; 4]);
+    let first = part(A, 1, 0, &head);
+    // What a lane sends, and why its last fragment is refused.
+    let refused: [(&str, Sent<'_>, FragmentRefused); 6] = [
+        (
+            "its first is too long",
+            std::vec![(part(A, 1, 0, &[1; 1600]), at(1))],
+            FragmentRefused::TooLong,
+        ),
+        (
+            "it grows too long",
+            std::vec![(first, at(1)), (part(A, 1, 1, &long), at(1))],
+            FragmentRefused::TooLong,
+        ),
+        (
+            "it is no MSDU",
+            std::vec![(last(part(A, 1, 0, &[0; 20])), at(1))],
+            FragmentRefused::NoEtherType,
+        ),
+        (
+            "one is missing",
+            std::vec![(first, at(1)), (part(A, 1, 2, &[1]), at(1))],
+            FragmentRefused::DoesNotFollow,
+        ),
+        (
+            "it comes too late",
+            std::vec![
+                (first, at(1)),
+                (part(A, 1, 1, &[1]), at(1).saturating_add(WITHIN)),
+            ],
+            FragmentRefused::Orphan,
+        ),
+        (
+            "nothing began",
+            std::vec![(part(A, 1, 1, &[1]), at(1))],
+            FragmentRefused::Orphan,
+        ),
+    ];
+    let mut memory = [const { FragmentContext::new() }; N];
+    let mut fragments = Fragments::new(&mut memory, WITHIN);
+    for (kind, sent, reason) in refused {
+        for _ in 0..=N {
+            let (end, begun) = sent.split_last().unwrap();
+            for (fragment, now) in begun {
+                assert_eq!(fragments.join(fragment, *now), Ok(Joined::Begun), "{kind}");
+            }
+            assert_eq!(fragments.join(&end.0, end.1), Err(reason), "{kind}");
+        }
+        let whole: Vec<_> = [A, B]
+            .into_iter()
+            .map(|from| fragments.join(&last(part(from, 2, 0, &head)), at(1)))
+            .collect();
+        assert_eq!(whole.len(), N);
+        for joined in whole {
+            let joined = joined.unwrap_or_else(|_| panic!("{kind}: a context is out"));
+            assert_eq!(read(&mut fragments, joined), [7; 4], "{kind}");
+        }
+    }
+}
+
 /// The longest MSDU is taken, one octet more is not, and neither is one that
 /// begins with no RFC 1042 header or ends inside it.
 #[test]

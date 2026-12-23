@@ -1,6 +1,6 @@
 //! The owned S31 console binding. Images select its interrupt entries.
 use crate::Esp32s31;
-use oer_soc_espressif_esp32s31_hal::{peripherals::usb_serial_jtag as hw, system::platform::Port};
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt};
 use oer_soc_espressif_family_interrupt_table::{Controller, Entry, InterruptSource, Router, Table};
 use oer_soc_espressif_family_platform_executor::Executor;
@@ -46,9 +46,7 @@ impl Binding {
                 hw::RetireError::Busy => Unavailable::Busy,
                 hw::RetireError::Taken => Unavailable::Taken,
             })?;
-        let bound = router.bind(token, interrupt).unwrap_or_else(|error| {
-            oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
-        });
+        let bound = router.bind(token, interrupt);
         Ok((
             Console(Endpoint::new(endpoint, self.0.signal(), &bound)),
             Pads(pads),

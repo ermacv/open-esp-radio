@@ -24,7 +24,8 @@
 use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_machine_mmio::At;
-use oer_portable_memory_placement::Occupied;
+
+use oer_portable_memory_placement::{Occupied, Place, Right};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -82,30 +83,61 @@ type PendingPlace = (
     ),
 );
 
-static PENDING: static_cell::StaticCell<PendingPlace> = static_cell::StaticCell::new();
+static PENDING: Place<rights::PendingBytes, MaybeUninit<PendingPlace>> =
+    Place::new(MaybeUninit::uninit());
 
 /// The chip's reset root: every claimed part, once.
 #[must_use = "dropping the root permanently loses every register authority"]
 pub struct Root {
     partitions: Partitions,
     /// The place of the pending bytes, claimed with the root.
-    pending: &'static mut core::mem::MaybeUninit<PendingPlace>,
+    pending: &'static mut MaybeUninit<PendingPlace>,
+    table: Right<oer_soc_espressif_family_interrupt_table::TableRight>,
+    console: Right<rights::ConsoleParts>,
+    core_control: Right<rights::CoreControl>,
+    uart0_clock: Right<rights::Uart0Clock>,
+    debug_status: Right<rights::DebugStatus>,
+    pending_sources: Right<rights::PendingSources>,
+    route_observer: Right<rights::RouteObserver>,
+    /// The program's rights to its own places.
+    rights: ProgramRights,
 }
 
 mod adoption;
+pub(crate) mod rights;
 pub use adoption::{
     FlashParts, Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
 };
+pub use rights::{ProgramRight, ProgramRights};
 
 impl Root {
     /// The root, the first time it is called in an image; `None` after.
-    /// The pending bytes' static place is claimed with it: the root's one
-    /// take holds both, so neither is asked for again.
+    /// The pending bytes' static place comes with it, by one of the program's
+    /// rights ([`rights`]).
     pub fn take() -> Option<Self> {
-        let pending = PENDING.try_uninit()?;
-        oer_soc_espressif_esp32s31_pac::take().map(|partitions| Self {
+        let (partitions, rights) = oer_soc_espressif_esp32s31_pac::take()?;
+        let rights::Told {
+            table,
+            pending_bytes,
+            console,
+            core_control,
+            uart0_clock,
+            debug_status,
+            pending_sources,
+            route_observer,
+            program,
+        } = rights::Told::of(rights);
+        Some(Self {
             partitions,
-            pending,
+            pending: PENDING.take(pending_bytes),
+            table,
+            console,
+            core_control,
+            uart0_clock,
+            debug_status,
+            pending_sources,
+            route_observer,
+            rights: program,
         })
     }
 
@@ -162,7 +194,7 @@ impl Root {
             hp_sys_clkrst_timg1: _,
         } = watchdog;
         Bootstrap {
-            console,
+            console: (console, self.console),
             timer,
             soc: Soc::new(
                 lp_apm_filter,
@@ -232,6 +264,9 @@ impl Root {
     /// The family adoption driver consumes these owners; staged images use
     /// it through the platform-runtime runner. Cold boot is never repeated.
     pub fn into_runtime(self) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
+        // Every part the runtime does not take is named here, with who left it as it
+        // is. To let one go writes nothing: what ran runs on, and no code reaches its
+        // words until a reset.
         let Partitions {
             usb_serial_jtag,
             core_control,
@@ -251,10 +286,13 @@ impl Root {
             wifi_rx_dma,
             wifi_interrupts,
             mac_local_time,
-            // No production PMU wake observer is installed.
+            // Read-only status words: nothing runs by them.
             pmu_wake: _,
             radio_phy,
             coexistence,
+            // Neither Bluetooth nor IEEE 802.15.4 has code here: neither the
+            // bootstrap nor this stage writes the four partitions' words, nor the
+            // event matrix's.
             bluetooth: _,
             bluetooth_modem_lp_timer: _,
             bluetooth_interrupts: _,
@@ -275,10 +313,45 @@ impl Root {
             secondary_launch,
             cache_counters,
             sleep,
-            // The bootstrap measures RC_SLOW; no runtime reader of the
-            // calibration is installed.
+            // The bootstrap measured RC_SLOW by timer group zero's frequency counter
+            // (`drivers/lp-clocks`); the runtime measures nothing.
             slow_clock_calibration: _,
         } = self.partitions;
+        let BootPeripherals {
+            hp_sys_clkrst_boot_clock,
+            lp_aon_clkrst_cpll,
+            // The PLLs' ties to the active state and the PSRAM's supply: the bootstrap
+            // set them for the CPU's clock and the memory this program runs from.
+            pmu_boot_clock: _,
+            // The PLLs' gates, open for the same two.
+            hp_alive_sys_pll_clock: _,
+            cache_boot,
+            spi0_flash,
+            spi1_flash,
+            // The PSRAM: its controller, its mapping, its command port and its pads.
+            // The bootstrap brought it up, and this program runs from it.
+            memspi2_psram: _,
+            memspi2_psram_mmu: _,
+            memspi3_psram: _,
+            iomux_mspi_psram_pins: _,
+            // The brownout detector, which the bootstrap set up in mode 0
+            // (`drivers/brownout`): it watches the supply and resets the chip by
+            // itself. The runtime has no owner of it.
+            lp_ana_brownout: _,
+        } = boot;
+        let SocPeripherals {
+            // The access paths' filters, which the bootstrap opened.
+            lp_apm_filter: _,
+            hp_apm_filter: _,
+            hp_mem_apm_filter: _,
+            // The random number generator's set-up: the bootstrap started its noise
+            // source and its health tests, which `entropy` reads.
+            trng_init: _,
+            lp_periclkrst_rng_init,
+            // The system timer's clock, which the bootstrap opened: the runtime's time
+            // counts by it.
+            hp_sys_clkrst_systimer: _,
+        } = soc;
         let WatchdogPeripherals {
             timg0_wdt,
             timg1_wdt,
@@ -314,21 +387,22 @@ impl Root {
             interrupt_core0_observer,
             interrupt_core0_status,
             interrupt_core1_status,
+            pending_right: self.pending_sources,
+            observer_right: self.route_observer,
         };
-        // The runtime writes neither the PLLs' immediate ties and PSRAM
-        // supply nor the PLLs' gates: their partitions end here.
-        let _ = (boot.pmu_boot_clock, boot.hp_alive_sys_pll_clock);
         oer_soc_espressif_family_boot::adoption::Owners {
             cpu_clock: crate::system::boot::RuntimeCpuClock::new(
-                BootClocks::new(boot.hp_sys_clkrst_boot_clock),
-                CpllDivider::new(boot.lp_aon_clkrst_cpll),
+                BootClocks::new(hp_sys_clkrst_boot_clock),
+                CpllDivider::new(lp_aon_clkrst_cpll),
             ),
-            console: ConsoleRegisters::new(usb_serial_jtag),
+            console: (ConsoleRegisters::new(usb_serial_jtag), self.console),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
                 uart0: Uart0ClockRegisters::new(uart0_clock),
+                core_right: self.core_control,
+                uart0_right: self.uart0_clock,
             },
-            debug: adoption::DebugParts(debug),
+            debug: adoption::DebugParts(debug, self.debug_status),
             watchdogs: adoption::WatchdogParts {
                 main0: MainWatchdog::new(timg0_wdt),
                 main1: MainWatchdog::new(timg1_wdt),
@@ -344,6 +418,8 @@ impl Root {
                 ),
             },
             resources: RuntimeResources {
+                rights: self.rights,
+                table: self.table,
                 aes: crate::peripherals::aes::AesParts::new(aes),
                 crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
                     crypto_clock.crypto_clock,
@@ -366,7 +442,7 @@ impl Root {
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
                 efuse: EfuseRegisters::new(efuse),
-                entropy: EntropyRegisters::new(entropy, soc.lp_periclkrst_rng_init),
+                entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 reset_cause: ResetCauseRegisters::new(reset_cause),
                 hart1: crate::system::cores::LaunchPermit::new(
@@ -378,10 +454,10 @@ impl Root {
                 ),
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
                 flash: adoption::FlashParts {
-                    cache_side: boot.spi0_flash,
-                    command_port: boot.spi1_flash,
+                    cache_side: spi0_flash,
+                    command_port: spi1_flash,
                 },
-                cache: L1Cache::new(boot.cache_boot),
+                cache: L1Cache::new(cache_boot),
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
                     wifi_mac,
                     wifi_mac_interface,
@@ -405,7 +481,7 @@ impl Root {
 #[must_use = "the bootstrap's owners bring the chip up"]
 pub struct Bootstrap {
     /// The early writer's parts, not yet installed.
-    pub console: ConsoleRegisters,
+    pub console: crate::peripherals::usb_serial_jtag::ConsoleSetup,
     /// The timer clock and latch, not yet started.
     pub timer: BootstrapTimer,
     /// The SoC initialization.

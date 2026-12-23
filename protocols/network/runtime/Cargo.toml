@@ -23,7 +23,7 @@ oer-protocols-network-wire = { path = "../wire" }
 [dev-dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement", features = ["test-support"] }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-portable-time-model = { path = "../../../portable/time/model" }
 

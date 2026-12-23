@@ -13,23 +13,6 @@ pub enum FaultReason {
     TimerBinding = 11,
     TimerBankUnavailable = 12,
     MissingComparator = 14,
-    RouteWrongControlBits = 15,
-    RouteWrongInterruptCount = 16,
-    RouteWrongLevelBits = 17,
-    RouteWrongHart = 18,
-    RouteForeignRoute = 20,
-    RouteWrongLine = 21,
-    RouteNoSuchLevel = 24,
-    HilConsole = 27,
-    HilCheckpoint = 28,
-    HilRateOverflow = 29,
-    /// Explicit host-requested HIL reset, not a hardware fault. Observations:
-    /// request ID, acknowledgement sequence, session ID low/high words.
-    HilRequested = 33,
-    /// A software request lost its mandatory response; no hardware claim.
-    /// Observations: request kind/site, doorbell slot index, caller epoch (or zero
-    /// when no epoch is held), wrapping per-slot post sequence.
-    RequestUnanswered = 34,
     /// A secondary hart's launch did not complete; the hart is not confirmed
     /// held again. Observations: the stage (1 unprovisioned, 2 no entry, 3
     /// handshake used, 4 start refused, 5 not entered, 6 boot word kept, 7
@@ -56,12 +39,8 @@ pub enum FaultReason {
     /// Observations: the executor's software interrupt, the executor's hart,
     /// the waking hart and zero.
     WakerCrossedHarts = 40,
-    // 257 named a binding that found its entry's storage claimed. An older
-    // image's record may hold it, so no reason takes it again.
-    /// A binding found its entry's cell occupied. Observations
-    /// (`BindFault::observations`): the binding (the line in bits 0..8, the
-    /// hart in 8..16), then three zero words.
-    BindingHandlerOccupied = 258,
+    // A number that named a reason once names no other: an older image's record may
+    // hold it (the retired ones are in the record's test).
 }
 
 impl FaultReason {
@@ -89,34 +68,6 @@ impl FaultReason {
             Self::MissingComparator => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::RouteWrongControlBits => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteWrongInterruptCount => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteWrongLevelBits => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteWrongHart => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteForeignRoute => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteWrongLine => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::RouteNoSuchLevel => {
-                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
-            }
-            Self::HilConsole => oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
-            Self::HilCheckpoint => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::HilRateOverflow => oer_portable_records_diagnostics::fault::Class::Exhaustion,
-            Self::HilRequested => oer_portable_records_diagnostics::fault::Class::RequestedReset,
-            Self::RequestUnanswered => oer_portable_records_diagnostics::fault::Class::Cancellation,
             Self::SecondaryLaunch => {
                 oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
             }
@@ -129,9 +80,6 @@ impl FaultReason {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
             Self::WakerCrossedHarts => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::BindingHandlerOccupied => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
             Self::SignalContext => {
@@ -151,25 +99,12 @@ impl FaultReason {
             11 => Some(Self::TimerBinding),
             12 => Some(Self::TimerBankUnavailable),
             14 => Some(Self::MissingComparator),
-            15 => Some(Self::RouteWrongControlBits),
-            16 => Some(Self::RouteWrongInterruptCount),
-            17 => Some(Self::RouteWrongLevelBits),
-            18 => Some(Self::RouteWrongHart),
-            20 => Some(Self::RouteForeignRoute),
-            21 => Some(Self::RouteWrongLine),
-            24 => Some(Self::RouteNoSuchLevel),
-            27 => Some(Self::HilConsole),
-            28 => Some(Self::HilCheckpoint),
-            29 => Some(Self::HilRateOverflow),
-            33 => Some(Self::HilRequested),
-            34 => Some(Self::RequestUnanswered),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
             37 => Some(Self::PeerUnanswered),
             38 => Some(Self::LivenessOverdue),
             39 => Some(Self::LivenessBroken),
             40 => Some(Self::WakerCrossedHarts),
-            258 => Some(Self::BindingHandlerOccupied),
             _ => None,
         }
     }
@@ -186,25 +121,12 @@ impl FaultReason {
             Self::TimerBinding => "TimerBinding",
             Self::TimerBankUnavailable => "TimerBankUnavailable",
             Self::MissingComparator => "MissingComparator",
-            Self::RouteWrongControlBits => "RouteWrongControlBits",
-            Self::RouteWrongInterruptCount => "RouteWrongInterruptCount",
-            Self::RouteWrongLevelBits => "RouteWrongLevelBits",
-            Self::RouteWrongHart => "RouteWrongHart",
-            Self::RouteForeignRoute => "RouteForeignRoute",
-            Self::RouteWrongLine => "RouteWrongLine",
-            Self::RouteNoSuchLevel => "RouteNoSuchLevel",
-            Self::HilConsole => "HilConsole",
-            Self::HilCheckpoint => "HilCheckpoint",
-            Self::HilRateOverflow => "HilRateOverflow",
-            Self::HilRequested => "HilRequested",
-            Self::RequestUnanswered => "RequestUnanswered",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
             Self::PeerUnanswered => "PeerUnanswered",
             Self::LivenessOverdue => "LivenessOverdue",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
             Self::LivenessBroken => "LivenessBroken",
-            Self::BindingHandlerOccupied => "BindingHandlerOccupied",
         }
     }
 }
@@ -212,13 +134,6 @@ impl FaultReason {
 #[cfg(test)]
 mod tests {
     use super::FaultReason;
-    #[test]
-    fn software_request_abandonment_round_trips_its_retained_code() {
-        let reason = FaultReason::RequestUnanswered;
-        assert_eq!(FaultReason::from_code(reason as u32), Some(reason));
-        assert_eq!(reason.name(), "RequestUnanswered");
-    }
-
     #[test]
     fn liveness_reasons_round_trip_their_retained_codes_and_classes() {
         for (reason, name, class) in [

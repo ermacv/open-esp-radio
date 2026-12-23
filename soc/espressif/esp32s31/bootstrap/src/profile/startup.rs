@@ -29,7 +29,7 @@ pub struct S31;
 impl BootProfile for S31 {
     type Port = oer_soc_espressif_esp32s31_hal::system::platform::Port;
     type Root = Root;
-    type Console = usb_serial_jtag::ConsoleRegisters;
+    type Console = usb_serial_jtag::ConsoleSetup;
     type Timer = system_timer::BootstrapTimer;
     type Monotonic =
         Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
@@ -95,8 +95,8 @@ impl BootProfile for S31 {
             slow_clock: (frequency_counter, calibration_clock),
         }
     }
-    fn install_console(console: Self::Console) -> Result<(), &'static str> {
-        usb_serial_jtag::install(console).map_err(|_| "console-installed")
+    fn install_console(console: Self::Console) {
+        usb_serial_jtag::install(console);
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         Monotonic::start_initial_latch_check(timer.open_clock())

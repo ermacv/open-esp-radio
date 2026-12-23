@@ -49,11 +49,6 @@ pub(crate) fn open<const H: u8, C: Controller>(
 ) -> Result<(Console, UsbPads), OpenError> {
     let (endpoint, interrupt, pads) =
         retire_early_writer().map_err(|_held: RetireError| OpenError::Retire)?;
-    let bound = router.bind(token, interrupt).unwrap_or_else(|error| {
-        oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<
-            oer_soc_espressif_esp32s31_hal::system::platform::Port,
-            _,
-        >(error)
-    });
+    let bound = router.bind(token, interrupt);
     Ok((Endpoint::new(endpoint, INTERRUPT.signal(), &bound), pads))
 }

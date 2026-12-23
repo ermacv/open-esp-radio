@@ -261,7 +261,6 @@ fn terminal_api(name: &str) -> bool {
         "boot_failure",
         "reset_recording_with",
         "reset_fault",
-        "reset_binding",
         "fatal_halt",
         "software_reset",
         "abort",

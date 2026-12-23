@@ -189,6 +189,8 @@ struct Bench<'a, 'm, 'id, M: MacPlacement> {
     queues: &'a MacTransmitQueues<AsWritten>,
     mac: &'a mut WifiMacHal<'m, M>,
     installation: &'a mut TxInstallation<COUNT, BYTES>,
+    /// Each buffer's room, at its index.
+    rooms: std::vec::Vec<&'static mut TxRoom<BYTES>>,
     air: &'a mut TxAir<'id, ModelCaps, Chain>,
     powers: &'a MacTxPowerTable,
     counter: &'a Ticking,
@@ -206,6 +208,21 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
             counter: self.counter,
             indication: &mut *self.raised,
         }
+    }
+
+    /// Lay an MPDU of `length` octets in `buffer` on `link`.
+    fn lay<I: InterfaceRole>(
+        &mut self,
+        buffer: Index<COUNT>,
+        link: &TxLink<I>,
+        length: Length<BYTES>,
+    ) -> TxLaid<BYTES> {
+        let mut rooms = core::mem::take(&mut self.rooms);
+        let room = &mut rooms[buffer.get()];
+        AsMut::<[u8]>::as_mut(room).fill(0x5a);
+        let laid = self.device().lay(buffer, room, link, length);
+        self.rooms = rooms;
+        laid
     }
 
     /// Lay an MPDU of 24 octets of `byte` in `buffer` for `I` on `link`,
@@ -233,8 +250,8 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
         chain: Chain,
     ) {
         let (contention, lifetime) = contention();
+        let laid = self.lay(buffer, link, Length::constant::<24>());
         let mut device = self.device();
-        let laid = lay(&mut device, buffer, link, Length::constant::<24>());
         let free = device.free(queue).expect("the queue is free");
         let linked = free.link_single((buffer, laid), &ppdu);
         linked.start(chain, contention, lifetime);
@@ -251,10 +268,9 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
         spacing: MinimumMpduStartSpacing,
         chain: Chain,
     ) {
-        let mut device = self.device();
         let laid = frames.map(|(at, length)| {
             let length = Length::new(length).expect("the buffer holds it");
-            (at, lay(&mut device, at, link, length))
+            (at, self.lay(at, link, length))
         });
         self.start_aggregate(queue, laid, spacing, chain);
     }
@@ -281,7 +297,7 @@ impl<'m, 'id, M: MacPlacement> Bench<'_, 'm, 'id, M> {
     /// `buffer`'s two counts of empty delimiters, its container's bit and
     /// the buffer it is linked to.
     fn frame(&self, buffer: Index<COUNT>) -> (u8, u8, bool, Option<Index<COUNT>>) {
-        let mut entry = *self.installation.bytes(buffer).entry;
+        let mut entry = *self.installation.entry(buffer);
         let entry = WifiTxMetadataEntryMut::new(&mut entry);
         let delimiters = entry.delimiters();
         (
@@ -348,19 +364,6 @@ enum Ending {
     Aggregate(Chain, TxAggregateOutcome),
 }
 
-/// Lay an MPDU of `length` octets in `buffer` on `link`.
-fn lay<M: MacPlacement, I: InterfaceRole>(
-    device: &mut Lent<'_, '_, '_, M>,
-    buffer: Index<COUNT>,
-    link: &TxLink<I>,
-    length: Length<BYTES>,
-) -> TxLaid<BYTES> {
-    device.lay(buffer, link, |bytes| {
-        bytes.fill(0x5a);
-        length
-    })
-}
-
 /// `run` over a bench: the MAC opened on the journal, an installation of
 /// four buffers, the device's place built from the opening's rights. The
 /// place is retired at the MAC's reset after `run`.
@@ -389,7 +392,10 @@ fn bench_over<'id, R>(
         let place = Placed::host(place.try_take().expect("the first take"));
         let into: &'static mut MaybeUninit<TxInstallation<COUNT, BYTES>> =
             Box::leak(Box::new(MaybeUninit::uninit()));
-        let Ok(mut installation) = TxInstallation::claim::<HostDma>(into, place) else {
+        let mut rooms = std::vec::Vec::new();
+        let claimed =
+            TxInstallation::claim::<HostDma>(into, place, |_, room| rooms.push(room));
+        let Ok(mut installation) = claimed else {
             panic!("placed")
         };
         let mut place = MaybeUninit::uninit();
@@ -409,6 +415,7 @@ fn bench_over<'id, R>(
             queues: log.answers(),
             mac: &mut mac,
             installation: &mut installation,
+            rooms,
             air: &mut air,
             powers: &powers,
             counter: &counter,
@@ -1029,24 +1036,23 @@ fn a_waiting_frame_is_lent_at_its_length_while_a_chain_is_on_the_air() {
         bench.queues.take_on_air(MODEL_QUEUE);
         let laid = {
             let length = Length::constant::<30>();
-            lay(
-                &mut bench.device(),
-                second,
-                &TxLink::<Station>::OPEN,
-                length,
-            )
+            bench.lay(second, &TxLink::<Station>::OPEN, length)
         };
         let written = bench.written(|bench| {
-            bench.device().rewrite((second, laid), |mpdu| {
-                assert_eq!(mpdu, [0x5a; 30]);
-                mpdu.fill(0xa5);
-            });
+            let mut rooms = core::mem::take(&mut bench.rooms);
+            bench
+                .device()
+                .rewrite((second, laid), &mut rooms[1], |mpdu| {
+                    assert_eq!(mpdu, [0x5a; 30]);
+                    mpdu.fill(0xa5);
+                });
+            bench.rooms = rooms;
         });
         assert!(written.is_empty());
-        let rewritten = bench.installation.bytes(second).mpdu;
+        let rewritten = &bench.rooms[1].mpdu;
         assert_eq!(rewritten[..30], [0xa5; 30]);
         assert!(!rewritten[30..].contains(&0xa5));
-        assert_eq!(bench.installation.bytes(FIRST).mpdu[..24], [0x5a; 24]);
+        assert_eq!(bench.rooms[0].mpdu[..24], [0x5a; 24]);
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
     });
 }
@@ -1059,10 +1065,9 @@ fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
     bench(|bench| {
         let second = Index::constant::<1>();
         let laid = {
-            let mut device = bench.device();
             [FIRST, second].map(|at| {
                 let length = Length::constant::<24>();
-                (at, lay(&mut device, at, &TxLink::<Station>::OPEN, length))
+                (at, bench.lay(at, &TxLink::<Station>::OPEN, length))
             })
         };
         let end = |bench: &mut Bench<'_, '_, '_, _>, chain| {

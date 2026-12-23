@@ -166,15 +166,12 @@ pub fn linker_defaults(vectors: &Vectors, symbols: &LinkSymbols) -> String {
     text
 }
 
-/// The CLIC's control and level bits, which the HAL's interrupt
-/// controller writes and checks.
+/// The CLIC's level bits, which the HAL's interrupt controller writes.
 pub fn clic_bits(vectors: &Vectors) -> String {
     format!(
-        "/// Implemented high bits of CLICINTCTL (CLICINTCTLBITS).\n\
-         pub const CONTROL_BITS: u8 = {};\n\
-         /// MNLBITS written by HAL.\n\
+        "/// MNLBITS written by HAL.\n\
          pub const LEVEL_BITS: u8 = {};\n",
-        vectors.control_bits, vectors.level_bits
+        vectors.level_bits
     )
 }
 

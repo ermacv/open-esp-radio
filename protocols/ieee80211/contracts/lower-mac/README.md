@@ -170,7 +170,7 @@ through it the hardware queue), each frame with the engine's record `R`, in the 
 `BYTES` octets, sent as the engine's publications, a single's `S` or an
 aggregate's `A`. The buffers, their book and the hardware queues are the
 port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
-no buffer, handle, index or view. A record is the engine's: the port
+no index or view, and of a buffer only that it was lent one. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
 engine's too: the port gives it to its hardware as the rate and the format
 of the PPDU, carries it with the chain and gives it back at the chain's
@@ -192,13 +192,29 @@ engine's. The device writes the values and keeps none.
 
 | Call | What it does | Its answer |
 | --- | --- | --- |
-| `lay::<I>(queue, link, record, write)` | `write` writes an MPDU into the buffer it is lent for the call, at the tail of `queue` | `Ok`, or `NoBuffer`: nothing written, `write` not called |
-| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue of the list's category has a chain out) |
+| `lend(queue, front)` | lends a free buffer for the queue's next frame, whose front is `front` long; it counts for the queue until it comes back | the buffer (`TxTypes::Room`, a `FrameRoom`), or `NoBuffer` |
+| `lay::<I>(room, write)` | the buffer came back with its payload written: `write` is given the queue it was lent for and the front's octets, reads what the payload's writer left in them, writes the front over them and answers the frame (`Laying`: its link, its record, its MPDU's length), which lies at the tail of that queue | `Ok`, or `NotLaid`, the buffer free: `Refused` by `write`, or `Disowned`, `write` not called |
+| `unused(room)` | the buffer came back unused: it is free | nothing |
+| `disown(queue)` | the buffers lent for the queue are nobody's: each is free as it comes back, and its frame is laid nowhere; the queue has nothing lent | nothing: it waits for nobody |
+| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's category has a chain out) or `Lost` (below) |
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
-| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
+| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
 | `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
-| `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid; whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+| `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid (`Waiting`); whatever is on the air. For frames that go on under another key | nothing: it is never refused |
+
+**A buffer lent.** Whoever writes the payload holds the buffer, on another task too.
+The port knows for which queue each is out, so the engine keeps no list of them. A
+link that ends, a key that goes and data that stop disown what is out and wait for
+nobody. The front has one length, the lending's: `write` is given that many octets.
+A link's front stands for its life, and a link that ended has disowned its buffers. A
+buffer that is let go, neither laid nor given back, is out until the retirement.
+
+**A frame without its buffer.** A list holds buffers that are the port's: that is the
+order of the port's own calls, and no type of a list of indices says it. If a buffer of
+a list were out, what lies in it would be another's, so the frame never goes: each call
+that meets it takes it off its queue and tells it, a publication by `Published::Lost`
+with its record, a settlement by `Settlement::lost`, a rewrite by `Waiting::Lost`.
 
 An aggregate's outcome carries its BlockAck's report, which names sequence
 numbers: the engine marks a frame acknowledged by its record's number, and

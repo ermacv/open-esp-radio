@@ -1536,7 +1536,9 @@ where
         for tid in WmmUserPriority::ALL {
             let queue = QueueId::new(peer, tid);
             let renumbered = match peer.slot(&mut self.places.keys).air() {
-                KeyAir::Quiet(Some(numbers)) => self.places.plane.renumber(queue, port, numbers),
+                KeyAir::Quiet(Some(numbers)) => {
+                    self.places.plane.renumber(queue, port, numbers, events)
+                }
                 KeyAir::Quiet(None) | KeyAir::Waits => Err(NotRenumbered),
             };
             if let Err(NotRenumbered) = renumbered {

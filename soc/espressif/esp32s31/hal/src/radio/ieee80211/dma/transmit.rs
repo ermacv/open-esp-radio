@@ -1,24 +1,21 @@
 //! A transmit installation's buffers and descriptors: the atoms a port's
 //! device writes them by.
 //!
-//! The buffers and their descriptors are one placed value ([`TxPlace`]),
-//! claimed once ([`TxInstallation::claim`]). Each buffer has its
-//! descriptor, at its index; the descriptor's buffer word is written once,
-//! at the claim. The installation keeps the buffers by `&'static mut`, so a
-//! buffer's bytes are an ordinary borrow of it. The MAC only reads a
-//! transmit buffer (SOURCE: tasks/701, the singles' run of 2026-12-21: no
-//! byte of 320 open frames changed through their completions) and its
-//! descriptor (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); which
-//! frames it reads, and that no borrow of them is held then, is the order
-//! of the device that owns the installation.
+//! The buffers and their descriptors are one placed value ([`TxPlace`]), claimed once
+//! ([`TxInstallation::claim`]). Each buffer has its descriptor, at its index, whose
+//! buffer word is written once, at the claim. The claim takes the buffers apart: the
+//! installation keeps each one's entry, and gives its room out ([`TxRoom`]), an ordinary
+//! `&'static mut`, which its owner hands to the atoms that write it. The MAC only reads a
+//! transmit buffer (SOURCE: tasks/701, the singles' run of 2026-12-21: no byte of 320
+//! open frames changed through their completions) and its descriptor
+//! (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); which frames it reads, and that no borrow
+//! of them is held then, is the order of the device that owns the installation.
 //!
 //! What each atom writes:
-//! - a lay ([`TxInstallation::lay`]): the MPDU's bytes (its writer's), the
-//!   MIC and FCS room after them zeroed, the entry (`MPDU_LEN`, every other
-//!   bit zero) and the descriptor's control word (size the whole buffer,
-//!   length the transfer, owned, last);
-//! - a rewrite ([`TxInstallation::mpdu`]): the MPDU's bytes its writer
-//!   changes;
+//! - a lay ([`TxInstallation::lay`]): the MIC and FCS room after the MPDU, which its
+//!   owner wrote, zeroed, the entry (`MPDU_LEN`, every other bit zero) and the
+//!   descriptor's control word (size the whole buffer, length the transfer, owned, last);
+//! - a rewrite ([`TxRoom::laid`]): the MPDU's bytes its writer changes;
 //! - a publication ([`TxInstallation::publish`]): the entry's fields of the
 //!   PPDU a frame goes in;
 //! - a link ([`TxInstallation::link`]): a descriptor's link word, zero for
@@ -85,8 +82,31 @@ pub const TX_CCMP_MIC_BYTES: usize = 8;
 #[derive(bytemuck::Zeroable)]
 pub struct TxBuffer<const BYTES: usize> {
     entry: [u8; TX_ENTRY_BYTES],
-    mpdu: [u8; BYTES],
-    tail: [u8; TX_TAIL_BYTES],
+    room: TxRoom<BYTES>,
+}
+
+/// A buffer's room, its owner's.
+#[repr(C)]
+#[derive(bytemuck::Zeroable)]
+pub struct TxRoom<const BYTES: usize> {
+    /// The MPDU's octets.
+    pub mpdu: [u8; BYTES],
+    /// The MIC and FCS room after them, which a lay zeroes.
+    pub tail: [u8; TX_TAIL_BYTES],
+}
+
+impl<const BYTES: usize> TxRoom<BYTES> {
+    /// The MPDU of the frame laid here, which no chain holds, for its
+    /// writer to change: as long as it was laid, by its lay's answer `psdu`.
+    pub fn laid(&mut self, TxPsdu(length, _): TxPsdu<BYTES>) -> &mut [u8] {
+        length.prefix_mut(&mut self.mpdu)
+    }
+}
+
+impl<const BYTES: usize> AsMut<[u8]> for TxRoom<BYTES> {
+    fn as_mut(&mut self) -> &mut [u8] {
+        &mut self.mpdu
+    }
 }
 
 /// The buffers, at their indices.
@@ -110,7 +130,6 @@ pub struct TxPlace<const N: usize, const BYTES: usize> {
     descriptors: [TxDescriptor; N],
 }
 
-/// What a link writes into a frame's entry: the PPDU's fields.
 /// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
 /// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
 /// most [`Self::MAX`].
@@ -136,17 +155,6 @@ impl<const BYTES: usize> TxPsdu<BYTES> {
         };
         mpdu.get().saturating_add(TX_FCS_BYTES).saturating_add(mic)
     }
-}
-
-/// A buffer's bytes as they lie ([`TxInstallation::bytes`]).
-#[derive(Clone, Copy, Debug)]
-pub struct TxBufferBytes<'b, const BYTES: usize> {
-    /// The TX metadata entry.
-    pub entry: &'b [u8; TX_ENTRY_BYTES],
-    /// The MPDU's room.
-    pub mpdu: &'b [u8; BYTES],
-    /// The MIC and FCS room.
-    pub tail: &'b [u8; TX_TAIL_BYTES],
 }
 
 /// The entry's fields a publication writes.
@@ -190,10 +198,10 @@ impl TxExtraDelimiters {
     }
 }
 
-/// The installation's buffers, their descriptors and the descriptors'
+/// The installation's entries, a buffer's each, their descriptors and the descriptors'
 /// addresses, constants made at the claim, for its life.
 pub struct TxInstallation<const N: usize, const BYTES: usize> {
-    buffers: &'static mut TxBuffers<N, BYTES>,
+    entries: [&'static mut [u8; TX_ENTRY_BYTES]; N],
     descriptors: &'static [TxDescriptor; N],
     addresses: [DmaRef<WifiTxDmaDescriptor>; N],
 }
@@ -201,15 +209,16 @@ pub struct TxInstallation<const N: usize, const BYTES: usize> {
 impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     /// The installation over `place`, projected in the space `S`, built in
     /// `into`: every descriptor zero but its buffer word, its buffer's
-    /// address.
+    /// address. Each buffer's room is given to `rooms`, once.
     ///
     /// # Errors
     ///
     /// [`Unplaced`] when the place has no DMA address in `S`: the place
-    /// comes back whole, and nothing was written.
+    /// comes back whole, nothing was written and no room was given.
     pub fn claim<'p, S: DmaSpace>(
         into: &'p mut MaybeUninit<Self>,
         place: Placed<TxPlace<N, BYTES>>,
+        mut rooms: impl FnMut(Index<N>, &'static mut TxRoom<BYTES>),
     ) -> Result<Occupied<'p, Self>, (Unplaced, Placed<TxPlace<N, BYTES>>)> {
         const {
             if !BYTES.is_multiple_of(4) {
@@ -236,35 +245,41 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
             buffers,
             descriptors,
         } = place.into_inner();
-        for at in Index::<N>::every() {
+        let mut next = 0_usize;
+        let entries = buffers.at.each_mut().map(|TxBuffer { entry, room }| {
+            // The buffers in their order: each its own index.
+            let at = Index::<N>::residue(next);
+            next = next.wrapping_add(1);
             let descriptor = at.entry(descriptors);
             descriptor.clear();
-            descriptor.layout().buffer().write(
-                WifiTxDmaDescriptorBuffer::ZERO
-                    .with_address(buffers_at.item::<TxBuffer<BYTES>, N>(at)),
-            );
-        }
+            let address = buffers_at.item::<TxBuffer<BYTES>, N>(at);
+            let word = WifiTxDmaDescriptorBuffer::ZERO.with_address(address);
+            descriptor.layout().buffer().write(word);
+            rooms(at, room);
+            entry
+        });
         Ok(Occupied::fill(
             into,
             Self {
-                buffers,
+                entries,
                 descriptors,
                 addresses,
             },
         ))
     }
 
-    /// Lay a frame in `buffer`, which no chain holds: `write` writes its
-    /// MPDU and answers its length; the MAC appends `mic` and the FCS.
+    /// Lay the frame whose MPDU of `length` octets is written in `room`, that of
+    /// `buffer`, which no chain holds; the MAC appends `mic` and the FCS.
     /// Answers the PSDU, which a program's length is made of.
     pub fn lay(
         &mut self,
         buffer: Index<N>,
+        room: &mut TxRoom<BYTES>,
         mic: TxMic,
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
+        length: Length<BYTES>,
     ) -> TxPsdu<BYTES> {
-        let TxBuffer { entry, mpdu, tail } = buffer.slot(&mut self.buffers.at);
-        let length = write(mpdu);
+        let entry = buffer.slot(&mut self.entries);
+        let TxRoom { mpdu, tail } = room;
         // The MPDU with its MIC and FCS, and the transfer with the entry
         // before it, lie within the fields: checked when the constants are
         // chosen.
@@ -278,16 +293,10 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 length.after::<{ TX_ENTRY_BYTES + TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
             ),
         };
-        // The MIC and FCS room after the MPDU zeroed: its part in the
-        // MPDU's room, then its part in the tail. Both ranges lie in their
-        // rooms: the MPDU is at most `BYTES` and the PSDU at most
-        // `TX_TAIL_BYTES` past it, so neither `get_mut` answers `None`.
-        let end = psdu.get();
-        if let Some(room) = mpdu.get_mut(length.get()..end.min(BYTES)) {
-            room.fill(0);
-        }
-        if let Some(room) = tail.get_mut(..end.saturating_sub(BYTES)) {
-            room.fill(0);
+        // The MIC and FCS room after the MPDU zeroed: it goes on into the tail.
+        let added = psdu.get().saturating_sub(length.get());
+        for octet in mpdu.iter_mut().chain(tail).skip(length.get()).take(added) {
+            *octet = 0;
         }
         let whole = Length::<BYTES>::constant::<BYTES>()
             .after::<{ TX_ENTRY_BYTES + TX_TAIL_BYTES }, FIELD>();
@@ -307,18 +316,11 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         TxPsdu::of(length, mic)
     }
 
-    /// The MPDU of the frame in `buffer`, which no chain holds, for its
-    /// writer to change: as long as it was laid, by its lay's answer `psdu`.
-    /// The room after it is the MIC's and the FCS's.
-    pub fn mpdu(&mut self, buffer: Index<N>, psdu: TxPsdu<BYTES>) -> &mut [u8] {
-        let TxPsdu(length, _) = psdu;
-        length.prefix_mut(&mut buffer.slot(&mut self.buffers.at).mpdu)
-    }
-
     /// Write `publication`'s fields into the entry of the frame in
     /// `buffer`, which no chain holds.
     pub fn publish(&mut self, buffer: Index<N>, publication: TxPublication) {
-        let mut entry = WifiTxMetadataEntryMut::new(&mut buffer.slot(&mut self.buffers.at).entry);
+        let entry = buffer.slot(&mut self.entries);
+        let mut entry = WifiTxMetadataEntryMut::new(entry);
         let control = match publication.container {
             TxContainer::Mpdu => entry.control().without_single(),
             TxContainer::HeSingleMpdu => entry.control().with_single(),
@@ -345,12 +347,9 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
             .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
     }
 
-    /// The bytes of `buffer` as they lie: its entry, its MPDU's room and
-    /// its tail. The MAC only reads them; a reader that compares them
-    /// across a chain's life checks that.
-    pub fn bytes(&self, buffer: Index<N>) -> TxBufferBytes<'_, BYTES> {
-        let TxBuffer { entry, mpdu, tail } = buffer.entry(&self.buffers.at);
-        TxBufferBytes { entry, mpdu, tail }
+    /// The entry of `buffer` as it lies.
+    pub fn entry(&self, buffer: Index<N>) -> &[u8; TX_ENTRY_BYTES] {
+        buffer.entry::<&mut _>(&self.entries)
     }
 
     /// The buffer whose descriptor `buffer`'s link word names, for a test.

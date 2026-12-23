@@ -6,7 +6,7 @@ pub use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
-use super::{AesPeripheral, Boot, CryptoPeripheral, Error};
+use super::{AesPeripheral, Boot, CryptoPeripheral};
 
 /// The accelerator as a synchronous AES-128 engine
 /// (`oer_portable_crypto_contracts_engine::block::Aes128Engine`): each block waits on its `STATE`
@@ -21,19 +21,14 @@ pub type AesEngine<'a> = oer_soc_espressif_esp32s31_composition::crypto::AesEngi
 pub use oer_soc_espressif_esp32s31_composition::crypto::AesStop;
 
 impl AesPeripheral {
-    /// The accelerator for an engine that polls it.
-    ///
-    /// # Errors
-    /// [`Error::InterruptRouted`] when the table routes the AES interrupt.
-    pub fn open(self, boot: &mut Boot) -> Result<AesAccelerator, Error> {
-        let silent = boot
-            .router()
-            .silent::<AesInterrupt>()
-            .map_err(|_| Error::InterruptRouted)?;
-        Ok(AesAccelerator {
+    /// The accelerator for an engine that polls it: no entry of the table binds the
+    /// AES interrupt.
+    pub fn open(self, boot: &mut Boot) -> AesAccelerator {
+        let silent = boot.router().silent::<AesInterrupt>();
+        AesAccelerator {
             accelerator: self.0.into_polled(silent),
             cycles: boot.cycles,
-        })
+        }
     }
 }
 

@@ -98,8 +98,9 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
 
     fn controller(
         interrupts: Self::Interrupts,
-    ) -> Result<Self::Controller, oer_soc_espressif_family_contracts_platform::ForeignHart> {
-        interrupts.into_controller()
+        hart: oer_portable_machine_riscv::OnHart<0>,
+    ) -> Self::Controller {
+        interrupts.into_controller(hart)
     }
 }
 
