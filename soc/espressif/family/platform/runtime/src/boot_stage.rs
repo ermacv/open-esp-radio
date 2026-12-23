@@ -14,11 +14,12 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
     static WORD: boot stage;
 }
 
-/// Record that the runtime has entered. [`entry!`](crate::entry) calls it
+/// Record that the runtime has entered, and take this start's number. [`entry!`](crate::entry) calls it
 /// first, on the boot hart, before anything else runs: the cell is free, and
 /// a held cell would skip the write.
 #[doc(hidden)]
 pub fn entered() {
+    crate::starts::entered();
     if let Some(mut word) = WORD.try_lock() {
         // Volatile: this image never reads the word, and a plain store to a
         // static nothing here reads is dropped by the optimizer (seen on

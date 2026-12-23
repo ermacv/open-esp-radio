@@ -11,7 +11,7 @@ pub enum ResetReason {
     Software,
     MainWatchdog1,
     /// Power-on, which on some chips also covers a brownout or super
-    /// watchdog; a post-mortem that survived tells them apart.
+    /// watchdog; an end that was recorded tells them apart.
     PowerOn,
     Brownout,
     MainWatchdog0,
@@ -32,13 +32,46 @@ pub struct BootEvidence {
     pub reset_reason: ResetReason,
     /// The chip's reset reason code; 0 when the target did not report one.
     pub raw_reset_reason: u8,
-    /// The record the previous boot kept in reset-retained memory; `None`
-    /// when no valid record survived, as after a power-on.
-    pub post_mortem: Option<PostMortemSummary>,
-    /// The record the platform's panic entry left for the boot after a
-    /// panic, read once by this boot; `None` when the previous boot did not
-    /// panic through it.
-    pub platform_panic: Option<PlatformPanic>,
+    /// How the start before this one ended.
+    pub end: End,
+    /// The starts since the last one that called itself well, this one among them.
+    pub starts: u32,
+}
+
+/// The octets of a stage's, a fault's and an end's name.
+pub const END_NAME: usize = 32;
+
+/// How a start ended, as the retained memory of the chip tells the next.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub enum End {
+    /// Nothing says: a watchdog, the supply, a lock-up.
+    Unrecorded,
+    /// Before its program: in the bootstrap, at this stage.
+    Bootstrap {
+        stage: heapless::String<END_NAME>,
+    },
+    Panic(PlatformPanic),
+    Exception(ExceptionFault),
+    /// On a hart the chip does not have.
+    InvalidHart {
+        raw: u32,
+    },
+    /// A named fault of the platform's, with its four words.
+    Fault {
+        name: heapless::String<END_NAME>,
+        hart: u32,
+        observations: [u32; 4],
+    },
+    /// A step of its start refused.
+    Refused {
+        reason: heapless::String<END_NAME>,
+    },
+    /// The running program ended by a fault of its own.
+    Program {
+        reason: heapless::String<END_NAME>,
+    },
+    /// The program restarted the chip by its own word.
+    Restart,
 }
 
 /// The platform panic entry's record of the previous boot's panic.
@@ -53,30 +86,6 @@ pub struct PlatformPanic {
     pub file: heapless::String<48>,
     pub line: u32,
     pub column: u32,
-}
-
-/// The previous boot's post-mortem record, without its checkpoints, which
-/// [`super::GetPostMortemCheckpoints`] pages through.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct PostMortemSummary {
-    /// Boots since the record was created, including the one that wrote it.
-    pub boot_count: u32,
-    /// Checkpoints held, oldest first, at most [`POST_MORTEM_CHECKPOINTS`].
-    pub checkpoints: u8,
-    pub fault: Option<Fault>,
-}
-
-/// Checkpoints a post-mortem keeps.
-pub const POST_MORTEM_CHECKPOINTS: usize = 32;
-/// Checkpoints one [`PostMortemCheckpoints`] page carries.
-pub const POST_MORTEM_CHECKPOINT_PAGE: usize = 12;
-/// Bytes of a checkpoint name.
-pub const CHECKPOINT_NAME_BYTES: usize = 16;
-
-/// How the previous boot ended, when it did not end by an ordinary reset.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub enum Fault {
-    Exception(ExceptionFault),
 }
 
 /// The previous boot took a CPU exception.
@@ -134,20 +143,4 @@ pub struct TrapLine {
     pub state: u32,
     /// The sources routed to it on the trapping hart.
     pub routed: [u32; TRAP_SOURCE_WORDS],
-}
-
-/// A named point the previous boot passed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct Checkpoint {
-    pub name: heapless::String<CHECKPOINT_NAME_BYTES>,
-    pub arg: u32,
-    pub uptime_ms: u32,
-    pub hart: u8,
-}
-
-/// Checkpoints `first..` of the previous boot's post-mortem, oldest first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct PostMortemCheckpoints {
-    pub first: u8,
-    pub checkpoints: heapless::Vec<Checkpoint, POST_MORTEM_CHECKPOINT_PAGE>,
 }

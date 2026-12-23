@@ -110,7 +110,7 @@ impl FaultReason {
     }
 
     // Only next-boot reporting calls this; fault capture records the enum code.
-    pub(super) const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::SignalContext => "SignalContext",
             Self::ExecutorClaimed => "ExecutorClaimed",

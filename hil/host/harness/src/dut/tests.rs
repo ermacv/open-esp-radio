@@ -149,6 +149,20 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     assert_eq!(board.absent.get(), 0);
 }
 
+/// A power cycle takes the device from USB for a while: the console is opened again
+/// until the new boot answers.
+#[test]
+fn a_power_cycle_continues_on_the_boot_after_it() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let before = link.boot(RECONNECT.hello).unwrap().boot_id;
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
+    board.absent.set(2);
+    assert_eq!(dut.power_cycle().map(|boot| boot.boot_id), Ok(before + 1));
+    assert_eq!((board.resets.get(), board.absent.get()), (1, 0));
+}
+
 /// A device that never answers again: the reopenings' bound refuses, with
 /// the last cause.
 #[test]

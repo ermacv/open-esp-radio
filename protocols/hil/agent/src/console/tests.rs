@@ -9,8 +9,8 @@ use crate::test_messages::{Probe, ProbeArmed, ProbeMode, Switch, Switched, Trigg
 use embassy_futures::block_on;
 use embassy_futures::select::{Either as Race, select};
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, GetBootStatus, GetImageKeys, GetLinkHealth, Hello, ImageKeySet,
-    PostMortemCheckpoints, RejectReason, ResetReason, sorted_keys,
+    BootEvidence, End, GetBootStatus, GetImageKeys, GetLinkHealth, Hello, ImageKeySet,
+    RejectReason, ResetReason, sorted_keys,
 };
 use oer_protocols_hil_protocol::{Envelope, FrameDecoder, Key, Message, WireKind};
 
@@ -68,15 +68,8 @@ impl Platform for Chip {
         BootEvidence {
             reset_reason: ResetReason::Software,
             raw_reset_reason: 3,
-            post_mortem: None,
-            platform_panic: None,
-        }
-    }
-
-    fn post_mortem_checkpoints(&self, first: u8) -> PostMortemCheckpoints {
-        PostMortemCheckpoints {
-            first,
-            checkpoints: Default::default(),
+            end: End::Restart,
+            starts: 1,
         }
     }
 }
@@ -681,9 +674,6 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_wri
                 .borrow_mut()
                 .report(|_| Ok::<_, ()>(()))
                 .unwrap();
-        }
-        fn post_mortem_checkpoints(&self, first: u8) -> PostMortemCheckpoints {
-            Chip.post_mortem_checkpoints(first)
         }
     }
     /// A host that stops reading: write `stuck` does not come back.

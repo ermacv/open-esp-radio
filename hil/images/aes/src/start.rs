@@ -3,11 +3,11 @@
 use core::{convert::Infallible, pin::pin};
 
 use oer::esp32s31::{
-    BOOT_HART, Chip, Controller, Entropy, First, InterruptTable, Root, StartFault,
+    Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
     aes::{AesEngine, AesInterrupt, AesStop, CryptoSource, aes_engine},
-    console, reset_causes,
+    console,
 };
-use oer_hil_agent::{Mount, Records, Writer};
+use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_aes::{Engine, EngineObservation, Request};
 use oer_portable_memory_placement::Place;
 
@@ -24,11 +24,15 @@ fn main(chip: Chip<Controller>) -> ! {
 }
 
 fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
-    let previous = chip.previous();
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
-    let causes = reset_causes::read(chip.reset_cause);
+    let Interrupts {
+        alarm,
+        console_usb,
+        wake,
+    } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm1)?;
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
 
     // No entry of the table binds the AES interrupt: its blocks are polled.
@@ -47,12 +51,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     });
 
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(hart.router(), irq.console_usb)?;
-    let records = Records {
-        reset_cause: causes.of(BOOT_HART),
-        previous_panic: previous.panic,
-        previous_exception: previous.exception,
-    };
+    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
     let (writer, _rights) = chip.rights.next();
     // The AES service is commands alone: nothing observes, and the engine commands,
     // each unwrap to completion.
@@ -60,7 +59,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         oer_hil_agent::serve::<Request, _, _>(
             &mut console,
             boot,
-            &records,
+            &last,
             services::IMAGE,
             Mount {
                 writer: WRITER.take(writer),
@@ -75,7 +74,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         &time,
         chip.watchdogs.rtc,
         lines.line0,
-        irq.wake,
+        wake,
         lines.irq0,
         Root::new(host),
     )

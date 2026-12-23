@@ -189,6 +189,30 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
     Ok(sram)
 }
 
+/// The bytes the bootstrap counts the starts in: three words
+/// (`oer_soc_espressif_family_contracts_layout::starts::StartWords`).
+pub const START_BYTES: u32 = 3 * Widths::WORD_BYTES;
+
+/// The address of the bootstrap's count of the starts: [`START_BYTES`] right
+/// below the boot's stage word.
+pub fn start_words(memory: &Memory, stage: &SecondStage) -> Result<u32> {
+    let word = boot_stage_word(memory, stage)?;
+    memory
+        .retained
+        .and_then(|retained| {
+            word.checked_sub(START_BYTES)
+                .filter(|start| *start >= retained.origin())
+        })
+        .ok_or_else(|| {
+            format!(
+                "{}: the retained memory below the boot's stage word at {word:#010x} has no \
+                 room for the count of the starts",
+                stage.file
+            )
+            .into()
+        })
+}
+
 /// The address of the boot's stage word
 /// (`oer_soc_espressif_family_contracts_layout::boot_stage`), one word of the ISA
 /// ([`Widths::WORD_BYTES`]): the last word of the

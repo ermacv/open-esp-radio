@@ -12,7 +12,7 @@ else takes what the start hands over, by a trait or by a type of `oer::time` and
 `oer::network`.
 
 ```rust
-use oer::esp32s31::{BOOT_HART, Chip, InterruptTable, Root, StartFault, console, reset_causes};
+use oer::esp32s31::{Chip, InterruptTable, Interrupts, Root, StartFault, console};
 
 oer::esp32s31::entry!(main);
 
@@ -22,13 +22,15 @@ fn main(chip: Chip) -> ! {
 }
 
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+    let Interrupts { wake, alarm, console_usb } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm1)?;
-    let (mut console, _pads) = console::open(hart.router(), irq.console_usb)?;
-    let app = pin!(async { report::run(&mut console, time.timer()).await });
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
+    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
+    let app = pin!(async { report::run(&mut console, time.timer(), last.cause()).await });
     let lines = chip.software_interrupts;
-    hart.run(&time, chip.watchdogs.rtc, lines.line0, irq.wake, lines.irq0, Root::new(app))
+    hart.run(&time, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 }
 ```
 
@@ -36,8 +38,9 @@ The steps are the composition's
 ([start](../soc/espressif/esp32s31/composition/README.md)): each takes what it needs from
 the one before, and refuses with one type, `StartFault`, for what no build can know. Until
 the executor runs there is no level that could handle a failure, so `main` records it and
-resets the chip. A program that runs ends by a policy of its own, in one function beside
-its `start`.
+resets the chip. `chip.last()` tells how the last start ended and how many came in a row
+since one that called itself well: what to do then is the program's policy. A program that
+runs ends by its own word alone, `restart_chip` or `program_fault`.
 
 Three images begin so: [`formatted-text`](../examples/README.md),
 [`hil-aes`](../hil/images/aes/README.md) and [`hil-network`](../hil/images/network/README.md).
@@ -49,12 +52,13 @@ Three images begin so: [`formatted-text`](../examples/README.md),
 | `time` | `Clock`, `Timer`, `Duration`, `Instant`: the time as a trait, so that a caller names no chip | an application's own code |
 | `network` (`network`) | the network core and its runtime (`core`, `runtime`), what a port of theirs is written in (`ethernet`), the frames' and addresses' types (`wire`) | an image with a network |
 | `print` and `println!` | one line on the early console | any module |
-| `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), the reset's causes, the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
+| `esp32s31` | the start: `entry!`, `Chip`, `Hart0`, `StartFault`, `Time` and `Timer`, what a program observes at its own end (`Controller`, `Nothing`), how the last start ended (`Last`, `End`), the program's own word of this one (`Well`, `program_fault`, `restart_chip`), the generator (`Entropy`), the first right to a place (`First`), the interrupt table and a root | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG's byte stream and its opening | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 
-A name enters with its first reader. What a hart counts of its own work has none: a
+A name enters with its first reader. Two stand here before theirs, since a product has no
+other way to them: `End` and `restart_chip`, which a probe reads below `oer`. What a hart counts of its own work has none: a
 program that asks reads the cycles and the retired instructions from
 `oer-portable-machine-riscv`, the cache's counters from `chip.cache_counters` and the idle
 account from the executor, as the probes do.

@@ -47,11 +47,13 @@ impl<C: Copy> Source<C> for LastReset<C> {
 const TOO_LONG: &[u8] = b"a reading longer than a line\r\n";
 
 /// Once a second write a line of each source that changed. A console that refuses a
-/// line loses that line.
+/// line loses that line. `well` is called once, when the first line is out: then the
+/// application does what it is for.
 pub(crate) async fn run<C: Copy + Debug + PartialEq>(
     console: &mut impl Write,
     timer: impl Timer,
     reset: C,
+    well: impl FnOnce(),
 ) -> ! {
     let uptime = Uptime {
         timer: &timer,
@@ -60,6 +62,7 @@ pub(crate) async fn run<C: Copy + Debug + PartialEq>(
     let reset = LastReset(reset);
     let sources: [&dyn Source<C>; 2] = [&uptime, &reset];
     let mut written = [const { None }; 2];
+    let mut well = Some(well);
     loop {
         for (source, written) in sources.into_iter().zip(&mut written) {
             let reading = Some(source.read());
@@ -77,6 +80,9 @@ pub(crate) async fn run<C: Copy + Debug + PartialEq>(
             };
             if console.write_all(bytes).await.is_ok() {
                 *written = reading;
+                if let Some(well) = well.take() {
+                    well();
+                }
             }
         }
         if let Some(next) = timer.now().checked_add(Duration::from_secs(1)) {

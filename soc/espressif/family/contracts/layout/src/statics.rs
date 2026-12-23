@@ -41,8 +41,9 @@ macro_rules! zeroed_static {
 /// claim is in the critical BSS, which every boot zeroes: a fatal path reaches
 /// both without a cache. The record is of any type whose every bit pattern is a
 /// value (`bytemuck::AnyBitPattern`), or the boot's stage word
-/// ([`boot_stage`](crate::boot_stage)), which the links place at the chip's
-/// fixed address.
+/// ([`boot_stage`](crate::boot_stage)) or its count of the starts
+/// ([`starts`](crate::starts)), which the links place at the chip's
+/// fixed addresses.
 ///
 /// ```
 /// oer_soc_espressif_family_contracts_layout::retained_static! {
@@ -50,6 +51,9 @@ macro_rules! zeroed_static {
 /// }
 /// oer_soc_espressif_family_contracts_layout::retained_static! {
 ///     static WORD: boot stage;
+/// }
+/// oer_soc_espressif_family_contracts_layout::retained_static! {
+///     static STARTS: start words;
 /// }
 /// ```
 ///
@@ -64,6 +68,11 @@ macro_rules! retained_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: boot stage;) => {
         $crate::retained_static! {
             @cell $(#[$attribute])* $vis static $name: u32, ".retained.boot_stage", "boot_stage"
+        }
+    };
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: start words;) => {
+        $crate::retained_static! {
+            @cell $(#[$attribute])* $vis static $name: $crate::starts::StartWords, ".retained.start_words", "start_words"
         }
     };
     (@cell $(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, $section:tt, $held:tt) => {

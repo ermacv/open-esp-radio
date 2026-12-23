@@ -558,17 +558,17 @@ pub(crate) fn print_link_probe(
     let _ = out.flush();
 }
 
-/// Print to `out` how the boot before `next` ended: its reset reason and
-/// the record it kept for the next boot.
+/// Print to `out` how the boot before `next` ended: its reset reason, what
+/// it left for the next boot, and how many starts came in a row.
 fn print_previous_boot(link: &Link, next: &Boot, out: &mut dyn Write) {
     let line = match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
         Ok(evidence) => format!(
-            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), post-mortem {:?}, platform panic {:?}",
+            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}; starts in a row: {}",
             next.boot_id,
             evidence.reset_reason,
             evidence.raw_reset_reason,
-            evidence.post_mortem,
-            evidence.platform_panic
+            evidence.end,
+            evidence.starts
         ),
         Err(error) => format!("boot {:016x}: no boot status: {error}", next.boot_id),
     };

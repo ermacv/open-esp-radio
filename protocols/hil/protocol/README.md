@@ -1,6 +1,6 @@
 # HIL protocol
 
-`oer-protocols-hil-protocol` is the radio-independent message and frame skeleton: keys, `Message`/`Endpoint`, a service's key lists (`Service`), `messages!`, bounded framing and the envelope. `base` owns discovery, image-key pages, boot/post-mortem evidence, link health and request admission (a device answers an observation at once and works on one command of the image's at a time: a second command that arrives meanwhile is answered `Rejected(Busy)`).
+`oer-protocols-hil-protocol` is the radio-independent message and frame skeleton: keys, `Message`/`Endpoint`, a service's key lists (`Service`), `messages!`, bounded framing and the envelope. `base` owns discovery, image-key pages, boot evidence (the reset, how the last start ended and how many came in a row), link health and request admission (a device answers an observation at once and works on one command of the image's at a time: a second command that arrives meanwhile is answered `Rejected(Busy)`).
 
 - [Wire contract](wire.md): framing, version checks, the channel, discovery and boot identity.
 

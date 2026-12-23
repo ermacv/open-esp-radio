@@ -14,8 +14,7 @@ use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    reset_causes,
-    start::{self, Chip, Hart0Tasks, StartFault},
+    start::{self, Chip, Hart0Tasks, Last, StartFault},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
@@ -24,7 +23,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrupt;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::spins::Spins;
@@ -68,29 +66,30 @@ const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
-    let previous = chip.previous();
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
-    let causes = reset_causes::read(chip.reset_cause);
+    let Interrupts {
+        alarm,
+        console_usb,
+        sample,
+        spin,
+        wake,
+    } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let Timg0AlarmParts { program, interrupt } = chip.timg0_alarm;
-    let bound = hart.router().bind(irq.spin, interrupt);
+    let bound = hart.router().bind(spin, interrupt);
     let sampler = SAMPLER
-        .init(chip.timg1_alarm, hart.router(), irq.sample)
+        .init(chip.timg1_alarm, hart.router(), sample)
         .ok_or(name!("sampler"; 32))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) =
-        usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,
         boot,
-        records: oer_hil_agent::Records {
-            reset_cause: causes.of(BOOT_HART),
-            previous_panic: previous.panic,
-            previous_exception: previous.exception,
-        },
+        last,
         writer: WRITER.take(writer),
         observing: (oer_hil_agent::profile::served(sampler), Observing),
         commanding: (
@@ -109,7 +108,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &time,
         chip.watchdogs.rtc,
         lines.line0,
-        irq.wake,
+        wake,
         lines.irq0,
         Root::new(host),
     )
@@ -150,7 +149,7 @@ impl shares::Commander for Spins<'_> {
 struct Host<'t> {
     console: usb::Console,
     boot: u64,
-    records: oer_hil_agent::Records,
+    last: Last,
     writer: &'static mut oer_hil_agent::Writer,
     observing: (
         oer_hil_agent::profile::Serving<SampleToken, Timer0, SAMPLES>,
@@ -164,7 +163,7 @@ async fn serve(host: &mut Host<'_>) {
     oer_hil_agent::serve::<Requests, _, _>(
         &mut host.console,
         host.boot,
-        &host.records,
+        &host.last,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

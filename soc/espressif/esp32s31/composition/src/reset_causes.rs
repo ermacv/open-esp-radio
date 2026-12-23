@@ -9,13 +9,18 @@ use oer_soc_espressif_esp32s31_hal::{
 /// value snapshot for HIL evidence. Output refusal is best effort.
 pub fn read(registers: ResetCauseRegisters) -> ResetCauses {
     let causes = ResetCauses::read(registers);
+    say(causes);
+    causes
+}
+
+/// Report every hart's cause on the early console, best effort.
+pub(crate) fn say(causes: ResetCauses) {
     let _reported = report(causes, |bytes| {
         oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_text(bytes)
             .is_whole()
             .then_some(())
             .ok_or(())
     });
-    causes
 }
 fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
     for hart in Hart::ALL {

@@ -4,7 +4,7 @@
 
 use oer_protocols_hil_protocol::{
     Message,
-    base::{BootEvidence, Hello, LinkHealth, ResetReason},
+    base::{BootEvidence, End, Hello, LinkHealth, ResetReason},
 };
 
 use super::State;
@@ -26,8 +26,8 @@ const HEALTH: LinkHealth = LinkHealth {
 const EVIDENCE: BootEvidence = BootEvidence {
     reset_reason: ResetReason::PowerOn,
     raw_reset_reason: 1,
-    post_mortem: None,
-    platform_panic: None,
+    end: End::Unrecorded,
+    starts: 1,
 };
 
 /// A device message of boot `boot_id`, as the worker hands it over.

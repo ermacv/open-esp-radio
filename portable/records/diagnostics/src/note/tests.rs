@@ -170,11 +170,11 @@ mod render {
                 0x2f00_6003,
                 0x2f00_b400
             )),
-            "fatal trap_vectors terminal=42 mepc=50131378 mtvec=2f006003 mtvt=2f00b400"
+            "fatal trap_vectors start=42 mepc=50131378 mtvec=2f006003 mtvt=2f00b400"
         );
         assert_eq!(
-            text(&Note::fatal_terminal(1, 42)),
-            "fatal terminal hart=1 number=42"
+            text(&Note::fatal_start(1, 42)),
+            "fatal start hart=1 number=42"
         );
         assert_eq!(
             text(&Note::fatal_fail(0, crate::name!("RetainedOwnerLost"))),

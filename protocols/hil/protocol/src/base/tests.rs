@@ -79,8 +79,8 @@ fn boot_evidence_round_trips() {
             BootEvidence {
                 reset_reason,
                 raw_reset_reason: 3,
-                post_mortem: None,
-                platform_panic: None,
+                end: End::Restart,
+                starts: 1,
             },
         );
         assert_eq!(transmit(&expected), expected);
@@ -89,13 +89,13 @@ fn boot_evidence_round_trips() {
     assert_eq!(transmit(&request), request);
 }
 
-/// The largest post-mortem summary and a full checkpoint page fit one frame.
+/// The boot evidence with the largest end of each kind fits one frame.
 #[test]
-fn the_largest_post_mortem_fits_a_frame() {
+fn the_largest_end_fits_a_frame() {
     extern crate std;
     use std::string::String;
     let text = |bytes: usize| String::from("x").repeat(bytes);
-    let fault = Fault::Exception(ExceptionFault {
+    let exception = End::Exception(ExceptionFault {
         trap: TrapState {
             hart: u8::MAX,
             mcause: u32::MAX,
@@ -118,50 +118,32 @@ fn the_largest_post_mortem_fits_a_frame() {
             }),
         }),
     });
-    let boot = BootEvidence {
-        reset_reason: ResetReason::CpuLockup,
-        raw_reset_reason: u8::MAX,
-        post_mortem: Some(PostMortemSummary {
-            boot_count: u32::MAX,
-            checkpoints: u8::MAX,
-            fault: Some(fault),
-        }),
-        platform_panic: Some(PlatformPanic {
-            hart: u8::MAX,
-            in_interrupt: true,
-            interrupted_pc: Some(u32::MAX),
-            file: text(48).as_str().try_into().unwrap(),
-            line: u32::MAX,
-            column: u32::MAX,
-        }),
+    let panic = End::Panic(PlatformPanic {
+        hart: u8::MAX,
+        in_interrupt: true,
+        interrupted_pc: Some(u32::MAX),
+        file: text(48).as_str().try_into().unwrap(),
+        line: u32::MAX,
+        column: u32::MAX,
+    });
+    let fault = End::Fault {
+        name: text(END_NAME).as_str().try_into().unwrap(),
+        hart: u32::MAX,
+        observations: [u32::MAX; 4],
     };
-    let expected = Envelope::new(u64::MAX, u32::MAX, u64::MAX, u32::MAX, boot);
-    assert_eq!(transmit(&expected), expected);
-    let mut checkpoints = heapless::Vec::new();
-    for _ in 0..POST_MORTEM_CHECKPOINT_PAGE {
-        checkpoints
-            .push(Checkpoint {
-                name: text(CHECKPOINT_NAME_BYTES).as_str().try_into().unwrap(),
-                arg: u32::MAX,
-                uptime_ms: u32::MAX,
-                hart: u8::MAX,
-            })
-            .unwrap();
+    for end in [exception, panic, fault] {
+        let boot = BootEvidence {
+            reset_reason: ResetReason::CpuLockup,
+            raw_reset_reason: u8::MAX,
+            end,
+            starts: u32::MAX,
+        };
+        let expected = Envelope::new(u64::MAX, u32::MAX, u64::MAX, u32::MAX, boot);
+        assert_eq!(transmit(&expected), expected);
     }
-    let page = PostMortemCheckpoints {
-        first: u8::MAX,
-        checkpoints,
-    };
-    let expected = Envelope::new(u64::MAX, u32::MAX, u64::MAX, u32::MAX, page);
-    assert_eq!(transmit(&expected), expected);
 }
 
-const SERVED: [Key; 4] = sorted_keys([
-    GetBootStatus::KEY,
-    GetImageKeys::KEY,
-    GetLinkHealth::KEY,
-    GetPostMortemCheckpoints::KEY,
-]);
+const SERVED: [Key; 3] = sorted_keys([GetBootStatus::KEY, GetImageKeys::KEY, GetLinkHealth::KEY]);
 
 #[test]
 fn capabilities_page_out_the_same_sorted_keys_every_time() {
@@ -172,19 +154,19 @@ fn capabilities_page_out_the_same_sorted_keys_every_time() {
             .all(|pair| pair[0].to_u64() < pair[1].to_u64())
     );
     let page = image_keys.page(0);
-    assert_eq!((page.first, page.total), (0, 4));
+    assert_eq!((page.first, page.total), (0, 3));
     assert_eq!(page.keys.as_slice(), &SERVED);
     assert_eq!(image_keys.page(0), page);
-    assert!(image_keys.page(4).keys.is_empty());
+    assert!(image_keys.page(3).keys.is_empty());
     assert!(image_keys.contains(GetLinkHealth::KEY));
     assert!(!image_keys.contains(crate::Key::of::<()>("test/unserved")));
     let hello = image_keys.hello(0x1234_5678);
     assert_eq!(hello.image_crc32, 0x1234_5678);
-    assert_eq!(hello.keys, 4);
+    assert_eq!(hello.keys, 3);
     assert_eq!(hello.keys_digest, digest(&SERVED));
     assert_ne!(
         hello.keys_digest,
-        digest(&SERVED[..3]),
+        digest(&SERVED[..2]),
         "the digest names the set"
     );
 }

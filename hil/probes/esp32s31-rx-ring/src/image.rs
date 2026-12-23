@@ -343,7 +343,7 @@ fn main(
     let (
         (
             table,
-            reset_cause,
+            last,
             runtime_efuse,
             runtime_radio,
             runtime_system_timer,
@@ -367,10 +367,12 @@ fn main(
         |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
+            // Before the records are printed and cleared.
+            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(reset_causes);
             crate::diagnostic::report_previous();
             (
                 table,
-                reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
+                last,
                 hardware.efuse,
                 hardware.radio,
                 hardware.system_timer,
@@ -475,8 +477,6 @@ fn main(
         Ok(value) => value,
         Err(error) => fail(error.reason()),
     };
-    // The probe reads no previous boot's panic or exception record: its
-    // diagnostic hook keeps its own (`diagnostic::report_previous`).
     // The pads stay held by `main`, which never returns, so that nothing
     // switches them off: `pads` lives to the end of `main`.
     // The adopted rate's cycles of one microsecond, for the hand-over's
@@ -495,7 +495,7 @@ fn main(
             let platform = runtime_radio.observe_platform_clocks(&observed.1);
             let agc_disable = pair::agc_disable(&runtime_radio, &observed.1);
             pair::cold(
-                reset_cause.code().get(),
+                last.cause().code().get(),
                 observed,
                 runtime_radio.observe_sensor_power_word(),
                 agc_disable,
@@ -523,7 +523,7 @@ fn main(
         parts: session,
         link: session_link,
         inbox,
-        reset: reset_cause.code().get(),
+        reset: last.cause().code().get(),
     };
     let Some(handover) = RADIO.try_init(crate::radio::handover(asked)) else {
         fail(name!("radio-handover"; 32));
@@ -565,11 +565,7 @@ fn main(
     let host = Host {
         console,
         boot,
-        records: oer_hil_agent::Records {
-            reset_cause,
-            previous_panic: None,
-            previous_exception: None,
-        },
+        last,
         writer,
         observing,
         owner: Owner {
@@ -1790,7 +1786,7 @@ static RADIO: static_cell::StaticCell<
 pub(crate) struct Host {
     pub(crate) console: usb::Console,
     pub(crate) boot: u64,
-    pub(crate) records: oer_hil_agent::Records,
+    pub(crate) last: oer_soc_espressif_esp32s31_composition::start::Last,
     pub(crate) writer: &'static mut oer_hil_agent::Writer,
     pub(crate) observing: Observing,
     pub(crate) owner: Owner,
@@ -1807,7 +1803,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     oer_hil_agent::serve::<ReceiverRequest, _, _>(
         &mut host.console,
         host.boot,
-        &host.records,
+        &host.last,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

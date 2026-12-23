@@ -10822,6 +10822,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the sites are the host line's debt",
     ),
     (
+        "hil/probes/esp32s31-last-boot/src/image.rs",
+        "clippy::panic",
+        1,
+        "the end the host asked for",
+    ),
+    (
         "examples/formatted-text/src/report.rs",
         "clippy::use_debug",
         1,

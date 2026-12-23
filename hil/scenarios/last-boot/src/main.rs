@@ -1,0 +1,237 @@
+#![forbid(unsafe_code)]
+
+//! How the last start ended, and how many came in a row, over the probe
+//! `esp32s31-last-boot`: each way a program ends is made on the board, and the next
+//! start says what it reads. One case, since each step stands on the count the one
+//! before it left; every step is measured before any is judged. See the README.
+
+use std::time::Duration;
+
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_services_last_boot::{End, FAULT, REFUSED, Request, SayWell, Way};
+use oer_protocols_hil_protocol::{
+    Service as _,
+    base::{self, BootEvidence, GetBootStatus, ResetReason},
+};
+
+const SCENARIO: Scenario = Scenario::new("last-boot", "esp32s31-last-boot", &[Request::KEYS]);
+
+/// The bound of an answer: none does more than a store.
+const ANSWER: Duration = Duration::from_secs(5);
+/// How long a hart that nothing feeds the watchdog of may live: its hold of 9 s, and the
+/// boot after it.
+const STARVED: Duration = Duration::from_secs(11);
+
+const CASES: &[Case] = &[Case {
+    name: "each-end-is-told",
+    run,
+}];
+
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
+}
+
+/// A step: what is done to the running program, and what the next start is told.
+struct Step {
+    name: &'static str,
+    act: Act,
+    cause: ResetReason,
+    end: Told,
+    starts: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Act {
+    /// The hub's port goes off and on.
+    PowerCycle,
+    /// The program ends so.
+    End(Way),
+    /// It says it is well first.
+    WellThen(Way),
+}
+
+/// The end that is told, by what tells it from the others.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Told {
+    Unrecorded,
+    Refused(&'static str),
+    Panic,
+    Program(&'static str),
+    Restart,
+    Another,
+}
+
+impl Told {
+    fn of(end: &base::End) -> Self {
+        match end {
+            base::End::Unrecorded => Self::Unrecorded,
+            base::End::Refused { reason } if reason.as_str() == REFUSED => Self::Refused(REFUSED),
+            base::End::Panic(_) => Self::Panic,
+            base::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
+            base::End::Restart => Self::Restart,
+            base::End::Refused { .. }
+            | base::End::Program { .. }
+            | base::End::Bootstrap { .. }
+            | base::End::Exception(_)
+            | base::End::InvalidHart { .. }
+            | base::End::Fault { .. } => Self::Another,
+        }
+    }
+}
+
+const STEPS: &[Step] = &[
+    Step {
+        name: "power-on",
+        act: Act::PowerCycle,
+        cause: ResetReason::PowerOn,
+        end: Told::Unrecorded,
+        starts: 1,
+    },
+    // The program restarts, the next start refuses, and the one after it answers.
+    Step {
+        name: "refused-start",
+        act: Act::End(Way::RefusedStart),
+        cause: ResetReason::Software,
+        end: Told::Refused(REFUSED),
+        starts: 2,
+    },
+    Step {
+        name: "panic",
+        act: Act::End(Way::Panic),
+        cause: ResetReason::Software,
+        end: Told::Panic,
+        starts: 3,
+    },
+    Step {
+        name: "watchdog",
+        act: Act::End(Way::Starved),
+        cause: ResetReason::RtcWatchdog,
+        end: Told::Unrecorded,
+        starts: 4,
+    },
+    Step {
+        name: "fault",
+        act: Act::End(Way::Fault),
+        cause: ResetReason::Software,
+        end: Told::Program(FAULT),
+        starts: 5,
+    },
+    Step {
+        name: "restart",
+        act: Act::End(Way::Restart),
+        cause: ResetReason::Software,
+        end: Told::Restart,
+        starts: 1,
+    },
+    Step {
+        name: "well-then-fault",
+        act: Act::WellThen(Way::Fault),
+        cause: ResetReason::Software,
+        end: Told::Program(FAULT),
+        starts: 1,
+    },
+];
+
+impl Step {
+    /// What of `told` is not as the step expects; none where all of it is.
+    fn differs(&self, told: &BootEvidence) -> Option<String> {
+        let end = Told::of(&told.end);
+        (told.reset_reason != self.cause || end != self.end || told.starts != self.starts).then(
+            || {
+                format!(
+                    "{}: expected {:?}, {:?} and {} starts; read {:?}, {:?} and {}",
+                    self.name,
+                    self.cause,
+                    self.end,
+                    self.starts,
+                    told.reset_reason,
+                    told.end,
+                    told.starts
+                )
+            },
+        )
+    }
+}
+
+fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for step in STEPS {
+        match step.act {
+            Act::PowerCycle => {
+                cx.power_cycle()?;
+            }
+            Act::End(way) => end(cx, way)?,
+            Act::WellThen(way) => {
+                cx.call(SayWell, ANSWER)?;
+                end(cx, way)?;
+            }
+        }
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.measure(
+            step.name,
+            serde_json::json!({
+                "cause": told.raw_reset_reason,
+                "end": format!("{:?}", told.end),
+                "starts": told.starts,
+            }),
+        );
+        differ.extend(step.differs(&told));
+    }
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(differ.join("; ")))
+    }
+}
+
+/// Have the program end in `way`, and go on with the start that answers next.
+fn end(cx: &mut Cx<'_>, way: Way) -> Result<(), Failure> {
+    cx.call(End(way), ANSWER)?;
+    if way == Way::Starved {
+        // It answers nobody until its watchdog ends it.
+        std::thread::sleep(STARVED);
+    }
+    cx.follow_restart().map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(reset_reason: ResetReason, end: base::End, starts: u32) -> BootEvidence {
+        BootEvidence {
+            reset_reason,
+            raw_reset_reason: 0,
+            end,
+            starts,
+        }
+    }
+
+    #[test]
+    fn a_step_names_what_differs_and_passes_only_on_all_three() {
+        let step = STEPS.iter().find(|step| step.name == "watchdog").unwrap();
+        let read = |cause, end, starts| step.differs(&told(cause, end, starts));
+        assert_eq!(
+            read(ResetReason::RtcWatchdog, base::End::Unrecorded, 4),
+            None
+        );
+        for (cause, end, starts) in [
+            (ResetReason::Software, base::End::Unrecorded, 4),
+            (ResetReason::RtcWatchdog, base::End::Restart, 4),
+            // The memory did not outlive that reset.
+            (ResetReason::RtcWatchdog, base::End::Unrecorded, 1),
+        ] {
+            let differs = read(cause, end, starts).unwrap();
+            assert!(differs.starts_with("watchdog: expected"), "{differs}");
+        }
+    }
+
+    #[test]
+    fn an_end_of_another_reason_is_another() {
+        let refused = |reason: &str| base::End::Refused {
+            reason: reason.try_into().unwrap(),
+        };
+        assert_eq!(Told::of(&refused(REFUSED)), Told::Refused(REFUSED));
+        assert_eq!(Told::of(&refused("console-retire")), Told::Another);
+    }
+}

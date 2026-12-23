@@ -580,6 +580,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
         OutputPlace::Follows => Place::Follows,
         OutputPlace::Origin => Place::Origin,
         OutputPlace::BootStageWord => Place::At(number(chip.layout.boot_stage_word)),
+        OutputPlace::StartWords => Place::At(number(chip.layout.start_words)),
         OutputPlace::SegmentPage => {
             let previous = rows
                 .get(..index)
@@ -774,13 +775,29 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
             _ => {}
         }
     }
-    let word = number(chip.layout.boot_stage_word);
     for (index, row) in rows.iter().enumerate() {
-        if row.place == OutputPlace::BootStageWord {
-            items.push(assert(
-                Expr::size(&row.name).le(number(Widths::WORD_BYTES)),
+        let fixed = match row.place {
+            OutputPlace::BootStageWord => Some((
+                chip.layout.boot_stage_word,
+                Widths::WORD_BYTES,
+                "the boot's stage word",
                 "the boot's stage word is one word",
-                chip.stage("the boot's stage word, below `[memory] retained-reserved-tail`"),
+                "the boot's stage word, below `[memory] retained-reserved-tail`",
+            )),
+            OutputPlace::StartWords => Some((
+                chip.layout.start_words,
+                oer_build_chip_boot_chain::second_stage::START_BYTES,
+                "the count of the starts",
+                "the count of the starts is its words",
+                "the count of the starts, below the boot's stage word",
+            )),
+            OutputPlace::Follows | OutputPlace::Origin | OutputPlace::SegmentPage => None,
+        };
+        if let Some((address, bytes, what, size, source)) = fixed {
+            items.push(assert(
+                Expr::size(&row.name).le(number(bytes)),
+                size,
+                chip.stage(source),
             ));
             for before in rows
                 .iter()
@@ -788,9 +805,9 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
                 .filter(|other| other.region == row.region)
             {
                 items.push(assert(
-                    Expr::end(&before.name).le(word.clone()),
-                    format!("{} reaches the boot's stage word", before.name),
-                    chip.chip("the boot's stage word lies above the records"),
+                    Expr::end(&before.name).le(number(address)),
+                    format!("{} reaches {what}", before.name),
+                    chip.chip(format!("{what} lies above the records")),
                 ));
             }
         }

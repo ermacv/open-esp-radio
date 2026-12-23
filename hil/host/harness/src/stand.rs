@@ -381,6 +381,14 @@ impl finish::Board for StandBoard {
         .map(drop)
     }
 
+    fn power_cycle(&self) -> std::result::Result<(), String> {
+        self.run(Operation::Reset {
+            board: self.board.clone(),
+            path: Some(oer_lab_model::rom::ResetPath::Power),
+        })
+        .map(drop)
+    }
+
     fn connect(&self) -> std::result::Result<Link, String> {
         self.link(false)
     }

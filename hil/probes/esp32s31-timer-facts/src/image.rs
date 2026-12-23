@@ -21,9 +21,8 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    reset_causes,
     secondary::launch_hart1,
-    start::{self, Chip, Hart0Tasks, StartFault, Timer},
+    start::{self, Chip, Hart0Tasks, Last, StartFault, Timer},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
@@ -31,7 +30,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_hal::system::platform::{BOOT_HART, Port};
+use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_family_contracts_platform::AlarmPart as _;
 use oer_soc_espressif_family_platform_executor::Root;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
@@ -95,11 +94,15 @@ const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
-    let previous = chip.previous();
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
-    let causes = reset_causes::read(chip.reset_cause);
+    let Interrupts {
+        alarm,
+        console_usb,
+        wake,
+    } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     // After the executor's bind of comparator 0 and before its first
     // program: the enables are written here, once.
     let (one, two, ticks) = crate::comparators::claim();
@@ -114,14 +117,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let rate = bench.calibrate();
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) =
-        usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, _rights) = chip.rights.next();
     let mut cores = chip.cores;
     let _hart1 = launch_hart1(
         &mut cores,
         chip.hart1,
-        causes,
+        last.causes,
         &time,
         &HART1,
         Hart1Parts {
@@ -134,11 +136,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut host = Host {
         console,
         boot,
-        records: oer_hil_agent::Records {
-            reset_cause: causes.of(BOOT_HART),
-            previous_panic: previous.panic,
-            previous_exception: previous.exception,
-        },
+        last,
         writer: WRITER.take(writer),
         observing: Observing,
         commanding: Owner {
@@ -154,7 +152,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &time,
         chip.watchdogs.rtc,
         lines.line0,
-        irq.wake,
+        wake,
         lines.irq0,
         Root::new(host),
     )
@@ -713,7 +711,7 @@ impl service::Commander for Owner<'_> {
 struct Host<'t> {
     console: usb::Console,
     boot: u64,
-    records: oer_hil_agent::Records,
+    last: Last,
     writer: &'static mut oer_hil_agent::Writer,
     observing: Observing,
     commanding: Owner<'t>,
@@ -725,7 +723,7 @@ async fn serve(host: &mut Host<'_>) {
     oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
-        &host.records,
+        &host.last,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

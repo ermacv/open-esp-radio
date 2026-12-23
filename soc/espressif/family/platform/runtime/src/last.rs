@@ -1,0 +1,223 @@
+//! How the start before this one ended.
+//!
+//! A record names the start it was made in ([`crate::starts`]). It stays until it was
+//! printed whole, so an older one may lie there still: only one of the start just
+//! before tells how that one ended.
+
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_portable_records_diagnostics::fault::{Class, Record};
+use oer_portable_records_diagnostics::fault::{Domain, View};
+use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+
+use crate::{
+    panic::{self, PanicRecord, PreviousFault},
+    retained_fault,
+    starts::{self, Start},
+    trap::{self, PreviousException},
+};
+
+/// How a start ended. `E` is what is kept of a CPU exception.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum End<E = PreviousException> {
+    /// Before the runtime: in the bootstrap, at this stage of it.
+    Bootstrap(BootStage),
+    /// By a panic.
+    Panic(PanicRecord),
+    /// By a CPU exception.
+    Exception(E),
+    /// On a hart the chip does not have.
+    InvalidHart { raw: u32 },
+    /// By a named fault of the runtime's.
+    Fault(PreviousFault),
+    /// A step of its start refused, for this reason.
+    Refused(Reason),
+    /// The running program ended by a fault of its own, for this reason.
+    Program(Reason),
+    /// The program restarted the chip by its own word.
+    Restart,
+    /// Nothing says: a watchdog, the supply, a lock-up.
+    Unrecorded,
+}
+
+impl<E> End<E> {
+    /// The same end, with `more` of its exception.
+    pub fn with<F>(self, more: impl FnOnce(E) -> F) -> End<F> {
+        match self {
+            Self::Exception(exception) => End::Exception(more(exception)),
+            Self::Bootstrap(stage) => End::Bootstrap(stage),
+            Self::Panic(panic) => End::Panic(panic),
+            Self::InvalidHart { raw } => End::InvalidHart { raw },
+            Self::Fault(fault) => End::Fault(fault),
+            Self::Refused(reason) => End::Refused(reason),
+            Self::Program(reason) => End::Program(reason),
+            Self::Restart => End::Restart,
+            Self::Unrecorded => End::Unrecorded,
+        }
+    }
+}
+
+/// The octets of a reason, the most a name of an end has.
+const REASON: usize = 32;
+
+/// Why a start or a program ended, as its record holds it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Reason {
+    text: [u8; REASON],
+    length: u8,
+}
+
+impl Reason {
+    fn of(payload: &[u8]) -> Option<Self> {
+        let mut text = [0; REASON];
+        let kept = text.get_mut(..payload.len())?;
+        for (to, from) in kept.iter_mut().zip(payload) {
+            *to = *from;
+        }
+        Some(Self {
+            text,
+            length: u8::try_from(payload.len()).ok()?,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.text
+            .get(..usize::from(self.length))
+            .and_then(|text| core::str::from_utf8(text).ok())
+            .unwrap_or("")
+    }
+}
+
+impl core::fmt::Debug for Reason {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+/// An end that a program says itself, by a name: what its record is told by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Said<'a> {
+    /// A step of the start refused.
+    Refused(&'a str),
+    /// The running program ended by its own fault.
+    Program(&'a str),
+    /// The program restarts the chip.
+    Restart,
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+/// The one reason number of these domains: the text says it.
+const SAID: u32 = 1;
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl Said<'_> {
+    pub(crate) fn record(
+        self,
+        hart: u32,
+    ) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
+        let (class, domain, reason) = match self {
+            Self::Refused(reason) => (Class::ConfigurationBoot, Domain::Boot, reason),
+            Self::Program(reason) => (Class::SoftwareInvariant, Domain::Program, reason),
+            Self::Restart => (Class::RequestedReset, Domain::Restart, ""),
+        };
+        Record::new(class, domain, SAID, hart, 0, reason.as_bytes())
+    }
+}
+
+/// How the start before this one ended. It reads and clears nothing: a program asks
+/// before its console prints the record.
+pub fn end() -> End {
+    let slot = retained_fault::peek(&panic::SLOT);
+    let view = slot.as_ref().and_then(|slot| slot.peek().ok());
+    told(starts::found(), starts::this(), view.as_ref())
+}
+
+/// The end that the found stage and the record tell, for the start `this`.
+fn told(found: Option<BootStage>, this: Option<Start>, record: Option<&View<'_>>) -> End {
+    match found {
+        // Only a start whose runtime entered can have left a record.
+        Some(BootStage::RuntimeEntered) => {}
+        Some(stage) => return End::Bootstrap(stage),
+        None => return End::Unrecorded,
+    }
+    let last = this.and_then(Start::before);
+    record
+        .filter(|record| Start::new(record.start).is_some_and(|made| Some(made) == last))
+        .and_then(of_record)
+        .unwrap_or(End::Unrecorded)
+}
+
+/// The end a record tells; none for one of another shape.
+fn of_record(view: &View<'_>) -> Option<End> {
+    let is = |domain: Domain| view.domain == domain as u32;
+    if is(Domain::Panic) {
+        panic::previous_panic(view).map(End::Panic)
+    } else if is(Domain::CpuException) {
+        trap::previous_exception(view).map(End::Exception)
+    } else if is(Domain::InvalidHart) {
+        Some(End::InvalidHart { raw: view.hart })
+    } else if is(Domain::Boot) {
+        Reason::of(view.payload).map(End::Refused)
+    } else if is(Domain::Program) {
+        Reason::of(view.payload).map(End::Program)
+    } else if is(Domain::Restart) {
+        Some(End::Restart)
+    } else {
+        panic::previous_fault(view).map(End::Fault)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENTERED: Option<BootStage> = Some(BootStage::RuntimeEntered);
+
+    /// What a start after `number` is told, whose memory holds `said` of `made`.
+    fn ends(found: Option<BootStage>, number: u32, said: Said<'_>, made: u32) -> End {
+        let record = said.record(0).unwrap().of_start(made);
+        told(
+            found,
+            Start::new(number).map(Start::next),
+            Some(&record.peek().unwrap()),
+        )
+    }
+
+    #[test]
+    fn a_record_of_the_start_before_tells_its_end() {
+        let End::Refused(reason) = ends(ENTERED, 7, Said::Refused("entropy"), 7) else {
+            panic!("a start that refused");
+        };
+        assert_eq!(reason.as_str(), "entropy");
+        let End::Program(reason) = ends(ENTERED, 7, Said::Program("network"), 7) else {
+            panic!("a program that ended");
+        };
+        assert_eq!(reason.as_str(), "network");
+        let longer = "a reason that no name of an end is as long as";
+        assert_eq!(
+            ends(ENTERED, 7, Said::Program(longer), 7),
+            End::Unrecorded,
+            "never half a reason"
+        );
+        assert_eq!(ends(ENTERED, 7, Said::Restart, 7), End::Restart);
+    }
+
+    #[test]
+    fn a_record_of_an_older_start_or_of_none_tells_nothing() {
+        // Two starts ago: the last one was ended by its watchdog.
+        for made in [6, 8, 0] {
+            assert_eq!(ends(ENTERED, 7, Said::Restart, made), End::Unrecorded);
+        }
+        assert_eq!(told(ENTERED, Start::new(8), None), End::Unrecorded);
+        assert_eq!(told(ENTERED, None, None), End::Unrecorded);
+    }
+
+    #[test]
+    fn a_start_that_ended_in_the_bootstrap_is_told_before_any_record() {
+        assert_eq!(
+            ends(Some(BootStage::Psram), 7, Said::Restart, 7),
+            End::Bootstrap(BootStage::Psram)
+        );
+        assert_eq!(ends(None, 7, Said::Restart, 7), End::Unrecorded);
+    }
+}

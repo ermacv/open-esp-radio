@@ -8,11 +8,21 @@
 //! address; neither writes while the other runs. The bootstrap reads the
 //! word of the previous boot before its first write; the host reads it
 //! through the board's JTAG.
+//!
+//! Beside it the bootstrap counts the starts
+//! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
+//! the stage it found are its own words, which the runtime reads.
 
-use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_contracts_layout::{
+    boot_stage::BootStage,
+    starts::{self, Start},
+};
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static WORD: boot stage;
+}
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    static STARTS: start words;
 }
 
 /// What the word held when the bootstrap started.
@@ -48,6 +58,20 @@ pub fn previous() -> Previous {
     }
 }
 
+/// Count this start, which found `previous`: its number, for the bootstrap to print. The
+/// first act of a boot, so that one that fails anywhere after it is counted.
+pub fn count(previous: Previous) -> Option<Start> {
+    let found = match previous {
+        Previous::Reached(stage) => Some(stage),
+        Previous::NoRecord | Previous::Unread => None,
+    };
+    let mut held = STARTS.try_lock()?;
+    let words = starts::started(oer_portable_machine_mmio::read_volatile(&*held), found);
+    // Volatile: the words are read after a reset or by the runtime, never later here.
+    oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    starts::number(words)
+}
+
 /// Write `stage` into the word. A held cell, which the bootstrap's one hart
 /// never leaves, skips the write.
 pub fn reached(stage: BootStage) {
@@ -60,7 +84,7 @@ pub fn reached(stage: BootStage) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Previous, previous, reached};
+    use super::{Previous, count, previous, reached};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
@@ -71,5 +95,16 @@ mod tests {
         reached(BootStage::Handoff);
         assert_eq!(previous().name(), "HANDOFF");
         assert_eq!(Previous::NoRecord.name(), "none");
+    }
+
+    #[test]
+    fn each_start_is_counted_whatever_it_found() {
+        let numbers = [
+            Previous::NoRecord,
+            Previous::Reached(BootStage::Psram),
+            Previous::Unread,
+        ]
+        .map(|found| count(found).map(super::Start::get));
+        assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
     }
 }

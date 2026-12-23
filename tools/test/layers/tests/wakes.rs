@@ -66,6 +66,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("hil/images/network/src/channel.rs", 2),
+        ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (

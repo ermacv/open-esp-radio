@@ -137,9 +137,7 @@ mod tests {
         });
         for _ in 0..sequence {
             console
-                .note(&oer_portable_records_diagnostics::Note::fatal_terminal(
-                    1, 42,
-                ))
+                .note(&oer_portable_records_diagnostics::Note::fatal_start(1, 42))
                 .unwrap();
         }
         let skip = bytes.borrow().len();
@@ -152,12 +150,12 @@ mod tests {
         let mut stream = vec![0x00, 0x13, 0x0a, b'O', 0x00];
         stream.extend(line(
             0,
-            &oer_portable_records_diagnostics::Note::fatal_terminal(1, 42),
+            &oer_portable_records_diagnostics::Note::fatal_start(1, 42),
         ));
         stream.extend([0x05, b'x', 0x00]);
         stream.extend(line(
             2,
-            &oer_portable_records_diagnostics::Note::fatal_terminal(1, 42),
+            &oer_portable_records_diagnostics::Note::fatal_start(1, 42),
         ));
         let mut notes = Notes::new();
         let mut out = Vec::new();
@@ -184,7 +182,7 @@ mod tests {
         stream.extend(b"short\n");
         stream.extend(line(
             0,
-            &oer_portable_records_diagnostics::Note::fatal_terminal(1, 42),
+            &oer_portable_records_diagnostics::Note::fatal_start(1, 42),
         ));
         stream.extend(b"\nrst:0x3 (SW_SYS_RESET),boot:0x7f\n");
         let mut notes = Notes::new();
