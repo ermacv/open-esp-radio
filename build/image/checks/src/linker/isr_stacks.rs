@@ -204,15 +204,7 @@ pub(super) fn verify(stacks: &InterruptStacks, planned: &[Allocation]) -> Result
         verify_bound(allocation, hart.bytes, &stacks.contract).map_err(|error| {
             // A refusal names its sites: what the final link leaves
             // unresolved on this hart.
-            let mut holes: Vec<String> = hart
-                .levels
-                .iter()
-                .chain(std::iter::once(&hart.exception))
-                .flat_map(|level| level.bound.unresolved.iter())
-                .map(|(at, reason)| format!("{at} ({reason})"))
-                .collect();
-            holes.sort();
-            holes.dedup();
+            let holes = stacks.open_sites(hart.core);
             if holes.is_empty() {
                 error
             } else {

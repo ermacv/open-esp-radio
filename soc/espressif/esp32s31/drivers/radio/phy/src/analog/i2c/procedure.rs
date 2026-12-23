@@ -148,11 +148,6 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
 /// order, each one bus call. A read's byte is dropped, as the vendor's
 /// leaf drops it.
 ///
-/// Each operation runs its own loop over its own commands: one loop over
-/// every operation's commands keeps the operation's branch in a register
-/// across the bus calls, an indirect jump the image's stack analysis
-/// cannot bound.
-///
 /// # Errors
 ///
 /// [`PhyFault`]: a command's wait ran out; the commands after it
@@ -164,34 +159,13 @@ pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    use PhyI2cConfigurationOperation as Operation;
     let mut bus = Bus {
         counter,
         registers,
         record,
         site,
     };
-    match operation {
-        Operation::ConfigureAdcRate(rate) => {
-            bus.commands(|index| Operation::ConfigureAdcRate(rate).command(index))
-        }
-        Operation::BiasRegisters => bus.commands(|index| Operation::BiasRegisters.command(index)),
-        Operation::EnableBbpllCalibration => {
-            bus.commands(|index| Operation::EnableBbpllCalibration.command(index))
-        }
-        Operation::FilterDcap(inputs) => {
-            bus.commands(|index| Operation::FilterDcap(inputs).command(index))
-        }
-        Operation::InitializationStageOne(inputs) => {
-            bus.commands(|index| Operation::InitializationStageOne(inputs).command(index))
-        }
-        Operation::RcCalibrationSettings => {
-            bus.commands(|index| Operation::RcCalibrationSettings.command(index))
-        }
-        Operation::Sar2Initialization => {
-            bus.commands(|index| Operation::Sar2Initialization.command(index))
-        }
-    }
+    bus.commands(|index| operation.command(index))
 }
 
 /// What a configuration operation's commands are run with.

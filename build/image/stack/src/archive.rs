@@ -23,6 +23,9 @@
 //!   it makes.
 //!
 //! A symbol asked for that no archive defines as a function is listed.
+//!
+//! Of the archives' data it reads the vtables ([`Prebuilt::methods`]): which
+//! functions an image holds in them, with the trait method each answers.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -90,7 +93,56 @@ pub struct Prebuilt {
     pub read: Vec<Read>,
     /// Symbols asked for that no archive defines as a function.
     pub missing: Vec<String>,
+    /// The functions the archives' data holds in vtables alone.
+    pub methods: Vec<Method>,
 }
+
+/// A function an archive's vtable holds, and the trait method its symbol
+/// names, which is what a call through the vtable calls.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct Method {
+    pub symbol: String,
+    /// The trait's path and the method's name: `core::fmt::Write::write_str`.
+    pub method: String,
+}
+
+/// The trait method the symbol of an implementation names
+/// (`<T as Trait>::method`), the trait without its arguments; none for any
+/// other symbol, a closure's shim among them.
+fn trait_method(symbol: &str) -> Option<String> {
+    let name = oer_analysis_elf::demangle(symbol);
+    let inner = name.strip_prefix('<')?;
+    let (mut depth, mut implemented, mut previous) = (0_usize, None, ' ');
+    for (at, letter) in inner.char_indices() {
+        match letter {
+            '<' | '(' | '[' => depth = depth.checked_add(1)?,
+            // The arrow of a function's type closes nothing.
+            '>' if previous == '-' => {}
+            '>' if depth == 0 => {
+                let method = inner.get(at..)?.strip_prefix(">::")?;
+                let path = inner.get(implemented?..at)?.split('<').next()?;
+                let plain = |name: &str| {
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|letter| letter.is_alphanumeric() || letter == '_')
+                };
+                return (plain(method) && path.split("::").all(plain))
+                    .then(|| format!("{path}::{method}"));
+            }
+            '>' | ')' | ']' => depth = depth.checked_sub(1)?,
+            ' ' if depth == 0 && inner.get(at..)?.starts_with(" as ") => {
+                implemented = at.checked_add(" as ".len());
+            }
+            _ => {}
+        }
+        previous = letter;
+    }
+    None
+}
+
+/// The words before a vtable's methods: its drop glue, size and alignment.
+const VTABLE_HEADER_WORDS: usize = 3;
 
 /// A relocation of a code section: where it patches, its type and the
 /// symbol it names.
@@ -118,6 +170,47 @@ struct Object<'data> {
     functions: BTreeMap<String, Function>,
     /// Each code section's relocations, in offset order.
     relocations: BTreeMap<oer_analysis_elf::SectionIndex, Vec<Relocation>>,
+    /// The functions its data holds, by whether a vtable's method holds them.
+    held: Vec<(String, Holder)>,
+}
+
+/// What holds a function's address in an object's data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holder {
+    /// A method's word of a vtable.
+    Vtable,
+    /// Any other word: its call's class is not known.
+    Word,
+}
+
+/// The functions a section of data holds, whose contents are `bytes`. The
+/// compiler gives each constant a section of its own: one is a vtable where
+/// its words are a drop glue or none, a size and an alignment, which name
+/// nothing, and then its methods.
+fn held(bytes: &[u8], relocations: &[Relocation]) -> Vec<(String, Holder)> {
+    let word = |index: usize| -> Option<u32> {
+        let at = index.checked_mul(4)?;
+        let bytes = bytes.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let header = u64::try_from(VTABLE_HEADER_WORDS * 4).unwrap_or(u64::MAX);
+    let vtable = relocations
+        .iter()
+        .all(|relocation| relocation.at == 0 || relocation.at >= header)
+        && word(2).is_some_and(u32::is_power_of_two)
+        && bytes.len().is_multiple_of(4);
+    relocations
+        .iter()
+        .filter(|relocation| rv32::kind(relocation.r_type).role == Role::Word)
+        .map(|relocation| {
+            let holder = if vtable && relocation.at >= header {
+                Holder::Vtable
+            } else {
+                Holder::Word
+            };
+            (relocation.symbol.clone(), holder)
+        })
+        .collect()
 }
 
 /// A relocation of a call (`auipc`+`jalr`).
@@ -175,21 +268,39 @@ impl<'data> Object<'data> {
             }
         }
         let mut relocations = BTreeMap::new();
-        for &section in &executable {
+        let mut in_data = Vec::new();
+        for section in contents.sections().filter(|section| section.allocated) {
             let mut list = Vec::new();
-            for relocation in contents.relocations(section)? {
+            for relocation in contents.relocations(section.index)? {
                 let Target::Symbol(index) = relocation.target else {
                     continue;
                 };
+                let symbol = contents.symbol_at(index)?;
+                let mut name = symbol.name;
+                // A section's symbol and an offset name what lies there.
+                if name.is_empty()
+                    && let Place::InSection { section, offset } = symbol.place
+                    && let Some(offset) = offset.checked_add_signed(relocation.addend)
+                    && let Some((function, _)) = functions.iter().find(|(_, function)| {
+                        function.section == section && function.start == offset
+                    })
+                {
+                    name = function;
+                }
                 list.push(Relocation {
                     at: relocation.offset,
                     r_type: relocation.r_type,
-                    symbol: contents.symbol_at(index)?.name.to_owned(),
+                    symbol: name.to_owned(),
                 });
             }
             list.sort_by_key(|relocation| relocation.at);
-            relocations.insert(section, list);
+            if section.executable {
+                relocations.insert(section.index, list);
+            } else {
+                in_data.extend(held(section.data, &list));
+            }
         }
+        in_data.retain(|(symbol, _)| !symbol.is_empty());
         Ok(Self {
             declared,
             archive: archive.to_owned(),
@@ -197,6 +308,7 @@ impl<'data> Object<'data> {
             elf,
             functions,
             relocations,
+            held: in_data,
         })
     }
 
@@ -496,9 +608,31 @@ pub fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) -> Result
         }
         prebuilt.read.push(read);
     }
+    prebuilt.methods = methods(&objects_read);
     prebuilt.read.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     prebuilt.missing.sort();
     Ok(prebuilt)
+}
+
+/// The functions the `objects`' data holds in vtables and in no other word.
+fn methods(objects: &[Object<'_>]) -> Vec<Method> {
+    let functions = |holder: Holder| -> BTreeSet<&str> {
+        objects
+            .iter()
+            .flat_map(|object| &object.held)
+            .filter(|(_, held)| *held == holder)
+            .map(|(symbol, _)| symbol.as_str())
+            .collect()
+    };
+    functions(Holder::Vtable)
+        .difference(&functions(Holder::Word))
+        .filter_map(|&symbol| {
+            Some(Method {
+                symbol: symbol.to_owned(),
+                method: trait_method(symbol)?,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

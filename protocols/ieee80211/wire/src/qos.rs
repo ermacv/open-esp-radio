@@ -286,16 +286,12 @@ impl WmmUserPriority {
         }
     }
     pub const fn access_category(self) -> WmmAccessCategory {
-        *self.select(&[
-            WmmAccessCategory::BestEffort,
-            WmmAccessCategory::Background,
-            WmmAccessCategory::Background,
-            WmmAccessCategory::BestEffort,
-            WmmAccessCategory::Video,
-            WmmAccessCategory::Video,
-            WmmAccessCategory::Voice,
-            WmmAccessCategory::Voice,
-        ])
+        match self.0 {
+            UserPriority::Up0 | UserPriority::Up3 => WmmAccessCategory::BestEffort,
+            UserPriority::Up1 | UserPriority::Up2 => WmmAccessCategory::Background,
+            UserPriority::Up4 | UserPriority::Up5 => WmmAccessCategory::Video,
+            UserPriority::Up6 | UserPriority::Up7 => WmmAccessCategory::Voice,
+        }
     }
 }
 

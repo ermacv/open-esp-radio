@@ -1,5 +1,6 @@
 //! Every order of a station's links and keys against the ring: a link made
-//! and ended, its pairwise and its group key installed and removed, frames
+//! and ended, its pairwise key installed, renewed and removed, its group key
+//! installed and removed, frames
 //! landing with or without a round after them, or running while the keys are
 //! written, a chain on the air that a
 //! key's removal waits for.
@@ -20,6 +21,9 @@
 //! The access point's frames under each installation have lower numbers than
 //! those of the one before, so that a frame counted under a later key bars
 //! that key's own.
+//!
+//! What the search must have reached is named too ([`Fact`]): properties that
+//! hold of the worlds visited say nothing of those the world never offered.
 
 use super::*;
 use oer_protocols_ieee80211_testing_model::{Stamp, StationModel};
@@ -42,6 +46,8 @@ enum Move {
     Link,
     Unlink,
     Install,
+    /// A new pairwise key in the place of the installed one.
+    Renew,
     Remove,
     InstallGroup,
     RemoveGroup,
@@ -65,6 +71,42 @@ enum Under {
     Group,
 }
 
+/// What the search must have reached.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fact {
+    /// A frame of a pairwise key installed in the place a removed one left was
+    /// delivered.
+    AfterARemoval,
+    /// A frame of a pairwise key that took another's place was delivered.
+    UnderARenewedKey,
+    /// A frame of a group key installed after another of its ID was delivered.
+    UnderANewGroupKey,
+    /// A frame of a link made after another had ended was delivered.
+    OnANewLink,
+    /// A frame that ran as its key was asked away was taken and not delivered.
+    RanPastItsKey,
+    /// A key's write waited for the chain on the air, and was made at its end.
+    WroteAtAChainsEnd,
+}
+
+/// Every fact: the search has one configuration.
+const MUST: [Fact; 6] = [
+    Fact::AfterARemoval,
+    Fact::UnderARenewedKey,
+    Fact::UnderANewGroupKey,
+    Fact::OnANewLink,
+    Fact::RanPastItsKey,
+    Fact::WroteAtAChainsEnd,
+];
+
+/// How the pairwise key that is installed came there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Came {
+    First,
+    AfterARemoval,
+    ByARenewal,
+}
+
 /// What the world knows of a frame that landed, its id the index and one.
 #[derive(Clone, Copy, Debug)]
 struct Landed {
@@ -72,6 +114,10 @@ struct Landed {
     /// Whether its key's removal is asked, or its link ended: the hardware
     /// decrypts under a key until its removal is written.
     revoked: bool,
+    /// Whether it ran as that was asked.
+    ran_past: bool,
+    /// What its delivery reaches.
+    reaches: Option<Fact>,
 }
 
 struct World<'w, 'id> {
@@ -87,6 +133,9 @@ struct World<'w, 'id> {
     link: Option<Stamp>,
     /// The last pairwise key whose removal is asked.
     asked: Option<Stamp>,
+    /// How the next pairwise key comes to its place.
+    came: Came,
+    reached: Vec<Fact>,
     problems: Vec<&'static str>,
 }
 
@@ -113,6 +162,8 @@ impl<'w, 'id> World<'w, 'id> {
             read: 0,
             link: None,
             asked: None,
+            came: Came::First,
+            reached: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -133,6 +184,9 @@ impl<'w, 'id> World<'w, 'id> {
                     KeyPlace::Empty(_) if self.left.pairwise > 0 => moves.push(Move::Install),
                     KeyPlace::Installed(_) => {
                         moves.push(Move::Remove);
+                        if self.left.pairwise > 0 {
+                            moves.push(Move::Renew);
+                        }
                         if self.left.chains > 0 && !on_air {
                             moves.push(Move::Sends);
                         }
@@ -182,9 +236,20 @@ impl<'w, 'id> World<'w, 'id> {
             }
         };
         let stamp = self.around.port.begin_protected(&frame, receive::meta());
+        let reaches = match under {
+            Under::Group if self.left.groups == 0 => Some(Fact::UnderANewGroupKey),
+            Under::Group => None,
+            Under::Pairwise => match self.came {
+                Came::First => None,
+                Came::AfterARemoval => Some(Fact::AfterARemoval),
+                Came::ByARenewal => Some(Fact::UnderARenewedKey),
+            },
+        };
         self.running = Some(Landed {
             stamp,
             revoked: stamp.is_some() && stamp == self.asked,
+            ran_past: false,
+            reaches,
         });
     }
 
@@ -197,8 +262,22 @@ impl<'w, 'id> World<'w, 'id> {
     /// The frames that came under an installation `of` names are revoked, the one that
     /// runs among them.
     fn revoke(&mut self, of: impl Fn(Stamp) -> bool) {
-        for landed in self.landed.iter_mut().chain(&mut self.running) {
+        for landed in &mut self.landed {
             landed.revoked |= landed.stamp.is_some_and(&of);
+        }
+        if let Some(running) = &mut self.running
+            && running.stamp.is_some_and(&of)
+        {
+            running.revoked = true;
+            running.ran_past = true;
+        }
+    }
+
+    /// Whether a write of the pairwise key waits.
+    fn writing(&mut self) -> bool {
+        match station_flowing(&mut *self.engine).peer(ACCESS_POINT) {
+            PeerPlace::Linked(mut linked) => matches!(linked.key(), KeyPlace::Writing(_)),
+            PeerPlace::Free(_) => false,
         }
     }
 
@@ -229,7 +308,24 @@ impl<'w, 'id> World<'w, 'id> {
             }
             Move::Install => {
                 self.left.pairwise -= 1;
+                self.came = match self.asked {
+                    None => Came::First,
+                    Some(_) => Came::AfterARemoval,
+                };
                 let _ = install_key(&mut *self.engine, &mut self.around, 1);
+            }
+            Move::Renew => {
+                self.left.pairwise -= 1;
+                self.came = Came::ByARenewal;
+                let pairwise = self.around.port.pairwise_installed();
+                self.asked = pairwise;
+                // What the ring held is read as the renewal is asked, by the old key's
+                // numbers: what is not read by then, and what runs, is late.
+                super::renewal::renew(&mut *self.engine, &mut self.around);
+                let out = self.landed.len() - self.around.port.ring_len();
+                let read: Vec<Landed> = self.landed[..out].to_vec();
+                self.revoke(|stamp| Some(stamp) == pairwise);
+                self.landed[..out].copy_from_slice(&read);
             }
             Move::Remove => {
                 let pairwise = self.around.port.pairwise_installed();
@@ -268,11 +364,15 @@ impl<'w, 'id> World<'w, 'id> {
                 let _ = self.engine.offered(&mut self.around.turn());
             }
             Move::Ends => {
+                let waited = self.writing();
                 self.around.port.set_air(BEST_EFFORT, Air::Ack);
                 let _ =
                     self.engine
                         .transmitted(TxFacts::DUE, Signal::Quiet, &mut self.around.turn());
                 self.around.port.set_air(BEST_EFFORT, Air::Hold);
+                if waited && !self.writing() {
+                    self.reached.push(Fact::WroteAtAChainsEnd);
+                }
             }
         }
         self.check();
@@ -301,6 +401,10 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems
                     .push("K2 a frame of a removed key was delivered");
             }
+            self.reached.extend(landed.reaches);
+            if self.left.links == 0 {
+                self.reached.push(Fact::OnANewLink);
+            }
         }
         self.read = self.around.net.received.len();
         // The network has done with them: their places are free again.
@@ -314,6 +418,9 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems
                     .push("K3 a frame of the installed key was not delivered");
             }
+        }
+        if self.landed[..out].iter().any(|landed| landed.ran_past) {
+            self.reached.push(Fact::RanPastItsKey);
         }
     }
 
@@ -359,7 +466,16 @@ const BOUNDS: Bounds = Bounds {
     chains: 1,
 };
 
-fn replay(path: &[Move]) -> (Vec<&'static str>, Vec<Move>, String) {
+/// A path's end: the problems of its last step, the moves it leaves, the state, and
+/// what the path reached.
+struct Visit {
+    problems: Vec<&'static str>,
+    moves: Vec<Move>,
+    key: String,
+    reached: Vec<Fact>,
+}
+
+fn replay(path: &[Move]) -> Visit {
     crate::model::running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::uninit();
         let mut world = World::new(run, &mut slot, BOUNDS);
@@ -369,14 +485,18 @@ fn replay(path: &[Move]) -> (Vec<&'static str>, Vec<Move>, String) {
             }
             world.apply(*action);
         }
-        let moves = world.moves();
-        (core::mem::take(&mut world.problems), moves, world.key())
+        Visit {
+            moves: world.moves(),
+            key: world.key(),
+            problems: core::mem::take(&mut world.problems),
+            reached: core::mem::take(&mut world.reached),
+        }
     })
 }
 
-/// About three times what the bounds take today (41 475): a ceiling against
+/// About three times what the bounds take today (49 373): a ceiling against
 /// an explosion, never a pinned figure.
-const CEILING: usize = 125_000;
+const CEILING: usize = 150_000;
 
 /// Whatever the order of links, keys and rounds, the network gets a frame of
 /// the current link's installations alone, and every one the engine read
@@ -387,19 +507,21 @@ fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
     let mut found: Vec<(&'static str, String)> = Vec::new();
     let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
     let mut nodes = 0_usize;
+    let mut missing: Vec<Fact> = MUST.to_vec();
     while let Some(path) = stack.pop() {
-        let (problems, moves, key) = replay(&path);
-        for problem in problems {
+        let visit = replay(&path);
+        missing.retain(|fact| !visit.reached.contains(fact));
+        for problem in visit.problems {
             if !found.iter().any(|(seen, _)| *seen == problem) {
                 found.push((problem, std::format!("{path:?}")));
             }
         }
-        if !seen.insert(key) {
+        if !seen.insert(visit.key) {
             continue;
         }
         nodes += 1;
         assert!(nodes <= CEILING, "the search passed its ceiling");
-        for action in moves {
+        for action in visit.moves {
             let mut child = path.clone();
             child.push(action);
             stack.push(child);
@@ -407,4 +529,5 @@ fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
     }
     std::println!("key search: {nodes} states");
     assert!(found.is_empty(), "{found:?}");
+    assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }

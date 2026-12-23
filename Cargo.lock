@@ -1867,6 +1867,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-examples-formatted-text"
+version = "0.1.0"
+dependencies = [
+ "embedded-io-async",
+ "oer",
+]
+
+[[package]]
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [

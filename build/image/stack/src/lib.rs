@@ -102,7 +102,7 @@ pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
 pub use relocations::taken_addresses;
 pub use resolutions::{Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
-pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
+pub use sweep::{LevelDrop, Load, TableBase, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
 pub use trap_semantics::{TrapFact, TrapFailure, prove_traps};
@@ -175,15 +175,6 @@ pub struct FunctionFacts {
     /// The exact argument registers `a0..a7` at each direct call the value
     /// analysis reached, by site; `None` where a value is not exact.
     pub call_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
-    /// The base of the table a transfer loads its target from as
-    /// `table[index]`, where the value analysis knows it, by site: the value
-    /// its `Dispatch` record gives, whether or not it followed the table, or
-    /// the register an unresolved transfer still holds it in.
-    pub table_bases: BTreeMap<Address<Image>, Address<Image>>,
-    /// Its dispatches through a compiler's jump table at a constant of the
-    /// sweep's linear facts, by site: with [`Self::table_bases`], what
-    /// [`jump_tables`] checks a table by.
-    pub jump_tables: Vec<TableDispatch>,
     /// The exact integer registers at each unresolved transfer the value
     /// analysis reached, by site.
     pub unresolved_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
@@ -870,15 +861,9 @@ fn function_facts(
         observation = observe(&function, &jumps, &tables, control)?;
     }
     let mut transfers = swept.transfers;
-    // The indexing may write its sum over the base, so that no register
-    // holds the base at the jump: the record has it.
-    let mut table_bases = observation.dispatch_bases;
     let mut unresolved_registers = BTreeMap::new();
     for t in transfers.iter().filter(|t| t.target.is_none()) {
         let registers = observation.site_registers.get(&t.site);
-        if let Some(base) = table_base(t, registers) {
-            table_bases.insert(t.site, base);
-        }
         if let Some(registers) = registers {
             unresolved_registers.insert(t.site, *registers);
         }
@@ -1044,8 +1029,6 @@ fn function_facts(
         source,
         observed: depth,
         call_arguments,
-        table_bases,
-        jump_tables: swept.compiler_tables,
         unresolved_registers,
         complete: observation.complete,
         expression_limited: observation.expression_limited,
@@ -1411,7 +1394,7 @@ impl Walk<'_> {
                     self.unresolved.insert((refused.at, refused.reason));
                     continue;
                 }
-                if !image.is_empty() {
+                if !image.is_empty() || self.resolutions.stays_inside(transfer.site) {
                     continue;
                 }
             }
