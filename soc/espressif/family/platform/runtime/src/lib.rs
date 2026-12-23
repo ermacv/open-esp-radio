@@ -468,7 +468,8 @@ macro_rules! entry {
 /// `runtime_secondary_main_h<hart>`, which its generated entry tail-calls on
 /// the hart's task stack. The root takes the mailbox, installs the hart's
 /// interrupt stack and exception path, reports ready and calls `$main` with
-/// the hart's one [`SecondaryHandoff`] and the parts; `$main` never returns.
+/// the hart's one [`SecondaryHandoff`] and the parts; `$main` answers `!`, and
+/// one of any other type does not compile.
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1);
@@ -489,7 +490,12 @@ macro_rules! secondary_entry {
             // definition fails the link.
             #[unsafe(export_name = concat!("runtime_secondary_main_h", $hart))]
             extern "C" fn root() -> ! {
-                $crate::secondary::__root::<$platform, $hart, $parts, _>(&$mailbox, $main)
+                // A main that answers a failure would lose it: it does not
+                // compile here.
+                fn main(handoff: $crate::SecondaryHandoff<$platform, $hart>, parts: $parts) -> ! {
+                    $main(handoff, parts)
+                }
+                $crate::secondary::__root::<$platform, $hart, $parts, _>(&$mailbox, main)
             }
         };
     };

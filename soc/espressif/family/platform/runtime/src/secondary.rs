@@ -574,7 +574,8 @@ where
         Ordering::Relaxed,
     );
     HANDSHAKE.ready.store(READY, Ordering::Release);
-    // The image's main never returns (`-> !`); a main that does idles masked.
+    // It never returns: the macro calls the image's main in a function that
+    // answers `!`, which this signature cannot ask for.
     let _never = main(
         SecondaryHandoff {
             admission,
