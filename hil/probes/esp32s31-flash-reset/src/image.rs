@@ -24,7 +24,6 @@ use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::usb;
@@ -48,7 +47,7 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let previous = chip.previous();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;

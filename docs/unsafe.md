@@ -159,14 +159,13 @@ to it; `/` ends a folder of packages.
 | `portable/memory/hand-over` | the slots of the queue and of the request |
 | `portable/memory/waker` | one task's waker in its cell |
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
-| `soc/espressif/family/contracts/layout` | the proofs of the hand-off between the stages and of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
+| `soc/espressif/family/contracts/layout` | the proof of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
 | `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
 | `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once, the time driver's names |
 | `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor, release proofs |
-| `soc/espressif/esp32s31/platform/board` | the mapping the bootstrap left |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |
@@ -243,7 +242,7 @@ state word says who may reach the value now, and the private fields let nobody e
 write it.
 
 - `placement::Right`: a program's series of rights begins once (`Rights::begin`,
-  which the PAC's one claim of the chip calls) and gives each right once, so a right
+  which the entry of each image calls as its first statement) and gives each right once, so a right
   is a value of which there is one (`Single`).
 - `placement::Place`: memory that names its right. The right is given up for the
   memory, so the place is opened once and holds no flag.
@@ -350,12 +349,11 @@ The runtime owns the image's entry, its traps and its stacks.
 - `entry!` and `secondary_entry!` write the functions the assembly calls, each
   inside a constant's block: the symbol is exported, and no code can name or call
   it. A macro is the only way to them, and to their section or their symbol.
-- Two proofs of the staged layout are made by the runtime alone.
-  `StageTwoHandoff` is the boot's entry's first statement: the bootstrap handed
-  its image over, once. `SecondaryEntry` is the address of a hart's generated
-  entry, and what that entry does before it touches anything. A board promises by
-  `AdoptsBootstrapMapping` that its adoption leaves the bootstrap's mapping as it
-  is.
+- The boot's entry begins the program's rights as its first statement: it is called
+  once, so the series begins once, and the first right is the proof of the hand-over.
+  The PAC gives the chip for it. The bootstrap's own series begins the same way.
+- `SecondaryEntry` is made by the runtime alone: the address of a hart's generated
+  entry, and what that entry does before it touches anything.
 - `Hart<H>` is made only by a start on hart `H`, and stays there: it proves
   `OnHart<H>`.
 - An interrupt stack is painted and measured while no entry can run on it. The

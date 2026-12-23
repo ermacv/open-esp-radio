@@ -55,7 +55,6 @@ use oer_soc_espressif_esp32s31_hal::{
     system::owner::{MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters},
     system::root::Root,
 };
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper as keeper;
 
@@ -333,13 +332,12 @@ oer_soc_espressif_family_platform_runtime::entry!(
     exception = crate::diagnostic::exception
 );
 fn main(
-    mut handoff: oer_soc_espressif_family_platform_runtime::Handoff<
+    handoff: oer_soc_espressif_family_platform_runtime::Handoff<
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
     >,
 ) -> ! {
-    let Some(root) = Root::take() else {
-        fail(name!("root"; 32));
-    };
+    let (rights, mut handoff) = handoff.into_parts();
+    let root = Root::take(rights);
     // The boot hart's proof, from the identity its hand-off minted.
     let on_hart = handoff.pre_admission().hart().on_hart();
     let (
@@ -357,18 +355,15 @@ fn main(
             runtime_timg0,
             runtime_pend_lines,
         ),
-        _psram,
         mut adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         oer_soc_espressif_esp32s31_composition::Esp32s31,
-        _,
         _,
         _,
     >(
         handoff,
         root.into_runtime(),
         InterruptTable,
-        board::BootstrapPsram,
         |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);

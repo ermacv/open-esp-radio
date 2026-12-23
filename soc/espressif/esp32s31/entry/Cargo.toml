@@ -32,7 +32,6 @@ oer-portable-memory-waker = { path = "../../../../portable/memory/waker" }
 oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
-oer-soc-espressif-esp32s31-platform-board = { path = "../platform/board" }
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }

@@ -1,7 +1,7 @@
 //! The Wi-Fi MAC register owners and their operations.
 //!
 //! The owners hold the PAC's generated Wi-Fi MAC parts, taken from the
-//! partitions of `oer_soc_espressif_esp32s31_pac::take()`; every operation is a sequence of
+//! partitions of `oer_soc_espressif_esp32s31_pac::take`; every operation is a sequence of
 //! the parts' field accessors, each vendor step with its `SOURCE:`. The
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or host memory in a test, which runs the same operations.
@@ -386,7 +386,7 @@ pub struct WifiMacPartition {
 }
 
 impl WifiMacPartition {
-    /// Take the partitions of `oer_soc_espressif_esp32s31_pac::take()`. This performs no
+    /// Take the partitions of `oer_soc_espressif_esp32s31_pac::take`. This performs no
     /// MMIO.
     pub(crate) fn new(
         mac: WifiMacPeripherals,

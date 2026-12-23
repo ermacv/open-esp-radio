@@ -124,28 +124,30 @@ mod generated {
 
 pub use generated::*;
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use oer_portable_memory_placement::{Program, Right};
 
-use oer_portable_memory_placement::{Program, Rights};
-
-/// Whether the root's one claim was taken.
-static TAKEN: AtomicBool = AtomicBool::new(false);
-
-/// Every partition of the claimed register blocks, and the program's rights to its
-/// places, the first time it is called; `None` after.
+/// Every partition of the claimed register blocks, for the program's first right: a
+/// program has one chip, and its entry gives that right once.
 ///
 /// The PAC is the only code that constructs these blocks: no other crate
 /// of an image reaches the claimed words.
-pub fn take() -> Option<(ownership::Partitions, Rights<Program>)> {
-    if TAKEN.swap(true, Ordering::AcqRel) {
-        return None;
-    }
+///
+/// ```compile_fail,E0382
+/// use oer_portable_memory_placement::{Program, Right};
+/// fn twice(right: Right<Program>) {
+///     let first = oer_soc_espressif_esp32s31_pac::take(right);
+///     let second = oer_soc_espressif_esp32s31_pac::take(right);
+/// }
+/// ```
+pub fn take(right: Right<Program>) -> ownership::Partitions {
+    drop(right);
     #[expect(
         unsafe_code,
         clippy::disallowed_methods,
         reason = "the PAC root takes its one claim"
     )]
-    // SAFETY: `TAKEN` lets this run once per boot, so no other claim of
+    // SAFETY: the program's first right exists once in its life and is used up here,
+    // so no other claim of
     // these blocks exists; the generated per-hart `disjoint_blocks` checks
     // prove no two blocks of one hart's context list one word, and no other
     // code of a product image accesses a claimed word (a second block comes
@@ -154,9 +156,5 @@ pub fn take() -> Option<(ownership::Partitions, Rights<Program>)> {
     // element `h` of a hart-local part is accessed only on hart `h`, which
     // the HAL's per-hart grant enforces.
     let claims = unsafe { oer_portable_machine_mmio::assume_owned::<ownership::Claims>() };
-    #[expect(unsafe_code, reason = "the program's rights begin with its chip")]
-    // SAFETY: `TAKEN` lets this run once in the program's life, and no other code
-    // begins a series.
-    let rights = unsafe { Rights::begin() };
-    Some((ownership::partition(claims), rights))
+    ownership::partition(claims)
 }

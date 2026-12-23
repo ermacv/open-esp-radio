@@ -13,7 +13,6 @@ oer-portable-time-contracts-clock = { path = "../../../../portable/time/contract
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
-oer-soc-espressif-family-contracts-layout.workspace = true
 
 [dev-dependencies]
 oer-portable-time-model = { path = "../../../../portable/time/model" }

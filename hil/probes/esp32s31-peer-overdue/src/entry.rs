@@ -1,7 +1,6 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_portable_time_embassy::EmbassyClock;
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
@@ -203,15 +202,13 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     // Before the runtime reports and clears it.
     let previous = panic::peek_previous_fault();
     let injected = read_injected();
-    let Some(root) = Root::take() else {
-        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
-    };
-    let ((table, cores, runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
-        match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
+    let (rights, handoff) = handoff.into_parts();
+    let root = Root::take(rights);
+    let ((table, cores, runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), mut adopted) =
+        match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _>(
             handoff,
             root.into_runtime(),
             InterruptTable,
-            board::BootstrapPsram,
             |(hardware, table)| {
                 let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
                 (

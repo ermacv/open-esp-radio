@@ -163,7 +163,6 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
-    "soc/espressif/esp32s31/platform/board",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",
     "soc/espressif/family/platform/runtime",
@@ -190,10 +189,6 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/pac",
         "its library has no test: its one block is the chip's claim",
-    ),
-    (
-        "soc/espressif/esp32s31/platform/board",
-        "its library has no test: its blocks are the chip's",
     ),
     (
         "os/process",
@@ -11051,14 +11046,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/pac/src/lib.rs",
         "unsafe_code",
-        2,
-        "the PAC root takes its one claim / the program's rights begin with its chip",
-    ),
-    (
-        "soc/espressif/esp32s31/platform/board/src/lib.rs",
-        "unsafe_code",
         1,
-        "adopting the bootstrap's PSRAM mapping",
+        "the PAC root takes its one claim",
     ),
     (
         "soc/espressif/esp32s31/bootstrap/src/main.rs",
@@ -11273,8 +11262,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/contracts/layout/src/handoff.rs",
         "unsafe_code",
-        3,
-        "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
+        1,
+        "minting the entry is the runtime's generated-entry promise",
     ),
     (
         "soc/espressif/family/contracts/layout/src/lib.rs",

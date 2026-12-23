@@ -55,11 +55,11 @@ impl<const H: u8> Hart<H> {
 /// use oer_soc_espressif_family_platform_runtime::PreAdmission;
 /// let admission = PreAdmission::<1>::new();
 /// ```
-/// ```compile_fail
-/// use oer_soc_espressif_family_platform_runtime::Handoff;
-/// fn cannot_keep_authority<P>(mut handoff: Handoff<P>) {
-///     let admission = handoff.pre_admission();
-///     drop(handoff);
+/// ```compile_fail,E0505
+/// use oer_soc_espressif_family_platform_runtime::Entered;
+/// fn cannot_keep_authority<P>(mut entered: Entered<P>) {
+///     let admission = entered.pre_admission();
+///     drop(entered);
 ///     let _ = admission.hart();
 /// }
 /// ```

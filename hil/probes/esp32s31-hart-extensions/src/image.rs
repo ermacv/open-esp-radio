@@ -23,7 +23,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::platform::{BOOT_HART, Port};
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::Root;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
@@ -83,7 +82,7 @@ struct Hart1Parts {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let previous = chip.previous();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;

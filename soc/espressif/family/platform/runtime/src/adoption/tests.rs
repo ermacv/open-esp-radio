@@ -43,32 +43,31 @@ fn context(controller: FakeController) -> Adopted<FakeController, NoBindings> {
 }
 
 #[test]
-fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
+fn runtime_is_published_after_driver_arming_image_preparation_and_context() {
     let log = Log::new();
-    let ready = complete::<Chip<'_>, _, _, _>(
+    let ready = complete::<Chip<'_>, _, _>(
         log.owners(),
         |hardware| {
-            log.push(Op::BeforeMapping);
+            log.push(Op::BeforeContext);
             hardware
         },
         |controller| {
-            log.push(Op::Mapping);
-            Ok((23_u32, context(controller)))
+            log.push(Op::Context);
+            Ok(context(controller))
         },
     )
     .unwrap();
-    let (hardware, mapping, _adopted) = ready.into_parts();
-    assert_eq!(mapping, 23);
+    let (hardware, _adopted) = ready.into_parts();
     assert_eq!(hardware.resources.id, 15);
     assert!(core::ptr::eq(hardware.resources.log, &log));
     let events = log.events.borrow();
     let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
     assert_eq!(
-        at(Op::BeforeMapping).checked_duration_since(at(Op::Finish)),
+        at(Op::BeforeContext).checked_duration_since(at(Op::Finish)),
         Some(Duration::from_micros(1))
     );
     assert_eq!(
-        at(Op::Mapping).checked_duration_since(at(Op::BeforeMapping)),
+        at(Op::Context).checked_duration_since(at(Op::BeforeContext)),
         Some(Duration::from_micros(1))
     );
     drop(events);
@@ -76,13 +75,13 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
 }
 
 #[test]
-fn an_unsupported_cpu_clock_never_reaches_mapping_or_the_image_callback() {
+fn an_unsupported_cpu_clock_never_reaches_the_context_or_the_image_callback() {
     let unsupported = UnsupportedCpuClock::FractionalDivider;
     let log = Log {
         cpu: CpuRate::Unsupported(unsupported),
         ..Log::new()
     };
-    let result = complete::<Chip<'_>, _, NoBindings, ()>(
+    let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
         |_| panic!("no image callback before successful initialization"),
         |_| panic!("no adoption on initialization failure"),
@@ -96,17 +95,16 @@ fn an_unsupported_cpu_clock_never_reaches_mapping_or_the_image_callback() {
 fn context_failure_returns_the_original_observation_without_replaying_initialization() {
     let log = Log::new();
     let failure = BootError::NoInterruptStack { hart: 1 };
-    let result =
-        complete::<Chip<'_>, _, NoBindings, ()>(log.owners(), core::convert::identity, |_| {
-            log.push(Op::Mapping);
-            Err(failure)
-        });
+    let result = complete::<Chip<'_>, _, NoBindings>(log.owners(), core::convert::identity, |_| {
+        log.push(Op::Context);
+        Err(failure)
+    });
     assert!(matches!(result, Err(Error::Context(actual)) if actual == failure));
     assert_eq!(
         log.operations().iter().filter(|op| **op == Op::Cpu).count(),
         1
     );
-    assert_eq!(log.operations().last(), Some(&Op::Mapping));
+    assert_eq!(log.operations().last(), Some(&Op::Context));
     assert_eq!(Error::Context(failure).name().as_str(), "interrupt-stack");
     for (clock, name) in [
         (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
@@ -135,7 +133,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
         b"previous boot failure",
     )
     .unwrap();
-    let result = complete::<Chip<'_>, _, NoBindings, ()>(
+    let result = complete::<Chip<'_>, _, NoBindings>(
         log.owners(),
         |hardware| {
             assert!(log.operations().contains(&Op::Console));

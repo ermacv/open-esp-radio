@@ -17,7 +17,7 @@
 //! }
 //!
 //! fn start(chip: Chip) -> Result<Infallible, StartFault> {
-//!     let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+//!     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
 //!     let timer = chip.system_timer;
 //!     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
 //!     let mut app = pin!(app(time.timer()));
@@ -57,7 +57,7 @@ use oer_soc_espressif_family_platform_executor::{
     task::{PollToken, Thread},
 };
 use oer_soc_espressif_family_platform_runtime::{
-    Adopted, AdoptsBootstrapMapping, Handoff, adoption, diagnostics, fatal, panic, trap,
+    Adopted, Entered, Handoff, adoption, diagnostics, fatal, panic, trap,
 };
 
 pub use oer_soc_espressif_family_platform_runtime::{
@@ -81,7 +81,7 @@ pub type SystemClock = executor::SystemClock<Esp32s31>;
 /// The chip as the boot left it, whole: what a program is entered with. `O` is what
 /// the program observes at its own end, which its `main` names.
 pub struct Chip<O = Nothing> {
-    handoff: Handoff<Port>,
+    entered: Entered<Port>,
     root: ChipRoot,
     _observes: PhantomData<fn() -> O>,
 }
@@ -126,14 +126,10 @@ impl<O> Chip<O> {
     /// Below the program: the entry makes it once, from the boot's one hand-over.
     #[doc(hidden)]
     pub fn received(handoff: Handoff<Port>) -> Self {
-        // The hand-over is one and nothing took the root before it. The question is
-        // the PAC's, whose claim any code may make.
-        let Some(root) = ChipRoot::take() else {
-            StartFault::Named(name!("root"; 32)).record_and_reset()
-        };
+        let (rights, entered) = handoff.into_parts();
         Self {
-            handoff,
-            root,
+            entered,
+            root: ChipRoot::take(rights),
             _observes: PhantomData,
         }
     }
@@ -161,16 +157,11 @@ impl<O> Chip<O> {
     /// # Errors
     /// The bootstrap left a clock no settle can be counted on, or the image has no
     /// interrupt stack.
-    pub fn adopt<T: Table, M: AdoptsBootstrapMapping>(
-        self,
-        table: T,
-        board: M,
-    ) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
-        let ((hardware, right), _mapping, adopted) = adoption::run::<Esp32s31, _, _, _>(
-            self.handoff,
+    pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
+        let ((hardware, right), adopted) = adoption::run::<Esp32s31, _, _>(
+            self.entered,
             self.root.into_runtime(),
             table,
-            board,
             |parts| {
                 exception::report_previous();
                 if let Some(record) = panic::peek_previous() {

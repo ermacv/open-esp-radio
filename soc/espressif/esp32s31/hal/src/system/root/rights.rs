@@ -1,8 +1,9 @@
 //! What the root spends the first of the program's rights on: the places and the
 //! cells of this crate that the root fills once.
 //!
-//! The first right is the interrupt table's ([`TableRight`]), whose tokens the
-//! program's start takes. The rest of the series is the program's.
+//! The first right is the chip's own, by which the PAC gives its partitions. The
+//! second is the interrupt table's ([`TableRight`]), whose tokens the program's start
+//! takes. The rest of the series is the program's.
 
 use oer_portable_memory_placement::{Next, Program, Right, Rights};
 use oer_soc_espressif_family_interrupt_table::TableRight;
@@ -29,6 +30,7 @@ pub type ProgramRights = Rights<ProgramRight>;
 
 /// The program's rights, told apart.
 pub(super) struct Told {
+    pub(super) chip: Right<Program>,
     pub(super) table: Right<TableRight>,
     pub(super) pending_bytes: Right<PendingBytes>,
     pub(super) console: Right<ConsoleParts>,
@@ -42,6 +44,7 @@ pub(super) struct Told {
 
 impl Told {
     pub(super) const fn of(rights: Rights<Program>) -> Self {
+        let (chip, rights) = rights.next();
         let (table, rights) = rights.next();
         let (pending_bytes, rights) = rights.next();
         let (console, rights) = rights.next();
@@ -51,6 +54,7 @@ impl Told {
         let (pending_sources, rights) = rights.next();
         let (route_observer, program) = rights.next();
         Self {
+            chip,
             table,
             pending_bytes,
             console,

@@ -392,8 +392,9 @@ What the mechanisms guarantee today, which is less than the policy asks, says
 
 ## Hardware
 
-- **One root at reset.** The PAC's single `take()` claims the chip, and the HAL's
-  `Root` splits it for the bootstrap or for the runtime. Only these owned partitions
+- **One root at reset.** An image's entry begins the program's rights, once. The PAC's
+  `take` gives the chip for the first of them, and the HAL's `Root` splits it for the
+  bootstrap or for the runtime. Only these owned partitions
   grant access. The workspace holds no `esp-*` platform crate; `espflash` and what it
   brings are host tools.
 - **The register model** is the one source of a register, a field, a code and a

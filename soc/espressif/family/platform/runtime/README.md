@@ -53,14 +53,14 @@ arming and interrupt-owner publication. Isolated verifiers call that same driver
 without linking the runtime. The HAL split performs no startup effects.
 
 The image's ownership projection callback runs after console installation and
-watchdog arming, before mapping/context adoption. It consumes the reset-cause
+watchdog arming, before the interrupt context. It consumes the reset-cause
 owner once, reports raw causes for every hart, reports image retained records,
 and forwards the owners needed by the image. HIL also keeps the reset-cause
 value snapshot for later boot evidence. The runner reports the runtime's named,
-boot and CPU-exception records, then calls the family mapping-adoption API and
+boot and CPU-exception records, then
 installs the interrupt context. Only a successful arm/adopt path constructs
 `adoption::Runtime`; its constructor and fields are private. `into_parts`
-returns the projected hardware, mapping and interrupt context together.
+returns the projected hardware and interrupt context together.
 HIL reports reset/retained evidence in that callback and emits its startup banner
 and layout checks after successful adoption.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
