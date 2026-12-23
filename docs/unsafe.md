@@ -688,11 +688,13 @@ borrow address stability, refusal, abandonment, reunion and repeated requests,
 including client/server races on separate host threads.
 
 `OnceValue` retains one value. The winning atomic claim owns the write;
-an Acquire reader can copy a Copy + Sync payload only after Release publishes
+an Acquire reader borrows a `Sync` payload only after Release publishes
 it. Other owners stay opaque until exclusive reset/destruction. A preempted
 writer is already observable as a request, but readers never wait for it.
 Reset requires exclusive access after the old endpoints ended. The executor
-keeps the line of each software interrupt and its time driver's pairs in it.
+keeps the line of each software interrupt, its time driver's pairs and the
+counter that interrupt handlers and the panic path read in it; the HAL keeps the
+harts' pending sources and debug status.
 
 `retained` holds records in memory selected for best-effort reset retention;
 the reset source determines whether bytes survive. `NOLOAD` only excludes
@@ -705,9 +707,7 @@ defined only by the layout contract's `retained_static!`, whose two statics are 
 own and which names their sections; `zeroed_static!` beside it names the critical BSS.
 `oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
 with a volatile load; `write_volatile` stores a `Copy` value through an
-exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
-through an atomic pointer that interrupt handlers and the panic path read
-without a lock. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
+exclusive borrow. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
 Definitions check all three; the emission arms also

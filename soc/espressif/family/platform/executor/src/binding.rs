@@ -10,7 +10,6 @@ use oer_portable_memory_placement::OnceValue;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
 use oer_soc_espressif_family_interrupt_table::HandlerCell;
 
-use crate::static_ref::StaticRef;
 use static_cell::StaticCell;
 
 use crate::chip::{Line, SOFTWARE_INTERRUPT_COUNT};
@@ -37,8 +36,7 @@ pub trait Binding: Sized + 'static {
 pub struct Storage<P: ExecutorPlatform> {
     /// The shared counter latch every context reads, published once by the
     /// time driver's handoff.
-    pub(crate) counter: StaticRef<P::Counter>,
-    pub(crate) counter_storage: StaticCell<P::Counter>,
+    pub(crate) counter: OnceValue<P::Counter>,
     pub(crate) line0: StaticCell<P::Line0>,
     pub(crate) line1: StaticCell<P::Line1>,
     pub(crate) line2: StaticCell<P::Line2>,
@@ -61,8 +59,7 @@ impl<P: ExecutorPlatform> Storage<P> {
     )]
     pub const fn new() -> Self {
         Self {
-            counter: StaticRef::new(),
-            counter_storage: StaticCell::new(),
+            counter: OnceValue::new(),
             line0: StaticCell::new(),
             line1: StaticCell::new(),
             line2: StaticCell::new(),
