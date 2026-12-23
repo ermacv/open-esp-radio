@@ -92,10 +92,9 @@ fn over_on<A: Answers, T>(
 ) -> (T, PhyState) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = log;
     let mut state = PhyState::new(config);
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(run(&timer, hardware, &mut state))
+        super::run(run(log, hardware, &mut state))
     })
     .expect("each memory holds its block's window");
     (answer, state)
@@ -671,10 +670,9 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let counter = log;
-        let started = oer_portable_time_contracts_clock::Clock::now(&counter).as_micros();
+        let started = oer_portable_time_contracts_clock::Clock::now(log).as_micros();
         let answer = channel::<_, _, _>(
-            &counter,
+            log,
             hardware,
             &mut NoopPhyObserver,
             &mut state,
@@ -682,7 +680,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
             REQUEST,
         );
         assert!(answer.is_ok(), "{answer:?}");
-        oer_portable_time_contracts_clock::Clock::now(&counter)
+        oer_portable_time_contracts_clock::Clock::now(log)
             .as_micros()
             .saturating_sub(started)
     })

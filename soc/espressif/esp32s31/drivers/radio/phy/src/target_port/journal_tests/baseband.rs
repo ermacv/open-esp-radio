@@ -98,10 +98,9 @@ fn program_recorded<A: Answers>(
 fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Result<(), PhyFault> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = log;
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         crate::target_port::baseband::baseband::<_, _, _>(
-            &timer,
+            log,
             hardware,
             &mut NoopPhyObserver,
             state,
@@ -158,10 +157,9 @@ fn over<A: Answers, T>(
 ) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(run(&timer, hardware, &mut state))
+        super::run(run(log, hardware, &mut state))
     })
     .expect("each memory holds its block's window")
 }
@@ -393,17 +391,16 @@ fn the_core_s_take_down_follows_the_program_s() {
     let make = stuck_in_the_channel;
     let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = &log;
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let answer = crate::target_port::baseband::baseband::<_, _, _>(
-            &timer,
+            &log,
             hardware,
             &mut NoopPhyObserver,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
         );
-        crate::target_port::owner::take_down_phy_registers::<_>(&timer, hardware);
+        crate::target_port::owner::take_down_phy_registers::<_>(&log, hardware);
         answer
     })
     .expect("each memory holds its block's window");
@@ -686,11 +683,10 @@ fn bluetooth_gain_last(
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     let _answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         crate::target_port::bluetooth::bluetooth_tx_gain_init::<_, _>(
-            &timer,
+            log,
             hardware,
             &mut state,
             crate::tx::chain::TxChainDone::for_tests(),

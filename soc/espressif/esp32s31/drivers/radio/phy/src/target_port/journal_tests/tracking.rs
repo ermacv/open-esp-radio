@@ -244,7 +244,6 @@ fn over<A: Answers, T>(
 ) -> Ran<T> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
     let mut grant = Grant {
@@ -252,7 +251,7 @@ fn over<A: Answers, T>(
         edges: std::vec::Vec::new(),
     };
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(run(&timer, hardware, &mut grant, &mut state))
+        super::run(run(log, hardware, &mut grant, &mut state))
     })
     .expect("each memory holds its block's window");
     Ran {

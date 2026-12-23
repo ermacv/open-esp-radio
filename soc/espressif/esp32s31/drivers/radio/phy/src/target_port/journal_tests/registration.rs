@@ -129,11 +129,10 @@ fn registered_accesses(
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         super::run(crate::target_port::register_state::<_, _>(
-            &timer,
+            log,
             hardware,
             &mut state,
             NoopPhyObserver,
@@ -172,10 +171,9 @@ fn force_down() -> Vec<Place> {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = log;
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
-        force_txrx::<_>(&timer, hardware, ForceTxRx::Release);
+        force_txrx::<_>(log, hardware, ForceTxRx::Release);
     })
     .expect("each memory holds its block's window");
     log.accesses()
@@ -318,11 +316,10 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = log;
     let start = log.time().now();
     let mut record = crate::record::PhyRecord::CLEAN;
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        crate::target_port::registration::before_calibration::<_, _>(&timer, hardware, &mut record)
+        crate::target_port::registration::before_calibration::<_, _>(log, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
     assert_eq!(answer, Ok(()));

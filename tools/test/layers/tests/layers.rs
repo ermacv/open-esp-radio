@@ -2432,7 +2432,7 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
 /// Who may make the one busy-wait of a driver: hardware code. The chip's
 /// HAL, IP blocks, drivers and radio crates, the family's boot (its bounded
 /// wait is a device's wait), drivers and radio crates, the probes, and
-/// virtual time for its counter.
+/// the tests' time for its counter.
 fn may_settle(path: &str) -> bool {
     path == "soc/espressif/esp32s31/hal"
         || path == "soc/espressif/family/boot"
@@ -2442,6 +2442,9 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
         || path == "portable/time/model"
+        // The register journal is its run's counter: a test's time, as the
+        // virtual clock is.
+        || path == "portable/machine/model"
         // A host tool lends a settle counter to the hardware code it runs on
         // the host (`tools/vendor/run`), and a chip's models lend one to its
         // tests; neither reaches an image.

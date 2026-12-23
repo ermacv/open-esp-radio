@@ -35,9 +35,8 @@ fn on<A: Answers, R>(
 ) -> (R, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = log;
     let mut record = PhyRecord::CLEAN;
-    let result = with_sensed_hardware(log, memories, |hardware| run(&timer, hardware, &mut record))
+    let result = with_sensed_hardware(log, memories, |hardware| run(log, hardware, &mut record))
         .expect("each memory holds its block's window");
     (result, record)
 }
