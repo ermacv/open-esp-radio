@@ -183,6 +183,13 @@ jobs:
               | select(.metadata."open-radio" | (.instrumentation != null or .features != null))
               | .name' <<<"$meta"
           }
+          # The features a probe declares: the cells its scenario may build it
+          # with, which no default build compiles.
+          cells() {
+            jq -r --arg package "$1" '.packages[] | select(.name == $package)
+              | select(.manifest_path | contains("/hil/probes/"))
+              | .features | keys[] | select(. != "default")' <<<"$meta"
+          }
           # The application entry's chip, for a package that depends on it.
           entry() {
             jq -r --arg package "$1" '.packages[] | select(.name == $package)
@@ -197,14 +204,22 @@ jobs:
           # type-check names it here.
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)
-          # Its default build and its build without default features, each
-          # with the cfgs the image pipeline sets for it (`cargo fw cfgs`) and
-          # in a target directory of its own, as `cargo fw` keeps the plain
-          # cache free of the cfgs.
+          while read -r flag package; do
+            while read -r cell; do
+              chip "$flag" "$package" --features "$cell"
+            done < <(cells "$package")
+          done < <(probes | paste - -)
+          # Its default build, its build without default features and one with
+          # each of its cells, each with the cfgs the image pipeline sets for it
+          # (`cargo fw cfgs`) and in a target directory of its own, as `cargo fw`
+          # keeps the plain cache free of the cfgs.
           while read -r package; do
-            for build in default no-default; do
-              choice=()
-              [ "$build" = no-default ] && choice=(--no-default-features)
+            for build in default no-default $(cells "$package"); do
+              case "$build" in
+                default) choice=() ;;
+                no-default) choice=(--no-default-features) ;;
+                *) choice=(--features "$build") ;;
+              esac
               cfgs=$(cargo fw cfgs "$package" "${choice[@]}")
               RUSTFLAGS="$cfgs" CARGO_TARGET_DIR="target/instrumented/$package-$build" \
                 chip -p "$package" "${choice[@]}" $(entry "$package")
