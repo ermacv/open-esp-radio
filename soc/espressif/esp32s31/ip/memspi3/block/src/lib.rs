@@ -70,6 +70,9 @@ use oer_soc_espressif_esp32s31_pac::{
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 
+/// The command port's place in the chip: its instance's base.
+pub type Placed = At<instances::Memspi3>;
+
 #[cfg(test)]
 mod tests;
 
@@ -119,7 +122,7 @@ const FIRST_WORD: Index<16> = Index::constant::<0>();
 
 /// The PSRAM's command port.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramCommandPort<P: Placement = At<instances::Memspi3>> {
+pub struct PsramCommandPort<P: Placement = Placed> {
     words: Memspi3Psram<P>,
 }
 

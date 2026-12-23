@@ -37,7 +37,8 @@ pub trait PendLine<const H: u8>: Sync {
 /// PEND.set(KeeperPend::new(&keeper, FakePendLine)).unwrap();
 /// // The timer's vector lends its part and its witness; its handler pends.
 /// let vector = INTERRUPT_TABLE.iter().find(|binding| binding.line == 21).unwrap().handler.unwrap();
-/// vector();
+/// // SAFETY: the example stands in for the timer's line.
+/// unsafe { vector.enter() };
 /// assert_eq!(PENDS.load(Relaxed), 1);
 /// PEND.get().unwrap().from_task(&oer_portable_machine_riscv::OnHart::host());
 /// assert_eq!(PENDS.load(Relaxed), 2);

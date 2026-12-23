@@ -8,8 +8,8 @@
 //! `#[ram(zeroed)]` requires) marks the types for which that holds;
 //! `#[derive(bytemuck::Zeroable)]` accepts a struct whose fields all are, or
 //! an enum with an integer `repr` and a zero discriminant. [`zeroed`] is the
-//! one initializer [`zeroed_static!`](crate::zeroed_static) gives such a
-//! static. The image linker checks the result: a zeroed input section that
+//! one initializer the platform's macro, which names the sections, gives such
+//! a static. The image linker checks the result: a zeroed input section that
 //! carries an initializer fails the link.
 
 use core::{
@@ -193,44 +193,6 @@ impl<T> Drop for ZeroedOnce<T> {
             unsafe { self.value.get_mut().assume_init_drop() };
         }
     }
-}
-
-/// Declare statics in a region the boot zeroes: each starts as
-/// [`zeroed`](crate::zeroed::zeroed), so its type must be
-/// [`Zeroable`](crate::zeroed::Zeroable) and no non-zero initializer can be
-/// written. The macro names the section, so the caller writes no `unsafe`
-/// attribute; `static mut` is accepted for storage handed to hardware or
-/// assembly by address.
-///
-/// ```ignore
-/// oer_portable_memory_placement::zeroed_static! {
-///     /// Placement: packet payloads live in the PSRAM tier.
-///     static POOL: ZeroedStatic<Storage> = zeroed in ".bss.pool";
-/// }
-/// ```
-#[macro_export]
-macro_rules! zeroed_static {
-    () => {};
-    (
-        $(#[$meta:meta])*
-        $vis:vis static mut $name:ident: $ty:ty = zeroed in $section:expr;
-        $($rest:tt)*
-    ) => {
-        $(#[$meta])*
-        #[unsafe(link_section = $section)]
-        $vis static mut $name: $ty = $crate::zeroed::zeroed();
-        $crate::zeroed_static! { $($rest)* }
-    };
-    (
-        $(#[$meta:meta])*
-        $vis:vis static $name:ident: $ty:ty = zeroed in $section:expr;
-        $($rest:tt)*
-    ) => {
-        $(#[$meta])*
-        #[unsafe(link_section = $section)]
-        $vis static $name: $ty = $crate::zeroed::zeroed();
-        $crate::zeroed_static! { $($rest)* }
-    };
 }
 
 #[cfg(test)]

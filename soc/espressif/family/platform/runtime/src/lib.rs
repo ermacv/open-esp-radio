@@ -134,8 +134,6 @@ pub use oer_soc_espressif_family_contracts_platform as __port;
 pub use oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping;
 
 #[doc(hidden)]
-pub use oer_portable_memory_placement as __memory;
-
 #[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_layout::section;
 
@@ -371,7 +369,12 @@ impl<
     > {
         stacks::verify_current_hart_vectors()?;
         self.router.verify()?;
-        oer_portable_machine_riscv::enable_interrupts();
+        #[expect(unsafe_code, reason = "the boot path admits the hart's interrupts")]
+        // SAFETY: the boot path of this hart, which took its one admission:
+        // no critical section is held across its end.
+        unsafe {
+            oer_portable_machine_riscv::enable_interrupts();
+        }
         Ok((self.router, self.admission.into_hart()))
     }
 }
@@ -418,18 +421,23 @@ pub fn halt() -> ! {
 #[macro_export]
 macro_rules! entry {
     (@runtime_main $main:path, $platform:ty) => {
-        // SAFETY: `_runtime_start` calls this one image entry with the C ABI;
-        // defining a second `runtime_main` fails the link.
-        #[unsafe(no_mangle)]
-        extern "C" fn runtime_main() -> ! {
-            // SAFETY: `_runtime_start` calls `runtime_main` once on the boot hart,
-            // after initializing the SRAM sections, with interrupts disabled
-            // and the bootstrap's mapping intact; this is its first statement.
-            let proof = unsafe { $crate::__StageTwoHandoff::new() };
-            $crate::boot_stage::entered();
-            let handoff = $crate::Handoff::<$platform>::from_proof(proof);
-            $main(handoff)
-        }
+        // The image's own code has no name for it: `_runtime_start` alone
+        // calls it.
+        const _: () = {
+            // SAFETY: `_runtime_start` calls this one image entry with the C
+            // ABI; defining a second `runtime_main` fails the link.
+            #[unsafe(no_mangle)]
+            extern "C" fn runtime_main() -> ! {
+                // SAFETY: `_runtime_start` calls `runtime_main` once on the
+                // boot hart, after initializing the SRAM sections, with
+                // interrupts disabled and the bootstrap's mapping intact;
+                // this is its first statement, and nothing else can call it.
+                let proof = unsafe { $crate::__StageTwoHandoff::new() };
+                $crate::boot_stage::entered();
+                let handoff = $crate::Handoff::<$platform>::from_proof(proof);
+                $main(handoff)
+            }
+        };
     };
     ($main:path, $platform:ty) => {
         $crate::entry!($main, $platform, exception = |_claim, _frame, _stop| ());
