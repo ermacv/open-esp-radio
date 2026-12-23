@@ -11,7 +11,7 @@
     )
 )]
 
-//! Ethernet, VLAN, ARP, IP addresses and headers, ICMP echo, UDP headers, TCP
+//! VLAN, ARP, IP addresses and headers, ICMP echo, UDP headers, TCP
 //! headers and options, DHCP messages, and the Internet checksum.
 //!
 //! The codec owns byte order, bit fields, lengths and the structural
@@ -24,7 +24,6 @@ pub mod address;
 pub mod arp;
 pub mod checksum;
 pub mod dhcp;
-pub mod ethernet;
 pub mod icmp;
 pub mod ip;
 pub mod tcp;

@@ -62,6 +62,9 @@ The tests run the book over a model of the device: every order of the
 operations to depth six over one hardware queue that two queues of one
 category share and over two hardware queues, each checking that every buffer is in
 exactly one list, that no frame is lost or doubled, that each queue's
-order holds and that no byte changes on the air.
+order holds and that no byte changes on the air. `tests/plane.rs` runs the data
+plane (`oer-protocols-ieee80211-core-datapath`) over the book and a model of its
+device: what the plane lays goes out as it wrote it, and each frame's record
+comes back to it.
 
 The crate is sans-IO: no `unsafe`, no panic path.

@@ -11,10 +11,8 @@
 
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
-oer_portable_memory_placement::__retained_static! {
-    static WORD: u32,
-    in oer_soc_espressif_family_contracts_layout::section!(".retained.boot_stage"),
-    held in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "boot_stage");
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    static WORD: boot stage;
 }
 
 /// What the word held when the bootstrap started.

@@ -4302,14 +4302,6 @@ fn a_package_uses_its_own_root_and_those_before_it() {
 /// are tests alone.
 const UI_CASES: &str = "tools/test/ui-cases";
 
-/// A test against the order of the roots, with what removes it.
-const TESTS_ON_A_LATER_ROOT: [(&str, &str); 1] = [(
-    "protocols/ieee80211/core/datapath [dev-dependencies]: \
-     oer-soc-espressif-family-radio-ieee80211-transmit-book \
-     (soc/espressif/family/radio/ieee80211/transmit-book)",
-    "tasks/731, 1: the test of the two together lies with the book, which knows more",
-)];
-
 /// A test joins what it tests, so it lies with the one that knows more: tests
 /// keep the order of the roots too, but for the runner of compile-fail cases.
 #[test]
@@ -4328,13 +4320,7 @@ fn a_package_s_tests_keep_the_order_of_the_roots() {
             .map(move |breach| format!("{from} [dev-dependencies]: {breach}"))
         })
         .collect::<BTreeSet<_>>();
-    assert_eq!(
-        found,
-        TESTS_ON_A_LATER_ROOT
-            .iter()
-            .map(|(edge, _)| (*edge).to_owned())
-            .collect()
-    );
+    assert_eq!(found, BTreeSet::new());
 }
 
 /// The image's maker names a chip's bootstrap by the chip's id alone, so only
@@ -8317,8 +8303,13 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
-        4,
+        3,
         BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/family/contracts/layout/src/statics.rs",
+        1,
+        "correct: what the statics' macros name in their caller",
     ),
     ("oer/src/print.rs", 1, BY_PUMP),
 ];
@@ -10579,12 +10570,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::disallowed_methods",
-        5,
-        "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
@@ -10604,8 +10589,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "unsafe_code",
-        2,
-        "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
+        7,
+        "a test stands in for the line / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
@@ -10670,8 +10655,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        6,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        7,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -10706,8 +10691,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         "unsafe_code",
-        1,
-        "the handshake is placed in internal SRAM",
+        2,
+        "the handshake is placed in internal SRAM / the hart's start admits every level",
     ),
     (
         "soc/espressif/family/platform/runtime/src/stacks.rs",

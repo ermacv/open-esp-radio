@@ -6,7 +6,7 @@ use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 use crate::{Failure, Fault};
 use oer_portable_memory_placement::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
-    Entry, SourceNumber,
+    Entry, Here, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
 };
 use oer_soc_espressif_family_platform_runtime::Hart;
@@ -34,9 +34,9 @@ struct WorkPending([AtomicU8; SOFTWARE_INTERRUPT_COUNT]);
 // `u8` (its documented guarantee). Zero means a clear wake flag.
 unsafe impl bytemuck::Zeroable for WorkPending {}
 
-oer_portable_memory_placement::zeroed_static! {
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// Placement: critical SRAM, where the executor's interrupt context reads it.
-    static WORK_PENDING: WorkPending = zeroed in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "executor");
+    static WORK_PENDING: WorkPending = zeroed in critical_bss "executor";
 }
 
 /// The core that claimed each executor, [`UNASSIGNED_CORE`] before its start.
@@ -295,7 +295,8 @@ pub struct ThreadContext<const SWI: u8>(());
 
 #[expect(unsafe_code, reason = "the executor's signal context contract")]
 // SAFETY: signal_context is true only during this executor's polling
-// handler on its claimed hart. running_context() excludes preempting
+// handler on its claimed hart: a round runs under its entry's witness alone
+// (`Round::enter`). running_context() excludes preempting
 // higher-level handlers and other harts; the handler cannot reenter itself.
 // Each concrete SWI type therefore admits one non-concurrent memory context.
 unsafe impl<const SWI: u8> ExecutionContext for InterruptContext<SWI> {
@@ -493,35 +494,33 @@ pub fn wake_handler<
 /// type, never constructed.
 pub struct Round<T>(PhantomData<fn() -> T>);
 
-impl<T, P> oer_soc_espressif_family_interrupt_table::ExecutorHandler<P> for Round<T>
+impl<T, E> oer_soc_espressif_family_interrupt_table::ExecutorHandler<E> for Round<T>
 where
     T: Tasks<Mode = InterruptMode>,
     T::Binding: Binding,
-    P: oer_soc_espressif_family_interrupt_table::InterruptSource,
+    E: Entry<Part: oer_soc_espressif_family_interrupt_table::InterruptSource>,
 {
-    fn handle(part: &mut P) {
-        interrupt_handler::<T, P>(part);
+    /// The witness says that `E`'s vector makes this call. `E` holds the
+    /// source of the executor's software interrupt, checked at build, and a
+    /// table lists a source once: `E` is the entry
+    /// [`InterruptExecutor::start`] binds, on the hart that claimed the
+    /// executor.
+    fn enter(_: Here<'_, E>) {
+        let swi = const {
+            let Some(swi) = SoftwareInterrupt::from_index(T::EXECUTOR) else {
+                panic!("software interrupt is out of range")
+            };
+            if !<E::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE
+                .is(software_interrupt_source::<PortOf<T::Binding>>(swi))
+            {
+                panic!("the entry is another executor's software interrupt")
+            }
+            swi
+        };
+        // The line is lowered before the round takes its work: a pend during
+        // the round raises it again and runs another round.
+        serve_interrupt::<T::Binding, _>(swi, || round::<T::Binding, T>(swi));
     }
-}
-
-/// One run of the handler of the interrupt-mode executor of the tasks `T`.
-fn interrupt_handler<
-    T: Tasks<Mode = InterruptMode>,
-    P: oer_soc_espressif_family_interrupt_table::InterruptSource,
->(
-    _: &mut P,
-) where
-    T::Binding: Binding,
-{
-    let swi = const {
-        match SoftwareInterrupt::from_index(T::EXECUTOR) {
-            Some(swi) => swi,
-            None => panic!("software interrupt is out of range"),
-        }
-    };
-    // The line is lowered before the round takes its work: a pend during the
-    // round raises it again and runs another round.
-    serve_interrupt::<T::Binding, _>(swi, || round::<T::Binding, T>(swi));
 }
 
 /// One round of the interrupt-mode executor `swi`.

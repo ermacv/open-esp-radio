@@ -211,7 +211,7 @@ only for code proved neutral.
 
 | Word | Meaning |
 | --- | --- |
-| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose fields name other blocks of it (a clock and reset keeper, the pad mux), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the family's register vocabulary, `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
+| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose fields name other blocks of it (a clock and reset keeper, the pad mux), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the facts (the chip's `knowledge`, the family's register vocabulary), `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
 | `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
@@ -273,10 +273,6 @@ product package takes either only as a dev-dependency.
 
 ## Known deviations
 
-- The test of the data plane with a chip's transmit book lies with the plane:
-  `protocols/ieee80211/core/datapath` has a dev-dependency on
-  `soc/espressif/family/radio/ieee80211/transmit-book`, which knows more. It goes
-  to the book.
 - `portable/` names an executor in three places: its clock (`time/embassy`),
   which goes to the executor with the image's composition; the contexts and the
   signal an executor lends (`context_cell`, `execution_context` and `signal` of
@@ -299,6 +295,6 @@ product package takes either only as a dev-dependency.
   `system::boot` and `radio::ieee80211`, until the boot's sequence and the Wi-Fi
   engine's life leave the HAL.
 
-The layer tests hold the first, the roles and the HAL's files each in a list of
-its own, with what ends it, that only shrinks. No normal dependency is outside
+The layer tests hold the roles and the HAL's files each in a list of its own,
+with what ends it, that only shrinks. No normal dependency is outside
 its role, and no package of the family depends on a chip's.

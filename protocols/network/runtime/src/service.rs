@@ -1,6 +1,7 @@
 //! The task that owns the core.
 
 use core::future::poll_fn;
+use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll};
 
@@ -12,9 +13,9 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_core::{
-    Broken, CommandId, CommandState, Connects, Count, Ends, Evicted, Eviction, Group, GroupsFull,
-    Intake, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused,
-    Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
+    Broken, CommandId, CommandState, Connects, CoreBrand, Count, Ends, Evicted, Eviction, Group,
+    GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer,
+    NoTcp, OpenRefused, Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -374,6 +375,25 @@ enum Delivery {
     Abandoned,
 }
 
+/// What a service is made of, for [`Service::place`].
+pub struct Opening<'a, 'm, B, const SIZE: usize, const BLOCKS: usize, P, S, X, L, D, K> {
+    /// The right to the brand's core, and its one pool.
+    pub brand: CoreBrand<B>,
+    pub pool: Pool<'m, B, SIZE, BLOCKS>,
+    pub interface: Interface<S>,
+    pub port: P,
+    /// The table of connections: [`NoTcp`] for none.
+    pub tcp: X,
+    pub memory: MemoryPolicy,
+    pub stop: Receiver<'a, (), 1>,
+    /// The local producer, a [`Producer`]: `()` for none.
+    pub producer: L,
+    /// `()` for none.
+    pub diagnostics: D,
+    /// The service's ends of the TCP seats ([`Seats::open`]): `()` for none.
+    pub seats: K,
+}
+
 /// The network's task. `L` is its local producer: `()` for none, at no
 /// cost, or a [`Producer`] ([`Service::with_producer`]). `D` are its
 /// switchable diagnostics: `()` for none, at no cost, or an image's
@@ -508,11 +528,8 @@ impl<
         Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
     >
 {
-    /// As [`Self::new`], with the seats of `seats`, whose connections lie in
-    /// `owner`'s table: they are the applications', and each has the share
-    /// plan `W` gives it, whose blocks `kept` proves the pool keeps. That the
-    /// plan is within the lanes is known when this compiles, as that it is
-    /// within the table was before ([`Kept::of`](crate::Kept::of)).
+    /// As [`Self::new`], with the seats of `seats` ([`Seats::open`]), whose
+    /// connections lie in `owner`'s table.
     ///
     /// The type says nothing of how many there are, so an image's networks
     /// are of one, and its code there once: with
@@ -539,9 +556,7 @@ impl<
         kept: Kept<B, W, SEATS>,
         seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
     ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
-        // The proof is used up: the blocks it kept are these seats'.
-        let Kept { .. } = kept;
-        let (seats, given) = Seats::new::<W, SEATS>(seats);
+        let (seats, given) = Seats::open(kept, seats);
         (Self::build(owner, memory, stop, (), seats), given)
     }
 
@@ -853,6 +868,70 @@ impl<
         K,
     >
 {
+    /// The service of `opening`, made in `place`, where it stays: an image's, in
+    /// a static, whose task runs it for good. Who will retire one makes it by
+    /// value ([`Self::new`]).
+    ///
+    /// It is the executor's it was made for: neither it nor a reference to it
+    /// goes to another.
+    ///
+    /// ```compile_fail,E0277
+    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
+    /// use oer_protocols_network_core::{First, ImageNetwork};
+    /// use oer_protocols_network_runtime::Service;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<First>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// fn takes<T: Send>() {}
+    /// fn task<P: FramePort + FrameSource<Held: Send> + Send + 'static>() {
+    ///     takes::<&'static mut Net<P>>();
+    /// }
+    /// ```
+    ///
+    /// Its own executor takes it:
+    ///
+    /// ```
+    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
+    /// use oer_protocols_network_core::{First, ImageNetwork};
+    /// use oer_protocols_network_runtime::Service;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<First>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// fn takes<T>() {}
+    /// fn task<P: FramePort + FrameSource<Held: Send> + Send + 'static>() {
+    ///     takes::<&'static mut Net<P>>();
+    /// }
+    /// ```
+    #[inline]
+    pub fn place<'p>(
+        place: &'p mut MaybeUninit<Self>,
+        opening: Opening<'a, 'm, B, SIZE, BLOCKS, P, S, X, L, D, K>,
+    ) -> &'p mut Self {
+        let Opening {
+            brand,
+            pool,
+            interface,
+            port,
+            tcp,
+            memory,
+            stop,
+            producer,
+            diagnostics,
+            seats,
+        } = opening;
+        place.write(Self {
+            owner: NetworkOwner::with_tcp(brand, interface, pool, port, tcp),
+            seats,
+            bound: [const { None }; SOCKETS],
+            stop,
+            ended: None,
+            next_block: 0,
+            memory,
+            pressure_at: None,
+            adopted: [const { None }; SOCKETS],
+            returns: None,
+            local: producer,
+            watch: None,
+            diagnostics,
+        })
+    }
+
     /// Take blocks home through `returns`, for as long as this service holds
     /// the pool.
     ///

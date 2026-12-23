@@ -127,11 +127,9 @@ receive candidates commit only after authentication.
 
 The planner holds no frame bytes. The caller encodes each MPDU's sequence
 number and reserves its CCMP PN with the key's unique `ccmp::CcmpTxPacketNumber`.
-`InstalledCcmpTxKey::install` pairs a `SoftwareCcmpKey`, key material
-moved into its software owner (an ESP-NOW peer), with a new allocator, and
-`replace_key` replaces that material without restarting its numbers; a
-key's `packet_numbers` hands out a fresh MPDU's number.
-The allocator has no public constructor or continuation/reset API.
+An allocator is a new key's (`CcmpTxPacketNumber::of_new_key`), made as the
+key is installed and kept with it: whoever holds the installed key holds its
+numbers. There is no continuation or reset API.
 The backend formats that supplied PN at the first protected transmission;
 a retransmission sends the same MPDU and keeps both. `allocate_batch`
 reserves all fresh subframe numbers atomically before an aggregate handoff. The

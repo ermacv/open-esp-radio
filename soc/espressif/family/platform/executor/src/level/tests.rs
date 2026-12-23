@@ -28,6 +28,14 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
 /// The pend a level waker of the tests' binding stores.
 pub(crate) type TestPend = FakeTaskPend;
 
+/// The task's line entered: the tests stand in for the hardware.
+#[expect(unsafe_code, reason = "a test stands in for the line")]
+fn entered() {
+    use oer_soc_espressif_family_interrupt_table::Entry as _;
+    // SAFETY: the tests hold the line's lock and enter it once at a time.
+    unsafe { TaskToken::PROOF.vector().enter() }
+}
+
 /// The hart the tests' level wakes run on: 0 unless a test says another.
 static HART: AtomicUsize = AtomicUsize::new(0);
 
@@ -135,7 +143,7 @@ impl Line {
             if self.bits.enabled == Bit::Set && self.bits.pended == Bit::Set {
                 self.bits.pended = Bit::Clear;
                 self.entries += 1;
-                TaskToken::__handler();
+                entered();
             } else if write.is_none() {
                 return;
             }
@@ -238,7 +246,7 @@ fn the_end_is_not_given_before_the_future_returns() {
     model.bits.enabled = Bit::Set;
     let writes: Vec<_> = model.log.lock().unwrap()[model.read..].to_vec();
     model.read += writes.len();
-    TaskToken::__handler();
+    entered();
     assert!(end_of(&mut line).is_none(), "the future is still pending");
     model.run();
     let (ended, _output) = end_of(&mut line).expect("ended");

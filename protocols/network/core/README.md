@@ -588,13 +588,17 @@ place stays free beside it, or into an empty queue, so the last place is a datag
 finds none is counted (`NetEvent::ReceiveFull`). One equal to a word that waits is not laid
 twice. A local producer's socket has no receiver: its word is asked for (`next_undelivered`).
 
-A brand is made by its scope, `with_local_network`, which gives the one right to
-claim it (`NetworkClaim`, neither `Copy` nor `Clone`). `claim` takes that right and
+A brand's one right (`NetworkClaim`, neither `Copy` nor `Clone`) comes from one of two
+places. `with_local_network` gives a scope one, whose brand lives as long as the scope: a
+test's. An image's storage lies in statics, so its networks are numbered in their types,
+`ImageNetwork<First>` and the `Next`, and `ImageNetworks` gives the right of each once, by
+consuming itself. `claim` takes that right and
 cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one
 table of connections too. Blocks are values lent
 from that pool, and they and every handle carry the brand, invariantly, so another
-network's value does not compile. A brand lives as long as its scope. A block
-always has its place in its pool. A socket has `CREDITS` command places and a place of its own for its
+network's value does not compile. A block
+always has its place in its pool. A place (`BlockPlace`) holds nothing until the pool makes
+the block in it, so an array of places costs neither the flash nor a stack. A socket has `CREDITS` command places and a place of its own for its
 close. A place frees when its command finished and its result was read or its
 observer dropped; a dropped observer alone frees nothing, so a late end never
 reaches a later command.

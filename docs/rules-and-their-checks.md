@@ -28,7 +28,7 @@ fails it, and so does a stale entry.
 | No compatibility layers | `layers.rs` `compatibility_layers_are_listed_and_only_shrink`: a renamed re-export (`pub use … as …`), `deprecated` and `serde(default)`/`serde(alias)` in product code, listed in `COMPATIBILITY`, which only shrinks | build |
 | | Any other shape of a layer kept for old callers | review |
 | Chip ownership | `platform_crates.rs`: no `esp-*` package in the workspace, the lock or a manifest but `espflash`'s two, on which no other package depends; `espflash` a host tool only | build |
-| | `layers.rs` (`pac_authority`): only the HAL, the `ip` blocks, the timer facts and the receive-ring probes depend on the PAC; a driver on `ip` for its tests alone | build |
+| | `layers.rs` (`pac_authority`): only the HAL, the chip's `ip` blocks, its models and three probes (the timer facts, the receive ring's, the case C sender) depend on the PAC; a driver on `ip` for its tests alone | build |
 | | `clippy.toml` bans `oer_portable_machine_mmio::assume_owned`; the PAC's root claim and `Root::take` are types | build |
 | Compile time first | The const checks themselves; the UI tests under the crates' `tests/ui/` fail when a refused value builds | build |
 | | Lints: `meta_variable_misuse`, `mixed_read_write_in_expression` | build |
@@ -84,7 +84,9 @@ fails it, and so does a stale entry.
 | | The quarantines left: a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
-| | That a site lies with the value whose private fields it relies on, that a mechanism is written once, and that safe code cannot break it | review |
+| | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/trusted_types.rs` | build |
+| | That no other way is open, that a site lies with the value whose private fields it relies on, and that a mechanism is written once | review |
+| | That a change brings no `unsafe` into the tests of a package that is not listed (the layer test reads the roots of libraries and programs), and that the owner alone adds a package to the list | review |
 | | That a move raises no total, and what new `unsafe` replaces | review |
 | Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level | build |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |

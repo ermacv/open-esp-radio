@@ -1286,7 +1286,6 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                 security,
                 legacy_rate,
                 ht_capabilities,
-                qos,
                 preamble,
             } => {
                 let facts = legacy_rate.map(|legacy_rate| ClientFacts {
@@ -1296,7 +1295,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                         None => ClientFormat::NonHt,
                         Some(ht) => ClientFormat::Ht(ht),
                     },
-                    qos,
+                    qos: asked.wmm.qos(),
                 });
                 door.receive_association(now, peer, asked, &security, facts, lent.random)
             }

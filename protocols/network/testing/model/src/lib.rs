@@ -20,13 +20,13 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use oer_portable_time_values::Instant;
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
     EthernetFrameView, FramePort, FrameSource, PortWakes, Unpublished,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::Ipv4Header;
 use oer_protocols_network_wire::transport::UdpHeader;
 

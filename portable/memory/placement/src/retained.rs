@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use bytemuck::AnyBitPattern;
 
 /// The storage of one [`RetainedCell`], which the cell's static places in the
-/// retained region. Only [`retained_static!`](crate::retained_static) creates
+/// retained region: the platform's macro, which names the sections, creates
 /// one.
 #[doc(hidden)]
 pub struct RetainedStorage<T>(UnsafeCell<T>);
@@ -51,7 +51,7 @@ impl<T: AnyBitPattern> RetainedCell<T> {
     /// # Safety
     ///
     /// No other cell refers to `storage` or `held`, and `held` is false at
-    /// every boot: [`retained_static!`](crate::retained_static) defines both
+    /// every boot: the platform's macro defines both
     /// for its cell alone, `held` in zeroed memory.
     #[doc(hidden)]
     pub const unsafe fn __new(
@@ -110,29 +110,6 @@ impl<T> Drop for RetainedGuard<'_, T> {
     }
 }
 
-/// Define a [`RetainedCell`] static whose record lives in `$section`, a
-/// NOLOAD reset-retained section, and whose claim lives in `$held`, a
-/// section every boot zeroes; the platform's own macro names both, so that a
-/// fatal path reaches them without a cache.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __retained_static {
-    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, in $section:expr, held in $held:expr;) => {
-        $(#[$attribute])*
-        $vis static $name: $crate::retained::RetainedCell<$ty> = {
-            #[unsafe(link_section = $section)]
-            static STORAGE: $crate::retained::RetainedStorage<$ty> =
-                $crate::retained::RetainedStorage::new();
-            #[unsafe(link_section = $held)]
-            static HELD: ::core::sync::atomic::AtomicBool =
-                ::core::sync::atomic::AtomicBool::new(false);
-            // SAFETY: `STORAGE` and `HELD` are this block's own statics, and
-            // `HELD`, false at zero, is in a section every boot zeroes.
-            unsafe { $crate::retained::RetainedCell::__new(&STORAGE, &HELD) }
-        };
-    };
-}
-
 #[cfg(test)]
 mod tests {
     #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
@@ -142,15 +119,22 @@ mod tests {
         bytes: [u8; 4],
     }
 
-    crate::__retained_static! {
-        static CELL: Record, in ".data.retained_test", held in ".bss.retained_test";
+    /// A cell over statics of its own.
+    macro_rules! retained {
+        ($name:ident) => {
+            static $name: super::RetainedCell<Record> = {
+                static STORAGE: super::RetainedStorage<Record> = super::RetainedStorage::new();
+                static HELD: core::sync::atomic::AtomicBool =
+                    core::sync::atomic::AtomicBool::new(false);
+                // SAFETY: both are this block's own, `HELD` false at the
+                // process's start.
+                unsafe { super::RetainedCell::__new(&STORAGE, &HELD) }
+            };
+        };
     }
-    crate::__retained_static! {
-        static RING: Record, in ".data.retained_test", held in ".bss.retained_test";
-    }
-    crate::__retained_static! {
-        static FAULT: Record, in ".data.retained_test", held in ".bss.retained_test";
-    }
+    retained!(CELL);
+    retained!(RING);
+    retained!(FAULT);
 
     #[test]
     fn one_holder_at_a_time_and_the_record_stays() {

@@ -20,8 +20,8 @@ built tree ([oer](../oer/README.md)), and the port's two sides (`NetDevice`,
 `OwnedTransmit`) are implemented by the host tests alone. What a composition
 gives an instance is what its types ask for:
 
-- the blocks (`BlockPlace`) and the right to their brand, which lives as long
-  as its scope (`with_local_network`);
+- the blocks (`BlockPlace`) and the right to their brand: a number in the type
+  that the network's statics name (`ImageNetwork`), whose right the image has once;
 - the lanes of each socket (`SocketLanes`, `LendingLanes`) and of each TCP
   seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and
   the numbers of blocks of each (`Plan`), the lane that
@@ -57,7 +57,7 @@ Two ends:
 | `oer-protocols-network-runtime` (`protocols/network/runtime`) | the core's task, its sockets, its TCP seats and its local producer, and `DevicePort`, whose frames carry the buffers' tickets and whose notices are the buffers' ends | protocol state, the port's implementation |
 | `oer-protocols-network-testing-model` (`protocols/network/testing/model`) | a host model of one shared medium with several peers, and the scenarios over the real stack (its [README](../protocols/network/testing/model/README.md)) | product code; no product package depends on it |
 | `oer-protocols-network-contracts-ethernet` (`protocols/network/contracts/ethernet`) | link state, frame and admission errors, the `NetDevice` contract, and `FramePort`, `FrameSource` and `OwnedTransmit`, the core's port | queues, allocator, executor, hardware |
-| `oer-protocols-network-wire` (`protocols/network/wire`) | Ethernet II, VLAN, IPv4, IPv6 and UDP header fields, TCP headers and options, IPv4 and IPv6 addresses; it depends on `oer-portable-values-wire` and the IEEE 802 wire alone | decisions about a packet, IEEE 802.11 formats |
+| `oer-protocols-network-wire` (`protocols/network/wire`) | VLAN, IPv4, IPv6 and UDP header fields, TCP headers and options, IPv4 and IPv6 addresses; it depends on `oer-portable-values-wire` and the IEEE 802 wire alone | decisions about a packet, IEEE 802.11 formats |
 | `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the requested WMM user priority of an outgoing frame from its VLAN PCP or IP DSCP | the final priority, which the station decides from its link |
 | the radio's side, which nothing composes today | VIF/peer generations, power-save eligibility, rate and retry state, BA sessions, DMA descriptors, physical credits, terminal TX receipts | sockets |
 

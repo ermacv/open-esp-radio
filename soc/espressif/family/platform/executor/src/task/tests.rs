@@ -29,11 +29,11 @@ fn pend(executor: u8) {
 pub struct TestBinding;
 
 /// The tests' one waker vtable.
-static TEST_VTABLE: RawWakerVTable = waker_vtable::<TestBinding>();
+static TEST_VTABLE: WakerVtable<TestBinding> = WakerVtable::new();
 
 impl Wakes for TestBinding {
     type LevelPend = crate::level::tests::TestPend;
-    fn vtable() -> &'static RawWakerVTable {
+    fn vtable() -> &'static WakerVtable<Self> {
         &TEST_VTABLE
     }
     fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {

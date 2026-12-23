@@ -810,10 +810,10 @@ where
             // SAFETY: a `Frame` is made only by the copy atoms, over a unit
             // the order made from a cursor read of this service
             // (`Completed`): its descriptors lie at or before the `LAST` the
-            // walker reported then, and the order re-arms none of them before
-            // the copy returns (its re-arm is the next atom it calls): the
-            // walker completed them and does not write their buffers
-            // meanwhile (`HW_RX_CHAIN_LAPS_20261117`).
+            // walker reported then, so it does not write their buffers
+            // meanwhile (`HW_RX_CHAIN_LAPS_20261117`). They are lent, by the
+            // ring's own indices, until the re-arm the order calls next, and
+            // no handle of them exists.
             let quiet = unsafe { Quiet::assume(lent, span) };
             self.arena.inspect(&quiet, |handle| {
                 let floor: [u8; 64] = self.arena.floor(handle).copy();

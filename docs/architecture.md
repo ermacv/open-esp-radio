@@ -533,9 +533,10 @@ to their end at each entry.
   shared part each hart reaches as its own), which takes the proof that the
   code runs on that hart, `oer_portable_machine_riscv::OnHart<H>`: zero-sized,
   neither `Send` nor `Sync`, made only where the hart is known. A hart's
-  controller and its executor take it once, by reading `mhartid`
-  (`OnHart::check`); two know it by construction and promise it (`unsafe`
-  `OnHart::assume`): the runtime's hand-off, whose `Hart<H>` never leaves the
+  controller takes it once, as it is made, by reading `mhartid`
+  (`OnHart::check`), and so does the executor at each wake of a level's task that
+  holds no proof (a waker carries one word); two know it by construction and
+  promise it (`unsafe` `OnHart::assume`): the runtime's hand-off, whose `Hart<H>` never leaves the
   hart, and an entry's vector, which gives it to its handler through the
   witness of the call (`Here<'_, E>`, the build checking the entry's hart). A level task's pend (`Pend`) names its two
   raisers, an entry above it (a handler whose raise its witness proves, or
@@ -1636,10 +1637,10 @@ one-shot fault on a real path under `oer_fault_injection`, which changes nothing
 else, so an image that measures can carry it; neither is an observer. Only
 `cargo fw` sets these cfgs for an image declaring the corresponding class. Probe images (`cargo fw probe`) are built
 over the production crates as they are: a probe may use an API of any level and
-`unsafe` of its own, and production holds nothing for it, no `cfg(oer_probe)`,
-probe constructor or probe module. The HAL may expose typed access to registers
-that production does not use, on the owner that already holds them; such access
-grants nothing the owner's partition does not hold.
+`unsafe` of its own, and production has no `cfg(oer_probe)`, probe constructor or
+probe module. An owner in production may give a reading that a probe alone uses
+(typed access to registers in the HAL, a register's whole word for a record, what
+the PHY's hardware holds); it grants nothing the owner's partition does not hold.
 A probe's observation needs do not justify generalizing driver
 attachment, lifecycle or retirement APIs.
 

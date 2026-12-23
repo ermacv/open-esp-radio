@@ -564,7 +564,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             let text = self.aliases.get(&text).cloned().unwrap_or(text);
             if self.image_panic_scope() && panic_macro(&text) {
                 self.add(name.ident.span(), "panic-macro", &name.ident);
-            } else if ["retained_static", "__retained_static"].contains(&text.as_str()) {
+            } else if text == "retained_static" {
                 self.add(name.ident.span(), "retained-slot", &name.ident);
             } else if ["entry", "panic_handler", "__exception_handler"].contains(&text.as_str()) {
                 self.add(name.ident.span(), "terminal-binding", &name.ident);

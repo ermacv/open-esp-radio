@@ -51,6 +51,7 @@ use core::{
     future::Future,
     marker::PhantomData,
     pin::Pin,
+    sync::atomic::{Ordering, compiler_fence},
     task::{Context, Poll, RawWaker, Waker},
 };
 
@@ -61,7 +62,7 @@ use oer_soc_espressif_family_interrupt_table::{
 mod place;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::{Duration, Instant};
-use place::{LevelEnded, LevelIdle, LevelOwner};
+use place::LevelOwner;
 
 use crate::Given;
 use crate::task::{PollBoundary, Wakes};
@@ -69,41 +70,7 @@ use crate::task::{PollBoundary, Wakes};
 mod next_entry;
 pub use next_entry::NextEntry;
 
-pub use place::LevelPlace;
-
-/// The place of level task `H`.
-pub type PlaceOf<H> = LevelPlace<
-    <H as LevelHost>::Start,
-    <H as LevelHost>::Future<'static>,
-    <H as LevelHost>::Output,
-    <<H as LevelHost>::Binding as Wakes>::LevelPend,
->;
-type OwnerOf<H> = LevelOwner<
-    <H as LevelHost>::Start,
-    <H as LevelHost>::Future<'static>,
-    <H as LevelHost>::Output,
-    <<H as LevelHost>::Binding as Wakes>::LevelPend,
->;
-
-/// The proof that level task `H`'s place is at rest, its line disabled and
-/// its pending byte cleared: made by the bind and by a retirement, taken by
-/// a start. Zero-sized; neither `Copy` nor `Clone`.
-pub type Resting<H> = LevelIdle<
-    <H as LevelHost>::Start,
-    <H as LevelHost>::Future<'static>,
-    <H as LevelHost>::Output,
-    <<H as LevelHost>::Binding as Wakes>::LevelPend,
->;
-
-/// The proof that level task `H`'s future returned and its output was
-/// taken: made only by [`LevelLine::ended`]. Zero-sized; neither `Copy` nor
-/// `Clone`.
-pub type Ended<H> = LevelEnded<
-    <H as LevelHost>::Start,
-    <H as LevelHost>::Future<'static>,
-    <H as LevelHost>::Output,
-    <<H as LevelHost>::Binding as Wakes>::LevelPend,
->;
+pub use place::{Ended, LevelPlace, Resting};
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
 /// entry, its binding, its start, future and output, and its place.
@@ -118,8 +85,8 @@ pub trait LevelHost: Sized + 'static {
     type Future<'a>: Future<Output = Self::Output>;
     /// What the task returns: it crosses from the entry to the owner.
     type Output: Send + 'static;
-    /// The task's place.
-    fn place() -> &'static PlaceOf<Self>;
+    /// The task's place, of a type no other host has.
+    fn place() -> &'static LevelPlace<Self>;
     /// The task's future around its start's handle, and from its own level, which the entry
     /// makes from its proof of the hart when it makes the future: the future
     /// keeps it.
@@ -130,7 +97,7 @@ pub trait LevelHost: Sized + 'static {
 /// `K` and its pend. Made once by the bind; it stays in its owner's place,
 /// and every transition takes it by `&mut`.
 pub struct LevelLine<H: LevelHost, K> {
-    place: OwnerOf<H>,
+    place: LevelOwner<H>,
     control: K,
     pend: <H::Binding as Wakes>::LevelPend,
 }
@@ -156,8 +123,9 @@ where
     T: oer_soc_espressif_family_interrupt_table::Table,
 {
     let (bound, pend, control) = router.bind_task_line(token);
-    // SAFETY: the bind consumed the entry's token, so this is the place's
-    // one bind; no other operation on it ran before: the entry runs only
+    // SAFETY: the place's type is its host's, and the bind consumed the
+    // host's entry's token, one an image: this is the place's one bind. No
+    // other operation on it ran before: the entry runs only
     // with its line enabled, which only a start through the `LevelLine` this
     // gives does, and a level waker exists only from an entry.
     let (place, resting) = unsafe { H::place().bind(pend.clone()) };
@@ -178,6 +146,11 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     /// Refuses nothing.
     pub fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) {
         self.place.start(resting, start);
+        // The entry reads the start on this hart, from the line's enabling on:
+        // the volatile store below orders no plain write by itself.
+        // ORDERING: SeqCst: the start's writes stay before the enabling store;
+        // one hart runs both sides, so the compiler alone is held.
+        compiler_fence(Ordering::SeqCst);
         self.control.enable(hart);
         self.pend.pend(hart);
     }
@@ -202,6 +175,9 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     pub fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {
         self.control.disable(hart);
         self.control.clear(hart);
+        // ORDERING: SeqCst: the place's writes at rest stay after the store
+        // that disabled the line, as `start`'s stay before the enabling one.
+        compiler_fence(Ordering::SeqCst);
         // SAFETY: the line is disabled by the store above, made by its
         // holder on its hart, where the owner runs below the entry: no entry
         // runs now or until the next start enables it.
@@ -282,7 +258,8 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     let mut context = Context::from_waker(&waker);
     // SAFETY: the line's entry's call: `enter` takes the `Here` that only
     // the vector of `H::Entry`'s line makes, which runs only after the bind
-    // (the line is disabled until a start).
+    // (the line is disabled until a start). Should the host answer another
+    // place than the bound one, that place is empty, and the call does nothing.
     unsafe {
         place.enter(
             |start| H::make(start, OwnLevel::new(hart)),
@@ -294,10 +271,10 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
 /// The level waker of the task whose pend slot's address is `data`, its
 /// vtable the binding's one.
 fn level_waker<W: Wakes>(data: *const ()) -> Waker {
-    // SAFETY: the binding's one vtable keeps the `RawWaker` contract for
+    // SAFETY: the binding's one vtable, its own by its type, keeps the `RawWaker` contract for
     // this data: clone copies the address, drop does nothing, and wake reads
     // the `'static` slot ([`wake_level`]).
-    unsafe { Waker::from_raw(RawWaker::new(data, W::vtable())) }
+    unsafe { Waker::from_raw(RawWaker::new(data, W::vtable().functions())) }
 }
 
 /// The level kind of the one vtable's wake: pend the line whose pend slot
@@ -561,13 +538,9 @@ macro_rules! level_task {
             type Start = $start;
             type Future<$life> = $future;
             type Output = $output;
-            fn place() -> &'static $crate::level::PlaceOf<Self> {
-                static PLACE: $crate::level::LevelPlace<
-                    $start,
-                    <$host as $crate::level::LevelHost>::Future<'static>,
-                    $output,
-                    <$binding as $crate::task::Wakes>::LevelPend,
-                > = $crate::level::LevelPlace::new();
+            fn place() -> &'static $crate::level::LevelPlace<Self> {
+                static PLACE: $crate::level::LevelPlace<$host> =
+                    $crate::level::LevelPlace::new();
                 &PLACE
             }
             fn make<$life>(

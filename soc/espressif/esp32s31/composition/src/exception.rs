@@ -54,7 +54,7 @@ const STOPPED: u32 = 1 << 0;
 /// [`Payload::flags`]: the trap is an interrupt and `vector` is its line.
 const INTERRUPT: u32 = 1 << 1;
 
-oer_soc_espressif_family_platform_runtime::retained_static! {
+oer_soc_espressif_family_contracts_layout::retained_static! {
     /// The exception's observations. The fatal path takes it without
     /// waiting: while the other hart records its own failure, this one's is
     /// skipped.

@@ -37,3 +37,6 @@ impl VlanTag {
         Ok((Self { tci, ether_type }, reader.remaining()))
     }
 }
+
+#[cfg(test)]
+mod tests;

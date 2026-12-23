@@ -49,65 +49,6 @@ pub enum CcmpTxPacketNumberError {
     Exhausted,
 }
 
-/// A transmit key and its unique PN owner. Construction installs the key,
-/// through the lower-MAC port or into its software owner; an existing key
-/// cannot be paired with a fresh counter. Removal consumes this wrapper.
-pub struct InstalledCcmpTxKey<K> {
-    key: K,
-    packet_numbers: CcmpTxPacketNumber,
-}
-
-impl<K> InstalledCcmpTxKey<K> {
-    pub const fn key(&self) -> &K {
-        &self.key
-    }
-    /// The key's packet numbers, to read: the last handed out, the step,
-    /// whether one more is available.
-    pub const fn packet_numbers(&self) -> &CcmpTxPacketNumber {
-        &self.packet_numbers
-    }
-
-    /// Hand out the packet number of the next MPDU this key protects: the
-    /// one door that spends a number.
-    ///
-    /// # Errors
-    ///
-    /// The key's numbers are spent; nothing was handed out.
-    pub fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
-        self.packet_numbers.allocate()
-    }
-    pub fn into_key(self) -> K {
-        self.key
-    }
-
-    /// Whether one more MPDU can be numbered: nothing is drawn.
-    pub fn can_number(&self) -> bool {
-        self.packet_numbers.available()
-    }
-}
-
-/// Key material whose only owner is software: installing it means moving it
-/// into that owner, as the ESP-NOW peer table owns its peers' local master
-/// keys.
-pub trait SoftwareCcmpKey {}
-
-impl<K: SoftwareCcmpKey> InstalledCcmpTxKey<K> {
-    /// Move new key material into its software owner together with a new
-    /// PN allocator.
-    pub const fn install(key: K, step: CcmpPacketNumberStep) -> Self {
-        Self {
-            key,
-            packet_numbers: CcmpTxPacketNumber::new(step),
-        }
-    }
-
-    /// Replace the key material and keep numbering after the last PN handed
-    /// out, so the same key bytes supplied again never repeat a nonce.
-    pub fn replace_key(&mut self, key: K) -> K {
-        core::mem::replace(&mut self.key, key)
-    }
-}
-
 /// The unique allocator of one installed key's transmit packet numbers.
 ///
 /// A new key has emitted no PN; its first MPDU carries `step`. Each call
@@ -122,7 +63,10 @@ pub struct CcmpTxPacketNumber {
 }
 
 impl CcmpTxPacketNumber {
-    const fn new(step: CcmpPacketNumberStep) -> Self {
+    /// The numbers of a key as it is installed, which protected nothing yet.
+    /// They live with the installation: a key installed again under fresh
+    /// numbers would repeat a nonce.
+    pub const fn of_new_key(step: CcmpPacketNumberStep) -> Self {
         Self {
             last: CcmpPacketNumber::ZERO,
             step,
@@ -135,6 +79,18 @@ impl CcmpTxPacketNumber {
     #[cfg(test)]
     const fn continuing_after(step: CcmpPacketNumberStep, last: CcmpPacketNumber) -> Self {
         Self { last, step }
+    }
+
+    /// Every number is spent, for the suite of a crate above that asks what a
+    /// key does then. Nothing can be drawn after it, so it repeats no number.
+    #[cfg(feature = "test-support")]
+    pub const fn exhaust(&mut self) {
+        use oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX;
+        const LAST: CcmpPacketNumber = match CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX) {
+            Some(last) => last,
+            None => panic!("the largest packet number fits its field"),
+        };
+        self.last = LAST;
     }
 
     /// The last PN handed out; zero before the first.
@@ -153,8 +109,13 @@ impl CcmpTxPacketNumber {
         advance(self.last, u64::from(self.step.get())).is_ok()
     }
 
-    /// Allocate the PN of the next MPDU.
-    fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
+    /// Hand out the PN of the next MPDU this key protects: the one door that
+    /// spends a number.
+    ///
+    /// # Errors
+    ///
+    /// The key's numbers are spent; nothing was handed out.
+    pub fn allocate(&mut self) -> Result<CcmpPacketNumber, CcmpTxPacketNumberError> {
         let next = advance(self.last, u64::from(self.step.get()))
             .map_err(|_| CcmpTxPacketNumberError::Exhausted)?;
         self.last = next;
