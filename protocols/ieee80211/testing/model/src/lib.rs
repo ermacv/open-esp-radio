@@ -54,7 +54,8 @@ use std::rc::Rc;
 use std::vec::Vec;
 
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::{Index, Length};
+use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
@@ -160,6 +161,20 @@ impl Ieee80211Capabilities for ModelCaps {
 /// The subframes of one aggregate the model sends.
 pub const MODEL_MAX_SUBFRAMES: u8 = 32;
 /// The model's staging places.
+///
+/// A port has at most the contract's places, a bit each of a round's sets: one of
+/// more does not build.
+///
+/// ```compile_fail,E0080
+/// use oer_portable_time_values::Instant;
+/// use oer_protocols_ieee80211_contracts_lower_mac::{PLACES, Round};
+/// use oer_protocols_ieee80211_testing_model::{ModelPort, StationModel};
+/// fn round(port: &mut ModelPort<'static, StationModel, { PLACES + 1 }>, now: Instant) {
+///     let _ = Round::open(port, now).close();
+/// }
+/// // Instantiated, so its check runs.
+/// let _: fn(&mut ModelPort<'static, StationModel, { PLACES + 1 }>, Instant) = round;
+/// ```
 pub const MODEL_PLACES: usize = 8;
 /// The model's transmit buffers.
 pub const MODEL_TX_BUFFERS: usize = 32;
@@ -441,13 +456,6 @@ impl Parts {
     }
 }
 
-/// The places of the mask `bits`, in order.
-fn places_of(bits: u64) -> Vec<u8> {
-    (0..64_u8)
-        .filter(|place| bits & 1_u64.checked_shl(u32::from(*place)).unwrap_or(0) != 0)
-        .collect()
-}
-
 /// What the modelled hardware holds that a stop must take down: compared
 /// before a start and after its stop.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -637,12 +645,30 @@ pub enum Went {
     Aggregate,
 }
 
-/// A staged unit in its place.
+/// A staging place: the unit staged into it last, or a vacant one, and who has
+/// the place now.
 #[derive(Debug)]
-struct Unit {
+struct Place {
     staged: Staged<RxMeta>,
     bytes: Vec<u8>,
-    lent: bool,
+    is: PlaceIs,
+}
+
+/// Who has a staging place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PlaceIs {
+    /// The port, for the ring's next unit.
+    Free,
+    /// The round, or the engine that took its unit.
+    Staged,
+    /// The network.
+    Lent,
+}
+
+impl Place {
+    fn holds(&self) -> bool {
+        self.is != PlaceIs::Free
+    }
 }
 
 /// A unit lent to the network: its drop returns it to the model's ring.
@@ -698,7 +724,7 @@ pub struct ModelPort<
     /// The air of each queue.
     airs: ByCategory<Air>,
     ring: VecDeque<(Vec<u8>, RxMeta)>,
-    places: Vec<Option<Unit>>,
+    places: [Place; PLACES],
     /// The staging places that hold a unit, for who watches without the port.
     held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
@@ -779,7 +805,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             fault: None,
             airs: ByCategory::from_fn(|_| Air::Ack),
             ring: VecDeque::new(),
-            places: (0..PLACES).map(|_| None).collect(),
+            places: core::array::from_fn(|_| Place {
+                staged: Staged::vacant(RxMeta::unavailable(channel.channel())),
+                bytes: Vec::new(),
+                is: PlaceIs::Free,
+            }),
             held: Rc::new(Cell::new(0)),
             frontier: PLACES,
             installed: Vec::new(),
@@ -832,7 +862,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     pub fn held_places(&self) -> Vec<u8> {
         (0_u8..)
             .zip(&self.places)
-            .filter_map(|(index, place)| place.as_ref().map(|_| index))
+            .filter_map(|(index, place)| place.holds().then_some(index))
             .collect()
     }
 
@@ -843,7 +873,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     /// The staging places that hold a unit: staged, taken or lent.
     pub fn places_held(&self) -> usize {
-        self.places.iter().filter(|place| place.is_some()).count()
+        self.places.iter().filter(|place| place.holds()).count()
     }
 
     /// [`Self::places_held`] as the port's last call left it, for a
@@ -855,9 +885,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// The bytes of the unit at `place`, as the port holds them.
     pub fn place_bytes(&self, place: u8) -> Option<&[u8]> {
         self.places
-            .get(usize::from(place))?
-            .as_ref()
-            .map(|unit| unit.bytes.as_slice())
+            .get(usize::from(place))
+            .filter(|place| place.holds())
+            .map(|place| place.bytes.as_slice())
     }
 
     /// Land a received MPDU on the ring.
@@ -1006,8 +1036,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             lent: self
                 .places
                 .iter()
-                .flatten()
-                .filter(|unit| unit.lent)
+                .filter(|place| place.is == PlaceIs::Lent)
                 .count(),
             values: self.values,
         }
@@ -1064,8 +1093,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .iter()
             .map(|place| {
                 place
-                    .as_ref()
-                    .map(|unit| (unit.bytes.as_slice(), unit.lent))
+                    .holds()
+                    .then_some((place.bytes.as_slice(), place.is == PlaceIs::Lent))
             })
             .collect();
         let ring: Vec<&[u8]> = self
@@ -1238,8 +1267,30 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
+    /// The places of the mask `back` are free.
+    fn free(&mut self, back: u64) {
+        for at in Index::<PLACES>::every() {
+            if back & (1_u64 << at.get()) != 0 {
+                at.slot(&mut self.places).is = PlaceIs::Free;
+            }
+        }
+    }
+
+    /// The table's read of `place`, one that this port named: it made it of an
+    /// index of its own places, so the remainder is the index itself.
+    fn own(place: Index<PORT_PLACES>) -> Index<PLACES> {
+        Index::residue(place.get())
+    }
+
+    /// The first free place.
+    fn vacancy(&self) -> Option<Index<PLACES>> {
+        Index::every()
+            .into_iter()
+            .find(|at: &Index<PLACES>| !at.entry(&self.places).holds())
+    }
+
     fn free_places(&self) -> usize {
-        self.places.iter().filter(|place| place.is_none()).count()
+        self.places.iter().filter(|place| !place.holds()).count()
     }
 }
 /// The rate a publication goes at and the protection it goes behind: an
@@ -1448,13 +1499,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
 
     fn poll_units_home(&mut self, _cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
         self.call();
-        let returned = places_of(self.returns.replace(0));
-        for place in returned {
-            if let Some(slot) = self.places.get_mut(usize::from(place)) {
-                *slot = None;
-            }
-        }
-        if self.places.iter().flatten().any(|unit| unit.lent) {
+        let returned = self.returns.replace(0);
+        self.free(returned);
+        if self.places.iter().any(|place| place.is == PlaceIs::Lent) {
             Poll::Pending
         } else {
             Poll::Ready(self.key.units_home())
@@ -1464,7 +1511,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
         self.call();
         // After a retirement the state is the state after the install.
-        self.places.iter_mut().for_each(|place| *place = None);
+        self.free(u64::MAX);
         self.ring.clear();
         self.key.retire(stopped, units)
     }
@@ -1992,14 +2039,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_open(&mut self, _seal: &Sealed, _now: Instant) -> usize {
         self.call();
         self.counts.rounds = self.counts.rounds.saturating_add(1);
-        let returned = places_of(self.returns.replace(0));
-        for &place in &returned {
-            if let Some(slot) = self.places.get_mut(usize::from(place)) {
-                *slot = None;
-            }
-        }
+        let returned = self.returns.replace(0);
+        self.free(returned);
         self.held.set(self.places_held());
-        returned.len()
+        usize::try_from(returned.count_ones()).unwrap_or(0)
     }
 
     fn round_service(&mut self, _seal: &Sealed) -> StagedPlaces {
@@ -2009,7 +2052,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             // The place that saw the anomaly gives nothing until the stop.
             return staged;
         }
-        while let Some(free) = self.places.iter().position(Option::is_none) {
+        while let Some(free) = self.vacancy() {
             if staged.places().len() >= self.frontier {
                 break;
             }
@@ -2026,40 +2069,34 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 continue;
             };
-            // A port of the model has at most the contract's places.
-            let Ok(place) = oer_portable_values_bounded::Index::<
-                { oer_protocols_ieee80211_contracts_lower_mac::PLACES },
-            >::new(free) else {
-                break;
+            *free.slot(&mut self.places) = Place {
+                staged: Staged {
+                    head,
+                    meta,
+                    lendable: Some(Lendable::staged(_seal)),
+                },
+                bytes,
+                is: PlaceIs::Staged,
             };
-            if let Some(slot) = self.places.get_mut(free) {
-                *slot = Some(Unit {
-                    staged: Staged {
-                        head,
-                        meta,
-                        lendable: Some(Lendable::staged(_seal)),
-                    },
-                    bytes,
-                    lent: false,
-                });
-            }
-            staged.push(place);
+            staged.push(free.widen());
         }
         self.held.set(self.places_held());
         staged
     }
 
-    fn round_unit(&self, _seal: &Sealed, place: u8) -> Option<(&Staged<Self::Meta>, &[u8])> {
-        let unit = self.places.get(usize::from(place))?.as_ref()?;
-        Some((&unit.staged, unit.bytes.as_slice()))
+    fn round_unit(
+        &self,
+        _seal: &Sealed,
+        place: Index<PORT_PLACES>,
+    ) -> (&Staged<Self::Meta>, &[u8]) {
+        let place = Self::own(place).entry(&self.places);
+        (&place.staged, place.bytes.as_slice())
     }
 
-    fn round_lend(&mut self, _seal: &Sealed, place: u8) -> Self::Lent {
-        if let Some(Some(unit)) = self.places.get_mut(usize::from(place)) {
-            unit.lent = true;
-        }
+    fn round_lend(&mut self, _seal: &Sealed, place: Index<PORT_PLACES>) -> Self::Lent {
+        Self::own(place).slot(&mut self.places).is = PlaceIs::Lent;
         ModelLent {
-            place,
+            place: place.to_u8(),
             returns: Rc::clone(&self.returns),
         }
     }
@@ -2067,12 +2104,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_write_addresses(
         &mut self,
         _seal: &Sealed,
-        place: u8,
+        place: Index<PORT_PLACES>,
         addresses: EthernetAddresses,
     ) -> Result<(), OutsideTheUnit> {
-        let Some(Some(unit)) = self.places.get_mut(usize::from(place)) else {
-            return Err(OutsideTheUnit);
-        };
+        let unit = Self::own(place).slot(&mut self.places);
         let end = usize::from(addresses.ether_type_at);
         let Some(target) = end
             .checked_sub(12)
@@ -2090,13 +2125,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     fn round_close(&mut self, _seal: &Sealed, back: u64) -> Rest {
         self.call();
         self.counts.closes = self.counts.closes.saturating_add(1);
-        for place in 0..PLACES {
-            if back & (1_u64 << place) != 0
-                && let Some(slot) = self.places.get_mut(place)
-            {
-                *slot = None;
-            }
-        }
+        self.free(back);
         self.held.set(self.places_held());
         if !self.ring.is_empty() && self.free_places() > 0 {
             Rest::Round

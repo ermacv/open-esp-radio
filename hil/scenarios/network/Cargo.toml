@@ -1,0 +1,27 @@
+[package]
+name = "oer-hil-scenarios-network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "The HIL network scenario: a host on the other end of the device's Ethernet wire leases it an address and checks its echoes over UDP and over TCP"
+
+[dependencies]
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-services-ethernet = { path = "../../services/ethernet" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
+oer-protocols-network-contracts-ethernet = { path = "../../../protocols/network/contracts/ethernet" }
+oer-protocols-network-core = { path = "../../../protocols/network/core" }
+oer-protocols-network-wire = { path = "../../../protocols/network/wire" }
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

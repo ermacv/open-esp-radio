@@ -61,8 +61,6 @@
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
-mod handler_cell;
-pub use handler_cell::{HandlerCell, Installed};
 mod link;
 pub use binding::{BindFault, BindFaultCode, BindFaultKind, Quarantined};
 pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
@@ -697,7 +695,8 @@ macro_rules! interrupt_table {
                 type Part = $part;
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::HandlerCell<$part> = $crate::HandlerCell::new();
+                    static CELL: $crate::__private::ClaimCell<&'static mut $part> =
+                        $crate::__private::ClaimCell::new();
                     $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
                     // SAFETY: the vector is this entry's, made above for its
                     // line, and lends its part from this cell alone.
@@ -960,9 +959,10 @@ macro_rules! __class {
 
 #[doc(hidden)]
 pub mod __private {
-    use crate::{Binding, Class, HandlerCell, Lines, SourceNumber};
+    use crate::{Binding, Class, Lines, SourceNumber};
 
     pub use oer_portable_machine_riscv::{OnHart, clic};
+    pub use oer_portable_memory_placement::ClaimCell;
     pub use static_cell::StaticCell;
 
     /// The entry point of a level task's vector: the witness of the call
@@ -992,15 +992,20 @@ pub mod __private {
     pub unsafe fn vector<E: crate::Entry>(
         handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>),
     ) {
-        let _ = E::PROOF
+        match E::PROOF
             .cell()
-            .with(|part| handler(part, crate::Here::new()));
+            .lend(|part| handler(part, crate::Here::new()))
+        {
+            // Empty before the binding, lent to a call this one interrupted:
+            // nothing runs.
+            Ok(()) | Err(_) => {}
+        }
     }
 
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
         vector: crate::Vector,
-        cell: &'static HandlerCell<E::Part>,
+        cell: &'static ClaimCell<&'static mut E::Part>,
         _entry: core::marker::PhantomData<fn(E) -> E>,
     }
     impl<E: crate::Entry> EntryProof<E> {
@@ -1013,7 +1018,7 @@ pub mod __private {
         #[expect(unsafe_code, reason = "the mapping is the table's by contract")]
         pub const unsafe fn new(
             vector: unsafe extern "C" fn(),
-            cell: &'static HandlerCell<E::Part>,
+            cell: &'static ClaimCell<&'static mut E::Part>,
         ) -> Self {
             Self {
                 vector: crate::Vector(vector),
@@ -1028,7 +1033,7 @@ pub mod __private {
         /// The cell the entry's handler borrows the part from: only this
         /// crate reaches it, the router to place the part and the vector's
         /// entry point to lend it.
-        pub(crate) fn cell(&self) -> &'static HandlerCell<E::Part> {
+        pub(crate) fn cell(&self) -> &'static ClaimCell<&'static mut E::Part> {
             self.cell
         }
     }

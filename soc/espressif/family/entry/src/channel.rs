@@ -7,7 +7,10 @@
 //! the group takes that end. Each end is taken once. An end stays
 //! with the future that polls it (`!Send`): its waits wake that one task.
 
+use core::future::Future;
 use core::marker::PhantomData;
+use core::pin::pin;
+use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{
     QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -149,6 +152,18 @@ impl<O, I, const N: usize, W: QueueNotify, P: QueueNotify> End<O, I, N, W, P> {
     /// The next value the other end sent, if there is one now.
     pub fn try_receive(&self) -> Option<I> {
         self.receive.try_receive()
+    }
+
+    /// Ready if a value came; `cx` hears the next. For a task that waits for
+    /// more than this end: [`Self::receive`] waits for it alone.
+    pub fn poll_receive_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.receive.poll_ready(cx)
+    }
+
+    /// Ready if there is room to send; if not, `cx` hears of it. As
+    /// [`Self::poll_receive_ready`], for who waits for more.
+    pub fn poll_send_ready(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        pin!(self.send.ready()).poll(cx).map(drop)
     }
 }
 

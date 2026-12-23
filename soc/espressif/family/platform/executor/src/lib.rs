@@ -83,11 +83,9 @@ mod fault;
 #[cfg(any(feature = "chip", test))]
 mod given;
 #[cfg(any(feature = "chip", test))]
-pub use given::Given;
-#[cfg(any(feature = "chip", test))]
-mod static_ref;
-#[cfg(any(feature = "chip", test))]
 pub use fault::{Failure, Fault};
+#[cfg(any(feature = "chip", test))]
+pub use given::Given;
 #[cfg(feature = "chip")]
 mod hart_binding;
 #[cfg(any(feature = "chip", test))]
@@ -137,6 +135,5 @@ pub use time_driver::{AlarmGrant, TimeDriverReady, TimeSetup, alarm_interrupt, b
 #[doc(hidden)]
 pub mod __bind {
     pub use embassy_time_driver::Driver;
-    pub use oer_soc_espressif_family_contracts_layout::section;
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }

@@ -413,7 +413,7 @@ visits, per end told, per frame built and per refusal for credit. The
 turn's tally stays on the task's stack either way.
 
 `Counters` is the implementation for a reader on the service's executor. Its `split`
-gives the service's end, with the clock the image chooses, and a `CountsReader`:
+gives the service's end, with the clock the image chooses (a `ReadingClock`), and a `CountsReader`:
 `switch` turns the counting on and off, and `take` gives what was counted since it was
 last taken. The service hands a turn's count over before another task runs, so a taking
 has whole turns only, and it waits for nothing, a service with nothing to do included.

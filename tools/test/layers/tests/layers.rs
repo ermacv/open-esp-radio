@@ -8096,6 +8096,16 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
+        "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
+        1,
+        "correct: the bind is the place's one by its contract, so the end's sender finds its cell empty",
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/level/place.rs::_sent",
+        1,
+        "correct: the entry alone borrows the end's sender, one entry at a time",
+    ),
+    (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
         1,
         BY_PUMP,
@@ -10304,14 +10314,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
-        6,
-        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the placed source of typed DMA addresses",
+        4,
+        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/memory/dma_static.rs",
         "unsafe_code",
-        3,
-        "the caller promises the placement / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address",
+        2,
+        "the caller promises the placement / the placement constructor's claim: a DMA static gives its value once, with its address",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/root.rs",
@@ -10502,8 +10512,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/executor.rs",
         "unsafe_code",
-        6,
-        "the executor's core state lies in critical SRAM, where its interrupt context reads it / the executor's signal context contract / zero wake flags are zero bytes",
+        3,
+        "the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
         "soc/espressif/family/platform/executor/src/fault.rs",
@@ -10564,12 +10574,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "a level task's place is a static that its line's entry and its owner enter at disjoint times",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/static_ref.rs",
-        "unsafe_code",
-        1,
-        "an atomic pointer is the lock-free form of a static reference",
     ),
     (
         "soc/espressif/family/interrupt-table/src/binding.rs",
@@ -11016,12 +11020,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
     ),
     (
-        "soc/espressif/family/interrupt-table/src/handler_cell.rs",
-        "unsafe_code",
-        3,
-        "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
-    ),
-    (
         "portable/memory/dma/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -11108,8 +11106,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        6,
-        "a ready cell owns its value / the cell hands its value to one claimant / the first claimant receives the only reference / the value is read only after its publication / the value is shared only once written / the winning exchange is the only writer",
+        2,
+        "the cell hands its value to one claimant / the first claimant receives the only reference",
     ),
     (
         "portable/machine/mmio/src/lib.rs",
@@ -11194,12 +11192,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         2,
         "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the unit, its need, link and place, the port's places, the clock and the room",
     ),
     (
         "protocols/ieee80211/core/roles/ap/src/machine.rs",

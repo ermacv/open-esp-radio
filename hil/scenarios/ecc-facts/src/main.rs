@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 10] = [
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -47,6 +47,10 @@ const CASES: [Case; 9] = [
     Case {
         name: "driver",
         run: driver,
+    },
+    Case {
+        name: "driver-roots",
+        run: driver_roots,
     },
     Case {
         name: "driver-borders",
@@ -618,6 +622,23 @@ fn driver(cx: &mut Cx<'_>) -> Result<(), Failure> {
             );
         }
     }
+    Ok(())
+}
+
+/// Decompressions of [`driver_roots`]: some two seconds of them.
+const ROOTS: u16 = 300;
+
+/// One operation alone, a chain of 268 modular multiplications, over and over
+/// from the reference: what a profile (`--profile`) tells of a multiplication's
+/// time is not mixed with another's.
+fn driver_roots(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut draw = Draw::new();
+    let mut spread = Spread::EMPTY;
+    for _ in 0..ROOTS {
+        let asked = asked(&mut draw, Kind::Decompress);
+        spread.add(operated(cx, Source::Reference240, asked)?);
+    }
+    cx.measure("driver-roots", spread.value());
     Ok(())
 }
 

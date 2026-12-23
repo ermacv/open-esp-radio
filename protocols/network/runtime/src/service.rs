@@ -559,7 +559,49 @@ impl<
         let (seats, given) = Seats::open(kept, seats);
         (Self::build(owner, memory, stop, (), seats), given)
     }
+}
 
+impl<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    const BLOCKS: usize,
+    const DEPTH: usize,
+    const LANE: usize,
+    P: FramePort + FrameSource,
+    L: Producers<B, CREDITS>,
+    D: Diagnostics,
+    S: Serves,
+    X: Connects<'m, B, SIZE>,
+    const UP: usize,
+    const DOWN: usize,
+    const READ: usize,
+>
+    Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L,
+        D,
+        S,
+        X,
+        Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
+    >
+{
     /// Listen on a port for `seats`: they are servers from here on, and the
     /// port is listened on until the last of them is dropped. A connection
     /// that comes while none of them asks waits in the core.
@@ -877,9 +919,9 @@ impl<
     ///
     /// ```compile_fail,E0277
     /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
-    /// use oer_protocols_network_core::{First, ImageNetwork};
+    /// use oer_protocols_network_core::ImageNetwork;
     /// use oer_protocols_network_runtime::Service;
-    /// type Net<P> = Service<'static, 'static, ImageNetwork<First>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
     /// fn takes<T: Send>() {}
     /// fn task<P: FramePort + FrameSource<Held: Send> + Send + 'static>() {
     ///     takes::<&'static mut Net<P>>();
@@ -890,9 +932,9 @@ impl<
     ///
     /// ```
     /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
-    /// use oer_protocols_network_core::{First, ImageNetwork};
+    /// use oer_protocols_network_core::ImageNetwork;
     /// use oer_protocols_network_runtime::Service;
-    /// type Net<P> = Service<'static, 'static, ImageNetwork<First>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
+    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 256, 1, 1, 1, 1, 1, 1, 1, P>;
     /// fn takes<T>() {}
     /// fn task<P: FramePort + FrameSource<Held: Send> + Send + 'static>() {
     ///     takes::<&'static mut Net<P>>();

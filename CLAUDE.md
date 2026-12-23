@@ -119,7 +119,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   at run time is debt to remove, never a precedent to repeat.
 - **A machine stays on its task.** A machine (a state whose
   operations have an order: a driver, a role, the PHY) is made,
-  lives and is taken down on one task. Its handle, its proofs and
+  lives and is taken down on one task. The boot alone, which runs
+  before any task does, may make a machine in its place and give
+  its handle to its task, once. After that its handle, its proofs and
   its views never cross a task, a level or a hart. What crosses is
   a datum, whose whole state is who holds it: a command, an answer,
   a buffer's handle, a part at rest (before its machine is made,
@@ -256,13 +258,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   instead. They never depend on fatal, reset or retained-record owners and
   never reset.
 - **Panic lints.** The root `Cargo.toml` holds three lists of lints, each lint
-  in one of them: all code and all tests; all code without its tests, the
-  host's too, the panic lints among them; an image's alone. `cargo lint` runs
-  them, and no crate states a lint of them again. A test says nothing of the
-  last two lists, and the host's code nothing of the last. A package with
-  sites left expects a lint at its crate root, naming the step that removes
-  them (a host tool: that they are the host line's); a change adds no
-  expectation to a clean package. `disallowed_methods` and `disallowed_types` are never allowed or
+  in one of them: for all code and all tests; for all code without its tests,
+  the host's too, with the panic lints; for an image's code alone. `cargo lint`
+  runs them, and no crate states a lint of them again, but for
+  `forbid(unsafe_code)`. A test says nothing of the last two lists, and the
+  host's code nothing of the last. A package with sites left expects a lint at
+  its crate root, naming the step that removes them; for a host tool the step
+  is the host line's. A change adds no expectation to a clean package.
+  `disallowed_methods` and `disallowed_types` are never allowed or
   expected at a crate root or for a module: a site expects one only at the
   method's or the type's own home, with its reason, and a site of debt
   expects it at the site, naming the step that removes it. The root

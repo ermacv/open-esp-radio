@@ -6,11 +6,9 @@
 //! statics once, with [`bind!`](crate::bind): the storage, the one waker
 //! vtable. The image declares the Embassy time driver and its symbols.
 
-use oer_portable_memory_placement::OnceValue;
+use oer_portable_memory_placement::{ClaimCell, OnceValue};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
-use oer_soc_espressif_family_interrupt_table::HandlerCell;
 
-use crate::static_ref::StaticRef;
 use static_cell::StaticCell;
 
 use crate::chip::{Line, SOFTWARE_INTERRUPT_COUNT};
@@ -37,8 +35,7 @@ pub trait Binding: Sized + 'static {
 pub struct Storage<P: ExecutorPlatform> {
     /// The shared counter latch every context reads, published once by the
     /// time driver's handoff.
-    pub(crate) counter: StaticRef<P::Counter>,
-    pub(crate) counter_storage: StaticCell<P::Counter>,
+    pub(crate) counter: OnceValue<P::Counter>,
     pub(crate) line0: StaticCell<P::Line0>,
     pub(crate) line1: StaticCell<P::Line1>,
     pub(crate) line2: StaticCell<P::Line2>,
@@ -49,8 +46,7 @@ pub struct Storage<P: ExecutorPlatform> {
     /// The boot context hands the bank to its one writer executor. Each
     /// alarm handler holds its own comparator's alarm part and never
     /// borrows the bank.
-    pub(crate) bank_storage: StaticCell<ComparatorWriter<P>>,
-    pub(crate) bank: HandlerCell<ComparatorWriter<P>>,
+    pub(crate) bank: ClaimCell<ComparatorWriter<P>>,
 }
 
 impl<P: ExecutorPlatform> Storage<P> {
@@ -61,15 +57,13 @@ impl<P: ExecutorPlatform> Storage<P> {
     )]
     pub const fn new() -> Self {
         Self {
-            counter: StaticRef::new(),
-            counter_storage: StaticCell::new(),
+            counter: OnceValue::new(),
             line0: StaticCell::new(),
             line1: StaticCell::new(),
             line2: StaticCell::new(),
             line3: StaticCell::new(),
             lines: [const { OnceValue::new() }; SOFTWARE_INTERRUPT_COUNT],
-            bank_storage: StaticCell::new(),
-            bank: HandlerCell::new(),
+            bank: ClaimCell::new(),
         }
     }
 }
@@ -147,17 +141,18 @@ macro_rules! time_driver {
         type ImageTimeDriver = $crate::TimeDriver<$binding, $observer>;
         #[cfg(not(oer_trace))]
         type ImageTimeDriver = $crate::TimeDriver<$binding, $crate::__trace::Noop>;
-        #[unsafe(link_section = $crate::__bind::section!(".critical.data", "executor_time"))]
-        static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
-            #[cfg(oer_trace)]
-            {
-                $crate::TimeDriver::new($observer)
-            }
-            #[cfg(not(oer_trace))]
-            {
-                $crate::TimeDriver::new()
-            }
-        };
+        $crate::__bind::placed_static! {
+            static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
+                #[cfg(oer_trace)]
+                {
+                    $crate::TimeDriver::new($observer)
+                }
+                #[cfg(not(oer_trace))]
+                {
+                    $crate::TimeDriver::new()
+                }
+            }, in critical_data "executor_time";
+        }
         #[unsafe(no_mangle)]
         fn _embassy_time_now() -> u64 {
             <ImageTimeDriver as $crate::__bind::Driver>::now(&EMBASSY_TIME_DRIVER)

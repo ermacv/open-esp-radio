@@ -258,6 +258,13 @@ control frame's Frame Control (a BlockAckReq), whose reader parses its
 bytes; a frame that is neither is counted and goes back to the ring at its
 staging, as a frame the air damaged.
 
+A taken unit is read without a question. A place is an `Index<PLACES>` the port
+makes of an index of its own places, widened; the contract, the round and an
+engine carry it and reduce nothing. The port's table is as long as its places
+(`STAGING`, at most `PLACES`, checked when a round over the port is built) and has
+an entry for each always, `Staged::vacant` where no unit was staged yet. Its read
+of that table is the one site that reduces the index, which changes no value.
+
 ## Vocabulary
 
 The PHY and channel values come from

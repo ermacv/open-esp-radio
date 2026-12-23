@@ -16,7 +16,7 @@ use core::marker::PhantomData;
 
 use oer_protocols_network_core::Count;
 
-pub use counters::{Counters, Counting, Counts, CountsReader};
+pub use counters::{Counters, Counting, Counts, CountsReader, ReadingClock};
 
 mod counters;
 

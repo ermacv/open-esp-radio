@@ -19,7 +19,7 @@ type Sides<'n, B> = (
 );
 
 fn sides<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Sides<'n, B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
     let (pool, _) = claim(right, memory);
     let lane = ReturnLane::place(Box::leak(Box::new_uninit()));
     let (returner, end) = lane.split();

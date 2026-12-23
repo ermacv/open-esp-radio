@@ -195,10 +195,7 @@ those two, review alone sees a new one. `portable/memory/hot` holds none: it for
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the cell written once, the claimed cell, the turn of a future in
-its slot, the handle of a filled place, a static's section, the placed DMA
-address. `HandlerCell`, which three packages read, lies in the interrupt table and
-not in `portable/memory`. Most unsafe attributes say nothing of why they are
+written twice: the handle of a filled place, a static's section. Most unsafe attributes say nothing of why they are
 sound. These are debt.
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
@@ -206,10 +203,10 @@ operation on it, each naming who may call it. The place's type is its
 host's (`LevelPlace<H>`), so no other host has it. It holds its stage (`Empty`, `Started`,
 `Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
-it is disabled; its future's storage, made and dropped in place by the
-entry, the start read out of its slot once by the future's handle to it
-(`given::Given`, whose lifetime is the future's; the executor's task slots
-lend theirs the same way); the line's pend in a slot that the bind writes once, before any other
+it is disabled; its future's storage, made, polled and dropped in place by the
+entry's turn (`given::turn`, the executor's task slots' too), the start read out
+of its slot once by the future's handle to it
+(`given::Given`, whose lifetime is the future's); the line's pend in a slot that the bind writes once, before any other
 use, and nothing writes again; and the end's one-slot hand-over, which
 carries the output. The owner's handle stays in its owner's place; its
 transitions take it by `&mut`, the order kept by two zero-sized proofs
@@ -396,8 +393,8 @@ The receive ring is published into one and released out of it.
 - `unsafe trait PlacedStatic`. The HAL's placed static (`DmaStatic`, made
   only by `dma_static!`) implements it in its own home, the placement
   constructor (`system/memory/dma_static.rs`): the claim takes the static's
-  own value once and makes its address through `dma_address::placed_link`,
-  two sites; a second claim is refused. Its proof of the address is the
+  own value once, with its address from the HAL's placement projection (`link`);
+  a second claim is refused. Its proof of the address is the
   section `dma_static!` names and the runtime linker script's assertions
   over the DMA window.
 
@@ -603,8 +600,8 @@ elsewhere). Consuming constructors select the base exclusively through sealed
 Wi-Fi address spaces. Only a `cfg(test)` constructor
 accepts a synthetic base argument. A single HAL placement projection retains
 CPU and DMA geometry without borrowing the retained owner. Its safe `link`
-and `table` methods check full extents and alignment before calling
-`placed_link`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
+and `table` methods check full extents and alignment before they make a
+`DmaRef`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
 Its `memory::dma_static` module holds the placement constructor:
@@ -682,11 +679,13 @@ borrow address stability, refusal, abandonment, reunion and repeated requests,
 including client/server races on separate host threads.
 
 `OnceValue` retains one value. The winning atomic claim owns the write;
-an Acquire reader can copy a Copy + Sync payload only after Release publishes
+an Acquire reader borrows a `Sync` payload only after Release publishes
 it. Other owners stay opaque until exclusive reset/destruction. A preempted
 writer is already observable as a request, but readers never wait for it.
 Reset requires exclusive access after the old endpoints ended. The executor
-keeps the line of each software interrupt and its time driver's pairs in it.
+keeps the line of each software interrupt, its time driver's pairs and the
+counter that interrupt handlers and the panic path read in it; the HAL keeps the
+harts' pending sources and debug status.
 
 `retained` holds records in memory selected for best-effort reset retention;
 the reset source determines whether bytes survive. `NOLOAD` only excludes
@@ -699,9 +698,7 @@ defined only by the layout contract's `retained_static!`, whose two statics are 
 own and which names their sections; `zeroed_static!` beside it names the critical BSS.
 `oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
 with a volatile load; `write_volatile` stores a `Copy` value through an
-exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
-through an atomic pointer that interrupt handlers and the panic path read
-without a lock. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
+exclusive borrow. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
 Definitions check all three; the emission arms also
@@ -714,20 +711,13 @@ must keep its declared name/type consistent with every foreign reader; exports
 cannot establish that external contract on the owner's behalf.
 Calls remain direct for stack analysis.
 
-The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
-to an interrupt handler. Its state (`EMPTY`, `INSTALLING`, `READY`, `BUSY`)
-admits one reference at a time: `install` consumes the reference and
-publishes its pointer with a Release store of `READY`; `with` creates the
-only `&mut T` after its Acquire exchange from `READY` to `BUSY` and returns
-the state to `READY` once that borrow ended. A call that does not find
-`READY` gets `None` without waiting, so the cell is not a lock and a nested
-call cannot alias. It is `Sync` only for `T: Send` and never reclaims its
-value.
-
 `ClaimCell` holds one value by value, installed once, and lends it to one
 holder at a time until one keeps it for good: the chip's root installs the
 USB Serial/JTAG console's parts there for the early writer, the fatal note
-and the console's driver. Its state (`EMPTY`, `INSTALLING`, `FREE`, `LENT`,
+and the console's driver, and an interrupt handler's part or state lies in one:
+the context that sets the handler up installs it, and each call of the handler
+borrows it. A call that finds it lent is refused without waiting, so the cell is
+no lock and a nested call cannot alias. Its state (`EMPTY`, `INSTALLING`, `FREE`, `LENT`,
 `TAKEN`, `SEALED`) admits one reference at a time: `install` writes the
 value before a Release store of `FREE`; `lend`, `take` and `seal` each win
 one Acquire exchange from `FREE` before they reach the value. `lend` creates

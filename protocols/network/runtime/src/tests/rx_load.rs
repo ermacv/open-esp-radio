@@ -60,7 +60,7 @@ impl EventSink<ServiceEvent> for Turns {
 #[test]
 fn a_receive_load_lends_every_frame_and_counts_its_turns() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
         let (mut pool, brand) = claim(right, memory);
         pool.loans().pool(CREDIT + 2, 2).unwrap();
         let interface =

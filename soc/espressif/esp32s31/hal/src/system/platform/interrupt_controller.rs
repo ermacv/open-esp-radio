@@ -93,7 +93,7 @@ const LINES: [Line; clic::ip::COUNT] = {
     lines
 };
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
-use oer_portable_memory_placement::{ClaimCell, zeroed::ZeroedOnce};
+use oer_portable_memory_placement::{ClaimCell, OnceValue};
 
 use crate::system::cores::{StopTheWorld, key};
 use oer_portable_machine_mmio::{At, Placement, SourceNumber};
@@ -139,7 +139,7 @@ pub(crate) struct MatrixParts {
 }
 
 /// Every hart's read-only pending sources, published once at partition split.
-static PENDING: ZeroedOnce<PendingBanks> = ZeroedOnce::new();
+static PENDING: OnceValue<PendingBanks> = OnceValue::new();
 
 /// Whether `source` is pending at the checked hart's bank;
 /// `false` before the blocks are split or for a
@@ -211,7 +211,7 @@ impl InterruptBlocks {
         } = peripherals;
         // The root splits this partition once, so nothing is published yet;
         // a refused second value would name the same banks as the first.
-        let _published = PENDING.publish(pending);
+        let _published = PENDING.set(pending);
         set_level_bits(&mut clic_observer);
         // Published beside the pending sources, as once: the observers are
         // not installed either.

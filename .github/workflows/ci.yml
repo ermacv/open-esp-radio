@@ -206,6 +206,10 @@ jobs:
           # The image pipeline selects the chip of the application entry; a
           # type-check names it here.
           chip --features oer/esp32s31 $(libraries)
+          # The entry's code by its features: the images that turn them on are
+          # read alone (`--no-deps`), and the run above names the chip only.
+          chip --features oer/esp32s31,oer/console,oer/network,oer/group \
+            -p oer -p oer-soc-espressif-esp32s31-entry
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)
           while read -r flag package; do

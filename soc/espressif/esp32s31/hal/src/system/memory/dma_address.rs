@@ -16,39 +16,6 @@
 
 use crate::layouts::{DmaLayout, DmaRef, DmaWindowAddress};
 
-/// An address inside storage placed in the DMA window.
-///
-/// # Safety
-///
-/// `address` lies in storage proved by [`crate::system::memory::dma_static::Placed`] to be
-/// in the DMA window. The caller retains and pins that storage for the
-/// complete epoch in which hardware may follow the address. Native models
-/// use the corresponding synthetic address without dereferencing it.
-#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
-pub const unsafe fn placed(address: u32) -> DmaWindowAddress {
-    // SAFETY: the caller's promise is the constructor's.
-    unsafe { DmaWindowAddress::new_unchecked(address) }
-}
-
-/// A link to the `L` at `address` inside placed storage, or no link for zero.
-///
-/// # Safety
-///
-/// A zero `address`, or the address of an `L`, aligned as `L` requires, in
-/// storage as for [`placed`].
-#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
-pub const unsafe fn placed_link<L: DmaLayout>(address: u32) -> Option<DmaRef<L>> {
-    if address == 0 {
-        return None;
-    }
-    // SAFETY: the caller promises that `address` lies in the DMA window,
-    // the window address's contract.
-    let address = unsafe { DmaWindowAddress::new_unchecked(address) };
-    // SAFETY: the caller promises that it names placed storage of `L`, the
-    // reference's contract.
-    Some(unsafe { DmaRef::new_unchecked(address) })
-}
-
 /// A synthetic reference recorded by a host transaction model.
 #[cfg(test)]
 #[expect(
@@ -57,7 +24,7 @@ pub const unsafe fn placed_link<L: DmaLayout>(address: u32) -> Option<DmaRef<L>>
 )]
 pub(crate) fn model_reference<L: DmaLayout>(address: u32) -> DmaRef<L> {
     // SAFETY: host transaction models record this identity without accessing memory.
-    unsafe { placed_link(address) }.expect("a model layout has a nonzero CPU address")
+    unsafe { DmaRef::new_unchecked(address) }
 }
 
 /// Refusal to project a field from a retained placed allocation.
@@ -156,7 +123,7 @@ impl PlacementProjection {
         // SAFETY: the caller supplies an initialized L (or a reviewed volatile
         // workspace overlay). The complete aligned extent is within Placed,
         // whose owner retains or quarantines it for the hardware's full use.
-        unsafe { placed_link(address) }.ok_or(ProjectionError::AddressWidth)
+        Ok(unsafe { DmaRef::new_unchecked(address) })
     }
 
     pub(crate) fn table<'a, L: DmaLayout + 'a>(
@@ -254,9 +221,12 @@ impl<L: DmaLayout> PlacedTable<L> {
         reason = "host model addresses are recorded, never dereferenced"
     )]
     pub fn for_host_model(base: u32, len: usize) -> Option<Self> {
+        if base == 0 {
+            return None;
+        }
         // SAFETY: host models record these identities without accessing
         // memory through them, and have no DMA actor.
-        Self::new(unsafe { placed_link(base) }?, len)
+        Self::new(unsafe { DmaRef::new_unchecked(base) }, len)
     }
 
     /// The first element.
@@ -295,7 +265,7 @@ impl<L: DmaLayout> PlacedTable<L> {
             // SAFETY: the projection checked every initialized, aligned L
             // and their contiguity. `new` checked the extent's address width;
             // `address` admits only its indices. Host models never dereference.
-            Some(address) => unsafe { placed_link(address) },
+            Some(address) => Some(unsafe { DmaRef::new_unchecked(address) }),
             None => None,
         }
     }
@@ -361,7 +331,7 @@ impl<const N: usize> PlacedAddresses<N> {
         // SAFETY: a nonzero entry was stored only by `record`, from a
         // `DmaWindowAddress` whose own construction made this promise; the
         // owner of these addresses retains their storage as it did then.
-        Some(unsafe { placed(address) })
+        Some(unsafe { DmaWindowAddress::new_unchecked(address) })
     }
 
     /// The recorded addresses as the hardware reads them, zero where none

@@ -98,6 +98,8 @@ pub struct Hart1Parts {
     irq: FromCpu1Irq,
     wake: Hart1WakeToken,
     alarm: AlarmGrant<Esp32s31, 1, Hart1AlarmToken>,
+    #[cfg(feature = "network")]
+    networks: super::Networks,
 }
 
 /// What hart 0 launches hart 1 with.
@@ -108,6 +110,8 @@ pub(crate) struct Launch {
     pub(crate) irq: FromCpu1Irq,
     pub(crate) wake: Hart1WakeToken,
     pub(crate) alarm: Hart1AlarmToken,
+    #[cfg(feature = "network")]
+    pub(crate) networks: super::Networks,
 }
 
 /// Grant hart 1's executor comparator 2, launch hart 1 through `mailbox`
@@ -138,6 +142,8 @@ pub(crate) fn launch(
             irq: launch.irq,
             wake: launch.wake,
             alarm,
+            #[cfg(feature = "network")]
+            networks: launch.networks,
         },
     )
     .unwrap_or_else(|failure| failure.reset());
@@ -165,6 +171,8 @@ pub fn hart1_main<H: GroupStarted>(
         irq,
         wake,
         alarm,
+        #[cfg(feature = "network")]
+        networks,
     } = parts;
     let group = GroupBoot::new();
     let mut adopted = handoff
@@ -179,6 +187,10 @@ pub fn hart1_main<H: GroupStarted>(
     // Hart 1's counters are made here, on the hart they count.
     let peripherals = GroupPeripherals {
         cpu: super::cpu::Cpu1::new(),
+        #[cfg(feature = "network")]
+        networks,
+        #[cfg(feature = "network")]
+        cycles: super::Cycles::new(),
     };
     let (net, second) = boot1(peripherals, group)
         .unwrap_or_else(|error| fail(error.name()))

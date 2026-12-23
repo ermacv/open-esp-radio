@@ -11,6 +11,7 @@ readme = "README.md"
 [dependencies]
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
+heapless = "0.9.3"
 embassy-futures = "0.1.2"
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
@@ -20,7 +21,7 @@ oer-protocols-network-contracts-ethernet = { path = "../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../wire" }
 
 [dev-dependencies]
-oer-protocols-network-core = { path = "../core", features = ["test-support"] }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }

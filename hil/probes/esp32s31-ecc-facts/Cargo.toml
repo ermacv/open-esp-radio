@@ -16,6 +16,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
+oer-hil-services-profile = { path = "../../services/profile" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
@@ -42,6 +43,7 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run ecc-facts`'s.
 console = "hil"
 critical-section-hart = "boot"
+instrumentation = ["profile"]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

@@ -6,31 +6,70 @@
 //! Specification, Sdtrig (trigger selection, control and NAPOT store matching).
 use core::arch::asm;
 
+/// The machine registers read here by their numbers.
+///
+/// SOURCE: RISC-V Privileged Architecture, "CSR Listing" (the
+/// machine-level registers).
+mod number {
+    pub(super) const MHARTID: u16 = 0xf14;
+    pub(super) const MCYCLE: u16 = 0xb00;
+    pub(super) const MCYCLEH: u16 = 0xb80;
+    pub(super) const MINSTRET: u16 = 0xb02;
+    pub(super) const MINSTRETH: u16 = 0xb82;
+    pub(super) const MTVEC: u16 = 0x305;
+    pub(super) const MSCRATCH: u16 = 0x340;
+    pub(super) const MEPC: u16 = 0x341;
+    pub(super) const MCAUSE: u16 = 0x342;
+    pub(super) const MTVAL: u16 = 0x343;
+}
+
+/// This hart's machine register `CSR`, one whose read has no side effect: the
+/// ones named here, checked at build.
+#[inline(always)]
+fn read<const CSR: u16>() -> usize {
+    const {
+        match CSR {
+            number::MHARTID
+            | number::MCYCLE
+            | number::MCYCLEH
+            | number::MINSTRET
+            | number::MINSTRETH
+            | number::MTVEC
+            | number::MSCRATCH
+            | number::MEPC
+            | number::MCAUSE
+            | number::MTVAL
+            | crate::clic::MTVT
+            | crate::clic::MINTSTATUS => {}
+            _ => panic!("a register read here has no side effect"),
+        }
+    }
+    let value;
+    // SAFETY: the read of a register named above changes no state of the
+    // hart and accesses no memory; the output carries no authority.
+    unsafe {
+        asm!("csrr {value}, {csr}", value = out(reg) value, csr = const CSR,
+            options(nomem, nostack, preserves_flags))
+    };
+    value
+}
+
 #[inline(always)]
 pub fn hart_id() -> usize {
-    let hart;
-    // SAFETY: reading mhartid has no side effects or memory access.
-    unsafe { asm!("csrr {hart}, mhartid", hart = out(reg) hart, options(nomem, nostack)) };
-    hart
+    read::<{ number::MHARTID }>()
 }
 
 #[inline(always)]
 pub fn cycle32() -> u32 {
-    let value;
-    // SAFETY: reading the machine cycle counter changes no state.
-    unsafe { asm!("csrr {value}, mcycle", value = out(reg) value, options(nomem, nostack)) };
-    value
+    read::<{ number::MCYCLE }>() as u32
 }
 
 pub fn cycle64() -> u64 {
     loop {
-        let before: u32;
-        let after: u32;
-        // SAFETY: reading the high counter word changes no state.
-        unsafe { asm!("csrr {value}, mcycleh", value = out(reg) before, options(nomem, nostack)) };
+        let before = read::<{ number::MCYCLEH }>() as u32;
         let low = cycle32();
-        // SAFETY: the second high read detects rollover during the low read.
-        unsafe { asm!("csrr {value}, mcycleh", value = out(reg) after, options(nomem, nostack)) };
+        // The second high read detects rollover during the low read.
+        let after = read::<{ number::MCYCLEH }>() as u32;
         if before == after {
             return (u64::from(before) << 32) | u64::from(low);
         }
@@ -41,22 +80,10 @@ pub fn cycle64() -> u64 {
 /// [`cycle64`].
 pub fn instret64() -> u64 {
     loop {
-        let before: u32;
-        let low: u32;
-        let after: u32;
-        // SAFETY: reading the instruction counter's words changes no state;
-        // the second high read detects rollover during the low read.
-        unsafe {
-            asm!(
-                "csrr {before}, minstreth",
-                "csrr {low}, minstret",
-                "csrr {after}, minstreth",
-                before = out(reg) before,
-                low = out(reg) low,
-                after = out(reg) after,
-                options(nomem, nostack),
-            )
-        };
+        let before = read::<{ number::MINSTRETH }>() as u32;
+        let low = read::<{ number::MINSTRET }>() as u32;
+        // The second high read detects rollover during the low read.
+        let after = read::<{ number::MINSTRETH }>() as u32;
         if before == after {
             return (u64::from(before) << 32) | u64::from(low);
         }
@@ -278,76 +305,41 @@ pub fn stack_pointer() -> usize {
 /// Read this hart's `mcause` without accessing memory.
 #[inline(always)]
 pub fn read_mcause() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, mcause", value = out(reg) value, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ number::MCAUSE }>()
 }
 
 /// Read this hart's `mepc` without accessing memory.
 #[inline(always)]
 pub fn read_mepc() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, mepc", value = out(reg) value, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ number::MEPC }>()
 }
 
 /// Read this hart's `mtval` without accessing memory.
 #[inline(always)]
 pub fn read_mtval() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, mtval", value = out(reg) value, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ number::MTVAL }>()
 }
 
 /// Read this hart's `mscratch` without accessing memory.
 #[inline(always)]
 pub fn read_mscratch() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, mscratch", value = out(reg) value, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ number::MSCRATCH }>()
 }
 
 /// Read this hart's `mtvec` without accessing memory.
 #[inline(always)]
 pub fn read_mtvec() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, mtvec", value = out(reg) value, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ number::MTVEC }>()
 }
 
 /// Read this hart's `mtvt` without accessing memory.
 #[inline(always)]
 pub fn read_mtvt() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, {csr}", value = out(reg) value, csr = const crate::clic::MTVT, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ crate::clic::MTVT }>()
 }
 
 /// Read this hart's `mintstatus` without accessing memory.
 #[inline(always)]
 pub fn read_mintstatus() -> usize {
-    let value;
-    // SAFETY: this CSR read changes no state and accesses no memory.
-    unsafe {
-        asm!("csrr {value}, {csr}", value = out(reg) value, csr = const crate::clic::MINTSTATUS, options(nomem, nostack, preserves_flags))
-    };
-    value
+    read::<{ crate::clic::MINTSTATUS }>()
 }

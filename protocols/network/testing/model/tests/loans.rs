@@ -48,7 +48,7 @@ struct Counts {
 type TestPool<B> = Pool<'static, B, 64, 1>;
 
 fn pool_of<B: Brand>(right: NetworkClaim<B>) -> TestPool<B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
     claim(right, memory).0
 }
 

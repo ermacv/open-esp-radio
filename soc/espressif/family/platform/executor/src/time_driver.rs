@@ -269,12 +269,7 @@ where
             }));
         }
     };
-    let storage = B::storage();
-    let cell = match storage.bank_storage.try_uninit() {
-        Some(cell) => cell,
-        None => Fault::TimerInstalled { writer }.reset::<PortOf<B>>(),
-    };
-    if storage.bank.install(cell.write(bank)).is_err() {
+    if B::storage().bank.install(bank).is_err() {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
     // ORDERING: AcqRel on success, Acquire on failure, stronger than they
@@ -426,6 +421,7 @@ where
         let previous = executor
             .at(&COMPARATOR_OF)
             .get()
+            .copied()
             .map_or(NO_COMPARATOR, |assignment| assignment.comparator as u8);
         Fault::TimerBinding {
             executor: SWI,
@@ -440,6 +436,7 @@ where
     {
         let previous = alarm_slot(comparator, &EXECUTOR_OF)
             .get()
+            .copied()
             .map_or(NO_EXECUTOR, |executor| executor as u8);
         Fault::TimerBinding {
             executor: SWI,
@@ -448,7 +445,7 @@ where
         }
         .reset::<PortOf<B>>();
     }
-    if B::storage().bank.with(|bank| bank.bind(part)).is_none() {
+    if B::storage().bank.lend(|bank| bank.bind(part)).is_err() {
         Fault::TimerBankUnavailable {
             comparator: comparator as u8,
         }
@@ -486,8 +483,8 @@ fn program<B: Binding>(comparator: Comparator, deadline: u64) {
     });
     if B::storage()
         .bank
-        .with(|bank| bank.program(comparator, ticks))
-        .is_none()
+        .lend(|bank| bank.program(comparator, ticks))
+        .is_err()
     {
         Fault::TimerBankUnavailable {
             comparator: comparator as u8,
@@ -552,7 +549,7 @@ fn rearm<B: Binding, O: oer_portable_records_trace::Observer>(
 /// whose executors published a new deadline.
 pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInterrupt) {
     let _: PhantomData<T> = PhantomData;
-    let Some(assignment) = swi.at(&COMPARATOR_OF).get() else {
+    let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
         return;
     };
     let comparator = assignment.comparator;
@@ -583,7 +580,7 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
 /// pass, which the publisher's pend brings.
 fn program_published<B: Binding>(writer: &mut Slot) {
     for (swi, (cell, assignment)) in PUBLISHED.iter().zip(COMPARATOR_OF.iter()).enumerate() {
-        let Some(assignment) = assignment.get() else {
+        let Some(assignment) = assignment.get().copied() else {
             continue;
         };
         let comparator = assignment.comparator;
@@ -618,7 +615,7 @@ where
     let entered = now::<T::Binding>();
     part.acknowledge();
     #[cfg(oer_trace)]
-    if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get() {
+    if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get().copied() {
         timer_observe!(
             T::observer(),
             executor,
@@ -630,7 +627,7 @@ where
     // ORDERING: Release, stronger than it needs: the flag carries only itself;
     // the executor's pend below wakes its round.
     alarm_slot(P::COMPARATOR, &ALARM_FIRED).store(true, Ordering::Release);
-    if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get() {
+    if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get().copied() {
         pend::<T::Binding>(executor);
     }
 }
@@ -649,7 +646,7 @@ impl<B: Binding, O: oer_portable_records_trace::Observer + Send + Sync + 'static
             return;
         };
         let swi = task.executor();
-        let Some(assignment) = swi.at(&COMPARATOR_OF).get() else {
+        let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
             Fault::MissingComparator {
                 executor: swi as u8,
                 comparator: NO_COMPARATOR,

@@ -2,6 +2,7 @@ extern crate std;
 
 use super::*;
 use core::cell::Cell;
+use core::task::Poll;
 use std::{boxed::Box, rc::Rc};
 
 std::thread_local! {
