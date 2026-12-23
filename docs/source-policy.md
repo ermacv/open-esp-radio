@@ -9,7 +9,8 @@ Included:
 - reviewed hardware descriptions (`soc/<vendor>/<soc>/registers/`) and the PAC generated from them;
 - recovered hardware tables and calibration coefficients, including values
   recovered from vendor binaries, represented in production source;
-- recovered facts and research notes as data (`soc/<vendor>/<soc>/notes/`, `vendor/`);
+- recovered facts as data, beside what they tell of (`soc/<vendor>/<soc>/registers/evidence/`,
+  `vendor/`, a unit's `facts/`);
 - architecture, API contracts, operating instructions and capability limits.
 
 Excluded:
@@ -98,7 +99,7 @@ a state machine) nor verbatim data blocks (whole tables copied as they are).
 A verbatim table is replaced by values measured on the stand; where that is
 not possible, it goes to the owner as a question and is never kept silently.
 
-Work from such a source is clean-room: facts are extracted into the chip's `notes/`,
+Work from such a source is clean-room: facts are extracted into the chip's or the unit's facts,
 and code is written from the specification, those facts and measurements, not
 from the vendor code.
 

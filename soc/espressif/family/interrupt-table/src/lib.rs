@@ -273,10 +273,10 @@ impl Table for NoBindings {
 /// [`interrupt_table!`] implements it: the image's table lists each
 /// of the part's sources with `LINE`, `LEVEL` and `HART`, the entry's handler
 /// reaches its part through `cell` alone, and the type has one value.
-/// Every implementation supplies `EntryProof<Self>`. Root Clippy policy
-/// restricts both proof and token constructors to the macro; a proof of
-/// another entry does not type-check. An explicit lint waiver can still lie
-/// about scheduling metadata, which compile-time context checks trust.
+/// Every implementation supplies `EntryProof<Self>`, whose constructor is
+/// `unsafe`, as a token's is; a proof of another entry does not type-check. So
+/// the macro alone, or who makes its promise, says what an entry's `LINE`,
+/// `LEVEL` and `HART` are, which compile-time context checks trust.
 /// [`Router::bind`] checks table metadata, class and the proof's handler/cell
 /// identity before placement. Storage and handler cells enforce memory safety
 /// independently of token origin; claimed storage is refused in quarantine.

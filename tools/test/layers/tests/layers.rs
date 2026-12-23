@@ -170,12 +170,9 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
     assert!(!bridge.contains(".layout()") && !bridge.contains("instance_mir"));
 }
 
-/// The packages below the unsafe boundary (`docs/unsafe.md`), by directory
-/// or, ending in `/`, by domain: the generated and the semantic PACs, the
-/// HAL, the platform and executor bindings, the volatile
-/// register-access core, the cores of memory the hardware shares, the host's operating-system bindings, the C-driver
-/// stand, and the bootstrap and probe images. Every other package forbids
-/// unsafe code.
+/// The packages below the unsafe boundary, by directory or, ending in `/`, by
+/// a folder of packages. `docs/unsafe.md` says of each what its blocks argue
+/// from; every other package forbids unsafe code. The owner alone adds one.
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
@@ -205,6 +202,34 @@ fn below_the_boundary(package: &str) -> bool {
             Some(domain) => package.starts_with(entry) || package == domain,
             None => package == *entry,
         })
+}
+
+/// The packages the page on `unsafe` lists as holding it.
+fn listed_homes(page: &str) -> BTreeSet<&str> {
+    page.lines()
+        .skip_while(|line| *line != "| Directory | What its blocks argue from |")
+        .skip(2)
+        .take_while(|line| line.starts_with('|'))
+        .filter_map(|line| Some(line.strip_prefix("| `")?.split_once('`')?.0))
+        .collect()
+}
+
+/// `CLAUDE.md` hands the list of the packages that hold `unsafe` to
+/// `docs/unsafe.md`: the page and the boundary are one list.
+#[test]
+fn the_page_on_unsafe_lists_the_packages_that_hold_it() {
+    let page = include_str!("../../../../docs/unsafe.md");
+    assert_eq!(
+        listed_homes(page),
+        BELOW_THE_BOUNDARY.iter().copied().collect::<BTreeSet<_>>()
+    );
+    assert_eq!(
+        listed_homes(
+            "| Directory | What its blocks argue from |\n| --- | --- |\n| `a/b` | x |\n| `c/` | y |\n\n| `d` | z |\n"
+        ),
+        BTreeSet::from(["a/b", "c/"])
+    );
+    assert!(listed_homes("| Directory | Holds |\n| --- | --- |\n| `a/b` | x |\n").is_empty());
 }
 
 #[test]

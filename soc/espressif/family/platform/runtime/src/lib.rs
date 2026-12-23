@@ -134,7 +134,6 @@ pub use oer_soc_espressif_family_contracts_platform as __port;
 pub use oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping;
 
 #[doc(hidden)]
-#[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_layout::section;
 
 #[doc(hidden)]

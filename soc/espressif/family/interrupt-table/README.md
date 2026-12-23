@@ -42,22 +42,20 @@ with `interrupt_sources![Member, ...]`, at compile time; a source listed
 twice fails to compile. For each entry the macro defines:
 
 - `__oer_interrupt_h<HART>_l<LINE>`, the strong symbol the line's vector
-  calls: through its one hidden entry point, `__private::vector`, it lends
-  the bound part and the witness of the call (`Here<'_, Token>`) to the
-  handler and runs nothing before the part is bound, never panicking. An
+  calls: through a hidden entry point, `__private::vector`, it lends the
+  bound part and the witness of the call (`Here<'_, Token>`) to the handler
+  and runs nothing before the part is bound, never panicking (a level's task
+  gets its witness through `task_vector`). An
   entry that asks for the witness names it after its handler
   (`=> on_wifi, with here, line ...`), whose handler is then a
-  `fn(&mut Part, Here<'_, Token>)`; root and every local Clippy policy
-  forbid every other call of the entry point (`disallowed-methods`), and an
-  entry's handler cell is the crate's own;
+  `fn(&mut Part, Here<'_, Token>)`; the caller of an entry point promises to
+  be that vector, which has no name, and an entry's handler cell is the
+  crate's own;
 - a token type, neither `Copy` nor `Clone`, which `Interrupts::take` hands out
-  once per image; `Entry` and the private token constructor are safe. The
-  mandatory `EntryProof<Self>` binds its vector handler to the cell that
-  handler reads. Root Clippy rules forbid direct `Unique::new` and
-  `EntryProof::new` calls; only the macro's constructor statements allow them.
-  Another entry's proof does not type-check. This is a lint policy: an
-  explicit waiver can still supply false scheduling metadata to compile-time
-  context checks. The macro also declares the table's type,
+  once per image. `Entry` is a safe trait: its mandatory `EntryProof<Self>`,
+  which binds its vector to the cell that vector reads, and a token's private
+  part have `unsafe` constructors, which the macro calls, and another entry's
+  proof does not type-check. The macro also declares the table's type,
   `InterruptTable`, and makes it every entry's `Entry::Table`: an entry, its
   table element, its class and its handler and cell come from one
   declaration, so `Router::bind` asks nothing of the table at run time.

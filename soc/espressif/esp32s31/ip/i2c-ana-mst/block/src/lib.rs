@@ -43,9 +43,6 @@ pub use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-/// The analog bus's master's place in the chip: its instance's base.
-pub type Placed = At<instances::I2cAnaMst>;
-
 /// A byte the normal profile routes: its route and its index.
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::Request;
 use oer_soc_espressif_esp32s31_pac::{
@@ -56,6 +53,9 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 
 use oer_portable_time_contracts_settle::Wait;
+
+/// The analog bus's master's place in the chip: its instance's base.
+pub type Placed = At<instances::I2cAnaMst>;
 
 /// The master lent to one transaction by its owner: the transaction takes the
 /// lend by value, so the lend ends with it.

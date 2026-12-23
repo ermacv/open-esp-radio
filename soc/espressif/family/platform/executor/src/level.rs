@@ -258,7 +258,8 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     let mut context = Context::from_waker(&waker);
     // SAFETY: the line's entry's call: `enter` takes the `Here` that only
     // the vector of `H::Entry`'s line makes, which runs only after the bind
-    // (the line is disabled until a start).
+    // (the line is disabled until a start). Should the host answer another
+    // place than the bound one, that place is empty, and the call does nothing.
     unsafe {
         place.enter(
             |start| H::make(start, OwnLevel::new(hart)),

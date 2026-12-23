@@ -21,7 +21,7 @@ In doubt: what in the world must change for this code to change?
 
 An interface that two sides agree on, so that neither knows the other, is a
 package of its own under its subject's `contracts/`, and is called by no other
-word. The subject is the side that knows less: what a chip's driver fulfils for
+word, but that its trait may be called a port, what one side fulfils. The subject is the side that knows less: what a chip's driver fulfils for
 Wi-Fi is `protocols/ieee80211/contracts/lower-mac`, what computes a cipher
 `portable/crypto/contracts/engine`. A trait that one package declares for its own
 need stays in it.
@@ -36,7 +36,13 @@ it lies in its package, whatever else the package is. The two computations that
 end in a point of the curve lie in the engine's contract, which stays a contract.
 The router that gives the proof of a bound interrupt is a mechanism, with a table
 and vectors of its own that every driver uses, so its package lies beside the
-family's `contracts/` and not in it (`interrupt-table`).
+family's `contracts/` and not in it (`interrupt-table`). Where a block of `unsafe`
+relies on a proof and another package sees what the proof claims, the proof's
+constructor is `unsafe` and that package calls it: the HAL for a buffer the
+hardware let go, the runtime for the hand-off between the stages, the interrupt
+table for the hart its entry runs on. Where no block relies on it, the value's
+package gives the other a key to make it with, and nothing is `unsafe`
+(`PortKey` of the lower MAC's contract).
 
 ## Roots
 
@@ -63,17 +69,20 @@ family's `contracts/` and not in it (`interrupt-table`).
 The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `os`,
 `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A package uses its own root
 and those before it; the chip's roots come first, so no code of a chip uses the
-computer's, while the computer's may use a chip's: the host's side of the HIL its
+computer's, nor does that of `hil/`, which stands late for its host side (its role
+refuses it). The computer's code may use a chip's: the host's side of the HIL its
 protocol, the comparison with the vendor our PHY. `os/` and `analysis/` stand on
-`portable/` alone, and `build/` uses no code of a chip. A package's tests keep the order
+`portable/` alone, and `build/` uses no code of a chip but in tests that hold what
+it makes against that code. A package's tests keep the order
 too, so a test that joins two packages lies with the one that knows more; only
 the runner of compile-fail cases (`tools/test/ui-cases`), which knows no package,
 is taken by the tests of every root.
 
 A build recipe (`build.rs`, `[build-dependencies]`) is another relation: it
 runs on the computer while a crate of the chip is built. It names packages of
-`build/` alone and reaches nothing that opens a network or a vendor's file or
-starts a program (`build/pins/`, `build/image/esp-idf`, `os/process`).
+`build/` alone, compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or
+`examples/`, and reaches nothing that opens a network or a vendor's file or starts
+a program (`build/pins/`, `build/image/esp-idf`, `os/process`).
 
 Data is not run, so it lies with the thing it tells of: a chip's facts in
 `soc/`, a unit's in `ip/`, a stand's record of a fact beside that fact.
@@ -98,8 +107,8 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts,
 hand-written (its registers and commands with their access forms, how its words
 divide among owners, what it asks of what carries it, and the sources they
-cite); `block/`, its devices and operations, whose recipe renders the facts; and
-`model/`, its host model. A unit is a block inside a SoC, whose instances, their
+cite); `block/`, its devices and operations, whose recipe renders the facts; and,
+where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
 bindings and the owners of their divisions are the chip's, or a part that a
 package, a module or a board carries beside the SoC (its type says `space =
 "byte-registers"`), whose operations are sans-IO over a transport's interface of
@@ -123,11 +132,12 @@ instance.
 A group is a subject, and holds all of it: a subject's interfaces are its
 `contracts/`, and what stands in for it in a test is its `model`, which a product
 takes for tests alone (the HAL under its `test-support` feature). A group stands
-on `values/` and on itself, which the layer tests hold; the registers' model,
-whose devices take time, stands on the time's too. A library that answers none
+on `values/` and on itself, which the layer tests hold; `machine/model`, whose
+devices take time, stands on the time's too. A test is a reader as any other: the
+software curve serves the tests of four packages. A library that answers none
 of the questions lies with its reader. A group may name `core::task::Waker`,
-which is the language's; it names no executor (`time/embassy` is what is left,
-[below](#known-deviations)).
+which is the language's; it names no executor but in what is left
+[below](#known-deviations).
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
 (`soc/espressif/esp32s31/registers/`, what the PAC generates from them, the chip
@@ -201,7 +211,7 @@ only for code proved neutral.
 
 | Word | Meaning |
 | --- | --- |
-| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose fields name other blocks of it (a clock and reset keeper, the pad mux), or one with no facts of its own yet, which becomes a unit of the root's `ip/` when it has them: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the family's register vocabulary, `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
+| `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose fields name other blocks of it (a clock and reset keeper, the pad mux), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the facts (the chip's `knowledge`, the family's register vocabulary), `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
 | `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
@@ -236,9 +246,10 @@ image as `hil-<directory>` (`hil-aes`).
 ## Layer roles
 
 A package's role names its level and what it may use
-([architecture](architecture.md#layers)), and follows from its path:
-[the table](../tools/test/layers/README.md#roles). A path without a role fails
-the layer tests.
+([architecture](architecture.md#layers)), follows from its path
+([the table](../tools/test/layers/README.md#roles)) and is written nowhere else,
+but for the two the layer tests list. A path without a role fails the layer
+tests.
 A package under a protocol's
 `contracts/` is a protocol contract, which a backend may use, except
 `contracts/lower-mac`, whose role is the port's; `testing/conformance` is a
@@ -262,13 +273,28 @@ product package takes either only as a dev-dependency.
 
 ## Known deviations
 
-- `portable/time/embassy` names the executor's clock; it goes to the executor
-  with the image's composition.
+- `portable/` names an executor in three places: its clock (`time/embassy`),
+  which goes to the executor with the image's composition; the contexts and the
+  signal an executor lends (`context_cell`, `execution_context` and `signal` of
+  `memory/placement`), which go to the interrupt table; and the queue between two
+  tasks of one executor (`one_executor` of `memory/hand-over`), which takes the
+  name of what it asks, that neither end preempts the other.
+- `portable/records` knows who reports: `trace` and `diagnostics` number the
+  domains, the PHY and Wi-Fi among them, and `diagnostics` holds the host's text
+  of its notes behind the feature `render`. The numbers go to their owners, the
+  text to who prints it.
+- `soc/espressif/family/contracts/layout` holds, beside the hand-off's contract,
+  what separate programs read: the header of the stage-two image, the boot's
+  stage word and the address map. These are formats, and leave the contract.
+- Two probes, `esp32s31-boot-smoke` and `esp32s31-peer-overdue`, tell their host
+  by lines of the console. They take the HIL protocol, as the others have.
 - Two packages have a role their folder does not say
-  ([the table](../tools/test/layers/README.md#roles)).
-- HAL production files that wait or poll are listed with exact counts:
-  modules of `system::boot` and `radio::ieee80211`.
+  ([the table](../tools/test/layers/README.md#roles)), each until its code is what
+  the folder says.
+- HAL production files that wait or poll are listed with exact counts: modules of
+  `system::boot` and `radio::ieee80211`, until the boot's sequence and the Wi-Fi
+  engine's life leave the HAL.
 
-The layer tests hold each but the clock's adapter in a list of its own, with what
-ends it. No normal dependency is outside its role, and no package of the family
-depends on a chip's.
+The layer tests hold the roles and the HAL's files each in a list of its own,
+with what ends it, that only shrinks. No normal dependency is outside
+its role, and no package of the family depends on a chip's.

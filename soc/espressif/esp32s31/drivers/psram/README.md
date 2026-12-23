@@ -1,9 +1,9 @@
 # ESP32-S31 PSRAM driver
 
 The board's octal PSRAM, brought up cold once by the bootstrap over the
-PSRAM's IP blocks (`ip/memspi2`'s controller and MMU, `ip/memspi3`'s command
-port, `ip/iomux-mspi-pin`'s pads) and the clock tree's (`ip/hp-sys-clkrst`,
-`ip/pmu`, `ip/hp-alive-sys`), mapped into its MMU window from its first page
+PSRAM's IP blocks (`esp32s31/ip/memspi2`'s controller and MMU, `esp32s31/ip/memspi3`'s command
+port, `esp32s31/ip/iomux-mspi-pin`'s pads) and the clock tree's (`esp32s31/ip/hp-sys-clkrst`,
+`esp32s31/ip/pmu`, `esp32s31/ip/hp-alive-sys`), mapped into its MMU window from its first page
 and lent as one `&'static mut [u8]`.
 
 `bring_up` is lent the devices (`PsramDevices`, the analog bus off: it
@@ -20,7 +20,7 @@ PLL's analog setting; the supply, the two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the
 latencies are the driver's. The window's base is the chip facts' rendered
 `[memory] psram-window` (`oer-soc-espressif-esp32s31-knowledge`, through
-`ip/memspi2`), its entries and page field the PAC's.
+`esp32s31/ip/memspi2`), its entries and page field the PAC's.
 
 The bring-up is built for the chip and for the tests; its tests run it over
 the register journal, the PSRAM answered by the command port's model.

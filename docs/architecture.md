@@ -65,7 +65,7 @@ image                boot (chosen peripherals and services), application tasks
   platform           startup order, staged boot, entry and traps, interrupt
                      table, executor, panic record, linker layout
   HAL                owners and hardware atoms over the PAC: root,
-                     partitions, typestate, routing, the DMA memory core;
+                     partitions, typestate, routing, DMA addresses;
                      the chip's composition of its IP blocks
   IP blocks          one block's devices and their atoms over its PAC
                      partitions (`soc/<vendor>/<soc>/ip/`)
@@ -118,7 +118,8 @@ repeats cold boot or reconfigures CPU clocks, the MMU or PSRAM. Runtime SYSTIMER
 owners transfer unchanged to the executor, which retains its latch check.
 
 A folder is what its code knows ([repository layout](repository-layout.md)), so
-a package's role follows from its path and is written nowhere else; the role
+a package's role follows from its path and is written nowhere else but for the
+few the layer tests list; the role
 names the level and its allowed direct dependencies
 ([layer tests](../tools/test/layers/README.md#roles)).
 
@@ -127,7 +128,7 @@ names the level and its allowed direct dependencies
 | Facts | `Facts` | values, tables and pure functions with their `SOURCE:` | hardware access, waits, operation order |
 | Unit | `Unit` | a block's registers and divisions, rendered from its own facts, its devices, typestate and atoms, generic over the place of its instance | a chip, its PAC or its facts, another block, waits, policy |
 | PAC | `Pac` | generated accessors, the one claim, owned parts, the units' instances with what they bind; beside ownership its policy holds the catalogue of named transactions | hand-written sequences, polls, policy |
-| HAL | `Hal` | the root and its partitions, owners, typestate, routing; atoms; implementations of the family drivers' register ports and of the platform contracts; the DMA memory core | waits, polls, deadlines, `async`, retries, error policy, reference counts and membership, algorithms, startup order; chip drivers, services, protocols |
+| HAL | `Hal` | the root and its partitions, owners, typestate, routing; atoms; implementations of the family drivers' register ports and of the platform contracts; the typed DMA addresses and the placement of statics in their window | waits, polls, deadlines, `async`, retries, error policy, reference counts and membership, algorithms, startup order; chip drivers, services, protocols |
 | Driver | `HardwareDriver`, `ChipAdapter` | sequences over register ports or HAL atoms, waits that yield to the executor (named boot waits before it), typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes, the platform runtime |
 | Platform | `PlatformContract`, `Platform` | startup order, the boot deadline, staging, handoff and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; chip knowledge past the platform port |
 | Composition | `Composition` | the chip's side of an image: it assembles a protocol runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
@@ -338,8 +339,8 @@ packages aside) has no configuration of its own.
 
 The console `oer-soc-espressif-family-drivers-usb-serial-jtag` depends transitively on mmio
 through `oer-soc-espressif-family-interrupt-table`, which owns platform interrupt
-bindings below the unsafe boundary. Staged-layout owns an unsafe memory/ABI
-contract;
+bindings below the unsafe boundary. `oer-soc-espressif-family-contracts-layout`
+owns an unsafe memory/ABI contract;
 platform-bootstrap, platform-runtime and executor depend on the platform.
 `oer-soc-espressif-family-contracts-platform` holds the family's platform contracts (the
 early console writer, the fatal path's mask, stop of the other harts and
@@ -531,12 +532,13 @@ to their end at each entry.
   through its hart's pending bytes (on the S31 the CLIC's `IP` bytes, a
   shared part each hart reaches as its own), which takes the proof that the
   code runs on that hart, `oer_portable_machine_riscv::OnHart<H>`: zero-sized,
-  neither `Send` nor `Sync`, made only where the hart is known by
-  construction. A hart's start takes it once, by reading `mhartid`
-  (`OnHart::check`, through the runtime's `Hart<H>::on_hart`), and an
-  entry's vector gives it to its handler through the witness of the call
-  (`Here<'_, E>`, the build checking the entry's hart), the one `unsafe`
-  promise (`OnHart::assume`). A level task's pend (`Pend`) names its two
+  neither `Send` nor `Sync`, made only where the hart is known. A hart's
+  controller takes it once, as it is made, by reading `mhartid`
+  (`OnHart::check`), and so does the executor at each wake of a level's task that
+  holds no proof (a waker carries one word); two know it by construction and
+  promise it (`unsafe` `OnHart::assume`): the runtime's hand-off, whose `Hart<H>` never leaves the
+  hart, and an entry's vector, which gives it to its handler through the
+  witness of the call (`Here<'_, E>`, the build checking the entry's hart). A level task's pend (`Pend`) names its two
   raisers, an entry above it (a handler whose raise its witness proves, or
   a level task that raises from its task) and a task of an executor below
   it, on its hart, checked at build, and fixes its line;
@@ -1634,11 +1636,11 @@ knobs that force paths under `oer_debug_control`, and `fault-injection` a
 one-shot fault on a real path under `oer_fault_injection`, which changes nothing
 else, so an image that measures can carry it; neither is an observer. Only
 `cargo fw` sets these cfgs for an image declaring the corresponding class. Probe images (`cargo fw probe`) are built
-over the production crates' public API alone. The HAL may
-expose typed access to registers that production does not use, on the owner
-that already holds them, so a probe reaches them through the public
-API. Such access grants nothing the owner's partition does not hold, and
-production has no `cfg(oer_probe)`, probe constructor or probe module.
+over the production crates as they are: a probe may use an API of any level and
+`unsafe` of its own, and production has no `cfg(oer_probe)`, probe constructor or
+probe module. An owner in production may give a reading that a probe alone uses
+(typed access to registers in the HAL, a register's whole word for a record, what
+the PHY's hardware holds); it grants nothing the owner's partition does not hold.
 A probe's observation needs do not justify generalizing driver
 attachment, lifecycle or retirement APIs.
 

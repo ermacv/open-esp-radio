@@ -27,5 +27,5 @@ Cross-cutting documents. A component's own details live beside it, in its
 - [Memory and stacks](memory.md): regions, placement, stack contracts and
   image checks.
 
-Recovered hardware facts and research notes are in each chip's `notes/` and
-`vendor/` below [soc](../soc/).
+A recovered fact lies beside what it tells of: in a chip's `registers/evidence/`
+and `vendor/` below [soc](../soc/), in a unit's `facts/` below [ip](../ip/).

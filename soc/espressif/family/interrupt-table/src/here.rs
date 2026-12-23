@@ -37,6 +37,11 @@ use crate::Entry;
 ///     _call: core::marker::PhantomData,
 /// };
 /// ```
+/// ```compile_fail,E0624
+/// # oer_soc_espressif_family_interrupt_table::__fake_table!();
+/// // Nor by the vector's own maker.
+/// let _ = oer_soc_espressif_family_interrupt_table::Here::<'static, TimerToken>::new();
+/// ```
 pub struct Here<'call, E> {
     _call: PhantomData<CallMarks<'call, E>>,
 }
