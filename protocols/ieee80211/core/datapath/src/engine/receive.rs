@@ -436,7 +436,9 @@ impl<'id> Receive<'id> {
             let link = match head {
                 Waiter::Unit(unit) => round
                     .unit(unit)
-                    .and_then(|view| senders.carrying(view.head.header()?.transmitter))
+                    .head
+                    .header()
+                    .and_then(|header| senders.carrying(header.transmitter))
                     .map_or(Link::Held, Link::from),
                 Waiter::Msdu(msdu) => self
                     .fragments
@@ -468,11 +470,7 @@ impl<'id> Receive<'id> {
                     // A stopping data takes nothing: it goes back unread.
                     continue;
                 }
-                let Some(view) = unit.view() else {
-                    // `None` does not happen (`Round::unit`): it goes back.
-                    self.refusals.count(RxRefusal::Place);
-                    continue;
-                };
+                let view = unit.view();
                 if let Some(event) = senders.heard(&view, now) {
                     told.client(event);
                 }
@@ -725,13 +723,13 @@ impl<'id> Receive<'id> {
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let from = round.unit(&handle).and_then(|view| {
-            let header = view.head.header()?;
-            let sender = senders.of(header.receiver, header.transmitter)?;
-            Some((sender, view))
-        });
+        let view = round.unit(&handle);
+        let from = view
+            .head
+            .header()
+            .and_then(|header| senders.of(header.receiver, header.transmitter));
         let link = match from {
-            Some((mut sender, view)) => {
+            Some(mut sender) => {
                 if let Err(reason) = accept(&view, &mut sender) {
                     round.release(handle);
                     self.refusals.count(reason);
@@ -811,12 +809,7 @@ impl<'id> Receive<'id> {
                     }
                     let start = usize::from(msdu.span.offset);
                     let end = start.saturating_add(usize::from(msdu.span.length));
-                    match (
-                        permits.take(),
-                        round
-                            .unit(&handle)
-                            .and_then(|view| view.bytes.get(start..end)),
-                    ) {
+                    match (permits.take(), round.unit(&handle).bytes.get(start..end)) {
                         (Some(permit), Some(frame)) => network.copied(permit, frame),
                         _ => self.refusals.count(RxRefusal::Place),
                     }
@@ -845,7 +838,7 @@ impl Waiter<'_> {
     /// A name for the search: a unit's place, or its context past them.
     fn name(&self) -> u8 {
         match self {
-            Self::Unit(unit) => unit.place(),
+            Self::Unit(unit) => unit.place().to_u8(),
             Self::Msdu(_) => u8::MAX,
         }
     }
@@ -867,11 +860,7 @@ fn need<'id, P: DataPlanePort<'id>>(
     handle: &UnitHandle<'id>,
     msdus: &mut heapless::Vec<Msdu, AMSDU_MSDUS>,
 ) -> Need<Loan> {
-    let Some(view) = round.unit(handle) else {
-        // `None` does not happen (`Round::unit`).
-        msdus.clear();
-        return Need::Unread(RxRefusal::Place);
-    };
+    let view = round.unit(handle);
     if let Err(reason) = self::msdus(&view, msdus) {
         return Need::Unread(reason);
     }

@@ -381,7 +381,7 @@ fn a_units_addresses_are_written_before_its_ether_type() {
         assert!(round.write_addresses(&handle, addresses(30)).is_ok());
         let mut expected = frame;
         expected[18..30].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-        assert_eq!(round.unit(&handle).unwrap().bytes, expected);
+        assert_eq!(round.unit(&handle).bytes, expected);
         round.release(handle);
         let _ = round.close();
     });
@@ -553,18 +553,25 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
             "frames wait and places are free"
         );
     });
-    port_of::<0>(|mut port| {
-        port.land(
-            &suite::data_mpdu(20),
-            RxMeta::unavailable(channel(6).channel()),
-        );
+    port_of::<1>(|mut port| {
+        for _ in 0..2 {
+            port.land(
+                &suite::data_mpdu(20),
+                RxMeta::unavailable(channel(6).channel()),
+            );
+        }
+        let mut round = Round::open(&mut port, suite::NOW);
+        let taken = round.staged().expect("the one place").take();
+        assert!(round.staged().is_none(), "no second place");
+        assert_eq!(round.close(), Rest::Signal, "no place is free");
         assert_eq!(
             port.poll_facts(&mut cx).rx,
             Signal::Quiet,
             "no place is free to stage it"
         );
-        let round = Round::open(&mut port, suite::NOW);
-        assert_eq!(round.close(), Rest::Signal, "no place is free");
+        let mut round = Round::open(&mut port, suite::NOW);
+        round.release(taken);
+        assert_eq!(round.close(), Rest::Round, "the place is free again");
     });
 }
 

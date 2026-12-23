@@ -334,8 +334,8 @@ fn room_for<L>(need: Need<L>, place: Place, room: &mut Room) -> Option<Answer<L>
         },
         (Need::Lendable(_), Place::Last) => 1,
         (Need::Copies(count), _) => usize::from(count),
-        // At the head only from a unit whose view is gone, which does not
-        // happen (`Round::unit`): the offer refuses every other at once.
+        // The offer refuses such a unit at once, and the bytes of one that waits
+        // stay as they were offered: at the head it is refused for its reason.
         (Need::Unread(reason), _) => return Some(Answer::Refuse(reason)),
     };
     room.copies(copies).map(Answer::Copy)

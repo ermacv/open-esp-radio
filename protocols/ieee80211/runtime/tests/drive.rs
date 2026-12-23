@@ -149,7 +149,7 @@ fn a_release_waits_for_the_units() {
         let handle = round.staged().expect("the ring holds the unit").take();
         let lendable = round
             .unit(&handle)
-            .and_then(|unit| unit.lendable())
+            .lendable()
             .expect("the unit can be lent");
         let unit = round.lend(handle, lendable);
         let _rest = round.close();
