@@ -1,15 +1,25 @@
 //! Register-local cold MAC preparation and runtime start.
 
-use oer_ip_espressif_wifi_mac_block::registers::{
-    control::PowerSaveTxBlock, core_enable_control::Bits4_7Opaque,
-};
-use oer_portable_values_bounded::bits::U32;
+use oer_ip_espressif_wifi_mac_block::registers::core_enable_control::Bits4_7Opaque;
 
 use super::{MacPlacement, WifiRadioRegisters};
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
-    /// Hold all common MAC gates while the cold configuration has no RX ring.
-    /// SOURCE: complete `hal_disable_mac`, BLOB_LIBPP_HAL_ENABLE_MAC.
+    /// Hold the MAC through its configuration: its core's four gates closed,
+    /// then its stop asked for. The opening ([`Self::prepare_mac_runtime`])
+    /// ends the first, the MAC's release the second, once the walker has its
+    /// ring.
+    ///
+    /// A departure from the vendor, by decision. The receiver is on here, ours
+    /// and the vendor's (`HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`), and the
+    /// addresses, the policies and the ring are written one after another. The
+    /// vendor's `hal_init` masks and clears the interrupts at this place and
+    /// leaves the core running; ours runs nothing of the MAC on words half
+    /// written. The bank is masked by its owner, and nothing stands in it.
+    ///
+    /// SOURCE: BLOB_LIBPP_HAL_DISABLE_MAC for what closes the gates: the one
+    /// function of the vendor's that does, and no function of its libraries
+    /// calls it. BLOB_LIBPP_HAL_INIT_PREFIX for its start.
     pub fn hold_mac_runtime(&mut self) {
         self.mac
             .wifi_mac_core_enable
@@ -17,27 +27,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
             });
         oer_portable_machine_riscv::fence();
-        // Initialize the cold runtime image while the core is held, then
-        // retain its no-power-save stop through BASE and walker publication.
-        self.open_mac_control_cold();
         self.request_mac_channel_stop_without_power_save();
-    }
-
-    /// The cold runtime image: `CONTROL` stored from zero.
-    ///
-    /// SOURCE: complete `hal_disable_mac`, BLOB_LIBPP_HAL_ENABLE_MAC. The
-    /// vendor stores zero whole; every writable field is set to zero here,
-    /// and the read-only `ACTIVE_STATE` lanes, which a store does not change,
-    /// keep their value.
-    fn open_mac_control_cold(&mut self) {
-        self.mac.wifi_mac_control.modify_control(|w| {
-            w.set_bits_0_11_opaque(U32::constant::<0>())
-                .clear_no_retention_stop_request()
-                .clear_tx_block_stop_request_low()
-                .set_power_save_tx_block(PowerSaveTxBlock::Run)
-                .set_tx_block_stop_request_high(U32::constant::<0>())
-                .set_bits_24_31_opaque(0);
-        });
     }
 
     /// Clock the prepared MAC core without releasing its runtime stop.

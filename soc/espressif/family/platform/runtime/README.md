@@ -72,12 +72,12 @@ adopted one makes a settle longer and never shorter.
 
 Adoption makes the boot hart's controller from its grant
 (`adoption::Binding::controller`, on the boot hart), installs the SRAM
-interrupt stack and vectors, silences sources and disables lines through
-that controller. The returned `Adopted` lends its router and
+interrupt stack and vectors, silences sources, closes lines and writes the hart's rows of
+the table through that controller. The returned `Adopted` lends its router and
 affine hart token for executor setup. `enable_interrupts` reads back
 nothing the adoption wrote: it consumes pre-admission authority and returns the router
 with that same hart. [Interrupt-table](../../interrupt-table/README.md) owns
-binding and its `Bound`/`Silent` event authority.
+binding and the right to a handler's line.
 
 Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
 `[memory] stacks` names (the S31's: PSRAM). Interrupt entries,

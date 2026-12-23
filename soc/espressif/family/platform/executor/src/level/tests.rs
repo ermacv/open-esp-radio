@@ -24,6 +24,7 @@ oer_soc_espressif_family_interrupt_table::__fake_controller!();
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [];
+    byte: [FakeByte];
     contexts { app: 1; task: 2; }
     task: TaskToken = TaskPart => TestLevel, line 34, context task, hart 0, Task;
 }
@@ -177,12 +178,12 @@ fn bound() -> (
     let (line, resting, log) = shared.take().unwrap_or_else(|| {
         let controller = FakeController::<0>::new();
         let log = std::sync::Arc::clone(&controller.task_log);
-        let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(
+        let router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(
             controller,
             InterruptTable,
         );
         let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
-        let (line, resting, _bound) = bind::<TestLevel, _, 0, _>(&mut router, tokens.task);
+        let (line, resting, _bound) = bind::<TestLevel, _, 0, _>(&router, tokens.task);
         (line, resting, log)
     });
     let read = log.lock().unwrap().len();

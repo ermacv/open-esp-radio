@@ -2229,7 +2229,7 @@ description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_DISABLE_MAC"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_disable_mac body, size 0x2c. It sets bits 7:4 at 0x20104c00, reads and returns 0x20104c40, then stores zero in order to 0x20104c40, 0x20104c44 and 0x20104c30."
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_disable_mac body, size 0x2c. It sets bits 7:4 at 0x20104c00, reads and returns 0x20104c40, then stores zero in order to 0x20104c40, 0x20104c44 and 0x20104c30. No object of the pinned archives (libpp, libnet80211, libcore, libespnow, libmesh, libsmartconfig, libwapi, libphy, libbtbb, libbttestmode, librftest, libcoexist, libbtdm_common, libble_app, libbredr_app) has a relocation to it or to hal_enable_mac, and neither is in a firmware ESP-IDF linked: a leaf nobody calls."
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_INIT_PREFIX"
@@ -2682,3 +2682,8 @@ description = "esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31
 [[sources]]
 id = "BLOB_RX_DESCRIPTOR_TERMINAL_CONSUMER_20261027"
 description = "esp32-wifi-lib@f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. esp-rom-elfs@20260528, esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. libpp[wdev.o]::wdevProcessRxSucDataAll+0xc2/+0xc8/+0xca/+0xd6 and rom[]::wdevProcessRxSucDataAll at 0x2f8398bc, +0x8e/+0x94/+0x96/+0xa0, select CONTROL30 for the local terminal branch. Bits28/29 from that load are unused in its local bit-flow result. This does not prove a global absence of other consumers, hardware writeback or completion ordering."
+
+[[sources]]
+id = "HW_WIFIMAC_WORDS_ABOUT_A_START_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, branch measure/743-the-reset-s-words at d0817505a, an image built from that commit, channel 13, radio-pair's cases to case-c, the first five starts of the MAC of one boot, all alike. Right after the RST_WIFIMAC pulse of the start: CONTROL (+0xcac) 0, RAW (+0xc44) 0, INTERRUPT_1_RAW (+0xc30) 0, CORE_ENABLE_CONTROL (+0xc00) 0, ENABLE (+0xc40) 0, STATUS (+0xc48) 0. CONTROL read 0 before that pulse too; from the second start on the MAC had run since the boot, its stop had set bits 12 and 23:16 of it, and that stop's own pulse lies between. After the MAC's ready bit, before anything of its configuration: the baseband's AGC word (WIFI_BB+0x030) 0xc3c5a6f5, its disable (bit 29) clear, and the forced TX/RX (FE+0x890, 0x00800050), bits 11:8 zero, released: the receiver on. RAW 0 there. Right before the station's mask is published in ENABLE, the ring's walker running: RAW 0 and STATUS 0. Not told by it: which of those starts came after a close and a wake of RF, and what the words hold on air so busy that a cause rises between the walker's start and the mask. evidence/743/start-d0817505a: results SHA-256 1624c3a42c28579ee088c7a07e6b5e21fbc23c2c94a1bc58a21191808126554b."

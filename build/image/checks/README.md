@@ -125,12 +125,12 @@ moves what it reaches into SRAM (below), so a reference left is one no input
 section holds.
 
 Each interrupt table entry declares its class (`oer_soc_espressif_family_interrupt_table::Class`,
-the byte at `table-class`); the level of a hart's `Executor` entry is the
-executor's level, every other level is a hardware level. The class, never a
+the byte at `table-class`); a level with a level's task is the task's, every other
+level is a hardware level. The class, never a
 level number or a handler's name, decides the rules:
 
-- **Placement.** Two executors on one level and core, or a `Hardware` entry
-  on its core's executor level, fail every policy (`interrupt_table!` refuses
+- **Placement.** Two level tasks on one level and core, or an entry with a source
+  on its core's task level, fail every policy (`interrupt_table!` refuses
   them at compile time).
 - **Hardware** levels run strict
   code throughout: from SRAM/ROM, with no task poll (the executor's direct
@@ -140,21 +140,18 @@ level number or a handler's name, decides the rules:
   context. The cached data their strict code references is reported per
   context, writable (`.data`/`.bss`) and read-only objects by name, and not
   gated yet.
-- **Executor** levels separate their task polls. For each hart and priority
+- **Level task** levels separate their task's poll. For each hart and priority
   the gate follows the bound's root with exactly that context's resolutions.
-  `Analysis::reached_cut` stops at the executor's direct calls of its
-  marked task poll boundaries (`task_poll_sites`), retaining their owning
-  functions.
-  Functions beyond the cut are tasks; any function also reached on a strict
-  path remains strict. Only an executor's level grants this task-side
-  permission: its tasks and callees may execute from PSRAM as well as
-  SRAM/ROM. Cached flash XIP is forbidden on both sides. The strict part's
+  `Analysis::reached_cut` stops at the entry's direct call of its
+  marked task poll boundary (`task_poll_sites`), retaining the owning
+  functions. The entry up to it is strict.
+  Functions beyond the cut are the task's; any function also reached on a strict
+  path remains strict. Only a level task's level grants this task-side
+  permission: the task and its callees may execute from PSRAM as well as
+  SRAM/ROM, its hot path placed in SRAM by `#[hot]`. Cached flash XIP is
+  forbidden on both sides. The strict part's
   cached data is reported as for hardware levels; its waker calls are not
-  checked (an executor wakes its own tasks).
-- **Level task** levels are cut as executor levels are: the entry up to its
-  marked poll boundary (the level's poll of its task) is strict, the task's
-  code beyond it is task code, which may execute from PSRAM, its hot path
-  placed in SRAM by `#[hot]`.
+  checked (a task wakes itself).
 
 Exceptions retain strict placement throughout. Calls into the panic machinery
 from each context's strict code are reported with their sites, not gated.

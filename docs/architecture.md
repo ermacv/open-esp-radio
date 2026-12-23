@@ -162,7 +162,7 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 | Level (S31) | Runs |
 | --- | --- |
 | P5 `profile` | what samples the program counter, above all it sees |
-| P4 `radio` | a source's handler: it reads and acknowledges its hardware, latches what it read and pends the task below. It shares no state and no lock |
+| P4 `radio` | a source's handler: it reads its hardware, clears exactly what it read, latches it and pends the task below, and says what it leaves: what stands closes its own line. It shares no state and no lock |
 | P3 `keeper` | a level's task, where an image declares one, whose deadline is shorter than the radio task's longest run |
 | P2 `radio_executor` | the radio's task: the port, which owns the MAC while it runs |
 | P1 and thread | the application's executor: the owners, the services and the application, which never preempt one another |
@@ -190,8 +190,8 @@ levels and timers are counted against every radio and both harts.
 - **A wake reaches its task's hart.** A level's task is woken by a pend of its line, from its
   own hart alone, which takes the proof that the code runs there (`OnHart`); its raisers
   are an entry above it and a task below it. The thread's executor reads a mark of its
-  hart before it waits. An executor that runs in an interrupt, and one on the other hart,
-  are woken by their `FROM_CPU` source: a wake of a task marks it and raises that source,
+  hart before it waits, and one on the other hart
+  is woken by its `FROM_CPU` source: a wake of a task marks it and raises that source,
   from whatever hart, so tasks on two harts share a hand-over as tasks on one do. On a
   chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
   behind the chip's controller. A level's `Waker` woken on the other hart is a
@@ -199,9 +199,9 @@ levels and timers are counted against every radio and both harts.
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof; an entry's vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
-  table: a handler strictly above the executor it wakes (`FromHandler`), a task of a
-  lower context (`FromTask`), or a task of the woken executor itself (`FromOwnTask`). A raise does not check its
-  caller: the composition keeps it in the contexts the signal declares.
+  table: a handler of the woken executor's hart, above it as every handler is
+  (`FromHandler`), or a task of that executor itself (`FromOwnTask`). A raise does not
+  check its caller: the composition keeps it in the contexts the signal declares.
 - **The other hart is asked.** A program that wants to know that its second hart lives
   asks it something each period, through an exchange, and ends by its own word when no
   answer came in time: the period and the limit are the program's. Hart 0 feeds the RTC
@@ -416,7 +416,9 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   not in the chip's model, and its code is generic over the place of its instance.
 - **A device is lent.** A peripheral has two types, off and on, the second made from
   the first and switching it off at its end. The composition owns the device and lends
-  it; its user keeps no record that it is on. A field of a shared word has one writer:
+  it; its user keeps no record that it is on. A block has every word of its own interrupts, and the
+  right to its handler is the enable byte of its line, one value
+  ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). A field of a shared word has one writer:
   there is no owner of common power, and what the radio's modules share is written by
   the modem clock's accounting at its first hold and its last release
   ([modem clock](../soc/espressif/family/radio/modem-clock/README.md)).

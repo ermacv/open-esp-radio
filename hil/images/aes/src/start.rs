@@ -4,7 +4,7 @@ use core::{convert::Infallible, pin::pin};
 
 use oer::esp32s31::{
     Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
-    aes::{AesEngine, AesInterrupt, AesStop, CryptoSource, aes_engine},
+    aes::{AesEngine, AesStop, CryptoSource, aes_engine},
     console,
 };
 use oer_hil_agent::{Mount, Writer};
@@ -35,8 +35,8 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
 
-    // No entry of the table binds the AES interrupt: its blocks are polled.
-    let mut accelerator = chip.aes.into_polled(hart.router().silent::<AesInterrupt>());
+    // The blocks are polled: no entry of the table binds the AES interrupt.
+    let mut accelerator = chip.aes.into_polled();
     let mut clocks = chip
         .crypto_clocks
         .set_up(CryptoSource::Reference240(chip.reference_240));
@@ -51,7 +51,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     });
 
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
+    let (mut console, _pads) = console::open(&hart, console_usb)?;
     let (writer, _rights) = chip.rights.next();
     // The AES service is commands alone: nothing observes, and the engine commands,
     // each unwrap to completion.

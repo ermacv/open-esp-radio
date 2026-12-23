@@ -2,8 +2,7 @@
 //! another task, never through that executor's waker.
 //!
 //! An [`IrqSignal`] is a `static` of the image bound to its executor by a
-//! [`SignalExecutor`], which both executors provide, the one in thread mode and the
-//! one in an interrupt. Its raising side ([`IrqSignal::raise`]) ORs facts into one atomic word with
+//! [`SignalExecutor`], which the executor provides. Its raising side ([`IrqSignal::raise`]) ORs facts into one atomic word with
 //! Release and, only when a fact is new, pends the executor and invokes no waker.
 //! Everything else happens in the executor's own context: before it polls, the
 //! executor walks its signals ([`service`]), swaps each word to
@@ -18,14 +17,13 @@
 //! word, is new again, and pends the executor once more: it is never lost.
 //! Facts raised before the executor services them coalesce into one wake.
 //!
-//! [`FromHandler`] requires a handler strictly above the receiving executor.
-//! [`FromTask`] admits tasks strictly below the receiver on its hart;
-//! [`FromOwnTask`] admits a task of the receiving executor itself, which
+//! [`FromHandler`] is a handler of the receiving executor's hart, which is above it as
+//! every handler is; [`FromOwnTask`] admits a task of the receiving executor itself, which
 //! cannot preempt the executor's round: it publishes facts and pends the
 //! next round, which services them in the executor's own context.
 //! A task on another hart raises none: it wakes the receiver's task as any other
 //! does. Construction checks each raiser's hart and
-//! direction at compile time, including runtime
+//! executor at compile time, including runtime
 //! constructors through inline const evaluation at monomorphization.
 //!
 //! A raise publishes its facts (fetch-or, Release), then the executor's
@@ -35,7 +33,7 @@
 
 mod binding;
 mod cell;
-pub use binding::{FromHandler, FromOwnTask, FromTask, Raisers, executor_context};
+pub use binding::{FromHandler, FromOwnTask, Raisers};
 pub use cell::{AccessRefused, Raiser, SignalCore, SignalList};
 
 use core::{
@@ -59,8 +57,6 @@ pub trait SignalExecutor: Sized + 'static {
     type Context: ExecutionContext;
     /// Software interrupt source of this executor.
     const SOURCE: SourceNumber;
-    /// Whether tasks poll in that interrupt, rather than thread mode.
-    const INTERRUPT_MODE: bool;
     fn pend(signal: &'static IrqSignal<Self>);
     fn list() -> &'static SignalList<Self::Task, Self::Context>;
     /// The task whose poll runs now, named by `cx`'s waker.
@@ -115,18 +111,18 @@ pub struct ForeignTask;
 
 impl<E: SignalExecutor> IrqSignal<E> {
     /// A signal of `E` with no fact. `Target` is its executor's table entry;
-    /// `R` names every raising handler or task (`FromHandler`, `FromTask`,
+    /// `R` names every raising handler or task (`FromHandler`,
     /// `FromOwnTask`, or nested pairs).
-    /// The software source, hart and directions are checked
+    /// The software source and the hart are checked
     /// at compile time. No scheduling metadata is stored in the signal.
     pub const fn new<R: Raisers, Target: crate::Entry>() -> Self
     where
         Target::Part: crate::InterruptSource,
     {
         const {
-            match binding::executor_context::<E, Target>() {
-                Ok(executor) => {
-                    if let Err(why) = R::CONTEXTS.check(executor) {
+            match binding::executor_hart::<E, Target>() {
+                Ok(hart) => {
+                    if let Err(why) = R::CONTEXTS.check(hart, E::SOURCE) {
                         panic!("{}", why)
                     }
                 }
@@ -371,7 +367,6 @@ pub mod host {
         type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        const INTERRUPT_MODE: bool = true;
         fn pend(signal: &'static IrqSignal<Self>) {
             signal.service();
         }
@@ -393,7 +388,6 @@ pub mod host {
         type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {
             DEFERRED_LIST.with(|list| *list)
@@ -413,7 +407,6 @@ pub mod host {
         type Context = crate::Never;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(6);
-        const INTERRUPT_MODE: bool = false;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {
             FOREIGN_LIST.with(|list| *list)

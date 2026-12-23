@@ -442,13 +442,12 @@ at every level and the exception. Both `Required::Product` and
 `Required::Diagnostic` report coverage violations and functions with unknown frames;
 negative spare remains visible in the table.
 Its placement summary lines separate strict code in cached memory by hart/level
-from executor task code in PSRAM and name the task roots. A level's class is
-its table entries' (`oer_soc_espressif_family_interrupt_table::Class`): the level of an `Executor`
-entry is the executor's, every other level is hardware. Only an executor's
-level has a task boundary; it comes from
-the executor's task poll sites (`task_poll_sites`) through `Analysis::reached_cut`; each level
+from a level task's code in PSRAM and name the task roots. A level's class is
+its table entries' (`oer_soc_espressif_family_interrupt_table::Class`). Only a level
+task's level has a task boundary; it comes from the task's
+poll sites (`task_poll_sites`) through `Analysis::reached_cut`; each level
 uses the same resolutions as its stack bound. Strict code, including the
-exception and panic paths, must lie in SRAM/ROM; executor tasks may also use PSRAM,
+exception and panic paths, must lie in SRAM/ROM; a level task's may also lie in PSRAM,
 while cached flash fails on both sides under `Required::Product`.
 `Required::Diagnostic` reports these placement violations and code outside
 the permitted regions as warnings, one per kind and hart/level, with function

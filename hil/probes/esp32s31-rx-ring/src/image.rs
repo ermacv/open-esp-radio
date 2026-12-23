@@ -112,6 +112,7 @@ static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::Sta
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
+    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; radio_task: 2; keeper: 3; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
@@ -158,8 +159,7 @@ pub struct RadioStart {
 }
 
 /// TIMG0 T0 as the radio task's alarm.
-pub type RadioAlarmProgram =
-    oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm<RadioAlarm>;
+pub type RadioAlarmProgram = oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
@@ -184,7 +184,7 @@ static ALARMED_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 pub fn radio_alarm(
     alarm: &mut RadioAlarmPart,
     here: oer_soc_espressif_family_interrupt_table::Here<'_, RadioAlarm>,
-) {
+) -> oer_soc_espressif_family_interrupt_table::Leaves {
     ALARMED_AT.store(
         oer_portable_machine_riscv::cycle32(),
         core::sync::atomic::Ordering::Relaxed,
@@ -193,6 +193,7 @@ pub fn radio_alarm(
     if alarm.part.acknowledge().pending {
         alarm.pend.from_handler(&here);
     }
+    oer_soc_espressif_family_interrupt_table::Leaves::Over
 }
 /// The MAC bank's events with what their handler raises: the receive
 /// port's `MacRaise` over the keeper's pend.
@@ -300,10 +301,10 @@ impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_
 pub fn wifi_interrupt(
     part: &mut WifiPart,
     here: oer_soc_espressif_family_interrupt_table::Here<'_, WifiIrq>,
-) {
+) -> oer_soc_espressif_family_interrupt_table::Leaves {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_machine_riscv::cycle32();
-    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi_interrupt(
+    let leaves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi_interrupt(
         &mut Causes {
             events: &mut part.part,
             entered,
@@ -315,6 +316,7 @@ pub fn wifi_interrupt(
     let left = oer_portable_machine_riscv::cycle32();
     MAC_LONGEST.fetch_max(left.wrapping_sub(entered), Relaxed);
     crate::receive::stamps::exit(left);
+    leaves
 }
 
 oer_soc_espressif_family_platform_executor::tasks! {
@@ -355,7 +357,7 @@ fn main(
             runtime_timg0,
             runtime_pend_lines,
         ),
-        mut adopted,
+        adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         oer_soc_espressif_esp32s31_composition::Esp32s31,
         _,
@@ -402,6 +404,7 @@ fn main(
             comparators: timer.comparators,
             counter: timer.counter,
         },
+        adopted.parts().0,
         adopted.router(),
         interrupts.app_alarm,
         timer.alarm1,
@@ -411,15 +414,14 @@ fn main(
     });
     // No other executor binds an alarm: the readiness is not asked again.
     let _ = timer_ready;
-    // The MAC bank's events bound to their handler above the radio task,
-    // which is the authority of its enables; the power bank masked, no line
-    // routing it.
+    // The MAC bank's events bound to their handler above the radio task; the power
+    // bank masked, no line routing it.
     let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
-        mac_enable: mut mac_masked,
+        mac_enable: mut mac_irq,
         mac_events,
         power: mut power_irq,
     } = runtime_wifi_interrupts;
-    mac_masked.mask_all_mac_interrupts();
+    mac_irq.mask_all_mac_interrupts();
     power_irq.mask_all_power_interrupts();
     let (Some(latch), Some(kept)) = (MAC_SEEN.try_take(), MAC_FATAL.try_take()) else {
         fail(name!("mac-seen"; 32));
@@ -439,14 +441,14 @@ fn main(
         kept,
         crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
     );
-    let wifi_bound = adopted.router().bind(
+    let wifi_line = adopted.router().bind(
         interrupts.wifi,
         WifiPart {
             part: mac_events,
             pend: mac_raise,
         },
     );
-    let mac_irq = mac_masked.with_events(&wifi_bound);
+    wifi_line.open_for_good(&on_hart);
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -455,14 +457,14 @@ fn main(
             adopted.router(),
             interrupts.radio,
         );
-    let alarm_bound = adopted.router().bind(
+    let alarm_line = adopted.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
             part: runtime_timg0.interrupt,
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
     );
-    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_bound);
+    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_line, &on_hart);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let mut rng = oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(
@@ -473,7 +475,7 @@ fn main(
         (Ok(seed), Ok(high), Ok(low)) => (seed, (u64::from(high) << 32) | u64::from(low)),
         _ => fail(name!("entropy"; 32)),
     };
-    let (console, pads) = match usb::open(adopted.router(), interrupts.console_usb) {
+    let (console, pads) = match usb::open(&on_hart, adopted.router(), interrupts.console_usb) {
         Ok(value) => value,
         Err(error) => fail(error.reason()),
     };
@@ -578,10 +580,10 @@ fn main(
             hart: on_hart,
         },
     };
-    let (mut router, hart) = adopted.enable_interrupts();
+    let (router, hart) = adopted.enable_interrupts();
     Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
-        &mut router,
+        &router,
         interrupts.wake,
         software.irq0,
         (),

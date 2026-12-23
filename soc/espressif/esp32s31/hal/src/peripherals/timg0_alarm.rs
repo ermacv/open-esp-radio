@@ -18,7 +18,6 @@ use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals};
-use oer_soc_espressif_family_interrupt_table::EventAuthority;
 
 #[cfg(test)]
 mod tests;
@@ -152,11 +151,7 @@ impl Timg0AlarmProgram {
     ///
     /// The delay is in the alarm's range by its type, so the arm refuses
     /// nothing.
-    pub fn arm_after(
-        &mut self,
-        delay: AlarmDelay,
-        _authority: &impl EventAuthority<Timg0AlarmInterrupt>,
-    ) {
+    pub fn arm_after(&mut self, delay: AlarmDelay) {
         arm(&mut self.0, delay);
     }
 }

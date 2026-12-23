@@ -2,12 +2,14 @@
 //! opens, then the duplex endpoint of the core-0 executor and its interrupt,
 //! which raises the endpoint's static signal.
 
+use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{
     ConsoleEndpoint, ConsoleInterrupt, RetireError, UsbPads, retire_early_writer,
 };
+use oer_soc_espressif_esp32s31_hal::system::platform::InterruptController;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt};
-use oer_soc_espressif_family_interrupt_table::{Controller, Router};
+use oer_soc_espressif_family_interrupt_table::{Leaves, Router};
 use oer_soc_espressif_family_platform_executor::Executor;
 
 /// The console's endpoint, polled by the core-0 executor's task.
@@ -21,8 +23,9 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 /// The console's `Hardware` interrupt handler, over the part its entry
 /// holds: it acknowledges the events it read and raises them to the
 /// console's task, calling no waker.
-pub(crate) fn interrupt(part: &mut ConsoleInterrupt) {
+pub(crate) fn interrupt(part: &mut ConsoleInterrupt) -> Leaves {
     INTERRUPT.service(part);
+    Leaves::Over
 }
 
 /// Why the console did not open.
@@ -41,14 +44,15 @@ impl OpenError {
 }
 
 /// Opens the console over the block the early writer retires: the router
-/// moves the interrupt's part to its handler and routes it. The pads stay
+/// moves the interrupt's part to its handler, whose line is open from here on. The pads stay
 /// apart, held so that nothing switches them off.
-pub(crate) fn open<const H: u8, C: Controller>(
-    router: &mut Router<C, H, crate::InterruptTable>,
+pub(crate) fn open(
+    hart: &OnHart<0>,
+    router: &Router<InterruptController, 0, crate::InterruptTable>,
     token: crate::ConsoleUsb,
 ) -> Result<(Console, UsbPads), OpenError> {
     let (endpoint, interrupt, pads) =
         retire_early_writer().map_err(|_held: RetireError| OpenError::Retire)?;
-    let bound = router.bind(token, interrupt);
-    Ok((Endpoint::new(endpoint, INTERRUPT.signal(), &bound), pads))
+    router.bind(token, interrupt).open_for_good(hart);
+    Ok((Endpoint::new(endpoint, INTERRUPT.signal()), pads))
 }

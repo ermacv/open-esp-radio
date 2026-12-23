@@ -86,7 +86,7 @@ pub(in crate::interrupts) fn fixture(
     stacks.table = vec![TableEntry {
         kind: match class {
             Class::LevelTask => oer_build_image_stack::Kind::Task,
-            class => oer_build_image_stack::Kind::Routed { source: 7, class },
+            class @ Class::Hardware => oer_build_image_stack::Kind::Routed { source: 7, class },
         },
         line: 16,
         level: priority,
@@ -139,7 +139,7 @@ pub(in crate::interrupts) fn fixture(
 
 #[test]
 fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
-    let (stacks, shared, task) = fixture(Location::Psram, Location::Psram, 2, Class::Executor);
+    let (stacks, shared, task) = fixture(Location::Psram, Location::Psram, 2, Class::LevelTask);
     let context = &stacks.code_placement.contexts[0];
     assert!(context.strict.contains(&Address::new(shared)));
     assert!(!context.tasks.contains(&Address::new(shared)));
@@ -152,7 +152,7 @@ fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(
         error.contains(
-            "interrupt handler code runs sample::shared from cached memory, reached from hart 0 P2 (executor)"
+            "interrupt handler code runs sample::shared from cached memory, reached from hart 0 P2 (level task)"
         ),
         "{error}"
     );
@@ -165,7 +165,7 @@ fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
     assert_eq!(
         placement,
         [
-            "hart 0 P2 (executor): 1 strict functions, 16 bytes in cached memory (diagnostic image, reported only); see interrupt-placement.txt"
+            "hart 0 P2 (level task): 1 strict functions, 16 bytes in cached memory (diagnostic image, reported only); see interrupt-placement.txt"
         ]
     );
 }
@@ -173,7 +173,7 @@ fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
 #[test]
 fn p2_task_psram_and_strict_rom_are_allowed_but_task_flash_is_not() {
     for strict in [Location::Sram, Location::Rom] {
-        let (stacks, shared, task) = fixture(strict, Location::Psram, 2, Class::Executor);
+        let (stacks, shared, task) = fixture(strict, Location::Psram, 2, Class::LevelTask);
         assert_eq!(
             stacks.code_placement.functions[&Address::new(shared)].location,
             strict
@@ -193,13 +193,13 @@ fn p2_task_psram_and_strict_rom_are_allowed_but_task_flash_is_not() {
             )
         );
     }
-    let (stacks, _, _) = fixture(Location::Sram, Location::Flash, 2, Class::Executor);
+    let (stacks, _, _) = fixture(Location::Sram, Location::Flash, 2, Class::LevelTask);
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(error.contains(
-        "executor task code runs sample::task from cached flash, reached from hart 0 P2 (executor)"
+        "executor task code runs sample::task from cached flash, reached from hart 0 P2 (level task)"
     ));
     let warnings = stacks.check(Required::Diagnostic).unwrap();
-    assert!(warnings.iter().any(|w| w == "hart 0 P2 (executor): 1 executor task functions, 32 bytes in cached flash (diagnostic image, reported only); see interrupt-placement.txt"), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w == "hart 0 P2 (level task): 1 executor task functions, 32 bytes in cached flash (diagnostic image, reported only); see interrupt-placement.txt"), "{warnings:?}");
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_hardware_level_cannot_borrow_the_executor_s_psram_permission() {
             "{error}"
         );
     }
-    let (stacks, _, task) = fixture(Location::Sram, Location::Psram, 1, Class::Executor);
+    let (stacks, _, task) = fixture(Location::Sram, Location::Psram, 1, Class::LevelTask);
     assert!(
         stacks.code_placement.contexts[0]
             .tasks
@@ -234,7 +234,7 @@ fn a_hardware_level_cannot_borrow_the_executor_s_psram_permission() {
 
 #[test]
 fn unknown_image_memory_is_not_rom_or_an_admitted_task_region() {
-    let (stacks, _, _) = fixture(Location::Other, Location::Psram, 2, Class::Executor);
+    let (stacks, _, _) = fixture(Location::Other, Location::Psram, 2, Class::LevelTask);
     assert!(
         stacks
             .check(Required::Product)
@@ -243,8 +243,8 @@ fn unknown_image_memory_is_not_rom_or_an_admitted_task_region() {
             .contains("outside SRAM/ROM")
     );
     let warnings = stacks.check(Required::Diagnostic).unwrap();
-    assert!(warnings.iter().any(|w| w.contains("hart 0 P2 (executor): 1 strict functions, 16 bytes outside SRAM/ROM (diagnostic image, reported only); see interrupt-placement.txt")), "{warnings:?}");
-    let (stacks, _, _) = fixture(Location::Sram, Location::Other, 2, Class::Executor);
+    assert!(warnings.iter().any(|w| w.contains("hart 0 P2 (level task): 1 strict functions, 16 bytes outside SRAM/ROM (diagnostic image, reported only); see interrupt-placement.txt")), "{warnings:?}");
+    let (stacks, _, _) = fixture(Location::Sram, Location::Other, 2, Class::LevelTask);
     assert!(
         stacks
             .check(Required::Product)
@@ -253,12 +253,12 @@ fn unknown_image_memory_is_not_rom_or_an_admitted_task_region() {
             .contains("outside SRAM/ROM/PSRAM")
     );
     let warnings = stacks.check(Required::Diagnostic).unwrap();
-    assert!(warnings.iter().any(|w| w.contains("hart 0 P2 (executor): 1 executor task functions, 32 bytes outside SRAM/ROM/PSRAM (diagnostic image, reported only); see interrupt-placement.txt")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("hart 0 P2 (level task): 1 executor task functions, 32 bytes outside SRAM/ROM/PSRAM (diagnostic image, reported only); see interrupt-placement.txt")), "{warnings:?}");
 }
 
 #[test]
 fn diagnostic_warnings_group_functions_by_violation_and_context() {
-    let (mut stacks, shared, _) = fixture(Location::Psram, Location::Flash, 2, Class::Executor);
+    let (mut stacks, shared, _) = fixture(Location::Psram, Location::Flash, 2, Class::LevelTask);
     stacks.code_placement.functions.insert(
         Address::new(shared + 0x40),
         PlacedFunction {
@@ -293,8 +293,8 @@ fn diagnostic_warnings_group_functions_by_violation_and_context() {
     assert_eq!(
         placement,
         [
-            "hart 0 P2 (executor): 2 strict functions, 40 bytes in cached memory (diagnostic image, reported only); see interrupt-placement.txt",
-            "hart 0 P2 (executor): 1 executor task functions, 32 bytes in cached flash (diagnostic image, reported only); see interrupt-placement.txt",
+            "hart 0 P2 (level task): 2 strict functions, 40 bytes in cached memory (diagnostic image, reported only); see interrupt-placement.txt",
+            "hart 0 P2 (level task): 1 executor task functions, 32 bytes in cached flash (diagnostic image, reported only); see interrupt-placement.txt",
             "hart 1 P1 (hardware): 1 strict functions, 16 bytes in cached memory (diagnostic image, reported only); see interrupt-placement.txt",
         ]
     );

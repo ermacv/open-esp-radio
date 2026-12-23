@@ -8,7 +8,7 @@
 //! The rows, fixed for every image, come from `[interrupt-layout]` in the chip facts:
 //! each entry's line, its context's level and its hart. A table's symbols have fixed
 //! names, so an image has one: this lies apart from the composition, which every
-//! probe links beside a table of its own. An entry nobody binds routes no source.
+//! probe links beside a table of its own. An entry nobody binds has a closed line.
 
 use oer_soc_espressif_esp32s31_composition::{Esp32s31, start::Hart0Tasks};
 use oer_soc_espressif_esp32s31_hal::peripherals::{

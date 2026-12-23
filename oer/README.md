@@ -27,7 +27,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let Interrupts { wake, alarm, console_usb } = irq;
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
-    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
+    let (mut console, _pads) = console::open(&hart, console_usb)?;
     let app = pin!(async { report::run(&mut console, time.timer(), last.cause()).await });
     let lines = chip.software_interrupts;
     hart.run(&time, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))

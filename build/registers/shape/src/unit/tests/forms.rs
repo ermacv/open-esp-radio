@@ -257,36 +257,29 @@ fn a_shared_division_samples_and_acknowledges_and_has_no_other_form() {
     refused(&[shared], "a word of a shared division");
 }
 
-/// The raw word with its store of zero is its owner's; the bank's shared
-/// words read it, sample it and are copied.
+/// A bank's status, clear and raw words are one shared division that is
+/// copied; a store of zero over the raw one is no form of it, and only a
+/// shared division is copied.
 #[test]
-fn a_copied_bank_observes_the_raw_word_its_owner_writes() {
-    let owner = (
-        "registers = [\"POWER\", \"IMAGE%s\"]",
-        "registers = [\"POWER\", \"IMAGE%s\", \"RAW\"]",
-    );
-    let bank = "registers = [\"STATUS\", \"CLEAR\", \"RAW\"]\ninterrupt = \"END\"\n";
-    let copied = "registers = [\"STATUS\", \"CLEAR\"]\nobserves = [\"RAW\"]\ninterrupt = \"END\"\nshared = true\ncopy = true\n";
-    let unit = load(&[owner, (bank, copied)]).expect("the unit loads");
-    let rust = unit.render().expect("the unit renders");
+fn a_copied_bank_reads_its_raw_word_and_stores_nothing_over_it() {
+    let zero =
+        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+    let end = "interrupt = \"END\"\n";
+    let copied = "interrupt = \"END\"\nshared = true\ncopy = true\n";
+    let rust = load(&[(zero, ""), (end, copied)])
+        .expect("the unit loads")
+        .render()
+        .expect("the unit renders");
     assert!(
         rust.contains("oer_portable_machine_mmio::Copies<P, EventsWords>"),
         "{rust}"
     );
     assert!(rust.contains("Copy for Events<P>"));
-    assert!(rust.contains("const OBSERVED_WORDS: &'static [usize] = &[0x8];"));
     let events = methods(&rust, "Events");
     assert!(events.contains("pub fn read_raw(&self)"), "{events}");
-    let driver = methods(&rust, "Driver");
-    assert!(
-        driver.contains("pub fn publish_raw_zero(&mut self)"),
-        "{driver}"
-    );
-    // The word it reads is another's, and only a shared division reads one.
-    let own = copied.replace("\"CLEAR\"]", "\"CLEAR\", \"RAW\"]");
-    refused(&[(bank, &own)], "no other division holds");
-    let alone = copied.replace("shared = true\ncopy = true\n", "");
-    refused(&[owner, (bank, &alone)], "only a shared division");
+    refused(&[(end, copied)], "a word of a shared division");
+    let alone = "interrupt = \"END\"\ncopy = true\n";
+    refused(&[(zero, ""), (end, alone)], "only a shared division");
 }
 
 /// A status word that is its own clear, with bits no field declares: the
