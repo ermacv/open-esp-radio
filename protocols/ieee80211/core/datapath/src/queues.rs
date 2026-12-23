@@ -128,7 +128,7 @@ impl<const PEERS: usize, const QUEUES: usize> TxQueuePlace<QUEUES> for QueueId<P
 
 /// A set of peers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct PeerSet<const PEERS: usize>(u32);
+pub struct PeerSet<const PEERS: usize>(u32);
 
 impl<const PEERS: usize> PeerSet<PEERS> {
     pub(crate) const EMPTY: Self = const {

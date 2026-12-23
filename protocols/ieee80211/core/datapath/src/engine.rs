@@ -1,7 +1,14 @@
 //! The engine's transmit half (`design/engine-contract-2026-11-15.md`,
 //! B3e, under `design/port-contract-2026-11-16.md` where the two differ):
-//! one sans-IO core an interface, between the port, the network's
-//! transport and the interface's controller.
+//! one sans-IO core an installation, between the port, the network's
+//! transport and the interfaces' controllers.
+//!
+//! **The radio and its parts.** What the interfaces share is the radio's, once: the queues of
+//! all peers and the accounts of the air, the gate, the receive round with what waits for the
+//! network, the turn's budget and the buffers that are out. An interface is a part
+//! ([`Part`]): its data's state, its peers and links, its keys, groups, agreements and rule.
+//! The radio's sections ask the parts by one list of questions, and nothing else crosses; a
+//! view reaches its part itself. An engine has one part.
 //!
 //! **A state is a sum.** The engine is written where it lives, once, of
 //! its interface's rights ([`Engine::place`]), and holds every place of the
@@ -112,8 +119,8 @@ use crate::plane::{
     Starting, TxWindow, rest_port, withdraw_queue,
 };
 use crate::queues::{PeerSet, QueueId, QueueSet, TxQueues, rank};
-use crate::record::free;
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
+use crate::record::{free, publish_chosen};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
 
@@ -363,73 +370,6 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
 type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
     RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, PEERS, AGREEMENTS, PLACES, WINDOW>;
 
-/// The radio's and the interface's places and parts, built once for the
-/// installation's life: they stay while the data flows and while it is
-/// stopped, and rest at each radio's stop.
-struct Places<
-    'id,
-    I: InterfaceRole,
-    P: TxTypes + oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
-    const PEERS: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const WINDOW: usize,
-> {
-    /// The data plane: the BSS and each peer, with all that its link is.
-    plane: DataPlane<P::Caps, P::Link<I>, Kept, PEERS>,
-    /// The installation's transmit gate, whose state lies here alone.
-    gate: TransmitGate<'id>,
-    /// The peers' pairwise key places, each with the write that waits for its
-    /// peer's air.
-    keys: [PeerKey<'id, I>; PEERS],
-    /// The group key places: a station's hold the keys it receives group
-    /// frames with, at most one of a key ID; an access point's stay empty
-    /// until step 16 installs its keys through the engine.
-    groups: [GroupPlace<'id, I, GroupKey>; GROUPS],
-    /// The peers' receive agreements and the reorder.
-    agreements: Agreements<'id, I, P::Caps, PEERS, AGREEMENTS, WINDOW>,
-    /// The received units the engine holds for the network.
-    receive: Receive<'id>,
-    /// The interface's receive rule's place, off: the engine holds it idle,
-    /// its controller asks for its rule (step 16 sets it through the
-    /// engine).
-    rule: RulePlace<'id, I>,
-}
-
-impl<
-    'id,
-    I: InterfaceRole,
-    P: TxTypes + oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
-    const PEERS: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const WINDOW: usize,
-> Places<'id, I, P, PEERS, GROUPS, AGREEMENTS, WINDOW>
-{
-    /// The places of `plane`, the pairwise keys' slots, the
-    /// group slots, the receive agreements, the receive rule, the gate and
-    /// the receive half.
-    fn new(
-        plane: DataPlane<P::Caps, P::Link<I>, Kept, PEERS>,
-        keys: [PairwiseSlot<'id, I>; PEERS],
-        groups: [GroupSlot<'id, I>; GROUPS],
-        agreements: Agreements<'id, I, P::Caps, PEERS, AGREEMENTS, WINDOW>,
-        rule: ReceiveOff<'id, I>,
-        gate: TransmitGate<'id>,
-        receive: Receive<'id>,
-    ) -> Self {
-        Self {
-            plane,
-            gate,
-            keys: keys.map(PeerKey::new),
-            groups: groups.map(GroupPlace::new),
-            agreements,
-            receive,
-            rule: RulePlace::new(rule),
-        }
-    }
-}
-
 /// The data's state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Data {
@@ -623,17 +563,46 @@ impl Backlog {
     }
 }
 
-/// The engine of one interface: `PEERS` peers, at most `LENT` transmit buffers out with
-/// the network at once, frames of at most `MSDU` octets behind their Ethernet header, its interface's rights of a layout of a
-/// pairwise key place a peer, `GROUPS` group key slots and `AGREEMENTS`
-/// receive agreements, a port of `FRAMES` transmit buffers of `BYTES`
-/// octets, and the receive window `WINDOW` (16 unless the composition names another, from 1
-/// to the port's `rx_block_ack_max_window`; the reorder holds a window of
-/// frames, `WINDOW < STAGING`).
+/// The engine of an installation: the radio, once, and its `parts`, an interface each
+/// ([`Part`]), in a tuple. Of the radio are the queues of its `PEERS` peers with the accounts of
+/// the air, the gate, what waits for the network and the buffers that are out, at most
+/// `LENT` at once. It runs on a port of `FRAMES` transmit buffers of `BYTES` octets, and
+/// sends frames of at most `MSDU` octets behind their Ethernet header.
+///
+/// What it needs of a part it asks (`part::Parts`).
 pub struct Engine<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    I: InterfaceRole,
+    S,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> {
+    /// The buffers a section grants at most.
+    budget: u8,
+    /// The most units the port's ring holds.
+    ring: RingUnits,
+    /// The installation's transmit gate, whose state lies here alone.
+    gate: TransmitGate<'id>,
+    /// The received units the engine holds for the network.
+    receive: Receive<'id>,
+    queues: TxQueues<PEERS>,
+    /// The interfaces, each with its places, built once.
+    parts: S,
+    /// The relations were checked: no engine is built without them.
+    _fits: EngineFits,
+    /// The port it runs on, lent to each section.
+    port: PhantomData<fn(P)>,
+}
+
+/// The engine of an installation of one interface: of role `I`, with `PEERS` peers, `GROUPS`
+/// group key slots, `AGREEMENTS` receive agreements and the receive window `WINDOW`.
+pub type EngineOfOne<
+    'id,
+    P,
+    I,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -642,18 +611,16 @@ pub struct Engine<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
-> {
-    /// The buffers a section grants at most.
-    budget: u8,
-    /// The most units the port's ring holds.
-    ring: RingUnits,
-    /// The places, built once.
-    places: Places<'id, I, P, PEERS, GROUPS, AGREEMENTS, WINDOW>,
-    data: Data,
-    queues: TxQueues<PEERS>,
-    /// The relations were checked: no engine is built without them.
-    _fits: EngineFits,
-}
+> = Engine<
+    'id,
+    P,
+    (Part<'id, P, I, PEERS, GROUPS, AGREEMENTS, WINDOW>,),
+    PEERS,
+    LENT,
+    MSDU,
+    BYTES,
+    FRAMES,
+>;
 
 /// What a pass of grants did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -674,21 +641,21 @@ pub struct EngineFits(());
 /// The engine type of a handle's methods.
 macro_rules! engine {
     () => {
-        Engine<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        EngineOfOne<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
     };
 }
 
 /// A station's engine type.
 macro_rules! station {
     () => {
-        Engine<'id, P, StationRole, 1, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        EngineOfOne<'id, P, StationRole, 1, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
     };
 }
 
 /// An access point's engine type.
 macro_rules! access_point {
     () => {
-        Engine<'id, P, AccessPointRole, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        EngineOfOne<'id, P, AccessPointRole, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
     };
 }
 
@@ -725,7 +692,7 @@ impl<
 
     /// The data's place: what it is now, and the transitions it offers.
     pub fn data(&mut self) -> DataPlace<'_, Self> {
-        match self.data {
+        match self.parts.0.data {
             Data::Stopped => DataPlace::Stopped(StoppedData(self)),
             Data::Rested => DataPlace::Rested(RestedData(self)),
             Data::Flowing(_) => DataPlace::Flowing(FlowingData(self)),
@@ -746,39 +713,33 @@ impl<
     /// between this module's views and the table, not a refusal: its callers
     /// do nothing.
     fn kept_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Kept> {
-        Some(&mut self.places.plane.linked_mut(peer)?.kept)
+        Some(&mut self.parts.0.plane.linked_mut(peer)?.kept)
     }
 
     /// The receive refusals counted so far, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_refusals(&self) -> RxRefusals {
-        self.places.receive.refusals()
+        self.receive.refusals()
     }
 
     /// The received units the engine holds: waiting for the network, and
     /// retained by the reorder, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_held(&mut self) -> (usize, usize) {
-        (
-            self.places.receive.waiting(),
-            self.places.agreements.retained(),
-        )
+        (self.receive.waiting(), self.parts.0.agreements.retained())
     }
 }
 
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    I: InterfaceRole,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
     const PEERS: usize,
     const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
     const MSDU: usize,
     const BYTES: usize,
     const FRAMES: usize,
-    const WINDOW: usize,
-> engine!()
+> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -882,112 +843,6 @@ where
         earliest(rest, self.advance_places(turn))
     }
 
-    /// End `peer`'s link: the network is told, what is lent for it is nobody's, what the
-    /// port holds of it and no chain carries is withdrawn, and its entry is free.
-    fn unlink<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E: EventSink<DataEvent>,
-        C,
-        D: BackoffSource,
-    >(
-        &mut self,
-        peer: Peer<PEERS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        turn.network.left(peer);
-        self.queues.left(peer);
-        self.disown(peer, turn.port);
-        self.forget_fragments(peer);
-        // A chain on the air settles at its end, its frames leaving without
-        // a lesson.
-        self.places.plane.stop(peer, turn.port, turn.events);
-    }
-
-    /// What is lent for `peer` is nobody's: each buffer is free as it comes back.
-    fn disown(&self, peer: Peer<PEERS>, port: &mut P) {
-        for tid in WmmUserPriority::ALL {
-            port.disown(QueueId::new(peer, tid));
-        }
-    }
-
-    /// Link the free `peer` as `link` says: a copy into the plane once an
-    /// association.
-    fn link<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        peer: Peer<PEERS>,
-        link: NewLink<P::Link<I>>,
-        carrying: Carrying,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let kept = Kept {
-            carriage: Carriage::new(carrying, turn.now),
-            hold: Hold::Nothing,
-            accepted: RxDuplicateFilter::new(),
-            heard: turn.now,
-            told: PowerTold::Nothing,
-        };
-        let ampdu = turn.port.ampdu_capabilities();
-        let station = link.data.header.receiver();
-        self.places.plane.link(peer, link, ampdu, kept);
-        turn.network.linked(peer, station);
-        self.intake(turn)
-    }
-
-    /// End `peer`'s receive agreements: what they retain goes back
-    /// undelivered. Its caller opens a receive round after it.
-    fn end_agreements<N, R, E, C, D>(
-        &mut self,
-        peer: Peer<PEERS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        let Places {
-            receive,
-            agreements,
-            ..
-        } = &mut self.places;
-        receive.end_agreements(turn.port, agreements, peer, turn.now);
-    }
-
-    /// `peer`'s key is about to be replaced: its receive agreements retain
-    /// nothing any more, and what they did goes to the network in its order,
-    /// under that key's numbers.
-    fn give_up_holes<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D>(
-        &mut self,
-        peer: Peer<PEERS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        let Places {
-            plane,
-            receive,
-            agreements,
-            keys,
-            groups,
-            ..
-        } = &mut self.places;
-        let senders = Senders {
-            data: self.data,
-            plane,
-            keys,
-            groups,
-        };
-        agreements.give_up_holes(peer.0, &mut ());
-        receive.deliver_released(
-            turn.port,
-            agreements,
-            turn.network,
-            turn.told,
-            senders,
-            turn.now,
-        );
-    }
-
     /// Take the network's answers, in their order: a frame it wrote is laid, a buffer it
     /// did not use is free.
     ///
@@ -1005,15 +860,7 @@ where
                 turn.port.unused(room);
                 continue;
             };
-            let Places { plane, keys, .. } = &mut self.places;
-            let laid = plane.lay::<I, _, MSDU, BYTES, FRAMES>(
-                turn.port,
-                room,
-                payload,
-                turn.now,
-                |peer| peer.slot(keys).transmit(),
-            );
-            match laid {
+            match self.parts.lay::<MSDU>(turn.port, room, payload, turn.now) {
                 Ok(()) => {}
                 Err(NotLaid::Refused(reason)) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
@@ -1024,7 +871,7 @@ where
             }
             // Also of a buffer that is nobody's: its key was removed, and its link holds. A
             // link that began since finds a bit too many at most.
-            if more == More::Yes && self.places.plane.linked(peer).is_some() {
+            if more == More::Yes && self.parts.link_of(peer).is_some() {
                 for priority in priorities.each() {
                     self.queues.wait(peer, priority);
                 }
@@ -1040,7 +887,7 @@ where
     ) {
         for raised in turn.network.raised().each() {
             let (peer, asked) = (raised.peer(), raised.tid());
-            if self.places.plane.linked(peer).is_none() {
+            if self.parts.link_of(peer).is_none() {
                 continue;
             }
             self.queues.wait(peer, asked);
@@ -1050,13 +897,8 @@ where
     /// The queues that ask for a turn: their data goes, and something waits for one that may
     /// be lent a buffer, or a frame of it is being written or waits in the port.
     fn asking(&self, port: &P) -> QueueSet<PEERS> {
-        let going = self.going();
-        let mut asking = QueueSet::EMPTY;
-        for queue in self.waiting(|peer| going.has(peer)).each() {
-            if self.takes_grants(going, queue) {
-                asking.insert(queue);
-            }
-        }
+        let going = self.parts.going();
+        let mut asking = self.parts.grantees(self.waiting(|peer| going.has(peer)));
         for peer in Peer::every().filter(|peer| going.has(*peer)) {
             for tid in WmmUserPriority::ALL {
                 let queue = QueueId::new(peer, tid);
@@ -1078,7 +920,7 @@ where
         for asked in self.queues.waits().each() {
             let peer = asked.peer();
             if goes(peer)
-                && let Some(tid) = self.places.plane.tid(peer, asked.tid())
+                && let Some(tid) = self.parts.tid(peer, asked.tid())
             {
                 waiting.insert(QueueId::new(peer, tid));
             }
@@ -1092,7 +934,7 @@ where
         WmmUserPriority::ALL
             .into_iter()
             .filter(|asked| self.queues.waits().has(QueueId::new(peer, *asked)))
-            .filter(|asked| self.places.plane.tid(peer, *asked) == Some(queue.tid()))
+            .filter(|asked| self.parts.tid(peer, *asked) == Some(queue.tid()))
             .fold(Priorities::EMPTY, Priorities::with)
     }
 
@@ -1111,58 +953,8 @@ where
         verified: Option<(Peer<PEERS>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded {
-        let Places {
-            plane,
-            receive,
-            agreements,
-            keys,
-            groups,
-            ..
-        } = &mut self.places;
-        let links = Links {
-            flow,
-            verified,
-            senders: Senders {
-                data: self.data,
-                plane,
-                keys,
-                groups,
-            },
-            agreements,
-        };
-        receive.round(turn.port, turn.network, turn.told, turn.now, links)
-    }
-
-    /// `peer`'s link ended: its pairwise key leaves, once its air is quiet,
-    /// and a key that waited does not come, which is told at once. A station's
-    /// group keys, which its link brought, are removed; an access point's are
-    /// its network's, and outlive a client's link.
-    fn end_keys<N, R, E, C: Told<'id>, D>(
-        &mut self,
-        peer: Peer<PEERS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        match peer.slot(&mut self.places.keys).next(None) {
-            Asked::Dropped => turn.told.key_ended(peer, KeyWritten::Removed),
-            Asked::Nothing | Asked::Waits => {}
-        }
-        if I::ROLE == VifRole::Station {
-            for group in &mut self.places.groups {
-                if let GroupNow::Installed(live) = group.now() {
-                    live.remove(turn.port, |_key| {});
-                }
-            }
-        }
-    }
-
-    /// What `peer` began in fragments goes on with nothing: its link ends, or
-    /// its key is removed. An installation needs no such call: what began
-    /// while no key was installed has unprotected parts alone, with which no
-    /// protected one goes on.
-    fn forget_fragments(&mut self, peer: Peer<PEERS>) {
-        if let Some(link) = self.places.plane.link_of(peer) {
-            self.places.receive.forget_fragments(link.header.receiver());
-        }
+        let asked = RoundAsked { flow, verified };
+        self.parts.receive(&mut self.receive, asked, turn)
     }
 
     /// A receive round of flowing data; stopped data reads nothing, the
@@ -1177,9 +969,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        match self.data {
-            Data::Flowing(_) => self.receive_round(Flow::Flowing, None, turn).rest,
-            Data::Stopped | Data::Rested => Rest::Wake(None),
+        match self.parts.data() {
+            DataIs::Flowing => self.receive_round(Flow::Flowing, None, turn).rest,
+            DataIs::Stopped => Rest::Wake(None),
         }
     }
 
@@ -1217,8 +1009,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        if let Data::Flowing(_) = self.data
-            && let GateNow::Closing(closing) = self.places.gate.now()
+        if self.parts.data() == DataIs::Flowing
+            && let GateNow::Closing(closing) = self.gate.now()
             && closing
                 .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
                 .is_ok()
@@ -1243,42 +1035,20 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
-        let Data::Flowing(_) = self.data else {
+        if self.parts.data() == DataIs::Stopped {
             return None;
-        };
+        }
         let mut rest: Option<Rest> = None;
         for peer in Peer::every() {
-            if peer.entry(&self.places.keys).is() != KeyIs::Writing || !quiet(turn.port, peer) {
+            let Some(written) = self.parts.write_key(peer, turn.port, turn.events) else {
                 continue;
-            }
-            let mut last = None;
-            // A removal and the next key's installation at most.
-            for _ in 0..2 {
-                let Some(written) = peer.slot(&mut self.places.keys).write(turn.port) else {
-                    break;
-                };
-                // What the port holds unpublished was written under the old
-                // key: it takes the numbers of the one that replaces it, or is
-                // withdrawn, its numbers back. Nothing is published between a
-                // removal and the installation after it.
-                let next = peer.entry(&self.places.keys).is();
-                match (last, written, next) {
-                    (None, KeyWritten::Removed, KeyIs::Writing) => {}
-                    (Some(KeyWritten::Removed), KeyWritten::Installed, _) => {
-                        self.rekeyed(peer, turn.port, turn.events);
-                    }
-                    _ => self.keyed(peer, turn.port, turn.events),
-                }
-                last = Some(written);
-            }
-            if let Some(written) = last {
-                let after = match written {
-                    KeyWritten::Removed => self.receive_flowing(turn),
-                    KeyWritten::Installed => Rest::Wake(None),
-                };
-                rest = Some(rest.map_or(after, |before| earliest(before, after)));
-                turn.told.key_ended(peer, written);
-            }
+            };
+            let after = match written {
+                KeyWritten::Removed => self.receive_flowing(turn),
+                KeyWritten::Installed => Rest::Wake(None),
+            };
+            rest = Some(rest.map_or(after, |before| earliest(before, after)));
+            turn.told.key_ended(peer, written);
         }
         rest
     }
@@ -1304,7 +1074,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.tell_drained(turn.port, turn.told);
+        self.parts.tell_drained(turn.port, turn.told);
         let mut budget = self.budget;
         loop {
             let granted = loop {
@@ -1325,42 +1095,8 @@ where
         }
     }
 
-    /// The peers whose data goes: linked, not held, no write of their key
-    /// waiting for the air.
-    fn going(&self) -> PeerSet<PEERS> {
-        let mut going = PeerSet::EMPTY;
-        for peer in Peer::every() {
-            if let Some(linked) = self.places.plane.linked(peer)
-                && linked.kept.carriage == Carriage::Carrying
-                && peer.entry(&self.places.keys).is() != KeyIs::Writing
-            {
-                going.insert(peer);
-            }
-        }
-        going
-    }
-
-    /// Whether `queue`'s intake waits for a number the controller names.
-    fn named(&self, queue: QueueId<PEERS>) -> bool {
-        let linked = self.places.plane.linked(queue.peer());
-        linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
-    }
-
-    /// Whether `queue` is one that buffers are granted for: its peer's data is one that is
-    /// `going`, its TID is not named, and a protected link has its key.
-    fn takes_grants(&self, going: PeerSet<PEERS>, queue: QueueId<PEERS>) -> bool {
-        let peer = queue.peer();
-        // A peer whose data waits is lent nothing, nor a TID that is named:
-        // its list empties.
-        let keyed = self.places.plane.link_of(peer).is_some_and(|link| {
-            link.header.protection() != LinkProtection::Ccmp
-                || peer.entry(&self.places.keys).is() == KeyIs::Installed
-        });
-        going.has(peer) && !self.named(queue) && keyed
-    }
-
-    /// How long the front of `queue`'s next frame is, when a buffer may be granted for it:
-    /// it is one that takes grants, and the plane lends for it ([`DataPlane::may_lend`]).
+    /// How long the front of `queue`'s next frame is, when a buffer may be granted for it, one
+    /// of those that take grants: the plane lends for it ([`DataPlane::may_lend`]).
     ///
     /// **A buffer is lent past the frames of a queue that had more air.** A peer whose frames
     /// miss keeps them in the port through all their attempts, and would hold its category's
@@ -1374,14 +1110,11 @@ where
         going: PeerSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
-        if !self.takes_grants(going, queue) {
-            return None;
-        }
         let bars = |other: QueueId<PEERS>| {
             let past = || self.queues.had_less(queue, other) && free(port) > LENT;
             going.has(other.peer()) && !past()
         };
-        self.places.plane.may_lend(port, bars, queue).ok()
+        self.parts.may_lend(port, bars, queue)
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the
@@ -1402,12 +1135,12 @@ where
     ) -> Granting {
         // Stopped data grants nothing, and the gate's closing stops the
         // intake.
-        if !matches!(self.data, Data::Flowing(_)) || self.places.gate.is() == GateIs::Closing {
+        if self.parts.data() == DataIs::Stopped || self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
-        let going = self.going();
+        let going = self.parts.going();
         let mut done = Granting::Nothing;
-        let mut among = self.waiting(|peer| going.has(peer));
+        let mut among = self.parts.grantees(self.waiting(|peer| going.has(peer)));
         while let Some(queue) = self.queues.least_air(among) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
@@ -1425,7 +1158,7 @@ where
                     return done;
                 }
                 let Ok(room) = turn.port.lend(queue, front) else {
-                    if give_up_held(turn.port, &self.places.plane, turn.events) {
+                    if give_up_held(turn.port, &self.parts, turn.events) {
                         continue;
                     }
                     return done;
@@ -1446,26 +1179,25 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        if !matches!(self.data, Data::Flowing(_)) {
+        if self.parts.data() == DataIs::Stopped {
             return Publishing::Nothing;
         }
-        let going = self.going();
-        let Places { plane, gate, .. } = &mut self.places;
-        let GateNow::Open(gate) = gate.now() else {
+        let going = self.parts.going();
+        let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
         };
-        let queues = &self.queues;
-        plane.publish(
+        let (queues, parts) = (&self.queues, &mut self.parts);
+        let mut starting = Starting {
+            now: turn.now,
+            rates: &mut Planned(&mut *turn.rates),
+            draws: &mut *turn.draws,
+        };
+        let events = &mut *turn.events;
+        publish_chosen(
             turn.port,
-            &gate,
             |peer| going.has(peer),
             |among| queues.least_air(among),
-            Starting {
-                now: turn.now,
-                rates: &mut Planned(&mut *turn.rates),
-                draws: turn.draws,
-            },
-            turn.events,
+            |port, queue| parts.attempt(port, &gate, queue, &mut starting, events),
         )
     }
 
@@ -1485,14 +1217,16 @@ where
     ) {
         // Stopped data reads no end: what was on the air at its stop is the
         // port's, settled at the radio's stop.
-        if !matches!(self.data, Data::Flowing(_)) {
+        if self.parts.data() == DataIs::Stopped {
             return;
         }
-        let plane = &mut self.places.plane;
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
             let mut rates = Planned(&mut *turn.rates);
-            let Some(ended) = plane.completed(turn.port, turn.now, &mut rates, turn.events) else {
+            let ended = self
+                .parts
+                .completed(turn.port, turn.now, &mut rates, turn.events);
+            let Some(ended) = ended else {
                 break;
             };
             if let Some(lesson) = ended.lesson {
@@ -1504,66 +1238,159 @@ where
         turn.port
             .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
+}
 
-    /// The transmit key of `peer`'s link changed: what the port holds,
-    /// written under the old one, is withdrawn, no chain of it on the air
-    /// since the write waited.
-    fn keyed<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
-        // What is being written goes under no key any more.
-        self.disown(peer, port);
-        for tid in WmmUserPriority::ALL {
-            self.left_behind(QueueId::new(peer, tid), port, events);
-        }
-    }
-
-    /// Withdraw what waits in `queue`, which goes under no key any more.
-    fn left_behind<E: EventSink<DataEvent>>(
-        &mut self,
-        queue: QueueId<PEERS>,
-        port: &mut P,
-        events: &mut E,
-    ) {
-        let went = withdraw_queue(queue, port, events);
-        let plane = &mut self.places.plane;
-        // A number never transmitted named nothing to anyone: the
-        // TID's counter goes back to the oldest of them, when they are
-        // its last draws. A named TID's list holds nothing of it, so
-        // nothing sets it back below its told number.
-        plane.rewind(queue, |next| went.rewind_to(next));
-        // A number that was transmitted was seen: the window moves past
-        // it and a BlockAckReq to its new head is owed.
-        if went.transmitted {
-            plane.rehead(queue);
-        }
-    }
-
-    /// `peer`'s pairwise key was replaced, no chain of it on the air: what the
-    /// port holds of it, written under the old one, takes the new one's numbers
-    /// ([`DataPlane::renumber`]), whatever chain of another peer is on the air.
-    /// What finds no number is withdrawn.
-    fn rekeyed<E: EventSink<DataEvent>>(
+/// What a view of the one part does through the radio.
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    I: InterfaceRole,
+    const PEERS: usize,
+    const LENT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> engine!()
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// End `peer`'s link: the network is told, what is lent for it is nobody's, what the
+    /// port holds of it and no chain carries is withdrawn, and its entry is free.
+    fn unlink<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R,
+        E: EventSink<DataEvent>,
+        C,
+        D: BackoffSource,
+    >(
         &mut self,
         peer: Peer<PEERS>,
-        port: &mut P,
-        events: &mut E,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        for tid in WmmUserPriority::ALL {
-            let queue = QueueId::new(peer, tid);
-            let renumbered = match peer.slot(&mut self.places.keys).air() {
-                KeyAir::Quiet(Some(numbers)) => {
-                    self.places.plane.renumber(queue, port, numbers, events)
+        turn.network.left(peer);
+        self.queues.left(peer);
+        disown(peer, turn.port);
+        self.forget_fragments(peer);
+        // A chain on the air settles at its end, its frames leaving without
+        // a lesson.
+        self.parts.0.plane.stop(peer, turn.port, turn.events);
+    }
+
+    /// Link the free `peer` as `link` says: a copy into the plane once an
+    /// association.
+    fn link<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        peer: Peer<PEERS>,
+        link: NewLink<P::Link<I>>,
+        carrying: Carrying,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let kept = Kept {
+            carriage: Carriage::new(carrying, turn.now),
+            hold: Hold::Nothing,
+            accepted: RxDuplicateFilter::new(),
+            heard: turn.now,
+            told: PowerTold::Nothing,
+        };
+        let ampdu = turn.port.ampdu_capabilities();
+        let station = link.data.header.receiver();
+        self.parts.0.plane.link(peer, link, ampdu, kept);
+        turn.network.linked(peer, station);
+        self.intake(turn)
+    }
+
+    /// End `peer`'s receive agreements: what they retain goes back
+    /// undelivered. Its caller opens a receive round after it.
+    fn end_agreements<N, R, E, C, D>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        let Self { receive, parts, .. } = self;
+        let Part { agreements, .. } = &mut parts.0;
+        receive.end_agreements(turn.port, agreements, peer, turn.now);
+    }
+
+    /// `peer`'s key is about to be replaced: its receive agreements retain
+    /// nothing any more, and what they did goes to the network in its order,
+    /// under that key's numbers.
+    fn give_up_holes<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        let Self { receive, parts, .. } = self;
+        let Part {
+            data,
+            plane,
+            agreements,
+            keys,
+            groups,
+            ..
+        } = &mut parts.0;
+        let senders = Senders {
+            data: *data,
+            plane,
+            keys,
+            groups,
+        };
+        agreements.give_up_holes(peer.0, &mut ());
+        receive.deliver_released(
+            turn.port,
+            agreements,
+            turn.network,
+            turn.told,
+            senders,
+            turn.now,
+        );
+    }
+
+    /// `peer`'s link ended: its pairwise key leaves, once its air is quiet,
+    /// and a key that waited does not come, which is told at once. A station's
+    /// group keys, which its link brought, are removed; an access point's are
+    /// its network's, and outlive a client's link.
+    fn end_keys<N, R, E, C: Told<'id>, D>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        match peer.slot(&mut self.parts.0.keys).next(None) {
+            Asked::Dropped => turn.told.key_ended(peer, KeyWritten::Removed),
+            Asked::Nothing | Asked::Waits => {}
+        }
+        if I::ROLE == VifRole::Station {
+            for group in &mut self.parts.0.groups {
+                if let GroupNow::Installed(live) = group.now() {
+                    live.remove(turn.port, |_key| {});
                 }
-                KeyAir::Quiet(None) | KeyAir::Waits => Err(NotRenumbered),
-            };
-            if let Err(NotRenumbered) = renumbered {
-                self.left_behind(queue, port, events);
             }
+        }
+    }
+
+    /// What `peer` began in fragments goes on with nothing: its link ends, or
+    /// its key is removed. An installation needs no such call: what began
+    /// while no key was installed has unprotected parts alone, with which no
+    /// protected one goes on.
+    fn forget_fragments(&mut self, peer: Peer<PEERS>) {
+        if let Some(link) = self.parts.0.plane.link_of(peer) {
+            self.receive.forget_fragments(link.header.receiver());
         }
     }
 
     /// Take the next number of `peer`'s link's own space.
     fn own_number(&mut self, peer: Peer<PEERS>) -> Option<SequenceNumber> {
-        self.places.plane.number(peer, LinkSpace::Station)
+        self.parts.0.plane.number(peer, LinkSpace::Station)
     }
 
     /// Name `tid` of `peer`'s link: its intake waits from now.
@@ -1572,7 +1399,7 @@ where
     ///
     /// The link has no sequence space per TID; nothing changed.
     fn name_tid(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority) -> Result<(), NoSpace> {
-        match self.places.plane.linked_mut(peer) {
+        match self.parts.0.plane.linked_mut(peer) {
             Some(linked) if linked.numbers.qos() => {
                 linked.kept.hold = Hold::Draining(tid);
                 Ok(())
@@ -1580,32 +1407,8 @@ where
             _ => Err(NoSpace),
         }
     }
-
-    /// Tell each draining TID whose list in the port is empty its number
-    /// ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id>>(&mut self, port: &P, told: &mut C) {
-        if !matches!(self.data, Data::Flowing(_)) {
-            return;
-        }
-        for peer in Peer::<PEERS>::every() {
-            let Some(linked) = self.places.plane.linked_mut(peer) else {
-                continue;
-            };
-            let Hold::Draining(tid) = linked.kept.hold else {
-                continue;
-            };
-            // None of its numbers waits in the port or is on the air.
-            // What is being written for it takes the next ones.
-            let now = port.queue(QueueId::new(peer, tid));
-            if now.laid.get() != 0 || now.lent.get() != 0 {
-                continue;
-            }
-            let number = linked.numbers.next(tid);
-            linked.kept.hold = Hold::Named(tid, number);
-            told.tid_named(peer, tid, number);
-        }
-    }
 }
+
 /// What the data is now: a view of the engine's own place, lent for the
 /// step.
 pub enum DataPlace<'a, E> {
@@ -1708,7 +1511,7 @@ impl<
 
     /// The reply went: it is owed no more.
     pub fn sent(self) {
-        self.engine.places.agreements.sent(self.lane);
+        self.engine.parts.0.agreements.sent(self.lane);
     }
 }
 
@@ -1783,13 +1586,13 @@ where
 {
     /// The receive refusals counted so far, by reason.
     pub fn refusals(&self) -> RxRefusals {
-        self.0.places.receive.refusals()
+        self.0.receive.refusals()
     }
 
     /// `peer`'s place.
     pub fn peer(&mut self, peer: Peer<PEERS>) -> PeerPlace<'_, engine!(), PEERS> {
         let engine = &mut *self.0;
-        if engine.places.plane.linked(peer).is_some() {
+        if engine.parts.0.plane.linked(peer).is_some() {
             PeerPlace::Linked(LinkedPeer { engine, peer })
         } else {
             PeerPlace::Free(FreePeer { engine, peer })
@@ -1815,7 +1618,7 @@ where
         act: impl FnOnce(GateNow<'_, 'id>, &mut P) -> O,
     ) -> (O, Rest) {
         let engine = &mut *self.0;
-        let answer = act(engine.places.gate.now(), turn.port);
+        let answer = act(engine.gate.now(), turn.port);
         (answer, engine.intake(turn))
     }
 
@@ -1838,14 +1641,14 @@ where
     ) {
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
-            if engine.places.plane.linked(peer).is_some() {
+            if engine.parts.0.plane.linked(peer).is_some() {
                 engine.unlink(peer, turn);
             }
         }
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
         let _: Rounded = engine.receive_round(Flow::Stopping, None, turn);
-        engine.data = Data::Stopped;
+        engine.parts.0.data = Data::Stopped;
     }
 }
 
@@ -1970,13 +1773,13 @@ where
     /// window holds the debt.
     pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
         let queue = QueueId::new(self.peer, tid);
-        self.engine.places.plane.bar_owed(queue)
+        self.engine.parts.0.plane.bar_owed(queue)
     }
 
     /// The BlockAckReq owed for `tid` went: it is owed no more.
     pub fn bar_sent(&mut self, tid: WmmUserPriority) {
         let queue = QueueId::new(self.peer, tid);
-        self.engine.places.plane.bar_sent(queue);
+        self.engine.parts.0.plane.bar_sent(queue);
     }
 
     /// The TID's transmit agreement ended.
@@ -1993,14 +1796,14 @@ where
     ) -> Rest {
         let engine = &mut *self.engine;
         let queue = QueueId::new(self.peer, tid);
-        engine.places.plane.agreement(queue, None);
+        engine.parts.0.plane.agreement(queue, None);
         engine.intake(turn)
     }
 
     /// The key's place.
     pub fn key(&mut self) -> KeyPlace<'_, engine!(), PEERS> {
         let (engine, peer) = (&mut *self.engine, self.peer);
-        match peer.entry(&engine.places.keys).is() {
+        match peer.entry(&engine.parts.0.keys).is() {
             KeyIs::Empty => KeyPlace::Empty(EmptyKey { engine, peer }),
             KeyIs::Installed => KeyPlace::Installed(InstalledKey { engine, peer }),
             KeyIs::Writing => KeyPlace::Writing(WritingKey(PhantomData)),
@@ -2061,7 +1864,7 @@ where
     /// or a DELBA body), when they owe one: the controller sends it, then
     /// says so ([`RxReply::sent`]).
     pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!(), PEERS>> {
-        let (lane, reply) = self.engine.places.agreements.next_reply(self.peer.0)?;
+        let (lane, reply) = self.engine.parts.0.agreements.next_reply(self.peer.0)?;
         Some(RxReply {
             engine: &mut *self.engine,
             reply,
@@ -2229,7 +2032,8 @@ where
         } = self;
         let window = TxWindow::new(number, size);
         engine
-            .places
+            .parts
+            .0
             .plane
             .agreement(QueueId::new(peer, tid), Some(window));
         unhold(engine, peer, turn)
@@ -2289,7 +2093,7 @@ impl<
     /// at an access point a stranger's too.
     pub fn flows(self, own: IndividualAddress) -> FlowingData<'a, engine!()> {
         let engine = self.0;
-        engine.data = Data::Flowing(own);
+        engine.parts.0.data = Data::Flowing(own);
         FlowingData(engine)
     }
 }
@@ -2326,7 +2130,7 @@ where
     ) {
         let engine = self.0;
         rest_port::<P, E, PEERS, BYTES, FRAMES>(port, events);
-        let places = &mut engine.places;
+        let places = &mut engine.parts.0;
         for key in &mut places.keys {
             key.rest(stopped);
         }
@@ -2335,8 +2139,8 @@ where
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
-        places.gate.rest(stopped);
-        engine.data = Data::Rested;
+        places.data = Data::Rested;
+        engine.gate.rest(stopped);
     }
 }
 
@@ -2374,7 +2178,7 @@ where
     ) -> Rest {
         let Self { engine, peer } = self;
         let StationLink { bss, link } = link;
-        engine.places.plane.join(bss);
+        engine.parts.0.plane.join(bss);
         engine.link(peer, link, carrying, turn)
     }
 }
@@ -2441,11 +2245,12 @@ where
         let installed = |group: &GroupPlace<'id, StationRole, GroupKey>| {
             group.live().is_some_and(|key| key.key_id == key_id)
         };
-        if engine.places.groups.iter().any(installed) {
+        if engine.parts.0.groups.iter().any(installed) {
             return GroupKeyPlace::Installed(InstalledGroupKey { engine, key_id });
         }
         let empty = engine
-            .places
+            .parts
+            .0
             .groups
             .iter_mut()
             .find_map(|group| match group.now() {
@@ -2498,7 +2303,7 @@ where
     ) -> Rest {
         let Self { engine, peer } = self;
         // Written at once when the peer's air is quiet.
-        peer.slot(&mut engine.places.keys).next(Some(key));
+        peer.slot(&mut engine.parts.0.keys).next(Some(key));
         let places = engine.advance_places(turn);
         earliest(places, engine.intake(turn))
     }
@@ -2595,7 +2400,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        peer.slot(&mut engine.places.keys).next(next);
+        peer.slot(&mut engine.parts.0.keys).next(next);
         // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
         let received = match engine.write_waiting(turn) {
@@ -2625,7 +2430,7 @@ impl<
     /// When a frame of the client last came, or else when its link was made.
     /// `None` never for a linked peer's handle, which borrows the engine.
     pub fn last_heard(&self) -> Option<Instant> {
-        let linked = self.engine.places.plane.linked(self.peer)?;
+        let linked = self.engine.parts.0.plane.linked(self.peer)?;
         Some(linked.kept.heard)
     }
 }
@@ -2683,7 +2488,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, key_id } = self;
-        for group in &mut engine.places.groups {
+        for group in &mut engine.parts.0.groups {
             if group.live().is_some_and(|key| key.key_id == key_id)
                 && let GroupNow::Installed(live) = group.now()
             {
@@ -2734,38 +2539,24 @@ where
             agreements,
             receive: rule,
         } = rights;
-        let places = Places::new(
+        let part = Part::new(
             DataPlane::new(bss),
             pairwise,
             groups,
             RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
             rule,
-            gate,
-            Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
         );
         slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
             ring: policy.ring,
-            places,
-            data: Data::Rested,
+            gate,
+            receive: Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
             queues: TxQueues::new(),
+            parts: (part,),
             _fits: Self::GEOMETRY,
+            port: PhantomData,
         })
     }
-}
-
-/// Whether no chain laid for `peer` is on the air: each that was went under
-/// the key installed then. Another peer's goes under its own key.
-fn quiet<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-    port: &P,
-    peer: Peer<PEERS>,
-) -> bool
-where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-{
-    WmmUserPriority::ALL
-        .into_iter()
-        .all(|tid| port.queue(QueueId::new(peer, tid)).out.get() == 0)
 }
 
 /// No buffer is free: of the peers that are held the one held longest
@@ -2783,19 +2574,19 @@ where
 fn give_up_held<
     'id,
     P,
-    K: Ieee80211Capabilities,
-    L,
+    S,
     E: EventSink<DataEvent>,
     const PEERS: usize,
     const BYTES: usize,
     const FRAMES: usize,
 >(
     port: &mut P,
-    plane: &DataPlane<K, L, Kept, PEERS>,
+    parts: &S,
     events: &mut E,
 ) -> bool
 where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES>,
 {
     let laid = |peer: Peer<PEERS>| {
         WmmUserPriority::ALL
@@ -2805,10 +2596,7 @@ where
             .min_by_key(|queue| rank(queue.tid()))
     };
     let longest = Peer::<PEERS>::every()
-        .filter_map(|peer| match plane.linked(peer)?.kept.carriage {
-            Carriage::Held { since } => Some((since, laid(peer)?)),
-            Carriage::Carrying => None,
-        })
+        .filter_map(|peer| Some((parts.held_since(peer)?, laid(peer)?)))
         .min_by_key(|(since, _)| *since);
     let Some((_, queue)) = longest else {
         return false;
@@ -2883,36 +2671,18 @@ where
     )]
     pub(crate) fn key(&self) -> std::string::String {
         use core::fmt::Write;
-        let running =
-            |name: &str, running: &Places<'id, I, P, PEERS, GROUPS, AGREEMENTS, WINDOW>| {
-                std::format!(
-                    "{name}|{}|{:?} {:?} {:?}|{}",
-                    running.receive.key(running.agreements.deadline()),
-                    running.gate.is(),
-                    running
-                        .keys
-                        .iter()
-                        .map(PeerKey::describe)
-                        .collect::<std::vec::Vec<_>>(),
-                    running
-                        .groups
-                        .iter()
-                        .map(|group| group.live().map(GroupKey::key))
-                        .collect::<std::vec::Vec<_>>(),
-                    running.plane.key(Kept::key::<PEERS>)
-                )
-            };
+        let (part,) = &self.parts;
         let mut key = std::format!(
-            "{}|{}|",
+            "{}|{}|{}|{:?} {}|",
             self.budget,
-            running(
-                match self.data {
-                    Data::Stopped => "stopped",
-                    Data::Rested => "rested",
-                    Data::Flowing(_) => "flowing",
-                },
-                &self.places
-            )
+            match part.data {
+                Data::Stopped => "stopped",
+                Data::Rested => "rested",
+                Data::Flowing(_) => "flowing",
+            },
+            self.receive.key(part.agreements.deadline()),
+            self.gate.is(),
+            part.key(),
         );
         let _ = write!(key, "{}", self.queues.key());
         key
@@ -2920,12 +2690,15 @@ where
 }
 
 mod keys;
+mod part;
 mod receive;
 mod senders;
 pub use keys::NewKey;
-use keys::{Asked, KeyAir, KeyIs, PeerKey};
+use keys::{Asked, KeyIs};
+pub use part::Part;
+use part::{DataIs, Parts, RoundAsked, disown};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{Flow, Links, Receive, Ring, Rounded};
+use receive::{Flow, Receive, Ring, Rounded};
 use senders::Senders;
 
 #[cfg(test)]
