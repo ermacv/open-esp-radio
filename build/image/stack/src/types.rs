@@ -34,8 +34,7 @@ struct UnitTypes {
     owners: Vec<(isize, usize, gimli::DwTag)>,
 }
 
-/// Types collected by the common DWARF walk. No symbol or declaration index
-/// is needed to prove storage provenance.
+/// Types collected by the common DWARF walk.
 #[derive(Default)]
 pub(crate) struct TypeWalk {
     facts: TypeFacts,
