@@ -1,16 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The low-power watchdog block, `LP_WDT`: the RTC watchdog (RWDT) over the
 //! PAC's `LpWdt` part and the super watchdog (SWD) over its `LpWdtSwd`

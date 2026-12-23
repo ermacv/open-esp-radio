@@ -20,17 +20,6 @@
 //! `#![forbid(unsafe_code)]`: the attribute is the expansion's, not its own.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::else_if_without_else,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 extern crate proc_macro;
 

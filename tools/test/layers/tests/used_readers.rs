@@ -1,8 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test code: a test may panic"
-)]
 //! `#[used]` names its outside reader. The attribute keeps a static the
 //! image does not reference; that is right only where the reader is outside
 //! the image (a loader, the hardware, a host tool reading the ELF), and the

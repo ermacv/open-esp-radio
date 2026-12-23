@@ -1,14 +1,4 @@
 #![cfg(not(target_os = "none"))]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 // `Extends` is a safe trait any crate may implement; the rights it converts
 // check their executor where they convert, at monomorphization, which a

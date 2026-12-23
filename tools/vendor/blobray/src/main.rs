@@ -4,19 +4,7 @@
 //! `ROLE=pin:CHIP/ID`, the pinned artifact `ID` of `CHIP`, fetched and
 //! verified, and read by the set its record names where it declares none. A file of the pins' store is named by its pin, never by its
 //! path.
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use oer_analysis_cli::door::{Binding, Files, Input, Inputs};
 use oer_analysis_riscv_model::{Error, ErrorCode, Result};

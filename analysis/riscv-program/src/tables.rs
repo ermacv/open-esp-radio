@@ -270,7 +270,7 @@ mod tests {
         object.append_section_data(rodata, &[0; 12], 4);
         let data = object.section_id(StandardSection::Data);
         object.append_section_data(data, &[0; 4], 4);
-        let symbol = |object: &mut Object, name: &str, section, value| {
+        let symbol = |object: &mut Object<'_>, name: &str, section, value| {
             object.add_symbol(Symbol {
                 name: name.as_bytes().to_vec(),
                 value,

@@ -1,24 +1,4 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::use_debug,
-        clippy::print_stdout,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The real sockets, service, core and policy on one shared medium.
-
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;

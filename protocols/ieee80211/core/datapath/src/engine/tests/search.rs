@@ -361,6 +361,8 @@ impl<'w, 'id> World<'w, 'id> {
                     asks.push(Ask::EndAgreement(tid));
                 } else if naming == Some(Naming::Named(tid)) {
                     asks.push(Ask::Agree(tid));
+                } else {
+                    // No agreement stands on the TID, and the view offers none.
                 }
                 if naming == Some(Naming::Unnamed) {
                     asks.push(Ask::Sequence(tid));

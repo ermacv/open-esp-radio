@@ -43,7 +43,7 @@ fn a_handle_let_go_leaves_its_value_in_the_place() {
     assert!(!needs_drop(&handle));
     assert_eq!(drops.get(), 0, "no drop of the value: it stays where it is");
     // SAFETY: the test reads back what the dropped handle left.
-    #[allow(unsafe_code, reason = "the test checks the place's bytes")]
+    #[expect(unsafe_code, reason = "the test checks the place's bytes")]
     let left = unsafe { place.assume_init_read() };
     assert_eq!(left.1, 5);
 }

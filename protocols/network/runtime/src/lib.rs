@@ -2,29 +2,8 @@
     clippy::cast_possible_truncation,
     reason = "the pump, the entry and the images"
 )]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::let_underscore_must_use,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::mem_forget,
-        clippy::panic_in_result_fn,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The network core's task and its sockets over messages (see the README).
 //!
@@ -77,4 +56,8 @@ pub use streams::{
 pub use watch::{ConfigurationWatch, Watch};
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod tests;

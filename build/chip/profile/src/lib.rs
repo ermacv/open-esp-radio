@@ -13,31 +13,7 @@
 //! chip names, so an unknown chip is refused with the supported ones.
 //! Every reader of the repository's files takes the file system its caller
 //! passes ([`FileSystem`]): `Host` in production, `Memory` in a test.
-#![cfg_attr(
-    test,
-    expect(
-        clippy::unwrap_in_result,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::{
     collections::BTreeMap,

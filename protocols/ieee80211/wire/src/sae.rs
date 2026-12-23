@@ -289,6 +289,10 @@ pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u
 pub mod access_point;
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod tests {
     use super::*;
 

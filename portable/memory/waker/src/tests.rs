@@ -26,7 +26,7 @@ impl Counted {
         }))
     }
 
-    #[allow(unsafe_code, reason = "a test waker over a leaked counter")]
+    #[expect(unsafe_code, reason = "a test waker over a leaked counter")]
     fn waker(&'static self) -> Waker {
         // SAFETY: the data pointer is a leaked `Counted`, valid for ever, and
         // the vtable's functions treat it so.
@@ -34,7 +34,7 @@ impl Counted {
     }
 }
 
-#[allow(unsafe_code, reason = "a test waker over a leaked counter")]
+#[expect(unsafe_code, reason = "a test waker over a leaked counter")]
 fn counted(data: *const ()) -> &'static Counted {
     // SAFETY: every data pointer here comes from `Counted::waker`.
     unsafe { &*data.cast() }

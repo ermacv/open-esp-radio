@@ -5,7 +5,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-#[allow(
+#[expect(
     dead_code,
     reason = "each test module uses its own part of the shared fixtures"
 )]

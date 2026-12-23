@@ -1,12 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The RustCrypto AES-128 cipher as a synchronous AES-128 engine
 //! (`oer_portable_crypto_contracts_engine::block::Aes128Engine`): [`SoftwareAes128`]. It

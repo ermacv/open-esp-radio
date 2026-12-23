@@ -5,22 +5,6 @@
 //! library links none of HIL, and none of the LAB service: it asks the
 //! service through its protocol. The entry `oer-lab-stand` runs it.
 #![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -29,27 +13,20 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::mem_forget,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     clippy::unreachable,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![forbid(unsafe_code)]
 
 mod board;
 mod command;

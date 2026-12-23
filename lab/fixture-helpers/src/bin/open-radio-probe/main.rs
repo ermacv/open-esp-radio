@@ -2,19 +2,16 @@
 //! packet socket needs `CAP_NET_RAW`: it runs through the `linux-net`
 //! launcher (`lab/linux-net/README.md`).
 #![expect(
-    clippy::print_stdout,
+    clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
 )]
 #![expect(
     let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -22,11 +19,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 #[cfg(any(target_os = "linux", test))]
 use oer_lab_fixture::probe::frame;
 #[cfg(target_os = "linux")]

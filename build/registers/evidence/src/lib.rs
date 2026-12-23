@@ -1,10 +1,10 @@
 //! Reviewed identities, applicability and evidence classification; no execution authority.
 #![expect(
-    clippy::else_if_without_else,
+    clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::string_slice,
+    clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -12,16 +12,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 mod fact;
 mod identity;
 pub use fact::{

@@ -62,7 +62,7 @@ mod tests {
     fn range_limits_exclude_neighbor_storage() {
         let mut storage = [99; 6];
         // SAFETY: words 1 to 4 of the test's own `storage`, no stack in use.
-        unsafe { paint(storage.as_mut_ptr().add(1), 4) };
+        unsafe { paint(storage[1..5].as_mut_ptr(), 4) };
         assert_eq!(storage[0], 99);
         assert_eq!(storage[5], 99);
         assert_eq!(free(&storage[1..5]), 4);

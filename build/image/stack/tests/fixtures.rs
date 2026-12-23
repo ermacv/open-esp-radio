@@ -1,8 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! Every committed fixture of the unit tests (`fixtures/README.md`) is the
 //! pinned toolchain's output for its sources today: each is rebuilt into
 //! its own build directory and compared byte for byte. When a fixture

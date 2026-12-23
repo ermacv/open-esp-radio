@@ -34,7 +34,10 @@ impl Bound {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one store and the graph its alignment is proved over"
+)]
 pub(super) fn prove(
     store: usize,
     input: &FunctionInput<'_>,

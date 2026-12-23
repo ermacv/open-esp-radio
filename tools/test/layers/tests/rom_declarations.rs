@@ -1,16 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::else_if_without_else,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![allow(
-    clippy::disallowed_macros,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! Our code declares no foreign function our own assembly does not define:
 //! the link provides no ROM symbol, and no image calls into the ROM.
 //! Generated PACs and vendor
@@ -112,6 +99,8 @@ fn scan(directory: &Path, declarations: &mut Declarations) {
             let source = std::fs::read_to_string(&path).expect("Rust source");
             let file = syn::parse_file(&source).expect("Rust source parses");
             declarations.visit_file(&file);
+        } else {
+            // Not a source.
         }
     }
 }

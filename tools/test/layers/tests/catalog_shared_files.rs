@@ -10,7 +10,6 @@
 //! manifest is one the build accepts, each image named once. The test
 //! walks the checkout through `Host`; the synthetic cases walk a `Memory`
 //! tree the same way.
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::{
     collections::BTreeMap,

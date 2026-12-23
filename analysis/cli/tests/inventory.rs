@@ -1,26 +1,5 @@
 //! In-process inventory of captured executables, identified by content.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 use oer_analysis_blobray_application::captured::inventory;
 use oer_analysis_blobray_application::in_process::Executable;

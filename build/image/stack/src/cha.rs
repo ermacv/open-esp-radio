@@ -131,7 +131,6 @@ impl TypeWalk {
     }
 
     /// What one entry states.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn entry<'d>(
         &mut self,
         dwarf: &gimli::Dwarf<Reader<'d>>,
@@ -291,7 +290,6 @@ impl TypeFacts {
         name: &str,
         control: &mut Work,
     ) -> Result<Vec<Address<Image>>> {
-        #[allow(clippy::too_many_arguments)]
         fn visit(
             facts: &TypeFacts,
             id: usize,

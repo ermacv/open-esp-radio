@@ -4,17 +4,6 @@
 )]
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The ESP32-S31 side of an image's platform over the Espressif staged
 //! runtime (`oer-soc-espressif-family-platform-runtime`) and executor
 //! (`oer-soc-espressif-family-platform-executor`), whose fatal paths and owned blocks are the

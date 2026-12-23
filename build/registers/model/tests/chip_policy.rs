@@ -1,11 +1,3 @@
-#![expect(
-    clippy::panic_in_result_fn,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    reason = "test code: a test may panic"
-)]
 //! The ownership policy over a chip root on synthetic fixtures: one policy
 //! that uses every construct, and one rejection per load-time rule.
 

@@ -23,38 +23,7 @@
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
 //! [`Reason::needs`] names the proof that would close it.
 #![expect(
-    clippy::allow_attributes_without_reason,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::match_wildcard_for_single_variants,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -69,17 +38,6 @@
     clippy::cast_sign_loss,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
@@ -87,6 +45,26 @@
     clippy::unwrap_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::match_wildcard_for_single_variants,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![forbid(unsafe_code)]
 
 pub mod archive;
 mod cha;
@@ -626,7 +604,6 @@ pub(crate) fn outside_profile(outside: oer_analysis_riscv_model::OutsideProfile)
     Error::new(ErrorCode::Incompatible, outside.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn analyze_with_traps(
     image: &ImageFacts<'_>,
     companions: &[&ImageFacts<'_>],
@@ -777,7 +754,10 @@ pub fn inspect_function(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function of an image and each policy its analysis reads"
+)]
 fn inspect_function_as(
     image: &ImageFacts<'_>,
     function: &Function,

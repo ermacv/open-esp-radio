@@ -7,16 +7,6 @@
 )]
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The Espressif family's platform contracts. A chip HAL implements them on
 //! its own types, so family crates name a contract, never a chip, and the
 //! dependency runs from the chip to the family.

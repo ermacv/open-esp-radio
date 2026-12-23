@@ -2,29 +2,13 @@
 //! getter cuts it out of the word and its setter places it back by its
 //! geometry, every other bit kept; a named value converts into the
 //! field's number by its constant.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::expect_used,
-        clippy::unwrap_used,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::panic,
-        clippy::indexing_slicing,
-        clippy::erasing_op,
-        clippy::identity_op,
-        clippy::upper_case_acronyms,
-        clippy::cast_possible_truncation,
-        clippy::cast_lossless,
-        clippy::double_parens,
-        unused,
-        reason = "test code: what the in-tests options of clippy.toml do not cover, in the \
-                  synthetic chip's rendering, which the test uses in part"
-    )
-)]
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/narrow_field.rs"));
 }

@@ -19,32 +19,15 @@
 //! `ui_reject` needs no check-cfg registration: case files are no target of
 //! any ordinary build, and both generated copies have the cfg rewritten.
 #![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        let_underscore_drop,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![forbid(unsafe_code)]
-#![expect(
     clippy::panic,
     clippy::expect_used,
     reason = "a test runner reports a broken case by panicking with its name"
 )]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
 )]
+#![forbid(unsafe_code)]
 
 use std::{
     env, fs,
@@ -499,10 +482,14 @@ mod tests {
     #[should_panic(expected = "more than one enabled feature has a diagnostic snapshot")]
     fn ambiguous_snapshot_variants_are_rejected() {
         let source = Path::new("/crate/tests/ui/case.rs");
-        let _ = snapshot_path(source, &[("one", true), ("two", true)], |path| {
-            path.extension()
-                .is_some_and(|extension| extension == "stderr")
-        });
+        drop(snapshot_path(
+            source,
+            &[("one", true), ("two", true)],
+            |path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "stderr")
+            },
+        ));
     }
 
     fn code(line: usize, code: &str) -> Expected {

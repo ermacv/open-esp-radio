@@ -5,34 +5,7 @@
 //! that identity. No project, store, journal or worker participates, and every
 //! result stays with the caller.
 #![expect(
-    clippy::allow_attributes_without_reason,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    not(test),
-    expect(
-        clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::string_slice,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -47,22 +20,31 @@
     clippy::cast_sign_loss,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![forbid(unsafe_code)]
 
 use oer_analysis_blobray_artifacts::inspect_source;
 use oer_analysis_blobray_domain::*;

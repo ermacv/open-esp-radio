@@ -100,7 +100,7 @@ mod tests {
 
     struct Local;
     std::thread_local! { static RUNNING: Cell<bool> = const { Cell::new(true) }; }
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "each test keeps its proof and cells on its own thread"
     )]

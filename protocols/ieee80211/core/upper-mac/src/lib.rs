@@ -1,26 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::else_if_without_else,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
+#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
 //! Portable IEEE 802.11 frame-exchange state above the lower-MAC port.
 //!

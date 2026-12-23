@@ -1,34 +1,6 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::float_arithmetic,
-        clippy::cast_precision_loss,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
+#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
 //! Espressif IEEE 802.11 transmit policy data.
 //!

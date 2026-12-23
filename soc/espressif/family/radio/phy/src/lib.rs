@@ -5,18 +5,6 @@
 //! PHY analog and PBus operations over chip-owned register ports.
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::panic_in_result_fn,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 #[cfg(test)]
 extern crate std;
