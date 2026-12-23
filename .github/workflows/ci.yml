@@ -196,7 +196,7 @@ jobs:
         # gate, is forced to a warning in every chip package
         # (`--force-warn`), which no denial raises, and the JSON is read for
         # its list alone. `cargo lint --chip` gives the target, the rules of
-        # an image's code and the chip of the application entry, as a person
+        # an image's code and the chip `oer` is built for, as a person
         # checks one package (`tools/lint`).
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)

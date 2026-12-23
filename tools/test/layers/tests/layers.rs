@@ -5899,7 +5899,7 @@ fn an_observation_contract_names_values_and_no_owner() {
 }
 
 #[test]
-fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
+fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
     assert_role_cases(
         Role::HilProtocol,
         &[
@@ -6047,7 +6047,7 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
 }
 
 #[test]
-fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
+fn an_image_on_oer_takes_nothing_else_that_knows_a_chip() {
     let members = workspace_members();
     assert_eq!(outside_the_entry(&members), BTreeSet::new());
     for (from, to, allowed) in [
@@ -6141,7 +6141,7 @@ fn a_chip_is_named_by_a_path_and_not_by_a_comment() {
 }
 
 #[test]
-fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
+fn an_image_on_oer_is_judged_and_one_without_it_is_not() {
     let members = [
         member(
             "hil/images/aes",
@@ -6190,7 +6190,7 @@ fn hil_images_off_the_entry(members: &[Member]) -> BTreeSet<String> {
 }
 
 #[test]
-fn every_hil_image_is_an_application_of_the_entry() {
+fn every_hil_image_is_on_oer() {
     assert_eq!(
         hil_images_off_the_entry(&workspace_members()),
         BTreeSet::new()
