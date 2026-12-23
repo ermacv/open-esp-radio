@@ -199,8 +199,17 @@ pub struct PsramWaits {
 }
 
 /// The devices the bring-up writes, lent by the bootstrap.
-pub struct PsramDevices<'a, A, B, C, D, E, F, G, N>
-where
+pub struct PsramDevices<
+    'a,
+    A = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Placed,
+    B = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
+    C = oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::Placed,
+    D = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
+    E = memspi2::Placed,
+    F = oer_soc_espressif_esp32s31_ip_memspi3_block::Placed,
+    G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
+    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
+> where
     A: Placement,
     B: Placement,
     C: Placement,

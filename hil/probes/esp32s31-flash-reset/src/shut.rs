@@ -56,7 +56,7 @@ const SHUT: u32 = 2;
 /// The record's number of the first differing word when none does.
 const NONE_DIFFERS: u32 = u32::MAX;
 
-oer_soc_espressif_family_platform_runtime::retained_static! {
+oer_soc_espressif_family_contracts_layout::retained_static! {
     /// The last request's record. One task runs the requests, so the claim
     /// is always free; a boot frees it.
     static RECORD: Record;

@@ -4,29 +4,17 @@ use oer_soc_espressif_esp32s31_ip_cache_block::SyncEngine;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_machine_mmio::Placement;
 
-pub fn loan<A, B, C, D, E, F, G, N, S, K>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
-    again: PsramDevices<'_, A, B, C, D, E, F, G, N>,
+pub fn loan<K: Clock + ?Sized>(
+    devices: PsramDevices<'_>,
+    again: PsramDevices<'_>,
     mmu: PsramMmu,
-    cache: SyncEngine<'_, S>,
-    engine: SyncEngine<'_, S>,
+    cache: SyncEngine<'_>,
+    engine: SyncEngine<'_>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) where
-    A: Placement,
-    B: Placement,
-    C: Placement,
-    D: Placement,
-    E: Placement,
-    F: Placement,
-    G: Placement,
-    N: Placement,
-    S: Placement,
-    K: Clock + ?Sized,
-{
+) {
     // The loan takes the MMU's one owner: a second loan has none.
     let _region = bring_up(devices, mmu, cache, profile, waits, deadline);
     #[cfg(ui_reject)]

@@ -4,7 +4,7 @@ use oer_soc_espressif_family_platform_runtime::{self as runtime, trap::TrapFrame
 
 use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
 use runtime::retained_fault::{self, Claim};
-runtime::retained_static! { static FAULT: Record; }
+oer_soc_espressif_family_contracts_layout::retained_static! { static FAULT: Record; }
 runtime::placed_static! {
     static PHASE: AtomicU32 = AtomicU32::new(0), in critical_data "mac_reset_phase";
 }

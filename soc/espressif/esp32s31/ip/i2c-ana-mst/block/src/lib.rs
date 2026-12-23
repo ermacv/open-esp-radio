@@ -43,6 +43,9 @@ pub use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
+/// The analog bus's master's place in the chip: its instance's base.
+pub type Placed = At<instances::I2cAnaMst>;
+
 /// A byte the normal profile routes: its route and its index.
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::Request;
 use oer_soc_espressif_esp32s31_pac::{
@@ -76,10 +79,7 @@ impl<'a, P: Placement> Master<'a, P> {
 /// transaction at a time ([`AnalogBus::master`]) and calls the master's
 /// set-up atoms on it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct AnalogBus<
-    P: Placement = At<instances::I2cAnaMst>,
-    R: Placement = At<instances::I2cAnaMstMem>,
-> {
+pub struct AnalogBus<P: Placement = Placed, R: Placement = At<instances::I2cAnaMstMem>> {
     master: I2cAnaMst<P>,
     command_memory: PhyI2cCommandRam<R>,
 }

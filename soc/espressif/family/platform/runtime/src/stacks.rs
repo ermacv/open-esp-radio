@@ -294,12 +294,12 @@ pub fn current_hart_interrupt_stack_free_bytes() -> usize {
 }
 
 #[cfg(all(target_arch = "riscv32", oer_profile))]
-oer_portable_memory_placement::zeroed_static! {
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// Each hart's interrupted `ra` at its most recent interrupt entry,
     /// which every entry stores right after it saved the interrupted
     /// registers (`RECORD_RA` in the trap assembly). In SRAM, which the
     /// entries reach without a cache.
-    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "interrupted_ra");
+    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in critical_bss "interrupted_ra";
 }
 
 /// The return address register of the code this hart's most recent
