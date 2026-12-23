@@ -18,16 +18,19 @@ const COLD_RECEIVE_QUEUE_INTERFACES: [Option<MacInterface>; 4] = [
     None,
 ];
 
-/// The cold policy's edge on one interface's high address word.
+/// The cold policy's edge on one interface's high address word: its address
+/// is withdrawn from the receive policy, the octets kept.
 ///
-/// Zero is the complete low-half replacement performed by the mode-zero cold
-/// leaf; high policy bits are preserved.
-fn clear_cold_interface_address<P: Placement>(
+/// SOURCE: the pinned `libpp.a[hal_mac.o]::hal_mac_rx_set_policy`, its fourth
+/// argument zero: bit 16 cleared alone.
+fn withdraw_cold_interface_address<P: Placement>(
     interfaces: &mut InterfaceAddress<P>,
     interface: MacInterface,
 ) {
     interfaces.modify_address_high(interface_index(interface), |w| {
-        w.set_bytes_4_5(0);
+        w.set_rx_policy_enable(
+            oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Disabled,
+        );
     });
 }
 
@@ -219,7 +222,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                         oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled,
                     );
                 });
-                clear_cold_interface_address(interfaces, interface);
+                withdraw_cold_interface_address(interfaces, interface);
             }
         }
     }

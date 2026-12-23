@@ -171,6 +171,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     mac.initialize_mac_he_suffix();
     mac.initialize_mac_last_rx_buffer();
     mac.configure_phy_low_rate(PhyLowRate::Disabled);
+    mac.set_mac_bb_rx_hang_time();
     mac.initialize_mac_crypto_bypass();
     mac.initialize_mac_antenna();
     mac.initialize_mac_hal_tail(&mut walker, MacRtcCalibration::from_osi_value(0x1_2345));

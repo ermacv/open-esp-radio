@@ -2401,7 +2401,7 @@ description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_ANTENNA_INIT"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac_tx.o hal_attenna_init body, size 0x5e. The symbol spelling is preserved from the archive. Its first reverse traversal clears bit 2 at eight words from 0x20105510 down to 0x201051ac with stride 0x7c. Its second reverse traversal clears bit 3, sets bit 5 and clears bit 4 through three separate fresh-read RMWs per word. It finishes with separate bit-2-clear and bit-5-set RMWs at 0x201042b0. Complete hal_mac_rate_autoack_init in the same object is independently verified as a two-byte ret-only no-op."
+description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac_tx.o hal_attenna_init body, size 0x5e. The symbol spelling is preserved from the archive. Its first reverse traversal clears bits 2:0 at eight words from 0x20105510 down to 0x201051ac with stride 0x7c. Its second reverse traversal clears bit 3, sets bit 5 and clears bit 4 through three separate fresh-read RMWs per word. It finishes with separate RMWs at 0x201042b0, the first clearing bits 2:0 and the second setting bit 5. The same instructions, andi with -8, in the pinned archive of SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete hal_mac_rate_autoack_init in the same object is independently verified as a two-byte ret-only no-op."
 
 [[sources]]
 id = "BLOB_LIBPP_MAC_CHANNEL_SWITCH"

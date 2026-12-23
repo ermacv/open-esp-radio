@@ -67,9 +67,11 @@ fn antenna_init_from_ones_clears_only_the_vendor_bits() {
         let vector = mac
             .wifi_mac_tx_queue_vector
             .read_length_control(element(bank));
-        assert!(vector.tx_queue_antenna_enable() && vector.txrx_queue_antenna_last());
+        assert!(vector.tx_queue_antenna_enable());
         assert!(
             !(vector.txrx_queue_antenna_enable()
+                || vector.txrx_queue_antenna_last()
+                || vector.txrx_queue_antenna_value()
                 || vector.tx_queue_antenna_last()
                 || vector.tx_queue_antenna_value())
         );
@@ -77,6 +79,7 @@ fn antenna_init_from_ones_clears_only_the_vendor_bits() {
         let control = mac.wifi_mac_antenna_init.read_bank_control(element(bank));
         assert!(control.bit_5_opaque());
         assert!(!(control.bit_2_opaque() || control.bit_3_opaque() || control.bit_4_opaque()));
+        assert_eq!(control.bits_0_1_opaque().get(), 0);
         // Every bit from 6 on stays as it was.
         assert_eq!(control.rts_rate(), u8::MAX);
         assert_eq!(control.bits_14_21_opaque(), u8::MAX);
@@ -87,4 +90,5 @@ fn antenna_init_from_ones_clears_only_the_vendor_bits() {
     }
     let common = mac.wifi_mac_antenna_init.read_common_control();
     assert!(common.bit_5_opaque() && !common.bit_2_opaque());
+    assert_eq!(common.bits_0_1_opaque().get(), 0);
 }

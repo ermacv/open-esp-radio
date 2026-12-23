@@ -8169,7 +8169,7 @@ class = "read-only"
 [[registers]]
 name = "COMMON_CONTROL"
 offset = 0x2b0
-description = "Complete leaf clears bit 2, then sets bit 5 through a separate fresh-read RMW."
+description = "Complete leaf clears bits 2:0, then sets bit 5 through a separate fresh-read RMW."
 
 [[registers.fields]]
 name = "BIT_2_OPAQUE"
