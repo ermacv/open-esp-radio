@@ -98,6 +98,13 @@ why they are sound in a plain comment above them, since Clippy reserves
 gives the cell to one context at a time; a `SAFETY:` comment at each access names
 the state that holds it.
 
+CI's `miri` job runs the tests of these packages' libraries under Miri, by tree
+borrows, on every pull request: undefined behaviour that a test reaches fails
+it. `OUTSIDE_MIRI` of the layer tests names the packages it does not run, each
+with why; a new package below the boundary is run at once. Miri knows no
+hardware: a test that writes as the hardware does it through a pointer the
+place's owner gives.
+
 Where a block lies says [the boundary](#the-boundary). A move does not raise the
 total of the packages it touches. Runtime panic counts never increase. Image
 panic budgets report counts and sites without gating builds; zero reachable
@@ -189,9 +196,8 @@ to it; `/` ends a folder of packages.
 | `os/serial` | an open serial port's descriptor |
 
 An `unsafe impl` of `Sync` or `Send` lies with its value, as every block does.
-Outside `portable/memory/placement` and `portable/memory/dma` each is counted by
-its file (`sync_impls.rs`): a new file or another count fails, in a probe too; in
-those two, review alone sees a new one. `portable/memory/hot` holds none: it forbids `unsafe`, and its one
+Each is listed by its file, its trait and its type (`SHARED` of `sync_impls.rs`):
+a new one fails, in a home of cells and in a probe too. `portable/memory/hot` holds none: it forbids `unsafe`, and its one
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are

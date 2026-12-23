@@ -168,6 +168,9 @@ is gone both fail, so every list only shrinks:
   still does;
 - `HAL_DECISIONS`: HAL files and directories that decide, by production
   lines;
+- `OUTSIDE_MIRI`: the packages below the unsafe boundary whose tests CI does
+  not run under Miri, each with why (`print_the_packages_miri_runs`, ignored,
+  prints the others for the job);
 - `TRAIT_OBJECTS`: files of library code that hold `dyn`, product code
   with the change that removes it, code no image reaches with why it stays;
 - `BOOL_TRAIT_METHODS`: trait methods of `protocols/` and `soc/` that

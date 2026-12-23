@@ -48,7 +48,7 @@ fails it, and so does a stale entry.
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
 | | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, forced to a warning in every chip package by the chip target's Clippy step (`--force-warn`) and listed there | report |
-| One owner | `sync_impls.rs`: an `unsafe impl Sync`/`Send` lies in `oer-portable-memory-placement` or `oer-portable-memory-dma`, or in a file it counts (the hand-over, the waker, the executor, the interrupt table); `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
+| One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
 | | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`) in an image's code; the host's code, the testing packages and tests are outside the ban | build |
@@ -56,7 +56,6 @@ fails it, and so does a stale entry.
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
 | DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
-| | `sync_impls.rs` `memory_ownership_does_not_extend_to_other_packages_even_in_tests` | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
@@ -88,6 +87,7 @@ fails it, and so does a stale entry.
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
 | | The quarantines left: a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
+| | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
 | | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/trusted_types.rs` | build |
 | | That no other way is open, that a site lies with the value whose private fields it relies on, and that a mechanism is written once | review |
