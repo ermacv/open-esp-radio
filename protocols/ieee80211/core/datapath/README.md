@@ -5,7 +5,8 @@ code, has no runtime panic path and touches no port, frame buffer or clock of
 its own: every instant and every arena is its caller's. It holds today:
 
 - `engine`: an installation's engine: the radio, once, and its parts, an interface each
-  (`Part`; one today). The radio's are the queues of all peers with the accounts of the air,
+  (`Part`): of one interface (`EngineOfOne`), or of a station and an access point beside each
+  other (`EngineOfBoth`; **Two interfaces**, below). The radio's are the queues of all peers with the accounts of the air,
   the gate, the receive round with what waits for the network, the turn's budget and the
   buffers that are out. A part has all that has its role: its data's state, its peers and
   their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
@@ -25,14 +26,14 @@ its own: every instant and every arena is its caller's. It holds today:
   contract's (`GateNow`): `FlowingData::gate` lends it with the port to what
   the controller does under it (an opening, the closing's begin, a retune's
   request) and then makes the intake's pass itself. `RestedData::flows`
-  starts the data; `FlowingData::stop` answers at once: every link ends,
+  starts an interface's data; `FlowingData::stop` answers at once: every link of it ends,
   what waits in the port of it is withdrawn, the buffers lent for it are
   disowned, what the reorder retains goes back, the data's key ends
   (no end is told: the stop is the end of the run's keys, a write that
   waited is dropped, and the port's key stays installed until the rest),
   and a chain on the air stays the port's. Stopped data reads no receive
   unit: what lands is the port's until its stop. `StoppedData::rest`
-  rests every place at the radio's stop, by its `Stopped`, lent: each
+  rests every place of the interface at the radio's stop, by its `Stopped`, lent: each
   chain the stop ended is settled, its frames lost with their fate
   unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
   (`DataLoss::LeftBehind`); the gate rests shut. The gate is the contract's
@@ -60,6 +61,8 @@ its own: every instant and every arena is its caller's. It holds today:
   is renewed by its removal (`InstalledGroupKey::remove`) and an
   installation; two keys of different IDs receive side by side. An access
   point's group slots are held idle;
+- `names`: a peer's two names, the radio's (`Peer`, by which the queues, the network and the
+  rate policy know it) and its interface's (`PeerOf`; an access point's is a `Client`);
 - `plane`: an interface's data transmission over the port's transmit book,
   a station's to its access point and an access point's to its clients by the
   same code (`DataPlane`). It has the one table of the interface's peers: all
@@ -231,7 +234,7 @@ unit goes back at the round's close. The contexts are the composition's memory
 (`FragmentContext`, given to `Engine::place`; none, and no MSDU in
 fragments is taken; the standard asks for three, `LEAST_CONTEXTS`, and fewer
 is a departure of the composition) and their rules `upper-mac`'s `fragmentation`: one
-transmitter and TID, one Sequence Number, parts in order, all protected or
+transmitter, receiver and TID, one Sequence Number, parts in order, all protected or
 none, each packet number the last one's next. The engine adds that they are of
 one key and one link: what a peer began goes on with nothing after its link's
 end and its key's removal. The whole MSDU is offered to the network as one
@@ -278,6 +281,40 @@ engine offers them (`GroupKeyPlace`). It hands its link over at the association,
 until its keys are confirmed, since the engine hears EAPOL and takes keys of a
 linked peer only.
 
+**Two interfaces.** A station and an access point are two parts of one engine
+(`Engine::station`, `Engine::access_point`), each with its own data's state, BSS, links, keys
+and agreements.
+
+- **A peer has one name over the radio**, the station's access point first and the clients
+  behind it, at most sixteen. An interface's view takes its own names alone: the station's
+  `FlowingData::access_point` takes none, the access point's `FlowingData::client` a `Client`
+  of its count, so another's name does not build. A view gives the radio's name out
+  (`LinkedPeer::peer`), and `Engine::whose` leads back.
+- **Whose a received frame is, its header says**, since the hardware does not. Asked once a unit,
+  the station first:
+
+  | Frame | Whose |
+  |---|---|
+  | data from the DS, to the station's address or to a group | the station's |
+  | data to the DS, to the access point's address | the access point's |
+  | management to one address, a PS-Poll, a BlockAckReq | the interface's at the receiver's address |
+  | a Probe Request to a group | the access point's |
+  | any other management frame to a group | the station's |
+  | anything else, and every frame of an interface whose data does not flow | nobody's: back, counted (`RxRefusal::Foreign`) |
+
+  A device that is our access point and our client at once is two peers. The two own addresses
+  are different ones (`BothAddresses`). A frame for a controller names its peer, or the
+  interface that a station without a link sent it to (`FrameOf`).
+- **The air, the buffers and the places are the radio's.** The accounts of both interfaces'
+  peers are one set, so a peer waits for its turn among all of them; a buffer is free, and a
+  held client gives one up, whoever asks. Both reorders retain in the port's one set of
+  places: a unit in the last one makes the oldest hole of both give way.
+- **The stop of one interface's data leaves the other's as it was.** Its links end, what waits
+  of it for the network goes back from wherever it stands, and then the other's data has a
+  round and an intake, since what stood behind the first is told of by nobody. A chain of it on
+  the air settles as it ends, teaching nothing. Its keys and agreements stay in the port until
+  the radio's stop, at which each interface rests.
+
 **The receive agreements of all peers are one store of the interface**,
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
 an access point's are its clients. An agreement names its peer and its TID
@@ -285,8 +322,8 @@ an access point's are its clients. An agreement names its peer and its TID
 count of the composition's, and `ReceivePolicy::agreements` says how many of
 them one peer may have; a request past that, or with no bank free, is
 declined, and its peer sends without aggregation. Each agreement is granted
-the whole window: the units all of them retain are one pool, the port's
-staging places with what is lent and what waits.
+the whole window: the units all of them retain, of both interfaces, are one pool, the
+port's staging places with what is lent and what waits.
 
 An open ADDBA Request or originator's DELBA of a linked peer is the
 agreements', read in the round, on a link that does not protect its

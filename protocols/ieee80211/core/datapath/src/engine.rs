@@ -8,17 +8,18 @@
 //! network, the turn's budget and the buffers that are out. An interface is a part
 //! ([`Part`]): its data's state, its peers and links, its keys, groups, agreements and rule.
 //! The radio's sections ask the parts by one list of questions, and nothing else crosses; a
-//! view reaches its part itself. An engine has one part.
+//! view reaches its part itself. An engine has one part ([`EngineOfOne`]), or a station's and
+//! an access point's ([`EngineOfBoth`]).
 //!
 //! **A state is a sum.** The engine is written where it lives, once, of
-//! its interface's rights ([`Engine::place`]), and holds every place of the
+//! its interfaces' rights ([`EngineOfOne::place`], [`EngineOfBoth::place`]), and holds every place of the
 //! contract for the installation's life: the data plane, the
 //! gate's, the keys', the groups', the receive agreements' and the rule's
 //! places. The data's state is stopped or flowing; a peer's entry is free, or linked with its link. Where a large value is built into a
 //! variant (a link at an association), the copy is marked at its site for
 //! the audit of copies and frames.
 //!
-//! The data's stop answers at once: the intake closes, every link ends,
+//! The stop of an interface's data answers at once: its intake closes, every link of it ends,
 //! and what the port holds of an ended link on a free hardware queue is
 //! withdrawn. A chain still on the air stays the port's: the radio's stop
 //! ends it, and at the radio's stop the places rest in place
@@ -29,8 +30,8 @@
 //! acts on its variant: a transition is a method of the variant's handle,
 //! so it exists only where it may happen, and nothing outlives the step:
 //!
-//! - [`DataPlace`]: [`RestedData::flows`]; [`FlowingData::peer`],
-//!   [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
+//! - [`DataPlace`], of an interface: [`RestedData::flows`]; [`FlowingData::access_point`] of a
+//!   station and [`FlowingData::client`] of an access point, [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`],
 //!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`],
@@ -68,9 +69,6 @@
 //! publication is named from the records the port shows. The roles differ in
 //! whom an MSDU goes to and whose frames are heard ([`InterfaceRole::ROLE`]),
 //! and in nothing else: each peer has its link, its key and its agreements.
-//!
-//! An engine has one interface, whose rights it takes for the installation's
-//! life ([`Engine::place`]).
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -82,11 +80,10 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, FrontLength,
-    GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceRights, InterfaceRole, KeyWritten, NotLaid, PLACES, PairwiseSlot, PortRate, PortSink,
-    RadioLayout, ReceiveOff, Received, RetryPlan, RulePlace, RxMetadata, Signal,
-    Station as StationRole, Stopped, TbttEvent, TransmitGate, TxFacts, TxTypes, UnitHandle,
-    VifRole,
+    GateIs, GateNow, GroupNow, GroupPlace, Ieee80211Capabilities, InterfaceLayout, InterfaceRights,
+    InterfaceRole, KeyWritten, NotLaid, PLACES, PortRate, PortSink, RadioLayout, Received,
+    RetryPlan, RulePlace, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
+    TransmitGate, TxFacts, TxTypes, UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -111,12 +108,13 @@ use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use crate::events::{DataEvent, DataLoss};
+pub use crate::names::{Client, PeerOf, Whose};
 use crate::network::Said;
 use crate::numbers::LinkSpace;
 pub use crate::plane::NewLink;
 use crate::plane::{
     AggregateRates, BssData, DataPlane, NotRenumbered, PlanRates, PpduPlan, Publishing, RateLesson,
-    Starting, TxWindow, rest_port, withdraw_queue,
+    Starting, TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{PeerSet, QueueId, QueueSet, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
@@ -205,14 +203,14 @@ pub trait Told<'id> {
     /// DELBA): its linked peer's `rx_reply` holds it.
     fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>);
 
-    /// A received management frame or EAPOL of `peer` (`None`: of no linked
-    /// peer), read in place inside the round: it goes back to the ring
+    /// A received management frame or EAPOL `of` a peer, or of none to one of
+    /// the interfaces, read in place inside the round: it goes back to the ring
     /// after the call. A Block Ack Action among them is verified by the
     /// controller, which hands a receive agreement's back
     /// (`LinkedPeer::verified_action`).
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
-        peer: Option<Peer<PEERS>>,
+        of: FrameOf<PEERS>,
         frame: &Received<'_, M>,
     );
 
@@ -230,6 +228,15 @@ pub trait Told<'id> {
         tid: WmmUserPriority,
         number: SequenceNumber,
     );
+}
+
+/// Whose a frame for a controller is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrameOf<const PEERS: usize> {
+    /// A linked peer's, to the interface it is linked to.
+    Peer(Peer<PEERS>),
+    /// Of a station that has no link, to the interface of this role.
+    Stranger(VifRole),
 }
 
 /// What an access point's controller is told of a client from the frames the
@@ -279,6 +286,11 @@ impl<const PEERS: usize> Peer<PEERS> {
         self.0.to_u8()
     }
 
+    /// Its index in a table of the peers.
+    pub(crate) const fn index(self) -> Index<PEERS> {
+        self.0
+    }
+
     /// The peer at a table's `index`.
     pub(crate) const fn of_index(index: Index<PEERS>) -> Self {
         Self(index)
@@ -315,6 +327,18 @@ pub struct NoSpace;
 /// place a peer: what an engine runs on.
 pub type EngineLayout<I, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
     RadioLayout<(InterfaceLayout<I, PEERS, GROUPS, AGREEMENTS>,)>;
+
+/// The layout of an installation of both interfaces: what an engine of both runs on.
+pub type BothLayout<
+    const CLIENTS: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+> = RadioLayout<(
+    InterfaceLayout<StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS>,
+    InterfaceLayout<AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
+)>;
 
 /// The layout of a station alone.
 pub type StationLayout<const GROUPS: usize, const AGREEMENTS: usize> =
@@ -622,6 +646,34 @@ pub type EngineOfOne<
     FRAMES,
 >;
 
+/// The engine of an installation that is a station and an access point of `CLIENTS` clients:
+/// of `PEERS` peers, one more than the clients. Each has its group key slots and receive
+/// agreements; the receive window is one.
+pub type EngineOfBoth<
+    'id,
+    P,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const LENT: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
+> = Engine<
+    'id,
+    P,
+    Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>,
+    PEERS,
+    LENT,
+    MSDU,
+    BYTES,
+    FRAMES,
+>;
+
 /// What a pass of grants did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Granting {
@@ -638,25 +690,63 @@ enum Granting {
 #[derive(Clone, Copy, Debug)]
 pub struct EngineFits(());
 
-/// The engine type of a handle's methods.
+/// The engine type of a handle's methods, of parts `S`.
 macro_rules! engine {
     () => {
-        EngineOfOne<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
     };
 }
 
-/// A station's engine type.
+/// The part a handle's methods act on.
+macro_rules! part {
+    () => {
+        Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
+    };
+}
+
+/// A station's part.
 macro_rules! station {
     () => {
-        EngineOfOne<'id, P, StationRole, 1, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        Part<'id, P, StationRole, 1, GROUPS, AGREEMENTS, WINDOW>
     };
 }
 
-/// An access point's engine type.
+/// An access point's part.
 macro_rules! access_point {
     () => {
-        EngineOfOne<'id, P, AccessPointRole, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
+        Part<'id, P, AccessPointRole, COUNT, GROUPS, AGREEMENTS, WINDOW>
     };
+}
+
+/// An engine, lent for what is done to its part `M`.
+struct Reach<'a, E, M>(&'a mut E, PhantomData<fn() -> M>);
+
+impl<E, M> Reach<'_, E, M> {
+    /// The same, lent on.
+    const fn lent(&mut self) -> Reach<'_, E, M> {
+        Reach(self.0, PhantomData)
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Has<M>,
+    M,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> Reach<'_, engine!(), M>
+{
+    fn part(&self) -> &M {
+        self.0.parts.part()
+    }
+
+    fn part_mut(&mut self) -> &mut M {
+        self.0.parts.part_mut()
+    }
 }
 
 impl<
@@ -671,7 +761,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> engine!()
+> EngineOfOne<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
 {
     /// The engine's relations, checked where it is built: a port stages
     /// into at most the contract's places; the receive window is 1 to the
@@ -689,44 +779,39 @@ impl<
         }
         EngineFits(())
     };
+}
 
-    /// The data's place: what it is now, and the transitions it offers.
-    pub fn data(&mut self) -> DataPlace<'_, Self> {
-        match self.parts.0.data {
-            Data::Stopped => DataPlace::Stopped(StoppedData(self)),
-            Data::Rested => DataPlace::Rested(RestedData(self)),
-            Data::Flowing(_) => DataPlace::Flowing(FlowingData(self)),
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+{
+    /// The place of the data of the interface `M`: what it is now, and the transitions it
+    /// offers. An engine of one interface has one `M`; one of both names each
+    /// ([`EngineOfBoth::station`], [`EngineOfBoth::access_point`]).
+    pub fn data<M: Interface>(&mut self) -> DataPlace<'_, Self, M>
+    where
+        S: Has<M>,
+    {
+        let is = self.parts.part().data();
+        let reach = Reach(self, PhantomData);
+        match is {
+            DataIs::Stopped => DataPlace::Stopped(StoppedData(reach)),
+            DataIs::Rested => DataPlace::Rested(RestedData(reach)),
+            DataIs::Flowing => DataPlace::Flowing(FlowingData(reach)),
         }
-    }
-
-    /// What is kept of the linked `peer`. Its callers are the views of a linked peer
-    /// (`LinkedPeer`, `DrainingTid`, `NamedTid`), made only by
-    /// `FlowingData::peer` on flowing data with that peer linked, and
-    /// holding the engine by `&mut`: neither the data nor the peer
-    /// changes while one lives, so the data is not asked again.
-    ///
-    /// The `Option` stays: the peers are a sum the plane holds, and the view
-    /// reaches one through the whole engine, whose methods (the receive
-    /// round, the intake) take it by `&mut self`. Narrowing it in the type
-    /// needs the view to hold the linked peer beside the rest of the engine,
-    /// a split the methods do not admit. A free peer here is a contract
-    /// between this module's views and the table, not a refusal: its callers
-    /// do nothing.
-    fn kept_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Kept> {
-        Some(&mut self.parts.0.plane.linked_mut(peer)?.kept)
     }
 
     /// The receive refusals counted so far, for the crate's search.
     #[cfg(test)]
-    pub(crate) fn rx_refusals(&self) -> RxRefusals {
+    pub(crate) const fn rx_refusals(&self) -> RxRefusals {
         self.receive.refusals()
-    }
-
-    /// The received units the engine holds: waiting for the network, and
-    /// retained by the reorder, for the crate's search.
-    #[cfg(test)]
-    pub(crate) fn rx_held(&mut self) -> (usize, usize) {
-        (self.receive.waiting(), self.parts.0.agreements.retained())
     }
 }
 
@@ -745,6 +830,19 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    /// Whose a peer of the radio is, and its name there: what a controller of both roles
+    /// asks of a peer the engine told it of.
+    pub fn whose(peer: Peer<PEERS>) -> S::Whose {
+        S::whose(peer)
+    }
+
+    /// The received units the engine holds: waiting for the network, and
+    /// retained by the reorder, for the crate's search.
+    #[cfg(test)]
+    pub(crate) fn rx_held(&self) -> (usize, usize) {
+        (self.receive.waiting(), self.parts.retained())
+    }
+
     /// The network has MSDUs.
     pub fn offered<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -860,7 +958,10 @@ where
                 turn.port.unused(room);
                 continue;
             };
-            match self.parts.lay::<MSDU>(turn.port, room, payload, turn.now) {
+            match self
+                .parts
+                .lay::<MSDU>(turn.port, peer, room, payload, turn.now)
+            {
                 Ok(()) => {}
                 Err(NotLaid::Refused(reason)) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
@@ -938,8 +1039,7 @@ where
             .fold(Priorities::EMPTY, Priorities::with)
     }
 
-    /// One receive round over the port, as `flow` says: a stopping round takes
-    /// nothing and sends back what waits. A Block Ack Action of a peer the
+    /// One receive round over the port. A Block Ack Action of a peer the
     /// controller `verified` is offered to the agreements first.
     fn receive_round<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -949,12 +1049,17 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        flow: Flow,
         verified: Option<(Peer<PEERS>, BlockAckAction)>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rounded {
-        let asked = RoundAsked { flow, verified };
-        self.parts.receive(&mut self.receive, asked, turn)
+        self.receive.round(
+            turn.port,
+            turn.network,
+            turn.told,
+            turn.now,
+            &mut self.parts,
+            verified,
+        )
     }
 
     /// A receive round of flowing data; stopped data reads nothing, the
@@ -970,9 +1075,25 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         match self.parts.data() {
-            DataIs::Flowing => self.receive_round(Flow::Flowing, None, turn).rest,
-            DataIs::Stopped => Rest::Wake(None),
+            DataIs::Flowing => self.receive_round(None, turn).rest,
+            DataIs::Stopped | DataIs::Rested => Rest::Wake(None),
         }
+    }
+
+    /// What a link's change lets go: a receive round, what waits for the air, the intake.
+    fn goes_on<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let received = self.receive_flowing(turn);
+        let places = self.advance_places(turn);
+        earliest(earliest(received, places), self.intake(turn))
     }
 
     /// A pairwise key is to be replaced: read what the ring holds now, so that what
@@ -989,7 +1110,7 @@ where
     ) -> Rest {
         let mut backlog = Backlog::of(self.ring);
         loop {
-            let round = self.receive_round(Flow::Flowing, None, turn);
+            let round = self.receive_round(None, turn);
             match backlog.after(round.staged, round.ring) {
                 Some(left) => backlog = left,
                 None => return round.rest,
@@ -1035,7 +1156,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
-        if self.parts.data() == DataIs::Stopped {
+        if self.parts.data() != DataIs::Flowing {
             return None;
         }
         let mut rest: Option<Rest> = None;
@@ -1135,7 +1256,7 @@ where
     ) -> Granting {
         // Stopped data grants nothing, and the gate's closing stops the
         // intake.
-        if self.parts.data() == DataIs::Stopped || self.gate.is() == GateIs::Closing {
+        if self.parts.data() != DataIs::Flowing || self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
         let going = self.parts.going();
@@ -1179,7 +1300,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        if self.parts.data() == DataIs::Stopped {
+        if self.parts.data() != DataIs::Flowing {
             return Publishing::Nothing;
         }
         let going = self.parts.going();
@@ -1217,7 +1338,7 @@ where
     ) {
         // Stopped data reads no end: what was on the air at its stop is the
         // port's, settled at the radio's stop.
-        if self.parts.data() == DataIs::Stopped {
+        if self.parts.data() != DataIs::Flowing {
             return;
         }
         // A chain a hardware queue at most.
@@ -1240,12 +1361,14 @@ where
     }
 }
 
-/// What a view of the one part does through the radio.
+/// What a view of a part does through the radio.
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1253,7 +1376,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> engine!()
+> Reach<'_, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1269,16 +1392,17 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        turn.network.left(peer);
-        self.queues.left(peer);
-        disown(peer, turn.port);
+        let named = peer.peer();
+        turn.network.left(named);
+        self.0.queues.left(named);
+        disown(named, turn.port);
         self.forget_fragments(peer);
         // A chain on the air settles at its end, its frames leaving without
         // a lesson.
-        self.parts.0.plane.stop(peer, turn.port, turn.events);
+        self.part_mut().plane.stop(peer, turn.port, turn.events);
     }
 
     /// Link the free `peer` as `link` says: a copy into the plane once an
@@ -1291,7 +1415,7 @@ where
         D: BackoffSource,
     >(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         link: NewLink<P::Link<I>>,
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -1305,21 +1429,41 @@ where
         };
         let ampdu = turn.port.ampdu_capabilities();
         let station = link.data.header.receiver();
-        self.parts.0.plane.link(peer, link, ampdu, kept);
-        turn.network.linked(peer, station);
-        self.intake(turn)
+        self.part_mut().plane.link(peer, link, ampdu, kept);
+        turn.network.linked(peer.peer(), station);
+        self.0.intake(turn)
+    }
+
+    /// A key leaves, or its link did: its write, a receive round, what waits, the intake.
+    fn changed<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let radio = &mut *self.0;
+        let received = match radio.write_waiting(turn) {
+            Some(rest) => rest,
+            None => radio.receive_flowing(turn),
+        };
+        let places = radio.advance_places(turn);
+        earliest(earliest(received, places), radio.intake(turn))
     }
 
     /// End `peer`'s receive agreements: what they retain goes back
     /// undelivered. Its caller opens a receive round after it.
     fn end_agreements<N, R, E, C, D>(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        let Self { receive, parts, .. } = self;
-        let Part { agreements, .. } = &mut parts.0;
-        receive.end_agreements(turn.port, agreements, peer, turn.now);
+        let Engine { receive, parts, .. } = &mut *self.0;
+        let part = parts.part_mut();
+        receive.end_agreements(turn.port, &mut part.agreements, peer, turn.now);
     }
 
     /// `peer`'s key is about to be replaced: its receive agreements retain
@@ -1327,31 +1471,20 @@ where
     /// under that key's numbers.
     fn give_up_holes<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C: Told<'id>, D>(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        let Self { receive, parts, .. } = self;
-        let Part {
-            data,
-            plane,
-            agreements,
-            keys,
-            groups,
-            ..
-        } = &mut parts.0;
-        let senders = Senders {
-            data: *data,
-            plane,
-            keys,
-            groups,
-        };
-        agreements.give_up_holes(peer.0, &mut ());
-        receive.deliver_released(
+        let Engine { receive, parts, .. } = &mut *self.0;
+        let all = parts.retained();
+        let part = parts.part_mut();
+        let others = all.saturating_sub(part.agreements.retained());
+        part.agreements.give_up_holes(peer.index(), &mut ());
+        receive.deliver_released::<_, _, _, _, _, _, PEERS, _, _, _, _>(
             turn.port,
-            agreements,
+            part.links(),
+            others,
             turn.network,
             turn.told,
-            senders,
             turn.now,
         );
     }
@@ -1362,15 +1495,18 @@ where
     /// its network's, and outlive a client's link.
     fn end_keys<N, R, E, C: Told<'id>, D>(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        match peer.slot(&mut self.parts.0.keys).next(None) {
-            Asked::Dropped => turn.told.key_ended(peer, KeyWritten::Removed),
+        let part = self.part_mut();
+        match peer.index().slot(&mut part.keys).next(None) {
+            Asked::Dropped => turn
+                .told
+                .key_ended(peer.peer::<PEERS>(), KeyWritten::Removed),
             Asked::Nothing | Asked::Waits => {}
         }
         if I::ROLE == VifRole::Station {
-            for group in &mut self.parts.0.groups {
+            for group in &mut part.groups {
                 if let GroupNow::Installed(live) = group.now() {
                     live.remove(turn.port, |_key| {});
                 }
@@ -1382,15 +1518,17 @@ where
     /// its key is removed. An installation needs no such call: what began
     /// while no key was installed has unprotected parts alone, with which no
     /// protected one goes on.
-    fn forget_fragments(&mut self, peer: Peer<PEERS>) {
-        if let Some(link) = self.parts.0.plane.link_of(peer) {
-            self.receive.forget_fragments(link.header.receiver());
+    fn forget_fragments(&mut self, peer: PeerOf<I, COUNT>) {
+        let Engine { receive, parts, .. } = &mut *self.0;
+        let part = parts.part();
+        if let (Some(own), Some(link)) = (part.data.own(), part.plane.link_of(peer)) {
+            receive.forget_fragments(own, link.header.receiver());
         }
     }
 
     /// Take the next number of `peer`'s link's own space.
-    fn own_number(&mut self, peer: Peer<PEERS>) -> Option<SequenceNumber> {
-        self.parts.0.plane.number(peer, LinkSpace::Station)
+    fn own_number(&mut self, peer: PeerOf<I, COUNT>) -> Option<SequenceNumber> {
+        self.part_mut().plane.number(peer, LinkSpace::Station)
     }
 
     /// Name `tid` of `peer`'s link: its intake waits from now.
@@ -1398,8 +1536,8 @@ where
     /// # Errors
     ///
     /// The link has no sequence space per TID; nothing changed.
-    fn name_tid(&mut self, peer: Peer<PEERS>, tid: WmmUserPriority) -> Result<(), NoSpace> {
-        match self.parts.0.plane.linked_mut(peer) {
+    fn name_tid(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) -> Result<(), NoSpace> {
+        match self.part_mut().plane.linked_mut(peer) {
             Some(linked) if linked.numbers.qos() => {
                 linked.kept.hold = Hold::Draining(tid);
                 Ok(())
@@ -1407,94 +1545,130 @@ where
             _ => Err(NoSpace),
         }
     }
+
+    /// The hold of `peer`'s named TID ends: its intake goes on.
+    fn unhold<
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        mut self,
+        peer: PeerOf<I, COUNT>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        if let Some(kept) = self.kept_mut(peer) {
+            kept.hold = Hold::Nothing;
+        }
+        self.0.intake(turn)
+    }
+
+    /// What is kept of the linked `peer`. Its callers are the views of a linked peer
+    /// (`LinkedPeer`, `DrainingTid`, `NamedTid`), made only on flowing data with that peer
+    /// linked, and holding the engine by `&mut`: neither the data nor the peer
+    /// changes while one lives, so the data is not asked again.
+    ///
+    /// The `Option` stays: the peers are a sum the plane holds, and the view
+    /// reaches one through the whole engine, whose methods (the receive
+    /// round, the intake) take it by `&mut self`. Narrowing it in the type
+    /// needs the view to hold the linked peer beside the rest of the engine,
+    /// a split the methods do not admit. A free peer here is a contract
+    /// between this module's views and the table, not a refusal: its callers
+    /// do nothing.
+    fn kept_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Kept> {
+        Some(&mut self.part_mut().plane.linked_mut(peer)?.kept)
+    }
 }
 
 /// What the data is now: a view of the engine's own place, lent for the
 /// step.
-pub enum DataPlace<'a, E> {
+pub enum DataPlace<'a, E, M> {
     /// The data is stopped: its places rest at the radio's stop.
-    Stopped(StoppedData<'a, E>),
+    Stopped(StoppedData<'a, E, M>),
     /// The places rest: the data may flow. No key, agreement or link of an
     /// earlier run is left.
-    Rested(RestedData<'a, E>),
+    Rested(RestedData<'a, E, M>),
     /// The data flows: its peers and its gate.
-    Flowing(FlowingData<'a, E>),
+    Flowing(FlowingData<'a, E, M>),
 }
 
 /// The stopped data's handle.
-pub struct StoppedData<'a, E>(&'a mut E);
+pub struct StoppedData<'a, E, M>(Reach<'a, E, M>);
 
 /// The handle of data whose places rest.
-pub struct RestedData<'a, E>(&'a mut E);
+pub struct RestedData<'a, E, M>(Reach<'a, E, M>);
 
 /// The flowing data's handle.
-pub struct FlowingData<'a, E>(&'a mut E);
+pub struct FlowingData<'a, E, M>(Reach<'a, E, M>);
 
 /// What a peer's place is now.
-pub enum PeerPlace<'a, E, const PEERS: usize> {
+pub enum PeerPlace<'a, E, M: Interface> {
     /// It has no link.
-    Free(FreePeer<'a, E, PEERS>),
+    Free(FreePeer<'a, E, M>),
     /// It has one.
-    Linked(LinkedPeer<'a, E, PEERS>),
+    Linked(LinkedPeer<'a, E, M>),
 }
 
 /// A free peer's handle.
-pub struct FreePeer<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct FreePeer<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
 }
 
 /// A linked peer's handle.
-pub struct LinkedPeer<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct LinkedPeer<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
 }
 
 /// What a linked peer's named TID is now: one TID at a time is named.
-pub enum NamePlace<'a, E, const PEERS: usize> {
+pub enum NamePlace<'a, E, M: Interface> {
     /// No TID is named: one may be.
-    Unnamed(UnnamedTids<'a, E, PEERS>),
+    Unnamed(UnnamedTids<'a, E, M>),
     /// A TID was named: its intake waits, and its number is told
     /// ([`Told::tid_named`]) once the port's places hold nothing of it.
-    Draining(DrainingTid<'a, E, PEERS>),
+    Draining(DrainingTid<'a, E, M>),
     /// Its number was told: its intake waits for the agreement's start on
     /// it or for the controller's release.
-    Named(NamedTid<'a, E, PEERS>),
+    Named(NamedTid<'a, E, M>),
 }
 
 /// The handle of a link with no TID named.
-pub struct UnnamedTids<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct UnnamedTids<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
 }
 
 /// The handle of a named TID whose number is not told yet.
-pub struct DrainingTid<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct DrainingTid<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
     tid: WmmUserPriority,
 }
 
 /// The handle of a named TID whose number was told.
-pub struct NamedTid<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct NamedTid<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
     tid: WmmUserPriority,
     number: SequenceNumber,
 }
 
 /// A reply the receive agreements owe, lent the controller's step.
-pub struct RxReply<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
+pub struct RxReply<'a, E, M, const COUNT: usize> {
+    engine: Reach<'a, E, M>,
     reply: RxBlockAckReply,
-    lane: RxLane<PEERS>,
+    lane: RxLane<COUNT>,
 }
 
 impl<
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1502,7 +1676,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> RxReply<'_, engine!(), PEERS>
+> RxReply<'_, engine!(), part!(), COUNT>
 {
     /// The Action body to send.
     pub const fn body(&self) -> &[u8] {
@@ -1511,30 +1685,33 @@ impl<
 
     /// The reply went: it is owed no more.
     pub fn sent(self) {
-        self.engine.parts.0.agreements.sent(self.lane);
+        let Self {
+            mut engine, lane, ..
+        } = self;
+        engine.part_mut().agreements.sent(lane);
     }
 }
 
 /// What a linked peer's key place is now.
-pub enum KeyPlace<'a, E, const PEERS: usize> {
+pub enum KeyPlace<'a, E, M: Interface> {
     /// Empty, and no write waits: a key may be installed.
-    Empty(EmptyKey<'a, E, PEERS>),
+    Empty(EmptyKey<'a, E, M>),
     /// A key is installed, and no write waits: it may be renewed or removed.
-    Installed(InstalledKey<'a, E, PEERS>),
+    Installed(InstalledKey<'a, E, M>),
     /// A key's write (its installation, its renewal or its removal) waits for
     /// the peer's air; it ends in [`Told::key_ended`].
     Writing(WritingKey<'a, E>),
 }
 
 /// What the station's group key of one key ID is now.
-pub enum GroupKeyPlace<'a, 'id, E> {
+pub enum GroupKeyPlace<'a, 'id, E, M> {
     /// None is installed, and a slot is empty: one may be.
     Empty(EmptyGroupKey<'a, 'id>),
     /// None is installed, and every slot holds a key of another ID: one of
     /// them is removed first.
     Full,
     /// It is installed.
-    Installed(InstalledGroupKey<'a, E>),
+    Installed(InstalledGroupKey<'a, E, M>),
 }
 
 /// The handle of a group key that is not installed: the contract's proof of
@@ -1545,21 +1722,21 @@ pub struct EmptyGroupKey<'a, 'id> {
 }
 
 /// The handle of an installed group key.
-pub struct InstalledGroupKey<'a, E> {
-    engine: &'a mut E,
+pub struct InstalledGroupKey<'a, E, M> {
+    engine: Reach<'a, E, M>,
     key_id: GroupKeyId,
 }
 
 /// The empty key place's handle.
-pub struct EmptyKey<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct EmptyKey<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
 }
 
 /// The handle of the place of an installed key.
-pub struct InstalledKey<'a, E, const PEERS: usize> {
-    engine: &'a mut E,
-    peer: Peer<PEERS>,
+pub struct InstalledKey<'a, E, M: Interface> {
+    engine: Reach<'a, E, M>,
+    peer: M::Peer,
 }
 
 /// The handle of a key's place whose write waits: it offers no transition.
@@ -1569,8 +1746,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1578,7 +1757,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> FlowingData<'a, engine!()>
+> FlowingData<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1586,13 +1765,13 @@ where
 {
     /// The receive refusals counted so far, by reason.
     pub fn refusals(&self) -> RxRefusals {
-        self.0.receive.refusals()
+        self.0.0.receive.refusals()
     }
 
     /// `peer`'s place.
-    pub fn peer(&mut self, peer: Peer<PEERS>) -> PeerPlace<'_, engine!(), PEERS> {
-        let engine = &mut *self.0;
-        if engine.parts.0.plane.linked(peer).is_some() {
+    fn peer(&mut self, peer: PeerOf<I, COUNT>) -> PeerPlace<'_, engine!(), part!()> {
+        let engine = self.0.lent();
+        if engine.part().plane.linked(peer).is_some() {
             PeerPlace::Linked(LinkedPeer { engine, peer })
         } else {
             PeerPlace::Free(FreePeer { engine, peer })
@@ -1617,18 +1796,22 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
         act: impl FnOnce(GateNow<'_, 'id>, &mut P) -> O,
     ) -> (O, Rest) {
-        let engine = &mut *self.0;
+        let engine = &mut *self.0.0;
         let answer = act(engine.gate.now(), turn.port);
         (answer, engine.intake(turn))
     }
 
-    /// Stop the data, as the installation machine asks, at once: every
-    /// link ends, what is lent for it is nobody's and what the port holds of it
-    /// on a free hardware queue is withdrawn, what waits for the network
-    /// and what the reorder retains go back. Nothing waits for the air: a
-    /// chain on it stays the port's, which the radio's stop ends; the gate
+    /// Stop the interface's data, as its machine asks, at once: every
+    /// link of it ends, what is lent for it is nobody's and what the port holds of it
+    /// on a free hardware queue is withdrawn, what waits of it for the network
+    /// and what its reorder retains go back. Nothing waits for the air: a
+    /// chain on it stays the port's, which settles as it ends while the data of another
+    /// interface flows, and which the radio's stop ends else; the gate
     /// and a key's change that waits stay as they are. The places rest at
     /// the radio's stop ([`StoppedData::rest`]).
+    ///
+    /// Then the other interface's data, when it flows, has its round and its intake: what
+    /// stood behind this one's is told of by nobody else.
     pub fn stop<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1638,17 +1821,22 @@ where
     >(
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
-        let engine = self.0;
-        for peer in Peer::<PEERS>::every() {
-            if engine.parts.0.plane.linked(peer).is_some() {
+    ) -> Rest {
+        let Self(mut engine) = self;
+        for peer in PeerOf::every() {
+            if engine.part().plane.linked(peer).is_some() {
                 engine.unlink(peer, turn);
             }
         }
-        // What waited for the network and what the reorder retains go back;
-        // the ring's units stay the port's, for its stop.
-        let _: Rounded = engine.receive_round(Flow::Stopping, None, turn);
-        engine.parts.0.data = Data::Stopped;
+        let Engine { receive, parts, .. } = &mut *engine.0;
+        let part = parts.part_mut();
+        receive.stop(turn.port, part.links(), turn.now);
+        part.data = Data::Stopped;
+        let radio = &mut *engine.0;
+        match radio.parts.data() {
+            DataIs::Flowing => radio.goes_on(turn),
+            DataIs::Stopped | DataIs::Rested => Rest::Wake(None),
+        }
     }
 }
 
@@ -1656,8 +1844,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1665,7 +1855,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, engine!(), PEERS>
+> LinkedPeer<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1688,17 +1878,11 @@ where
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         engine.end_agreements(peer, turn);
         engine.unlink(peer, turn);
         engine.end_keys(peer, turn);
-        // Each of these opens a receive round.
-        let received = match engine.write_waiting(turn) {
-            Some(rest) => rest,
-            None => engine.receive_flowing(turn),
-        };
-        let places = engine.advance_places(turn);
-        earliest(earliest(received, places), engine.intake(turn))
+        engine.changed(turn)
     }
 
     /// Change the linked entry, then run a receive round (a hold or its
@@ -1720,9 +1904,7 @@ where
         if let Some(kept) = self.engine.kept_mut(self.peer) {
             change(kept);
         }
-        let received = self.engine.receive_flowing(turn);
-        let places = self.engine.advance_places(turn);
-        earliest(earliest(received, places), self.engine.intake(turn))
+        self.engine.0.goes_on(turn)
     }
 
     /// Hold the link's data.
@@ -1754,15 +1936,22 @@ where
         self.change(turn, |kept| kept.carriage = Carriage::Carrying)
     }
 
+    /// The peer's name over the radio: the network's, the queues' and the rate policy's.
+    pub fn peer(&self) -> Peer<PEERS> {
+        self.peer.peer()
+    }
+
     /// Whether data waits for the peer: at the network, in a buffer being written, or in
     /// the port, not on the air: what an access point's beacon says of a client
     /// that sleeps. It is read from the bits and the lists and kept beside none.
     pub fn buffered(&self, port: &P) -> BufferedTraffic {
         let here = |tid: WmmUserPriority| {
-            let now = port.queue(QueueId::new(self.peer, tid));
+            let now = port.queue(self.peer.queue(tid).id());
             now.waiting().get() != 0 || now.lent.get() != 0
         };
-        if self.engine.queues.waits().of(self.peer) || WmmUserPriority::ALL.into_iter().any(here) {
+        if self.engine.0.queues.waits().of(self.peer.peer())
+            || WmmUserPriority::ALL.into_iter().any(here)
+        {
             BufferedTraffic::Buffered
         } else {
             BufferedTraffic::Clear
@@ -1771,15 +1960,14 @@ where
 
     /// The BlockAckReq owed for `tid`, to its window's head: the plane's
     /// window holds the debt.
-    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        let queue = QueueId::new(self.peer, tid);
-        self.engine.parts.0.plane.bar_owed(queue)
+    pub fn bar_owed(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        self.engine.part().plane.bar_owed(self.peer.queue(tid))
     }
 
     /// The BlockAckReq owed for `tid` went: it is owed no more.
     pub fn bar_sent(&mut self, tid: WmmUserPriority) {
-        let queue = QueueId::new(self.peer, tid);
-        self.engine.parts.0.plane.bar_sent(queue);
+        let queue = self.peer.queue(tid);
+        self.engine.part_mut().plane.bar_sent(queue);
     }
 
     /// The TID's transmit agreement ended.
@@ -1794,16 +1982,15 @@ where
         tid: WmmUserPriority,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let engine = &mut *self.engine;
-        let queue = QueueId::new(self.peer, tid);
-        engine.parts.0.plane.agreement(queue, None);
-        engine.intake(turn)
+        let queue = self.peer.queue(tid);
+        self.engine.part_mut().plane.agreement(queue, None);
+        self.engine.0.intake(turn)
     }
 
     /// The key's place.
-    pub fn key(&mut self) -> KeyPlace<'_, engine!(), PEERS> {
-        let (engine, peer) = (&mut *self.engine, self.peer);
-        match peer.entry(&engine.parts.0.keys).is() {
+    pub fn key(&mut self) -> KeyPlace<'_, engine!(), part!()> {
+        let (engine, peer) = (self.engine.lent(), self.peer);
+        match peer.index().entry(&engine.part().keys).is() {
             KeyIs::Empty => KeyPlace::Empty(EmptyKey { engine, peer }),
             KeyIs::Installed => KeyPlace::Installed(InstalledKey { engine, peer }),
             KeyIs::Writing => KeyPlace::Writing(WritingKey(PhantomData)),
@@ -1827,11 +2014,10 @@ where
         action: BlockAckAction,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Rounded { rest, .. } =
-            self.engine
-                .receive_round(Flow::Flowing, Some((self.peer, action)), turn);
+        let radio = &mut *self.engine.0;
+        let Rounded { rest, .. } = radio.receive_round(Some((self.peer.peer(), action)), turn);
         // A wait the round ended (the air quiet for a key) advances.
-        earliest(rest, self.engine.advance_places(turn))
+        earliest(rest, radio.advance_places(turn))
     }
 
     /// Take the next number of the link's own space, for a frame of the
@@ -1842,12 +2028,12 @@ where
     }
 
     /// The place of the link's named TID.
-    pub fn naming(&mut self) -> NamePlace<'_, engine!(), PEERS> {
+    pub fn naming(&mut self) -> NamePlace<'_, engine!(), part!()> {
         let hold = self
             .engine
             .kept_mut(self.peer)
             .map_or(Hold::Nothing, |kept| kept.hold);
-        let (engine, peer) = (&mut *self.engine, self.peer);
+        let (engine, peer) = (self.engine.lent(), self.peer);
         match hold {
             Hold::Nothing => NamePlace::Unnamed(UnnamedTids { engine, peer }),
             Hold::Draining(tid) => NamePlace::Draining(DrainingTid { engine, peer, tid }),
@@ -1863,10 +2049,11 @@ where
     /// The reply the receive agreements owe the peer (an ADDBA Response
     /// or a DELBA body), when they owe one: the controller sends it, then
     /// says so ([`RxReply::sent`]).
-    pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!(), PEERS>> {
-        let (lane, reply) = self.engine.parts.0.agreements.next_reply(self.peer.0)?;
+    pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!(), part!(), COUNT>> {
+        let part = self.engine.part();
+        let (lane, reply) = part.agreements.next_reply(self.peer.index())?;
         Some(RxReply {
-            engine: &mut *self.engine,
+            engine: self.engine.lent(),
             reply,
             lane,
         })
@@ -1885,8 +2072,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1894,7 +2083,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> UnnamedTids<'a, engine!(), PEERS>
+> UnnamedTids<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1920,17 +2109,19 @@ where
         tid: WmmUserPriority,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Result<Rest, NoSpace> {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         engine.name_tid(peer, tid)?;
-        Ok(engine.intake(turn))
+        Ok(engine.0.intake(turn))
     }
 }
 impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1938,7 +2129,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> DrainingTid<'a, engine!(), PEERS>
+> DrainingTid<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1961,15 +2152,17 @@ where
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        unhold(self.engine, self.peer, turn)
+        self.engine.unhold(self.peer, turn)
     }
 }
 impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1977,7 +2170,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> NamedTid<'a, engine!(), PEERS>
+> NamedTid<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2006,7 +2199,7 @@ where
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        unhold(self.engine, self.peer, turn)
+        self.engine.unhold(self.peer, turn)
     }
 
     /// The named TID's transmit agreement is operational with a window of
@@ -2025,61 +2218,26 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self {
-            engine,
+            mut engine,
             peer,
             tid,
             number,
         } = self;
         let window = TxWindow::new(number, size);
-        engine
-            .parts
-            .0
-            .plane
-            .agreement(QueueId::new(peer, tid), Some(window));
-        unhold(engine, peer, turn)
+        let plane = &mut engine.part_mut().plane;
+        plane.agreement(peer.queue(tid), Some(window));
+        engine.unhold(peer, turn)
     }
-}
-
-/// A name's hold ends: the TID's intake goes on.
-fn unhold<
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    I: InterfaceRole,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id>,
-    const PEERS: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-    D: BackoffSource,
->(
-    engine: &mut engine!(),
-    peer: Peer<PEERS>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
-) -> Rest
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    if let Some(kept) = engine.kept_mut(peer) {
-        kept.hold = Hold::Nothing;
-    }
-    engine.intake(turn)
 }
 
 impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2087,13 +2245,13 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> RestedData<'a, engine!()>
+> RestedData<'a, engine!(), part!()>
 {
-    /// The data of the interface at `own` flows: the frames to it are read,
-    /// at an access point a stranger's too.
-    pub fn flows(self, own: IndividualAddress) -> FlowingData<'a, engine!()> {
-        let engine = self.0;
-        engine.parts.0.data = Data::Flowing(own);
+    /// The data of the interface flows at its own address, one of the installation's
+    /// `addresses`: the frames to it are read, at an access point a stranger's too.
+    pub fn flows(self, addresses: S::Addresses) -> FlowingData<'a, engine!(), part!()> {
+        let Self(mut engine) = self;
+        engine.part_mut().data = Data::Flowing(S::own(addresses));
         FlowingData(engine)
     }
 }
@@ -2102,8 +2260,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2111,15 +2271,15 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> StoppedData<'a, engine!()>
+> StoppedData<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// The radio stopped: every place rests by the radio's `Stopped`,
+    /// The radio stopped: every place of the interface rests by the radio's `Stopped`,
     /// lent, in place. Each chain the stop ended is settled, its frames
-    /// lost with their fate unknown, and every frame the port holds is
+    /// lost with their fate unknown, and every frame the port holds of the interface is
     /// withdrawn ([`DataLoss::LeftBehind`]); a key's, a receive agreement's
     /// and the gate's places rest, the gate shut. Nothing is refused.
     pub fn rest<E: EventSink<DataEvent>>(
@@ -2128,9 +2288,14 @@ where
         port: &mut P,
         events: &mut E,
     ) {
-        let engine = self.0;
-        rest_port::<P, E, PEERS, BYTES, FRAMES>(port, events);
-        let places = &mut engine.parts.0;
+        let Self(mut engine) = self;
+        rest_chains::<P, E, PEERS, BYTES, FRAMES>(port, events);
+        for peer in PeerOf::<I, COUNT>::every() {
+            for tid in WmmUserPriority::ALL {
+                let _: Withdrawn = withdraw_queue(peer.queue(tid).id::<PEERS>(), port, events);
+            }
+        }
+        let places = engine.part_mut();
         for key in &mut places.keys {
             key.rest(stopped);
         }
@@ -2140,14 +2305,16 @@ where
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
         places.data = Data::Rested;
-        engine.gate.rest(stopped);
+        engine.0.gate.rest(stopped);
     }
 }
 
 impl<
     'a,
     'id,
-    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2155,7 +2322,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> FreePeer<'a, station!(), 1>
+> FreePeer<'a, engine!(), station!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2165,7 +2332,7 @@ where
     /// entry the port's link and the numbers. While the gate is open its data
     /// goes from this call on, or waits, as `carrying` says.
     pub fn link<
-        N: Network<P::Room, P::Lent, 1, MSDU>,
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2176,9 +2343,9 @@ where
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         let StationLink { bss, link } = link;
-        engine.parts.0.plane.join(bss);
+        engine.part_mut().plane.join(bss);
         engine.link(peer, link, carrying, turn)
     }
 }
@@ -2187,7 +2354,9 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2195,7 +2364,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> FreePeer<'a, access_point!(), PEERS>
+> FreePeer<'a, engine!(), access_point!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2215,16 +2384,18 @@ where
         carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         engine.link(peer, link, carrying, turn)
     }
 }
 
-/// The station's group keys.
+/// Whom a station's data goes to: its access point alone.
 impl<
     'a,
     'id,
-    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2232,7 +2403,60 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, station!(), 1>
+> FlowingData<'a, engine!(), station!()>
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// The place of its access point.
+    pub fn access_point(&mut self) -> PeerPlace<'_, engine!(), station!()> {
+        self.peer(PeerOf::ACCESS_POINT)
+    }
+}
+
+/// Whom an access point's data goes to: its clients.
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
+    const PEERS: usize,
+    const COUNT: usize,
+    const LENT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> FlowingData<'a, engine!(), access_point!()>
+where
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// The place of `client`.
+    pub fn client(&mut self, client: Client<COUNT>) -> PeerPlace<'_, engine!(), access_point!()> {
+        self.peer(client)
+    }
+}
+
+/// The station's group keys.
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    const PEERS: usize,
+    const LENT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> LinkedPeer<'a, engine!(), station!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2240,17 +2464,20 @@ where
 {
     /// The group key of `key_id`: at most one is installed of an ID, so a
     /// frame's CCMP header names its key.
-    pub fn group_key(&mut self, key_id: GroupKeyId) -> GroupKeyPlace<'_, 'id, station!()> {
-        let engine = &mut *self.engine;
+    pub fn group_key(
+        &mut self,
+        key_id: GroupKeyId,
+    ) -> GroupKeyPlace<'_, 'id, engine!(), station!()> {
         let installed = |group: &GroupPlace<'id, StationRole, GroupKey>| {
             group.live().is_some_and(|key| key.key_id == key_id)
         };
-        if engine.parts.0.groups.iter().any(installed) {
+        if self.engine.part().groups.iter().any(installed) {
+            let engine = self.engine.lent();
             return GroupKeyPlace::Installed(InstalledGroupKey { engine, key_id });
         }
-        let empty = engine
-            .parts
-            .0
+        let empty = self
+            .engine
+            .part_mut()
             .groups
             .iter_mut()
             .find_map(|group| match group.now() {
@@ -2268,8 +2495,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2277,7 +2506,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> EmptyKey<'a, engine!(), PEERS>
+> EmptyKey<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2301,11 +2530,13 @@ where
         key: NewKey,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         // Written at once when the peer's air is quiet.
-        peer.slot(&mut engine.parts.0.keys).next(Some(key));
-        let places = engine.advance_places(turn);
-        earliest(places, engine.intake(turn))
+        peer.index()
+            .slot(&mut engine.part_mut().keys)
+            .next(Some(key));
+        let places = engine.0.advance_places(turn);
+        earliest(places, engine.0.intake(turn))
     }
 }
 
@@ -2313,8 +2544,10 @@ impl<
     'a,
     'id,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<part!()>,
     I: InterfaceRole,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2322,7 +2555,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> InstalledKey<'a, engine!(), PEERS>
+> InstalledKey<'a, engine!(), part!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2344,7 +2577,7 @@ where
         C: Told<'id>,
         D: BackoffSource,
     >(
-        self,
+        mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         // What the agreements retain was received under the key.
@@ -2378,10 +2611,10 @@ where
         key: NewKey,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
+        let Self { mut engine, peer } = self;
         // No unit is judged by the numbers of a key it did not come under: all
         // that came under this one is judged now.
-        let read = engine.read_out(turn);
+        let read = engine.0.read_out(turn);
         engine.give_up_holes(peer, turn);
         let left = Self { engine, peer }.leaves(Some(key), turn);
         earliest(read, left)
@@ -2399,16 +2632,11 @@ where
         next: Option<NewKey>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, peer } = self;
-        peer.slot(&mut engine.parts.0.keys).next(next);
+        let Self { mut engine, peer } = self;
+        peer.index().slot(&mut engine.part_mut().keys).next(next);
         // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
-        let received = match engine.write_waiting(turn) {
-            Some(rest) => rest,
-            None => engine.receive_flowing(turn),
-        };
-        let places = engine.advance_places(turn);
-        earliest(earliest(received, places), engine.intake(turn))
+        engine.changed(turn)
     }
 }
 
@@ -2416,8 +2644,10 @@ where
 impl<
     'a,
     'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<access_point!()>,
     const PEERS: usize,
+    const COUNT: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2425,12 +2655,12 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> LinkedPeer<'a, access_point!(), PEERS>
+> LinkedPeer<'a, engine!(), access_point!()>
 {
     /// When a frame of the client last came, or else when its link was made.
     /// `None` never for a linked peer's handle, which borrows the engine.
     pub fn last_heard(&self) -> Option<Instant> {
-        let linked = self.engine.parts.0.plane.linked(self.peer)?;
+        let linked = self.engine.part().plane.linked(self.peer)?;
         Some(linked.kept.heard)
     }
 }
@@ -2461,7 +2691,9 @@ impl<'id> EmptyGroupKey<'_, 'id> {
 impl<
     'a,
     'id,
-    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<station!()>,
+    const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -2469,7 +2701,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> InstalledGroupKey<'a, station!()>
+> InstalledGroupKey<'a, engine!(), station!()>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -2478,7 +2710,7 @@ where
     /// Remove the key at once: another key of its ID may be installed. Its group
     /// frames still in the ring, or on the air, are refused as they are read.
     pub fn remove<
-        N: Network<P::Room, P::Lent, 1, MSDU>,
+        N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2487,21 +2719,21 @@ where
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Self { engine, key_id } = self;
-        for group in &mut engine.parts.0.groups {
+        let Self { mut engine, key_id } = self;
+        for group in &mut engine.part_mut().groups {
             if group.live().is_some_and(|key| key.key_id == key_id)
                 && let GroupNow::Installed(live) = group.now()
             {
                 live.remove(turn.port, |_key| {});
             }
         }
-        engine.receive_flowing(turn)
+        engine.0.receive_flowing(turn)
     }
 }
 
 impl<
     'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = EngineLayout<I, PEERS, GROUPS, AGREEMENTS>>,
     I: InterfaceRole,
     const PEERS: usize,
     const LENT: usize,
@@ -2511,9 +2743,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> engine!()
-where
-    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = EngineLayout<I, PEERS, GROUPS, AGREEMENTS>>,
+> EngineOfOne<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
 {
     /// The engine of stopped data, written into `slot` and built once of its
     /// interface's `rights` and the installation's `gate`, which it holds for
@@ -2533,29 +2763,150 @@ where
         gate: TransmitGate<'id>,
         fragments: &'id mut [FragmentContext; CONTEXTS],
     ) -> &'s mut Self {
-        let InterfaceRights {
-            pairwise,
-            groups,
-            agreements,
-            receive: rule,
-        } = rights;
-        let part = Part::new(
-            DataPlane::new(bss),
-            pairwise,
-            groups,
-            RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
-            rule,
+        let parts = (Part::new(bss, rights, policy),);
+        slot.write(Self::with(
+            parts,
+            budget,
+            policy,
+            gate,
+            fragments,
+            Self::GEOMETRY,
+        ))
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<
+            'id,
+            PEERS,
+            BYTES,
+            FRAMES,
+            Layout = BothLayout<CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS>,
+        >,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const LENT: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+>
+    EngineOfBoth<
+        'id,
+        P,
+        PEERS,
+        CLIENTS,
+        LENT,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        WINDOW,
+    >
+{
+    /// The engine's relations, those of an engine of one interface
+    /// ([`EngineOfOne::GEOMETRY`]), and that its peers are the station's one and the
+    /// clients. Each interface's window leaves a place free; both windows' frames together
+    /// need not: the frame that takes the last place makes the oldest hole of both give way.
+    pub const GEOMETRY: EngineFits = {
+        if let Some(refusal) = engine_refusal(
+            P::STAGING,
+            WINDOW,
+            P::Caps::CAPS.rx_block_ack_max_window,
+            LENT,
+            FRAMES,
+        ) {
+            panic!("{}", refusal);
+        }
+        if PEERS != CLIENTS + 1 {
+            panic!("the radio's peers are the station's one and the clients");
+        }
+        EngineFits(())
+    };
+
+    /// The engine of both, as [`EngineOfOne::place`]: the station's BSS and rights first, then
+    /// the access point's.
+    pub fn place<'s, const CONTEXTS: usize>(
+        slot: &'s mut MaybeUninit<Self>,
+        budget: u8,
+        policy: ReceivePolicy,
+        (station, access_point): (BssData<P::Caps>, BssData<P::Caps>),
+        (station_rights, access_point_rights): (
+            InterfaceRights<'id, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS>,
+            InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
+        ),
+        gate: TransmitGate<'id>,
+        fragments: &'id mut [FragmentContext; CONTEXTS],
+    ) -> &'s mut Self {
+        let parts = (
+            Part::new(station, station_rights, policy),
+            Part::new(access_point, access_point_rights, policy),
         );
-        slot.write(Self {
+        slot.write(Self::with(
+            parts,
+            budget,
+            policy,
+            gate,
+            fragments,
+            Self::GEOMETRY,
+        ))
+    }
+
+    /// The place of the station's data.
+    pub fn station(
+        &mut self,
+    ) -> DataPlace<'_, Self, Part<'id, P, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
+    {
+        self.data()
+    }
+
+    /// The place of the access point's data.
+    pub fn access_point(
+        &mut self,
+    ) -> DataPlace<'_, Self, Part<'id, P, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS, WINDOW>>
+    {
+        self.data()
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+> Engine<'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES>
+{
+    /// The radio of `parts`.
+    fn with<const CONTEXTS: usize>(
+        parts: S,
+        budget: u8,
+        policy: ReceivePolicy,
+        gate: TransmitGate<'id>,
+        fragments: &'id mut [FragmentContext; CONTEXTS],
+        fits: EngineFits,
+    ) -> Self {
+        Self {
             budget: if budget == 0 { 1 } else { budget },
             ring: policy.ring,
             gate,
             receive: Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
             queues: TxQueues::new(),
-            parts: (part,),
-            _fits: Self::GEOMETRY,
+            parts,
+            _fits: fits,
             port: PhantomData,
-        })
+        }
     }
 }
 
@@ -2624,14 +2975,14 @@ fn taken_lanes(receive: &CcmpRxReplayState) -> std::string::String {
 
 #[cfg(test)]
 impl Kept {
-    /// What is kept of one of `PEERS` peers, named.
-    fn key<const PEERS: usize>(&self) -> std::string::String {
+    /// What is kept of a peer, named.
+    fn key(&self) -> std::string::String {
         std::format!(
             "{:?} {:?} {:?} {:?}",
-            // A station is told of no client's state.
-            (PEERS > 1).then_some((self.heard, self.told)),
-            // Of one peer no other is held before it.
-            (self.carriage.is(), (PEERS > 1).then_some(self.carriage)),
+            // When it was heard last no section reads, and no search holds two peers, whose
+            // order would tell.
+            self.told,
+            self.carriage.is(),
             self.hold,
             // A filter that accepted nothing is as any other.
             (self.accepted != RxDuplicateFilter::new()).then_some(self.accepted)
@@ -2659,7 +3010,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> engine!()
+> EngineOfOne<'id, P, I, PEERS, LENT, GROUPS, AGREEMENTS, MSDU, BYTES, FRAMES, WINDOW>
 where
     P::Link<I>: core::fmt::Debug,
 {
@@ -2680,12 +3031,67 @@ where
                 Data::Rested => "rested",
                 Data::Flowing(_) => "flowing",
             },
-            self.receive.key(part.agreements.deadline()),
+            self.receive.key(&[part.agreements.deadline()]),
             self.gate.is(),
             part.key(),
         );
         let _ = write!(key, "{}", self.queues.key());
         key
+    }
+}
+
+#[cfg(test)]
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const LENT: usize,
+    const STATION_GROUPS: usize,
+    const STATION_AGREEMENTS: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+>
+    EngineOfBoth<
+        'id,
+        P,
+        PEERS,
+        CLIENTS,
+        LENT,
+        STATION_GROUPS,
+        STATION_AGREEMENTS,
+        GROUPS,
+        AGREEMENTS,
+        MSDU,
+        BYTES,
+        FRAMES,
+        WINDOW,
+    >
+where
+    P::Link<StationRole>: core::fmt::Debug,
+    P::Link<AccessPointRole>: core::fmt::Debug,
+{
+    /// The engine's whole state, as an engine's of one interface.
+    pub(crate) fn key(&self) -> std::string::String {
+        let (station, access_point) = &self.parts;
+        std::format!(
+            "{}|{:?}|{:?}|{}|{:?} {}|{}|{}",
+            self.budget,
+            station.data(),
+            access_point.data(),
+            self.receive.key(&[
+                station.agreements.deadline(),
+                access_point.agreements.deadline()
+            ]),
+            self.gate.is(),
+            station.key(),
+            access_point.key(),
+            self.queues.key()
+        )
     }
 }
 
@@ -2695,11 +3101,10 @@ mod receive;
 mod senders;
 pub use keys::NewKey;
 use keys::{Asked, KeyIs};
-pub use part::Part;
-use part::{DataIs, Parts, RoundAsked, disown};
+use part::{Both, DataIs, Has, Interface, Parts, disown};
+pub use part::{BothAddresses, Part};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{Flow, Receive, Ring, Rounded};
-use senders::Senders;
+use receive::{Receive, Ring, Rounded};
 
 #[cfg(test)]
 mod tests;

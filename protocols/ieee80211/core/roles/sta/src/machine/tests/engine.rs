@@ -11,8 +11,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, ClientEvent, CopyPermit, DataPlace, EngineOfOne, EthernetSpan, FlowingData,
-    FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, NewKey, NewLink, Peer as At, PeerPlace,
+    ClientEvent, CopyPermit, DataPlace, EngineOfOne, EthernetSpan, FlowingData, FragmentContext,
+    FrameOf, GroupKeyPlace, KeyPlace, LendPermit, NewKey, NewLink, Part, Peer as At, PeerPlace,
     Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
@@ -41,6 +41,16 @@ type StationEngine<'m> = EngineOfOne<
     MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
+    { MODEL_PLACES - 1 },
+>;
+
+type StationPart<'m> = Part<
+    'm,
+    Port<'m>,
+    oer_protocols_ieee80211_contracts_lower_mac::Station,
+    1,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
     { MODEL_PLACES - 1 },
 >;
 
@@ -186,7 +196,7 @@ impl<'m> Told<'m> for Controller {
     fn reply_owed<const PEERS: usize>(&mut self, _peer: At<PEERS>) {}
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
-        _peer: Option<At<PEERS>>,
+        _of: FrameOf<PEERS>,
         frame: &Received<'_, M>,
     ) {
         self.0.push_back(EngineTold::Frame(
@@ -254,7 +264,9 @@ macro_rules! turn {
 }
 
 /// The flowing data of the engine.
-fn flowing<'a, 'm>(engine: &'a mut StationEngine<'m>) -> FlowingData<'a, StationEngine<'m>> {
+fn flowing<'a, 'm>(
+    engine: &'a mut StationEngine<'m>,
+) -> FlowingData<'a, StationEngine<'m>, StationPart<'m>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
         DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
@@ -265,7 +277,7 @@ fn flowing<'a, 'm>(engine: &'a mut StationEngine<'m>) -> FlowingData<'a, Station
 macro_rules! linked {
     ($meeting:expr, |$linked:ident| $act:expr) => {{
         let mut data = flowing($meeting.engine);
-        let PeerPlace::Linked(mut $linked) = data.peer(ACCESS_POINT) else {
+        let PeerPlace::Linked(mut $linked) = data.access_point() else {
             panic!("the access point is linked");
         };
         $act
@@ -322,10 +334,7 @@ impl<'m> Meeting<'_, 'm> {
     }
 
     fn is_linked(&mut self) -> bool {
-        matches!(
-            flowing(self.engine).peer(ACCESS_POINT),
-            PeerPlace::Linked(_)
-        )
+        matches!(flowing(self.engine).access_point(), PeerPlace::Linked(_))
     }
 }
 
@@ -352,7 +361,7 @@ impl DataEngine for Meeting<'_, '_> {
                 };
                 {
                     let mut data = flowing(self.engine);
-                    let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+                    let PeerPlace::Free(free) = data.access_point() else {
                         panic!("no link is there");
                     };
                     let _ = free.link(link, Carrying::Held, &mut turn!(self, now));

@@ -242,7 +242,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
     }
 
     /// A frame without a packet number, in an A-MPDU.
-    fn receive(&mut self, of: u8, tid: u8, number: u16, room: RetainRoom) -> Went {
+    fn receive(&mut self, of: u8, tid: u8, number: u16, room: Room) -> Went {
         self.arrive(of, tid, number, room, (Age::Unknown, Carried::Aggregate))
     }
 
@@ -251,7 +251,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
         of: u8,
         tid: u8,
         number: u16,
-        room: RetainRoom,
+        room: Room,
         (age, carried): (Age, Carried),
     ) -> Went {
         let frame = Frame { of, number };
@@ -268,7 +268,6 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 arrival,
             },
             frame,
-            room,
             &mut self.events,
         );
         match went {
@@ -276,7 +275,13 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 assert_eq!(given, frame);
                 Went::Delivered
             }
-            RxDisposition::Retained => Went::Retained,
+            RxDisposition::Retained => {
+                if room == Full {
+                    self.store.hole_gives_way(now(self.at), &mut self.events);
+                }
+                Went::Retained
+            }
+            RxDisposition::Released => Went::Retained,
             RxDisposition::Recycle(given) => {
                 assert_eq!(given, frame);
                 Went::Back
@@ -364,6 +369,13 @@ enum Said {
     Delba,
 }
 
+/// Whether the bench has a place free beside a frame that is retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Room {
+    Free,
+    Full,
+}
+
 /// What became of a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Went {
@@ -373,7 +385,7 @@ enum Went {
 }
 
 use DelbaInitiator::{Originator, Recipient};
-use RetainRoom::{Free, Full};
+use Room::{Free, Full};
 
 fn accepted(window: u16) -> AddbaOutcome {
     AddbaOutcome::Accepted {

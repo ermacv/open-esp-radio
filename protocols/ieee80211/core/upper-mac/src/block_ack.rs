@@ -30,9 +30,9 @@ pub mod reorder;
 pub mod session;
 
 pub use banks::{
-    AddbaOutcome, AgreementStop, BankShare, RX_BLOCK_ACK_WINDOW, ReorderCause, RetainRoom,
-    RxAgreements, RxArrival, RxBlockAckEvent, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes,
-    RxDisposition, RxLane, RxOffer, RxReplyOwed, WindowFits,
+    AddbaOutcome, AgreementStop, BankShare, RX_BLOCK_ACK_WINDOW, ReorderCause, RxAgreements,
+    RxArrival, RxBlockAckEvent, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes, RxDisposition,
+    RxLane, RxOffer, RxReplyOwed, WindowFits,
 };
 pub use originator::{
     DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckOriginator,

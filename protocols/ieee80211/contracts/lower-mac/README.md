@@ -115,9 +115,9 @@ expires ends off, the hardware as before it; a change that expires ends off,
 the port having cleared the address and the rule. Receiving nothing is the
 right off, no value of a rule.
 
-**Who holds what.** An engine has one interface: its form builds every
-place from its interface's bundle once, where the engine lives, and holds
-them for the installation's life. The data's stop answers at once: what
+**Who holds what.** An engine builds every place of each interface from
+its bundle once, where the engine lives, and holds
+them for the installation's life. The stop of an interface's data answers at once: what
 waits in the port of a link is withdrawn, and a
 frame still on the air is the port's, for the radio's stop. At the
 radio's stop each place writes its rest in place by the radio's

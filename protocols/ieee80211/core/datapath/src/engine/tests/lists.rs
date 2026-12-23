@@ -18,7 +18,7 @@ const EACH: [WmmUserPriority; 4] = [
 /// The linked peer of `$engine` at `$peer`.
 macro_rules! linked {
     ($engine:expr, $peer:expr) => {
-        match ap_flowing(&mut *$engine).peer(Peer::new($peer).unwrap()) {
+        match ap_flowing(&mut *$engine).client(Client::new($peer).unwrap()) {
             PeerPlace::Linked(linked) => linked,
             PeerPlace::Free(_) => panic!("the client is linked"),
         }
@@ -155,10 +155,10 @@ fn a_client_that_carries_gets_the_buffers_of_the_one_held_longest() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for index in 0..=CARRIES {
             let mut data = ap_flowing(&mut *engine);
-            let mut place = data.peer(Peer::new(index).unwrap());
+            let mut place = data.client(Client::new(index).unwrap());
             if let PeerPlace::Linked(linked) = place {
                 let _ = linked.unlink(&mut around.turn());
-                place = data.peer(Peer::new(index).unwrap());
+                place = data.client(Client::new(index).unwrap());
             }
             let PeerPlace::Free(free) = place else {
                 panic!("the peer is free");
@@ -243,7 +243,7 @@ fn the_next_links_frames_wait_behind_the_ended_links_chain_and_go() {
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(Peer::new(0).unwrap()) else {
+            let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
                 panic!("the peer is free");
             };
             let _ = free.link(
@@ -277,7 +277,7 @@ fn a_named_tid_waits_for_none_of_another_tids_frames() {
         assert_eq!(laid(&around), [1, 2], "each in its TID's list");
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut linked) = data.peer(Peer::new(0).unwrap()) else {
+            let PeerPlace::Linked(mut linked) = data.client(Client::new(0).unwrap()) else {
                 panic!("the client is linked");
             };
             let NamePlace::Unnamed(unnamed) = linked.naming() else {
@@ -456,7 +456,7 @@ fn a_stations_tids_wait_and_stop_each_for_itself() {
         let _ = engine.offered(&mut around.turn());
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Linked(mut linked) = data.access_point() else {
                 panic!("the access point is linked");
             };
             let NamePlace::Unnamed(unnamed) = linked.naming() else {
@@ -469,7 +469,7 @@ fn a_stations_tids_wait_and_stop_each_for_itself() {
             [(WmmUserPriority::UP0, SequenceNumber::ZERO)],
             "what is on the air and behind it is not its own"
         );
-        station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(laid(&around), [1], "the chain on the air alone stays");
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
     });

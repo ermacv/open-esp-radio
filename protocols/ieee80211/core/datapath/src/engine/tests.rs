@@ -39,6 +39,7 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 
 mod air;
+mod both;
 mod client_keys;
 mod clients;
 mod grants;
@@ -46,6 +47,7 @@ mod lists;
 mod receive;
 mod renewal;
 mod search;
+mod search_both;
 mod search_keys;
 mod search_rx;
 mod stray;
@@ -218,11 +220,9 @@ impl<G> Net<G> {
         frame.extend_from_slice(&ether_type.octets());
         frame.extend((0..PAYLOAD).map(|octet| octet as u8 ^ id as u8));
         self.frames.push((id, priority, frame));
-        // A station sends everything to its access point.
-        let link = self
-            .links
-            .iter()
-            .find(|(_, station)| *station == ACCESS_POINT_ADDRESS || *station == destination);
+        // A station sends everything to its access point, but what a client of ours is sent.
+        let to = |address| self.links.iter().find(|(_, station)| *station == address);
+        let link = to(destination).or_else(|| to(ACCESS_POINT_ADDRESS));
         match link {
             Some(&(peer, _)) => {
                 self.waiting.push_back((id, peer));
@@ -523,6 +523,9 @@ pub(super) struct Controller {
     pub named_peers: Vec<u8>,
     /// The frames read in place: the peer and the bytes.
     pub frames: Vec<(Option<u8>, Vec<u8>)>,
+    /// The same frames' peers, each with the interface it was told to; of a peer the test
+    /// knows it, by the layout of both.
+    pub of: Vec<(Option<u8>, VifRole)>,
     /// What was heard of an access point's clients.
     pub clients: Vec<Heard>,
     /// The frames read as each was told.
@@ -588,11 +591,16 @@ impl<'id> Told<'id> for Controller {
 
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
-        peer: Option<Peer<PEERS>>,
+        of: FrameOf<PEERS>,
         frame: &Received<'_, M>,
     ) {
-        self.frames
-            .push((peer.map(Peer::to_u8), frame.bytes.to_vec()));
+        let (peer, role) = match of {
+            FrameOf::Peer(peer) if peer.to_u8() == 0 => (Some(0), VifRole::Station),
+            FrameOf::Peer(peer) => (Some(peer.to_u8()), VifRole::AccessPoint),
+            FrameOf::Stranger(role) => (None, role),
+        };
+        self.of.push((peer, role));
+        self.frames.push((peer, frame.bytes.to_vec()));
     }
 }
 
@@ -749,6 +757,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 named: Vec::new(),
                 named_peers: Vec::new(),
                 frames: Vec::new(),
+                of: Vec::new(),
                 clients: Vec::new(),
                 frames_at_client: Vec::new(),
                 replies: Vec::new(),
@@ -777,10 +786,33 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     }
 }
 
+/// The station's part of its engine.
+pub(super) type StationPart<'id, const P: usize = MODEL_PLACES, const W: usize = MODEL_WINDOW> =
+    super::Part<
+        'id,
+        ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
+        StationRole,
+        1,
+        MODEL_GROUPS,
+        MODEL_AGREEMENTS,
+        W,
+    >;
+
+/// The access point's part of its engine.
+pub(super) type ApPart<'id, const CLIENTS: usize> = super::Part<
+    'id,
+    ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, QueueId<CLIENTS>>,
+    AccessPointRole,
+    CLIENTS,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MODEL_WINDOW,
+>;
+
 /// The station's engine's flowing data, which the test expects.
 pub(super) fn station_flowing<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     engine: &'e mut StationEngineOn<'id, LENT, P, W>,
-) -> FlowingData<'e, StationEngineOn<'id, LENT, P, W>> {
+) -> FlowingData<'e, StationEngineOn<'id, LENT, P, W>, StationPart<'id, P, W>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
         DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
@@ -790,7 +822,7 @@ pub(super) fn station_flowing<'e, 'id, const LENT: usize, const P: usize, const 
 /// An access point's engine's flowing data, which the test expects.
 pub(super) fn ap_flowing<'e, 'id, const PEERS: usize, const LENT: usize>(
     engine: &'e mut ApEngine<'id, PEERS, LENT>,
-) -> FlowingData<'e, ApEngine<'id, PEERS, LENT>> {
+) -> FlowingData<'e, ApEngine<'id, PEERS, LENT>, ApPart<'id, PEERS>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
         DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
@@ -800,10 +832,10 @@ pub(super) fn ap_flowing<'e, 'id, const PEERS: usize, const LENT: usize>(
 /// Act on the station's linked access point.
 pub(super) fn linked<'id, const LENT: usize, const P: usize, const W: usize>(
     engine: &mut StationEngineOn<'id, LENT, P, W>,
-    act: impl FnOnce(&mut LinkedPeer<'_, StationEngineOn<'id, LENT, P, W>, 1>),
+    act: impl FnOnce(&mut LinkedPeer<'_, StationEngineOn<'id, LENT, P, W>, StationPart<'id, P, W>>),
 ) {
     let mut data = station_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(mut linked) = data.access_point() else {
         panic!("the peer is linked");
     };
     act(&mut linked);
@@ -812,7 +844,7 @@ pub(super) fn linked<'id, const LENT: usize, const P: usize, const W: usize>(
 /// Name `tid` of a link whose places hold nothing of it, and begin its
 /// transmit agreement of `size` on the number told.
 pub(super) fn agree<'id, const LENT: usize>(
-    peer: &mut LinkedPeer<'_, StationEngine<'id, LENT>, 1>,
+    peer: &mut LinkedPeer<'_, StationEngine<'id, LENT>, StationPart<'id>>,
     tid: WmmUserPriority,
     size: u16,
     around: &mut Around<'id, StationModel>,
@@ -908,7 +940,7 @@ pub(super) fn station_over<
     };
     let mut flowing = data.flows(station_address());
     let _ = open_gate!(flowing, around);
-    let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+    let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer is free");
     };
     let _ = free.link(
@@ -941,7 +973,7 @@ fn install_key<'id, const LENT: usize>(
     byte: u8,
 ) -> Rest {
     let mut data = station_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(mut linked) = data.access_point() else {
         panic!("the access point is linked");
     };
     let KeyPlace::Empty(empty) = linked.key() else {
@@ -956,7 +988,7 @@ fn remove_key<'id, const LENT: usize>(
     around: &mut Around<'id, StationModel>,
 ) -> Rest {
     let mut data = station_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(mut linked) = data.access_point() else {
         panic!("the access point is linked");
     };
     let KeyPlace::Installed(installed) = linked.key() else {
@@ -977,7 +1009,7 @@ fn transmit_key<const LENT: usize>(engine: &StationEngine<'_, LENT>) -> bool {
 /// Whether a key's write waits for the air, as the key's view says.
 fn key_waits<'id, const LENT: usize>(engine: &mut StationEngine<'id, LENT>) -> bool {
     let mut data = station_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(mut linked) = data.access_point() else {
         panic!("the access point is linked");
     };
     matches!(linked.key(), KeyPlace::Writing(_))
@@ -1383,7 +1415,7 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
         assert_eq!(around.port.published()[0].frames.len(), 2);
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Linked(peer) = data.access_point() else {
                 panic!("the access point is linked");
             };
             let _ = peer.unlink(&mut around.turn());
@@ -1476,14 +1508,14 @@ fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
         let _ = engine.offered(&mut around.turn());
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Linked(peer) = data.access_point() else {
                 panic!("the access point is linked");
             };
             let _ = peer.unlink(&mut around.turn());
         }
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Free(free) = data.access_point() else {
                 panic!("the access point is free");
             };
             let _ = free.link(
@@ -1534,7 +1566,7 @@ fn a_link_without_qos_names_no_tid() {
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Linked(peer) = data.access_point() else {
                 panic!("the access point is linked");
             };
             let _ = peer.unlink(&mut around.turn());
@@ -1549,7 +1581,7 @@ fn a_link_without_qos_names_no_tid() {
         link.link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Free(free) = data.access_point() else {
                 panic!("the access point is free");
             };
             let _ = free.link(link, Carrying::Carrying, &mut around.turn());
@@ -1685,11 +1717,11 @@ fn a_link_that_ends_drops_the_key_that_waited_for_it() {
         let _ = install_key(&mut *engine, &mut around, 1);
         assert!(key_waits(&mut *engine), "the chain is on the air");
         let mut flowing = station_flowing(&mut *engine);
-        let PeerPlace::Linked(linked) = flowing.peer(ACCESS_POINT) else {
+        let PeerPlace::Linked(linked) = flowing.access_point() else {
             panic!("the access point is linked");
         };
         let _ = linked.unlink(&mut around.turn());
-        let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+        let PeerPlace::Free(free) = flowing.access_point() else {
             panic!("the access point is free");
         };
         let _ = free.link(
@@ -1720,7 +1752,7 @@ fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
         let _ = engine.offered(&mut around.turn());
         // The removal waits for the arena on the air.
         let _ = remove_key(&mut *engine, &mut around);
-        station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
@@ -1742,7 +1774,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = install_key(&mut *engine, &mut around, 1);
-        station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         // The change was the stopped link's: it is not installed, and
         // nothing is told.
         assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
@@ -2041,7 +2073,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
         around.port.set_air(BEST_EFFORT, Air::Hold);
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Linked(peer) = data.access_point() else {
                 panic!("the access point is linked");
             };
             let _ = peer.unlink(&mut around.turn());
@@ -2073,7 +2105,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         }
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Hold);
-        station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         // What waited is the network's to end; what was laid beside the chain
         // went at once, left behind; the frame on the air stays the port's
@@ -2103,7 +2135,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         // again, a new link, and a frame that goes and comes home.
         let mut flowing = data.flows(station_address());
         let _ = open_gate!(flowing, around);
-        let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+        let PeerPlace::Free(free) = flowing.access_point() else {
             panic!("the peer rests free");
         };
         let _ = free.link(
@@ -2129,7 +2161,7 @@ fn halt<'id>(
     running: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     right: &mut oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
-    station_flowing(&mut *engine).stop(&mut around.turn());
+    let _ = station_flowing(&mut *engine).stop(&mut around.turn());
     let seen = &mut around.seen;
     let (_running, live) =
         crate::model::cycle(&mut around.port, running, right, |port, stopped| {
@@ -2149,7 +2181,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, 
     };
     let mut flowing = data.flows(station_address());
     let _ = open_gate!(flowing, around);
-    let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+    let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer rests free");
     };
     let _ = free.link(
@@ -2250,7 +2282,7 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const LENT: usize>(
     let mut flowing = data.flows(access_point_address());
     let _ = open_gate!(flowing, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
-        let PeerPlace::Free(free) = flowing.peer(Peer::new(peer).unwrap()) else {
+        let PeerPlace::Free(free) = flowing.client(Client::new(peer).unwrap()) else {
             panic!("the peer is free");
         };
         let _ = free.link(client_link(client), Carrying::Carrying, &mut around.turn());
@@ -2453,12 +2485,12 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let client = Peer::new(1).unwrap();
+        let client = Client::new(1).unwrap();
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut peer) = data.peer(client) else {
+            let PeerPlace::Linked(mut peer) = data.client(client) else {
                 panic!("the client is linked");
             };
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
@@ -2479,7 +2511,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         assert_eq!(around.net.offered().len(), 1, "2 waits for the name's end");
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut peer) = data.peer(client) else {
+            let PeerPlace::Linked(mut peer) = data.client(client) else {
                 panic!("the client is linked");
             };
             let NamePlace::Named(named) = peer.naming() else {
@@ -2496,7 +2528,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         // the air, is not its frame.
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut peer) = data.peer(Peer::new(0).unwrap()) else {
+            let PeerPlace::Linked(mut peer) = data.client(Client::new(0).unwrap()) else {
                 panic!("the client is linked");
             };
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
@@ -2614,14 +2646,14 @@ fn a_client_linked_held_keeps_its_data_until_released() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let peer = Peer::new(0).unwrap();
+        let peer = Client::new(0).unwrap();
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(linked) = data.peer(peer) else {
+            let PeerPlace::Linked(linked) = data.client(peer) else {
                 panic!("the client is linked");
             };
             let _ = linked.unlink(&mut around.turn());
-            let PeerPlace::Free(free) = data.peer(peer) else {
+            let PeerPlace::Free(free) = data.client(peer) else {
                 panic!("the client is free");
             };
             let _ = free.link(client_link(CLIENT_A), Carrying::Held, &mut around.turn());
@@ -2631,7 +2663,7 @@ fn a_client_linked_held_keeps_its_data_until_released() {
         assert!(around.port.published().is_empty());
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut linked) = data.peer(peer) else {
+            let PeerPlace::Linked(mut linked) = data.client(peer) else {
                 panic!("the client is linked");
             };
             let _ = linked.release(&mut around.turn());
@@ -2653,7 +2685,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
-        ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.net.home(), [1, 2], "both were laid");
         assert!(mpdu_of(&around, 1).is_some(), "1 is on the air");
@@ -2716,7 +2748,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
             Signal::Raised,
             "the port raised its indication"
         );
-        ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(around.port.chains_on(BEST_EFFORT), 1, "the radio's stop's");
     });
 }
@@ -2764,11 +2796,13 @@ fn the_sizes_of_the_values_built_into_a_variant() {
          DataPlane {}, station {}, access point {}",
         size_of::<StationLink<ModelCaps, ModelLink>>(),
         size_of::<NewLink<ModelLink>>(),
-        size_of::<DataPlane<ModelCaps, ModelLink, Kept, 1>>(),
+        size_of::<DataPlane<ModelCaps, ModelLink, Kept, StationRole, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(size_of::<DataPlane<ModelCaps, ModelLink, Kept, 1>>() <= size_of::<Station>());
+    assert!(
+        size_of::<DataPlane<ModelCaps, ModelLink, Kept, StationRole, 1>>() <= size_of::<Station>()
+    );
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the
@@ -2910,7 +2944,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
             HardwareIs::Free,
             "the single's queue is free"
         );
-        ap_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = ap_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
     });
 }
@@ -2966,7 +3000,7 @@ fn an_access_points_turn_over_held_clients_grants_nothing_and_ends() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         for peer in [0, 1] {
             let mut flowing = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut linked) = flowing.peer(Peer::new(peer).unwrap()) else {
+            let PeerPlace::Linked(mut linked) = flowing.client(Client::new(peer).unwrap()) else {
                 panic!("the client is linked");
             };
             let _ = linked.hold(&mut around.turn());

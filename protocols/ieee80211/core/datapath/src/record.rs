@@ -9,10 +9,9 @@
 //! often it went) rides with it. Whose it is and of which TID its queue
 //! says, which is a peer's and a TID's ([`QueueId`]).
 
-use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
-use crate::plane::{Publishing, RateLesson};
+use crate::plane::{PeerLink, Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
@@ -241,8 +240,7 @@ pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> 
     queue: QueueId<PEERS>,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling<'a, Caps>,
-    /// The link's retry rule of a missed aggregate's frame, when a record is
-    /// of its queue's link that still holds.
+    /// The link of a record, while it still holds.
     current: C,
     /// The transmissions a single's retry plan makes now.
     budget: T,
@@ -380,12 +378,12 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
     }
 }
 
-impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
-    for ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
+impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
+    for ChainEnd<'a, '_, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'a PeerLink>,
     T: FnMut(QueueId<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
@@ -420,11 +418,11 @@ enum BufferIs {
     Lost,
 }
 
-impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
+impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, '_, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'a PeerLink>,
     T: FnMut(QueueId<PEERS>) -> u16,
 {
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
@@ -452,7 +450,7 @@ where
                 return Delivery::Leaves;
             }
         };
-        let Some(retry) = (self.current)(self.queue, record) else {
+        let Some(link) = (self.current)(self.queue, record) else {
             // An ended link's frame neither retries nor moves a window.
             tally.chain_link = ChainLink::Ended;
             return Delivery::Leaves;
@@ -512,7 +510,8 @@ where
             // A single's plan: its transmissions ran out.
             Sent::Single { .. } => (u16::from(record.singles) >= (self.budget)(self.queue))
                 .then_some(DataLoss::RetryLimit),
-            Sent::Aggregate { .. } => retry
+            Sent::Aggregate { .. } => link
+                .retry
                 .is_none_or(|retry| record.attempts >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
         };
@@ -632,14 +631,17 @@ where
 pub(crate) type SentPlans<'id, Caps, K, B, D> =
     Sent<SinglePlan<'id, Caps>, AggregatePlan<'id, Caps>, K, B, D>;
 
-/// Settle the first chain the port ended, as `settling` says: its tally;
-/// `None` while no chain ended. `current` gives the retry rule of a record's
+/// Settle the first chain the port ended, as `settling` says of its
+/// queue: its tally;
+/// `None` while no chain ended. `current` gives a record's
 /// link while that still holds; `budget` the transmissions a single's retry plan makes, as
 /// the policy gives it now (the plan is asked at each publication, and its
 /// end at the settlement, so both read the plan as it is then).
 pub(crate) fn settle_one<
     'id,
+    'e,
     P,
+    S,
     C,
     T,
     E,
@@ -648,23 +650,25 @@ pub(crate) fn settle_one<
     const FRAMES: usize,
 >(
     port: &mut P,
-    settling: Settling<'_, P::Caps>,
-    current: &C,
+    settling: S,
+    current: C,
     budget: T,
-    events: &mut E,
+    events: &'e mut E,
 ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, PEERS>>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
+    P::Caps: 'e,
+    S: FnOnce(QueueId<PEERS>) -> Settling<'e, P::Caps>,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<&'e PeerLink>,
     T: FnMut(QueueId<PEERS>) -> u16,
     E: EventSink<DataEvent>,
 {
     port.settle(
         |queue, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
-            ChainEnd::new(queue, sent, settling, current, budget, events)
+            ChainEnd::new(queue, sent, settling(queue), current, budget, events)
         },
     )
     .map(ChainEnd::ended)

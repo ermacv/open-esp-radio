@@ -3091,6 +3091,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         use oer_protocols_ieee80211_contracts_lower_mac::{
             FrameRoom, GateNow, PortPools, RadioPort, StartPoll, TxPort,
         };
+        use oer_protocols_ieee80211_core_datapath::names::QueueOf;
         use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataPlane, NewLink, PeerLink};
         use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -3134,8 +3135,18 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 if let GateNow::Shut(shut) = gate.now() {
                     let _open = shut.open(&mut port, &live);
                 }
-                let mut plane = DataPlane::<ModelCaps, ModelLink, (), 1>::new(BssData::unknown());
-                let access_point = QueueId::<1>::of_tid(WmmUserPriority::UP0).peer();
+                let mut plane = DataPlane::<
+                    ModelCaps,
+                    ModelLink,
+                    (),
+                    oer_protocols_ieee80211_contracts_lower_mac::Station,
+                    1,
+                >::new(BssData::unknown());
+                let access_point =
+                    QueueOf::<oer_protocols_ieee80211_contracts_lower_mac::Station, 1>::of_tid(
+                        WmmUserPriority::UP0,
+                    )
+                    .peer();
                 let aggregates =
                     oer_protocols_ieee80211_contracts_lower_mac::RadioPort::ampdu_capabilities(
                         &port,
@@ -3170,18 +3181,18 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                    let queue = QueueId::new(access_point, priority);
+                    let queue = access_point.queue(priority);
                     let front = plane.may_lend(&port, |_| true, queue).unwrap();
-                    let mut room = port.lend(queue, front).unwrap();
+                    let mut room = port.lend(queue.id(), front).unwrap();
                     room.octets()[front.get() - 14..][..ethernet.len()].copy_from_slice(&ethernet);
-                    let laid = plane
-                        .lay::<oer_protocols_ieee80211_contracts_lower_mac::Station, _, _, _, _>(
-                            &mut port,
-                            room,
-                            Length::<20>::constant::<20>(),
-                            Instant::from_micros(0),
-                            |_| world.pairwise.as_mut(),
-                        );
+                    let laid = plane.lay(
+                        &mut port,
+                        access_point,
+                        room,
+                        Length::<20>::constant::<20>(),
+                        Instant::from_micros(0),
+                        || world.pairwise.as_mut(),
+                    );
                     assert_eq!(laid, Ok(()));
                     let drawn = link.numbers.take(LinkSpace::Tid(priority));
                     // The MPDU lies in its category's list; withdrawn, the

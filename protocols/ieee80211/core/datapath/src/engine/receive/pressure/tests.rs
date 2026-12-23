@@ -1,7 +1,7 @@
 //! The pressure rule's own search: every order of what the rule is told
 //! (rounds, newcomers from the ring, frames the reorder retains and lets
 //! go, the network's returns and copy room, the clock, the controller's
-//! hold, the data's stop), over cloned states of the core, a number for a
+//! hold, the stop of one interface's data or of all), over cloned states of the core, a number for a
 //! unit's handle.
 //!
 //! The world keeps its own record, apart from the core's: where each unit
@@ -65,8 +65,10 @@ struct Bounds {
     ticks: usize,
     /// Holds of the link (each may be released).
     holds: usize,
-    /// Stops of the data.
+    /// Stops of all the data.
     stops: usize,
+    /// Stops of one interface's data, the other's flowing on.
+    halves: usize,
 }
 
 /// Where a unit went, by the world's record.
@@ -77,6 +79,30 @@ enum Gone {
     Returned,
     Refused(RxRefusal),
     Back,
+}
+
+/// Whether any interface's data flows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Data {
+    Flows,
+    Stopped,
+}
+
+/// Whose data stops.
+#[derive(Clone, Copy, Debug)]
+enum Stops {
+    /// The interface's whose units have the odd numbers: the other's stay.
+    Odd,
+    All,
+}
+
+impl Stops {
+    const fn has(self, unit: u8) -> bool {
+        match self {
+            Self::Odd => unit % 2 == 1,
+            Self::All => true,
+        }
+    }
 }
 
 /// The world: the core and its own record.
@@ -100,7 +126,7 @@ struct World {
     /// What the network may copy.
     copy: u8,
     link: Link,
-    flow: Flow,
+    data: Data,
     gone: Vec<(u8, Gone)>,
     /// The units offered to the core, in the order of the reorder (the
     /// order data must keep).
@@ -133,7 +159,7 @@ enum Step {
     Bound,
     Hold,
     Release,
-    Stop,
+    Stop(Stops),
 }
 
 /// What a round is given after the head.
@@ -170,7 +196,7 @@ impl World {
             returned: 0,
             copy: 1,
             link: Link::Carrying,
-            flow: Flow::Flowing,
+            data: Data::Flows,
             gone: Vec::new(),
             offered: Vec::new(),
             delivered: None,
@@ -205,7 +231,7 @@ impl World {
 
     fn steps(&self) -> Vec<Step> {
         let mut steps = Vec::new();
-        if self.flow == Flow::Stopping {
+        if self.data == Data::Stopped {
             return steps;
         }
         steps.push(Step::Round(Then::Nothing));
@@ -240,7 +266,10 @@ impl World {
             Link::Carrying => {}
         }
         if self.left.stops > 0 {
-            steps.push(Step::Stop);
+            steps.push(Step::Stop(Stops::All));
+        }
+        if self.left.halves > 0 {
+            steps.push(Step::Stop(Stops::Odd));
         }
         steps
     }
@@ -272,15 +301,50 @@ impl World {
                 self.link = Link::Held;
             }
             Step::Release => self.link = Link::Carrying,
-            Step::Stop => {
-                self.left.stops -= 1;
-                self.flow = Flow::Stopping;
-                // The reorder's go back with the stop.
-                for unit in core::mem::take(&mut self.retained) {
-                    self.gone.push((unit, Gone::Back));
+            Step::Stop(stops) => {
+                match stops {
+                    Stops::All => {
+                        self.left.stops -= 1;
+                        self.data = Data::Stopped;
+                    }
+                    Stops::Odd => self.left.halves -= 1,
                 }
-                self.round(Then::Nothing, problems);
+                self.stop(stops, problems);
             }
+        }
+    }
+
+    /// The data of `stops` ends: the reorder's units of it and what waits of it go back,
+    /// from wherever they stand; the others stay in their order.
+    fn stop(&mut self, stops: Stops, problems: &mut Problems) {
+        self.core.reclaimed(core::mem::take(&mut self.returned));
+        self.retained.retain(|unit| {
+            let goes = stops.has(*unit);
+            if goes {
+                self.gone.push((*unit, Gone::Back));
+            }
+            !goes
+        });
+        while let Some(back) = self
+            .core
+            .withdraw(|unit| stops.has(*unit), |aside| stops.has(*aside))
+        {
+            let (unit, aside) = match back {
+                Kind::Unit(unit) => (unit, false),
+                Kind::Aside(aside) => (aside, true),
+            };
+            let Some(at) = self.waits.iter().position(|(waits, _)| *waits == unit) else {
+                problems.push("P13 the stop gave back a unit that does not wait");
+                return;
+            };
+            if !stops.has(unit) || aside != self.aside.contains(&unit) {
+                problems.push("P13 the stop gave back a unit that was not its own");
+            }
+            self.waits.remove(at);
+            self.gone.push((unit, Gone::Back));
+        }
+        if self.waits.iter().any(|(unit, _)| stops.has(*unit)) {
+            problems.push("P13 the data stopped with units waiting for the network");
         }
     }
 
@@ -304,7 +368,6 @@ impl World {
                     read.set(Some((*aside, true)));
                     self.link
                 },
-                self.flow,
                 self.now,
                 &mut room,
             );
@@ -334,10 +397,9 @@ impl World {
                     outside: self.retained.len(),
                     staging: self.staging,
                 };
-                if self.core.retain_room(places) == RetainRoom::Free {
-                    self.retained.push(unit);
-                } else {
-                    self.retained.push(unit);
+                let place = self.core.place(places);
+                self.retained.push(unit);
+                if place == Place::Last {
                     self.let_go(&mut room, problems);
                 }
             }
@@ -410,11 +472,10 @@ impl World {
         let handle = match &decision {
             Decision::Lend(unit, (), (), _)
             | Decision::Copy(unit, _)
-            | Decision::Refused(Kind::Unit(unit), _)
-            | Decision::Back(Kind::Unit(unit)) => Some((*unit, false)),
-            Decision::CopyAside(aside, _)
-            | Decision::Refused(Kind::Aside(aside), _)
-            | Decision::Back(Kind::Aside(aside)) => Some((*aside, true)),
+            | Decision::Refused(Kind::Unit(unit), _) => Some((*unit, false)),
+            Decision::CopyAside(aside, _) | Decision::Refused(Kind::Aside(aside), _) => {
+                Some((*aside, true))
+            }
             Decision::Kept => None,
         };
         if handle.is_some_and(|handle| handle != (unit, self.aside.contains(&unit))) {
@@ -504,16 +565,7 @@ impl World {
                     }
                     _ => {}
                 }
-                if self.flow == Flow::Stopping {
-                    problems.push("P13 the stop refused what waited instead of giving it back");
-                }
                 self.gone.push((unit, Gone::Refused(reason)));
-            }
-            Decision::Back(Kind::Unit(unit) | Kind::Aside(unit)) => {
-                if self.flow == Flow::Flowing {
-                    problems.push("P13 a unit went back unread while the data flows");
-                }
-                self.gone.push((unit, Gone::Back));
             }
             Decision::Kept => {
                 if head {
@@ -529,7 +581,7 @@ impl World {
 
     /// The properties of a round's close, and of every state.
     fn closed(&self, room: Room, problems: &mut Problems) {
-        if self.flow == Flow::Flowing && self.places_taken() >= self.staging {
+        if self.places_taken() >= self.staging {
             problems.push("P6 a round closed with no place free");
         }
         if self.waits.iter().any(|(_, since)| {
@@ -548,9 +600,6 @@ impl World {
             if can && self.link == Link::Carrying {
                 problems.push("P14 a unit waits for a network with room to lend or to copy");
             }
-        }
-        if self.flow == Flow::Stopping && !self.waits.is_empty() {
-            problems.push("P13 the data stopped with units waiting for the network");
         }
     }
 
@@ -618,7 +667,7 @@ impl World {
             self.returned,
             self.copy,
             self.link,
-            self.flow,
+            self.data,
             gone,
             self.delivered,
             self.arrived,
@@ -716,6 +765,29 @@ fn every_order_the_rule_is_told_keeps_its_properties() {
             ticks: 2,
             holds: 1,
             stops: 1,
+            halves: 0,
+        },
+        2_000_000,
+    );
+}
+
+/// One interface's data stops: what waits of it goes back wherever it stands, what waits of
+/// the other goes on in its order.
+#[test]
+fn every_order_with_one_interfaces_stop_keeps_its_properties() {
+    run(
+        "one interface's stop",
+        STAGING,
+        LOANS,
+        Bounds {
+            units: 6,
+            retains: 1,
+            returns: 1,
+            frees: 1,
+            ticks: 1,
+            holds: 0,
+            stops: 0,
+            halves: 1,
         },
         2_000_000,
     );
@@ -735,6 +807,7 @@ fn every_order_with_two_loans_keeps_its_properties() {
             ticks: 2,
             holds: 1,
             stops: 1,
+            halves: 0,
         },
         2_000_000,
     );
@@ -754,6 +827,7 @@ fn at_the_last_place(copy: u8) -> World {
             ticks: 0,
             holds: 0,
             stops: 0,
+            halves: 0,
         },
     );
     let mut problems = Problems::new();
@@ -784,12 +858,12 @@ fn what_waits_aside_leaves_its_places_to_units() {
         outside: 0,
         staging: 2,
     };
-    assert_eq!(core.retain_room(places), RetainRoom::Free);
+    assert_eq!(core.place(places), Place::Held);
     let unit = (Need::Lendable((), &()), Link::Carrying);
     let kept = core.offer(1, unit, places, now, &mut room);
     assert!(matches!(kept, Decision::Kept));
     // The unit holds one: the next would be in the last.
-    assert_eq!(core.retain_room(places), RetainRoom::Full);
+    assert_eq!(core.place(places), Place::Last);
 }
 
 /// One of each kind waits: the bound is the moment of the one that began first,
@@ -820,7 +894,6 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
                 core.next(
                     |_| (Need::Lendable((), &()), Link::Carrying),
                     |_| Link::Carrying,
-                    Flow::Flowing,
                     now,
                     &mut room,
                 )

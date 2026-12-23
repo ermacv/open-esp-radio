@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    DataPlace, EngineOfOne, NamePlace, Peer, PeerPlace,
+    DataPlace, EngineOfOne, NamePlace, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
@@ -15,7 +15,7 @@ pub type StationEngine<'id> =
 // none.
 pub fn agreement(engine: &mut StationEngine<'_>) {
     if let DataPlace::Flowing(mut data) = engine.data()
-        && let PeerPlace::Linked(mut peer) = data.peer(Peer::new(0).unwrap())
+        && let PeerPlace::Linked(mut peer) = data.access_point()
     {
         #[cfg(ui_reject)]
         peer.tx_agreement(); // ui-error: E0599

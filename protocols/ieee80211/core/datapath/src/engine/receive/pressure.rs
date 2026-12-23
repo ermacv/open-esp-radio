@@ -6,7 +6,7 @@
 //! context). The core knows nothing of either but its own slot ([`Slotted`]). What
 //! it cannot know it is told as values: what a unit needs of the network
 //! ([`Need`], read by the round from the unit's bytes), whether its link is held
-//! ([`Link`]), whether the data flows ([`Flow`]) and the places the reorder
+//! ([`Link`]) and the places the reorder
 //! retains ([`Places`]). It answers with a sum that carries the handle back
 //! ([`Decision`]), or keeps the handle: every call that takes a handle gives it
 //! back or keeps it in its slot; the lent count changes only with a loan it
@@ -26,13 +26,13 @@
 //!   offered: it never waits and keeps no place past the round.
 //! - A unit that waited `late` from its own moment is refused at the head,
 //!   every late head in one round; a held link's unit is refused when it
-//!   reaches the head; a stopping data's goes back.
+//!   reaches the head; a stopping interface's goes back wherever it stands
+//!   ([`Pressure::withdraw`]).
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 
-use super::{Copies, CopyPermit, Flow, LendPermit, Room, RxRefusal};
-use oer_protocols_ieee80211_core_upper_mac::block_ack::RetainRoom;
+use super::{Copies, CopyPermit, LendPermit, Room, RxRefusal};
 
 /// What a unit needs of the network, read by the round from its bytes: its
 /// frames `T`, which lie in the round's list.
@@ -128,7 +128,22 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
         self.iter().min_by_key(|waiting| waiting.turn)
     }
 
-    /// The same, taken out; `None`: none waits.
+    /// The first slot's that `goes`, taken out of its turn; `None`: none.
+    fn take(&mut self, goes: impl Fn(&H) -> bool) -> Option<H> {
+        let found = self
+            .at
+            .iter_mut()
+            .find(|slot| matches!(slot, Slot::Waits(waiting) if goes(&waiting.handle)))?;
+        match core::mem::replace(found, Slot::Free) {
+            Slot::Waits(waiting) => {
+                self.wait = self.wait.saturating_sub(1);
+                Some(waiting.handle)
+            }
+            Slot::Free => None,
+        }
+    }
+
+    /// The one whose turn is first, taken out; `None`: none waits.
     fn pop(&mut self) -> Option<Waiting<H>> {
         let slot = self.first()?.handle.slot().slot(&mut self.at);
         self.wait = self.wait.saturating_sub(1);
@@ -161,8 +176,6 @@ pub(super) enum Decision<'f, U, A, L, T> {
     CopyAside(A, CopyPermit),
     /// Refused, for the reason: back to where it lay, counted.
     Refused(Kind<U, A>, RxRefusal),
-    /// Back unread: the data stops.
-    Back(Kind<U, A>),
     /// The core keeps it: it waits (one offered), or still waits at the head, or
     /// none waits (the round goes on to the reorder and the ring).
     Kept,
@@ -178,12 +191,6 @@ pub(super) struct Pressure<U, A, const UNITS: usize, const ASIDES: usize> {
     turn: u64,
     late: Duration,
     lent: u8,
-}
-
-/// Why the head does not go to the network, whatever room it has.
-enum Stays {
-    Back,
-    Refused(RxRefusal),
 }
 
 impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize>
@@ -237,20 +244,18 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The core's state for a search that merges equal states: each waiting
     /// one's name (`name`), with the order of its deadline among the
-    /// waiting and `gap`'s place in the same order (the values go, the
+    /// waiting and the place of each of `gaps` in the same order (the values go, the
     /// order stays), and the units lent.
     #[cfg(test)]
     pub(super) fn key(
         &self,
-        gap: Option<Instant>,
+        gaps: &[Option<Instant>],
         name: impl Fn(&Kind<&U, &A>) -> u8,
     ) -> std::string::String {
         let queue = self.queue();
         let deadlines = || queue.iter().map(|(_, since)| since.checked_add(self.late));
-        let mut order: std::vec::Vec<Option<Instant>> = deadlines().chain([gap]).collect();
-        if gap.is_none() {
-            order.pop();
-        }
+        let open = gaps.iter().copied().filter(Option::is_some);
+        let mut order: std::vec::Vec<Option<Instant>> = deadlines().chain(open).collect();
         order.sort_unstable();
         order.dedup();
         let rank = |at: Option<Instant>| order.iter().position(|seen| *seen == at);
@@ -259,8 +264,11 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             .zip(deadlines())
             .map(|((handle, _), at)| (name(handle), rank(at)))
             .collect();
-        let gap = gap.and_then(|gap| rank(Some(gap)));
-        std::format!("{waiting:?}|gap {gap:?}|lent {}", self.lent)
+        let gaps: std::vec::Vec<Option<usize>> = gaps
+            .iter()
+            .map(|gap| gap.and_then(|gap| rank(Some(gap))))
+            .collect();
+        std::format!("{waiting:?}|gaps {gaps:?}|lent {}", self.lent)
     }
 
     /// The head's bound: its moment and `late`.
@@ -271,23 +279,23 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         unit.into_iter().chain(aside).min()?.checked_add(self.late)
     }
 
-    /// Whether the reorder may retain one more frame and let nothing go: a
-    /// place stays free, beside the retained, the lent and the waiting.
-    pub(super) fn retain_room(&self, places: Places) -> RetainRoom {
-        match self.place(places) {
-            Place::Held => RetainRoom::Free,
-            Place::Last => RetainRoom::Full,
-        }
+    /// One of what waits, wherever it stands, that `unit` or `aside` says is to go back: an
+    /// interface's, as its data stops. `None` when none is left.
+    pub(super) fn withdraw(
+        &mut self,
+        unit: impl Fn(&U) -> bool,
+        aside: impl Fn(&A) -> bool,
+    ) -> Option<Kind<U, A>> {
+        let found = self.units.take(unit).map(Kind::Unit);
+        found.or_else(|| self.asides.take(aside).map(Kind::Aside))
     }
 
-    /// The head, decided with what `unit` or `aside` reads of it: a stopping
-    /// data's goes back; a held link's and a late one are refused; else it is
+    /// The head, decided with what `unit` or `aside` reads of it: a held link's and a late one are refused; else it is
     /// delivered while the network has room, or still waits.
     pub(super) fn next<'f, L, T>(
         &mut self,
         unit: impl FnOnce(&U) -> (Need<'f, L, T>, Link),
         aside: impl FnOnce(&A) -> Link,
-        flow: Flow,
         now: Instant,
         room: &mut Room,
     ) -> Decision<'f, U, A, L, T> {
@@ -304,12 +312,8 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
                 return Decision::Kept;
             };
             let (need, link) = unit(&head.handle);
-            match self.stays(flow, link, head.since, now) {
-                Some(Stays::Back) => return Decision::Back(Kind::Unit(head.handle)),
-                Some(Stays::Refused(reason)) => {
-                    return Decision::Refused(Kind::Unit(head.handle), reason);
-                }
-                None => {}
+            if let Some(reason) = self.stays(link, head.since, now) {
+                return Decision::Refused(Kind::Unit(head.handle), reason);
             }
             match room_for(need, Place::Held, room) {
                 Some(answer) => self.decided(head.handle, answer),
@@ -322,12 +326,8 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
             let Some(head) = self.asides.pop() else {
                 return Decision::Kept;
             };
-            match self.stays(flow, aside(&head.handle), head.since, now) {
-                Some(Stays::Back) => return Decision::Back(Kind::Aside(head.handle)),
-                Some(Stays::Refused(reason)) => {
-                    return Decision::Refused(Kind::Aside(head.handle), reason);
-                }
-                None => {}
+            if let Some(reason) = self.stays(aside(&head.handle), head.since, now) {
+                return Decision::Refused(Kind::Aside(head.handle), reason);
             }
             match room.copy() {
                 Some(permit) => Decision::CopyAside(head.handle, permit),
@@ -339,16 +339,15 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         }
     }
 
-    /// Whether the head, waiting `since`, goes nowhere.
-    fn stays(&self, flow: Flow, link: Link, since: Instant, now: Instant) -> Option<Stays> {
+    /// Why the head, waiting `since`, does not go to the network, whatever room it has.
+    fn stays(&self, link: Link, since: Instant, now: Instant) -> Option<RxRefusal> {
         let late = now
             .checked_duration_since(since)
             .is_some_and(|waited| waited >= self.late);
-        match (flow, link, late) {
-            (Flow::Stopping, _, _) => Some(Stays::Back),
-            (Flow::Flowing, Link::Held, _) => Some(Stays::Refused(RxRefusal::LinkHeld)),
-            (Flow::Flowing, Link::Carrying, true) => Some(Stays::Refused(RxRefusal::Late)),
-            (Flow::Flowing, Link::Carrying, false) => None,
+        match (link, late) {
+            (Link::Held, _) => Some(RxRefusal::LinkHeld),
+            (Link::Carrying, true) => Some(RxRefusal::Late),
+            (Link::Carrying, false) => None,
         }
     }
 
@@ -444,7 +443,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// Where one more unit would hold its place, beside those the core's units
     /// take and those taken outside it.
-    fn place(&self, Places { outside, staging }: Places) -> Place {
+    pub(super) fn place(&self, Places { outside, staging }: Places) -> Place {
         let taken = outside
             .saturating_add(usize::from(self.lent))
             .saturating_add(self.units.wait);
@@ -483,8 +482,9 @@ fn room_for<'f, L, T>(
 
 /// Where a unit offered holds its place: one it held, or the last free one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Place {
+pub(super) enum Place {
     Held,
+    /// The unit is in the last one: it is not to stay there.
     Last,
 }
 

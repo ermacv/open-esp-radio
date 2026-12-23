@@ -185,7 +185,7 @@ fn linking(data: PeerLink, first: u16) -> NewLink<ModelLink> {
 }
 
 /// The station's one peer.
-const ACCESS_POINT_PEER: Peer<1> = QueueId::<1>::of_tid(BE).peer();
+const ACCESS_POINT_PEER: PeerOf<Station, 1> = PeerOf::ACCESS_POINT;
 
 /// The events of one settlement.
 #[derive(Default)]
@@ -227,7 +227,7 @@ enum Intake {
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane<ModelCaps, ModelLink, (), 1>,
+    plane: DataPlane<ModelCaps, ModelLink, (), Station, 1>,
     single: PortRate<'id, ModelCaps>,
     /// The rate it answers for an aggregate; none while the selection
     /// sends none.
@@ -280,7 +280,7 @@ impl<'id> World<'id> {
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = self.next(tid);
         self.plane
-            .agreement(QueueId::of_tid(tid), Some(TxWindow::new(head, size)));
+            .agreement(QueueOf::of_tid(tid), Some(TxWindow::new(head, size)));
     }
 
     /// The number `tid`'s next MPDU takes.
@@ -308,20 +308,26 @@ impl<'id> World<'id> {
     /// written there as the network does, and laid.
     fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
         let tid = self.plane.tid(ACCESS_POINT_PEER, priority);
-        let queue = QueueId::of_tid(tid.unwrap_or(priority));
+        let queue = QueueOf::of_tid(tid.unwrap_or(priority));
         let front = match self.plane.may_lend(&self.port, |_| true, queue) {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
-        let room = self.port.lend(queue, front).expect("a buffer is free");
-        let mut grant = Grant::<_, 1, MSDU>::new(ACCESS_POINT_PEER, Priorities::EMPTY, room);
+        let room = self.port.lend(queue.id(), front).expect("a buffer is free");
+        let mut grant =
+            Grant::<_, 1, MSDU>::new(crate::engine::ACCESS_POINT, Priorities::EMPTY, room);
         grant.frame()[..frame.len()].copy_from_slice(frame);
         let (.., room, _) = grant.unused().into_parts();
         let payload = Length::<MSDU>::new(frame.len() - ETHERNET_HEADER_LEN).unwrap();
         let (now, key) = (self.now(), self.key.as_mut());
-        let laid =
-            self.plane
-                .lay::<Station, _, _, _, _>(&mut self.port, room, payload, now, |_| key);
+        let laid = self.plane.lay(
+            &mut self.port,
+            ACCESS_POINT_PEER,
+            room,
+            payload,
+            now,
+            || key,
+        );
         match laid {
             Ok(()) => Intake::Taken(queue.tid()),
             Err(NotLaid::Refused(reason)) => Intake::Refused(reason),
@@ -393,9 +399,9 @@ impl<'id> World<'id> {
     fn bar(&mut self) -> Option<(WmmUserPriority, SequenceNumber)> {
         let tid = WmmUserPriority::ALL
             .into_iter()
-            .find(|tid| self.plane.bar_owed(QueueId::of_tid(*tid)).is_some())?;
-        let head = self.plane.bar_owed(QueueId::of_tid(tid))?;
-        self.plane.bar_sent(QueueId::of_tid(tid));
+            .find(|tid| self.plane.bar_owed(QueueOf::of_tid(*tid)).is_some())?;
+        let head = self.plane.bar_owed(QueueOf::of_tid(tid))?;
+        self.plane.bar_sent(QueueOf::of_tid(tid));
         Some((tid, head))
     }
 
@@ -507,7 +513,7 @@ fn expired_owes(model: Installed<'_>) {
     let settled = world.settle();
     assert_eq!(settled.bar, None);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         1
     );
     assert_eq!(world.listed(), [1]);
@@ -520,21 +526,21 @@ fn expired_owes(model: Installed<'_>) {
     assert_eq!(told.lost, [DataLoss::Expired]);
     assert!(world.listed().is_empty());
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         2
     );
     assert_eq!(
         world
             .plane
-            .bar_owed(QueueId::of_tid(BE))
+            .bar_owed(QueueOf::of_tid(BE))
             .map(|head| head.get()),
         Some(2)
     );
     // Sent, it is owed no more; the window stays.
-    world.plane.bar_sent(QueueId::of_tid(BE));
-    assert_eq!(world.plane.bar_owed(QueueId::of_tid(BE)), None);
+    world.plane.bar_sent(QueueOf::of_tid(BE));
+    assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         2
     );
 }
@@ -552,10 +558,10 @@ fn exhausted_owes(model: Installed<'_>) {
         assert!(world.settle().lost.is_empty());
     }
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         0
     );
-    assert_eq!(world.plane.bar_owed(QueueId::of_tid(BE)), None);
+    assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
     // The plan is one transmission now: the publication withdraws the head
     // at its retry limit, and the window passes it.
     world.plan = once(world.single);
@@ -563,13 +569,13 @@ fn exhausted_owes(model: Installed<'_>) {
     assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::RetryLimit]);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         1
     );
     assert_eq!(
         world
             .plane
-            .bar_owed(QueueId::of_tid(BE))
+            .bar_owed(QueueOf::of_tid(BE))
             .map(|head| head.get()),
         Some(1)
     );
@@ -1057,7 +1063,7 @@ fn full_block_ack(model: Installed<'_>) {
     ));
     assert_eq!(world.returned_sequences(), [0, 1, 2, 3]);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         4
     );
     assert!(world.listed().is_empty());
@@ -1076,7 +1082,7 @@ fn partial_block_ack(model: Installed<'_>) {
     assert_eq!(settled.bar, None);
     assert_eq!(world.returned_sequences(), [0, 2]);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         1
     );
     // The kept frames head the list; a new one goes behind them, and all
@@ -1101,7 +1107,7 @@ fn partial_block_ack(model: Installed<'_>) {
     assert_eq!(settled.counts, Some((3, 0, 0)));
     assert_eq!(world.returned_sequences(), [1, 3, 4]);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         5
     );
 }
@@ -1174,7 +1180,7 @@ fn attempt_limit(model: Installed<'_>) {
     );
     assert_eq!(world.returned_sequences(), [0, 1, 2]);
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         3
     );
 }
@@ -1210,7 +1216,7 @@ fn past_window(model: Installed<'_>) {
     world.block_ack(FrameSet::prefix(ChainLength::constant::<2>()));
     world.settle();
     assert_eq!(
-        world.plane.window(QueueId::of_tid(BE)).unwrap().head.get(),
+        world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         2
     );
     world.taken(2, BE);
@@ -1319,7 +1325,7 @@ fn single(model: Installed<'_>) {
         })))
     ));
     assert_eq!(world.returned_sequences(), [0]);
-    assert_eq!(world.plane.window(QueueId::of_tid(BE)), None);
+    assert_eq!(world.plane.window(QueueOf::of_tid(BE)), None);
     // An unanswered single MPDU spent its plan's one transmission: it is
     // dropped, not published again.
     world.taken(1, BE);
@@ -1359,7 +1365,7 @@ fn agreement_end(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     world.publish();
-    world.plane.agreement(QueueId::of_tid(BE), None);
+    world.plane.agreement(QueueOf::of_tid(BE), None);
     world.block_ack(positions(&[0]));
     let settled = world.settle();
     assert_eq!(settled.counts, Some((1, 0, 2)));
@@ -1774,7 +1780,10 @@ fn rest_at_stop(model: Installed<'_>) {
     // The radio's stop ended the chain on the air.
     world.answer(Air::NoAck);
     let mut told = Told::default();
-    rest_port::<_, _, 1, MODEL_TX_BYTES, MODEL_TX_BUFFERS>(&mut world.port, &mut told);
+    rest_chains::<_, _, 1, MODEL_TX_BYTES, MODEL_TX_BUFFERS>(&mut world.port, &mut told);
+    world
+        .plane
+        .withdraw_unpublished(ACCESS_POINT_PEER, &mut world.port, &mut told);
     assert_eq!(
         told.lost,
         [
