@@ -41,7 +41,7 @@ it.
   (`--orphan-handling=error`), keep the link's relocations
   (`--emit-relocs`) for the stack analysis and print Cargo's directives.
   `runtime_link_arguments` gives the image pipeline the same arguments
-  for an image on the application entry, and `first_link_stacks` the
+  for an image on `oer`, and `first_link_stacks` the
   stacks of an image's first link;
 
 - `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-contracts-layout`), from

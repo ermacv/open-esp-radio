@@ -25,8 +25,8 @@ knows, and what knows less is used by what knows more, never the reverse
 | `portable/` | nothing outside: how a value is said, memory lent, a processor spoken to ([groups](docs/repository-layout.md#the-groups-of-portable)) |
 | `ip/` | one piece of hardware, whatever carries it: a SoC's block or a part beside it, with its facts, code and model |
 | `protocols/` | a standard or an agreement of two sides, sans-IO: Wi-Fi, what the radios share, network, HIL |
-| `soc/` | a chip: `<vendor>/<soc>/` its register model, PAC, HAL, PHY, drivers, bootstrap and application entry; `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts) |
-| `oer/` | what an application may ask: the application entry (`oer`), the chip selected by the build |
+| `soc/` | a chip: `<vendor>/<soc>/` its register model, PAC, HAL, PHY, drivers, bootstrap and what an image starts with; `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts) |
+| `oer/` | what an application may name (`oer`), its chip selected by the build |
 | `examples/` | one application each |
 | **On the developer's computer** | |
 | `os/` | this computer's system: files, programs, a serial port, waits, a command line ([os](os/README.md)) |
@@ -36,7 +36,7 @@ knows, and what knows less is used by what knows more, never the reverse
 | `lab/` | a laboratory's boards, their leases and equipment; nobody else needs it ([lab](lab/README.md)) |
 | `tools/` | several of these at once: `cargo fw`, the comparison with the vendor, the layer tests ([tools](tools/README.md)) |
 | **On both** | |
-| `hil/` | what is checked on hardware: images on the entry, probes below it, their services, agent and host programs, `cargo hil` ([hil](hil/README.md)) |
+| `hil/` | what is checked on hardware: images on `oer`, probes on the composition itself, their services, agent and host programs, `cargo hil` ([hil](hil/README.md)) |
 | `docs/` | architecture, source policy, hardware errata and topic pages |
 
 ## Build

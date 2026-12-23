@@ -239,7 +239,7 @@ jobs:
               | select(.manifest_path | contains("/hil/probes/"))
               | .features | keys[] | select(. != "default")' <<<"$meta"
           }
-          # The application entry's chip, for a package that depends on it.
+          # The chip of `oer`, for a package that depends on it.
           entry() {
             jq -r --arg package "$1" '.packages[] | select(.name == $package)
               | if ([.dependencies[].name] | index("oer")) then "--features", "oer/esp32s31" else empty end' <<<"$meta"
@@ -248,12 +248,12 @@ jobs:
             cargo clippy --locked --no-deps --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
               -- --force-warn clippy::large_futures "${rules[@]}" >> "$json" || status=$?
           }
-          # The image pipeline selects the chip of the application entry; a
+          # The image pipeline selects the chip of `oer`; a
           # type-check names it here.
           chip --features oer/esp32s31 $(libraries)
-          # The entry's code by its features: the images that turn them on are
+          # `oer` by its features: the images that turn them on are
           # read alone (`--no-deps`), and the run above names the chip only.
-          chip --features oer/esp32s31,oer/console,oer/network,oer/group \
+          chip --features oer/esp32s31,oer/console,oer/network \
             -p oer -p oer-soc-espressif-esp32s31-entry
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)

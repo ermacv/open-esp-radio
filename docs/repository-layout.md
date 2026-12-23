@@ -63,7 +63,7 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `lab/` | a laboratory: its boards, who uses them and since when, its hub, router, fixtures and ESP-IDF peers; see [lab](../lab/README.md). It asks nothing of who has no laboratory | the laboratory changes |
 | `tools/` | several of these at once: the everyday command, the comparison with the vendor, the checks of the repository; see [tools](../tools/README.md) | the repository's own life changes |
 | **On both** | | |
-| `hil/` | what is checked on hardware, both sides of a check side by side: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness and `cargo hil`) | we check something else |
+| `hil/` | what is checked on hardware, both sides of a check side by side: images on `oer` (`images/`), probes on the composition itself (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness and `cargo hil`) | we check something else |
 | `docs/` | cross-cutting documents; see the [index](README.md) | |
 
 The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `os`,
@@ -152,7 +152,7 @@ at the tag `legacy-unbuilt-2026-12-08`; the old path's own backend, station, rad
 system and client are at `legacy-wifi-2026-11-20`.
 The host replay of the PHY's searches for a minimum over recorded curves
 (`tools/analysis/search-replay`) is at `legacy-search-replay-2026-12-22`.
-The application entry's observation counters (`soc/espressif/family/entry/src/observe`)
+The former application entry's observation counters (`soc/espressif/family/entry/src/observe`)
 are at `legacy-observe-2026-12-22`.
 
 Inside built packages, files stay as sources outside their
@@ -221,7 +221,7 @@ only for code proved neutral.
 | `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | `bootstrap` | A chip's first image |
-| `entry` | A chip's side of the application entry: what `oer` gives an image on this chip; the family's holds what its chips share |
+| `entry` | A chip's one interrupt table for the images on `oer`, with what stands on its rows |
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
 
@@ -236,8 +236,8 @@ contract (`ieee80211`).
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `oer-protocols-ieee80211-wire`, `soc/espressif/esp32s31/hal` is
 `oer-soc-espressif-esp32s31-hal`, `tools/fw` is `oer-tools-fw` and
-`hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
-application entry (`oer/`) is `oer`. Rust imports replace hyphens with
+`hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. What
+an application names (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker, sets its
 binary name with `[[bin]] name`. `cargo fw` names an image by its
 directory: an example or a probe by it alone, a HIL

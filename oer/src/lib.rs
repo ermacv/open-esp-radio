@@ -1,81 +1,19 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-//! The Espressif family's application entry.
+//! What an application may name: the one package of this repository it depends on.
 //!
-//! An application selects its chip by feature (`esp32s31`), takes the
-//! peripherals it needs once and builds drivers and services from them with
-//! defaults. The library places their interrupts, executors and service
-//! tasks and applies the record-and-reset policy on the image's behalf.
-//!
-//! - `AesEngine` (`esp32s31`): the AES accelerator as one synchronous
-//!   AES-128 engine, owned by the image;
-//! - [`channel`]: a typed channel between the application's future and the
-//!   group's;
-//! - `cpu` (`esp32s31`): each hart's cycle, instruction and cache counters
-//!   and idle account, in every build.
+//! It is names and holds no code of its own but [`println!`]. A program begins at a
+//! `main` that is given the chip, and its start is a module of its own, the one that
+//! names the chip (`oer::esp32s31`). Everything else of it takes what the start hands
+//! over by a trait or by a type of [`time`] and [`network`].
 
-pub use oer_soc_espressif_family_entry::channel;
 #[cfg(feature = "network")]
 pub mod network;
 pub mod print;
+pub mod time;
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]
-compile_error!("select the application's chip: the `esp32s31` feature");
+compile_error!("the image pipeline selects the chip: the `esp32s31` feature");
 
 #[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
-pub use oer_soc_espressif_esp32s31_entry::*;
-// The chip's placement of a task group, which `entry!` expands.
-#[cfg(all(feature = "esp32s31", feature = "group", target_arch = "riscv32"))]
-#[doc(hidden)]
-pub use oer_soc_espressif_esp32s31_entry::{__group_entry, __group_mailbox};
-
-#[cfg(not(feature = "group"))]
-#[macro_export]
-macro_rules! entry {
-    ($main:path) => {
-        $crate::__private::entry!(
-            __oer_main,
-            $crate::__private::Port,
-            exception = $crate::__private::exception
-        );
-
-        fn __oer_main(handoff: $crate::__private::Handoff<$crate::__private::Port>) -> ! {
-            $crate::__private::start(handoff, $main, $crate::__private::no_group, ())
-        }
-    };
-    // Without the `group` feature a task group runs on the application's
-    // executor, beside the application's future: its networks with it.
-    ($main:path, group = $group:path) => {
-        $crate::__private::entry!(
-            __oer_main,
-            $crate::__private::Port,
-            exception = $crate::__private::exception
-        );
-
-        fn __oer_main(handoff: $crate::__private::Handoff<$crate::__private::Port>) -> ! {
-            $crate::__private::start(handoff, $main, $group, ())
-        }
-    };
-}
-
-/// The application's entry with a task group on its own hart: what
-/// [`entry!`] is with the `group` feature.
-#[cfg(feature = "group")]
-#[macro_export]
-macro_rules! entry {
-    ($main:path) => {
-        compile_error!("the `group` feature needs a task group: `entry!(main, group = setup)`");
-    };
-    ($main:path, group = $group:path) => {
-        $crate::__private::entry!(
-            __oer_main,
-            $crate::__private::Port,
-            exception = $crate::__private::exception
-        );
-        $crate::__group_entry!($group);
-
-        fn __oer_main(handoff: $crate::__private::Handoff<$crate::__private::Port>) -> ! {
-            $crate::__private::start(handoff, $main, $group, $crate::__group_mailbox!())
-        }
-    };
-}
+pub mod esp32s31;

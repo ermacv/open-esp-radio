@@ -10,7 +10,9 @@
 //! manifest. The image's interrupt stacks stay proven beside it.
 
 #[cfg(target_arch = "riscv32")]
-include!("entry.rs");
+mod report;
+#[cfg(target_arch = "riscv32")]
+mod start;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}
 

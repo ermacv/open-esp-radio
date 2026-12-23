@@ -1,11 +1,11 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 //! The HIL agent: what every image that speaks the HIL protocol serves
-//! besides its handlers, a probe and a test image on the `oer` entry alike.
+//! besides its handlers, a probe and a test image on `oer` alike.
 //!
 //! A probe differs from a scenario only in what it is allowed to use; the
 //! work between the device and the host is done through this agent. The
-//! agent stands below the entry, over the chip's console and
+//! agent stands over the chip's console and
 //! records: an image hands [`serve`] its boot identity, what it read before
 //! its boot ([`Records`]). It
 //! holds:

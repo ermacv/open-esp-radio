@@ -17,6 +17,5 @@ neutral, so a chip may hold a directory the family lacks.
 | `drivers/` | One block each: eFuse, PMU sleep, system timer, USB Serial/JTAG |
 | `registers/` | The analog register space: its codes, addresses and routes |
 | `radio/` | Radio power and clocks, PHY operations, coexistence, and under each protocol what its chips share: Wi-Fi's receive list and its keeper, the transmit's book, the choice of a rate |
-| `entry/` | What the application entry shares across chips |
 
 The words are defined in [repository layout](../../../docs/repository-layout.md#chip-crates).

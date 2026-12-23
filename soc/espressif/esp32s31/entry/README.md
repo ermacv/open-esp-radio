@@ -1,10 +1,14 @@
-# ESP32-S31 application entry
+# ESP32-S31 interrupt table
 
-The chip's implementation of the application entry
-[`oer`](../../../../oer/README.md): the boot sequence, the fixed interrupt layout,
-the executors and service tasks, and the peripherals, drivers and services an
-image takes. An image names no chip; `oer` re-exports this crate for an image
-built for the ESP32-S31.
+The one interrupt table of the images on [`oer`](../../../../oer/README.md), with what
+stands on its rows:
 
-The entry has no Wi-Fi role and no observation of its own. Its features
-are `console` and `group`.
+| Part | What |
+| --- | --- |
+| `InterruptTable`, `Interrupts` | the table and its tokens. The rows' lines, levels and harts come from `[interrupt-layout]` in the [chip facts](../facts/README.md); each entry's part, handler and class from `src/interrupt_table.in` |
+| `console::open` (`console`) | the USB Serial/JTAG console, its interrupt bound on hart 0 |
+| `Cycles` (`network`) | the hart's cycle counter as the clock of what a network counts |
+
+A table's symbols have fixed names, so an image has one. This crate lies apart from the
+[composition](../composition/README.md) for that reason: every probe links the composition
+and declares a table of its own.

@@ -7,9 +7,9 @@ its code, which each section names; [the index](README.md) has the topic pages.
 ## Goals and scope
 
 - **Chips.** ESP32-S31 is the product chip; the ESP32-C5 runs the stand's
-  ESP-IDF peers. Examples and HIL images name no chip: they use the
-  application entry by capability, and the image pipeline selects the chip from
-  the board.
+  ESP-IDF peers. An example or a HIL image names its chip in one module, its
+  start (`oer::<chip>`); the rest of it takes what the start hands over, and the
+  image pipeline selects the chip from the board.
 - **Radios.** Wi-Fi in every mode, Bluetooth LE (every controller capability the
   hardware offers, multiple connections and the central role first), IEEE
   802.15.4, with hardware coexistence between them. Bluetooth Classic later: ACL
@@ -23,9 +23,9 @@ its code, which each section names; [the index](README.md) has the topic pages.
 - **Not used, not paid.** An image is to pay in code and memory only for what it
   uses: a role, a format's optional mechanisms and a security suite it does not
   choose are not to be in it, and an image with both roles is to hold their common
-  logic once. A choice removes code by being a capability of the application entry
+  logic once. A choice removes code by being a capability of `oer`
   or a type parameter of a closed set; a constant is not relied on to remove code.
-  Today the entry's capabilities are the console and the task group; nothing selects
+  Today the capabilities are the console and the network; nothing selects
   a role, a mechanism or a suite.
 - **Vendor parity is not a goal.** Clean architecture with hard boundaries, sans-IO
   protocols tested on the host and hardware offloads come first. Vendor code is
@@ -42,8 +42,8 @@ its code, which each section names; [the index](README.md) has the topic pages.
 
 ```text
 application          credentials, sockets, the image's own tasks
-application entry    `oer` over `soc/<vendor>/<soc>/entry`: peripherals taken once,
-                     executors, service tasks, record and reset for the image
+what it may name     `oer`: the chip's start for the image's one module that knows
+                     the chip, the time, the network, a line on the console
 composition          how the chip's parts are joined
   runtimes           one async loop a role set, over the protocol's contract
   protocols          sans-IO state machines: frames, MAC, security, roles
@@ -71,7 +71,7 @@ layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 | Platform | startup order, the boot deadline, hand-off and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; a chip's knowledge past its contract |
 | Protocol core | frames, completions and time in as values; actions and the next deadline out | waiting, an executor, a clock, an engine it owns, unsafe code, a panic |
 | Composition | the chip's side of an image: it joins a protocol's runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
-| Application entry | the interrupt layout, the executors and the service tasks of what an image selects | register access, policy the image did not delegate to it |
+| What an image may name | the names of its start, of the time and of the network, and the interrupt table of the images on it | register access, a policy, a step of the start |
 | Image | profile, board, tasks, capabilities, instrumentation classes | copies of a driver's or the platform's logic |
 
 **An atom** is one field or word access, one sampled acknowledgement or trigger, a
@@ -108,7 +108,7 @@ MIC's input) it takes from the codec, so it holds no header offsets.
 | --- | --- |
 | Cold start: the order of the bootstrap's steps and who owns each device | [bootstrap](../soc/espressif/family/platform/bootstrap/README.md) |
 | Adoption by stage two, traps, stacks, retained faults, a secondary hart's launch | [runtime](../soc/espressif/family/platform/runtime/README.md) |
-| The entry: boot, group, channels, defaults, failures | [oer](../oer/README.md) |
+| What an application may name, and how its program begins | [oer](../oer/README.md) |
 | Wi-Fi: which package does what | [protocols/ieee80211](../protocols/ieee80211/README.md) |
 | The installation of a port, from its start to its release | [installation machine](../protocols/ieee80211/core/installation/README.md) |
 | The network's core, its runtime and what a composition gives it | [network](network.md) |
@@ -169,7 +169,7 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 An image's interrupt table gives each entry its line, a level of this grid, its hart
 and its class, and the build refuses what the chip's facts do not allow
 ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). The
-application entry has entries at P1 alone, whose numbers lie in the chip's facts
+images on `oer` have entries at P1 alone, whose numbers lie in the chip's facts
 (`[interrupt-layout]`); the levels above it are probes'. Lines,
 levels and timers are counted against every radio and both harts.
 
@@ -372,6 +372,9 @@ reset. The policy:
 - An error is handled at its own level and never travels up the stack to end in a
   panic or a reset. Where continuing would hand another owner memory or a peripheral
   the hardware may still use, that is the second proof above, and its site cites it.
+  One thing ends so, a program's start: until its executor runs there is no level that
+  could handle a failure, so every step refuses with one type, and `main` records it and
+  resets the chip.
 - An anomaly of a peripheral whose owner can take it down is an indication and ends in
   its stop. For Wi-Fi the port raises one, "the port needs a stop", and the
   installation machine answers it; a stop always ends in `Stopped`, and the port keeps

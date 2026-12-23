@@ -3,17 +3,11 @@
 // what the facts cannot state: each entry's part, handler and class.
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     @contexts
-    /// The application executor's wake (thread mode).
+    /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, @layout(wake), Hardware;
-    /// The application executor's alarm (system timer comparator 1).
-    alarm: AppAlarmToken = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<SdkTasks, 1, SystimerAlarm1>, @layout(alarm), Hardware;
+    /// Hart 0's executor's alarm (system timer comparator 1).
+    alarm: AppAlarmToken = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 1, SystimerAlarm1>, @layout(alarm), Hardware;
     #[cfg(feature = "console")]
     /// The USB Serial/JTAG console: it raises the console endpoint's signal.
     console_usb: ConsoleToken = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt => console::on_usb, @layout(console_usb), Hardware;
-    #[cfg(feature = "group")]
-    /// Hart 1's executor's wake (thread mode).
-    hart1_wake: Hart1WakeToken = oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu1Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 1, oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu1Irq>, @layout(hart1_wake), Hardware;
-    #[cfg(feature = "group")]
-    /// Hart 1's executor's alarm (system timer comparator 2).
-    hart1_alarm: Hart1AlarmToken = oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm2 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<hart1::Hart1Tasks, 2, oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm2>, @layout(hart1_alarm), Hardware;
 }

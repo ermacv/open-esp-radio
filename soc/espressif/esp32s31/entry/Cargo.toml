@@ -6,43 +6,23 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "The ESP32-S31's application entry: its boot sequence, interrupt layout, executors and service tasks, and the peripherals, drivers and services an image takes, behind `oer`"
+description = "The ESP32-S31's one interrupt table for the images on `oer`, with the console's opening and the clock of the hart's cycles"
 
 [features]
-## The USB Serial/JTAG console as the application's byte stream.
+## The USB Serial/JTAG console's entry and its opening.
 console = []
-## The network core's types for an image's networks: the image's right to their
-## brands and the clock of what they count.
-network = ["dep:oer-protocols-network-core", "dep:oer-protocols-network-runtime"]
-## The task group (`entry!(main, group = setup)`), with the networks it
-## starts, on its own hart where the chip has a second core. Without it a
-## task group runs on the application's executor: both are product
-## placements.
-group = []
+## The clock of what an image's networks count.
+network = ["dep:oer-protocols-network-runtime"]
 
-[dependencies]
-oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
-oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
-oer-soc-espressif-family-entry = { path = "../../family/entry" }
-
-# The chip implementation runs on the chip target only.
+# The table is the chip target's only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
-oer-portable-memory-waker = { path = "../../../../portable/memory/waker" }
-oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
-oer-portable-time-values = { path = "../../../../portable/time/values" }
-oer-soc-espressif-family-boot = { path = "../../family/boot" }
-oer-soc-espressif-esp32s31-composition = { path = "../composition" }
-oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
-oer-soc-espressif-esp32s31-hal = { path = "../hal" }
-oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor" }
-oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
-oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runtime" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
-oer-portable-records-trace = { path = "../../../../portable/records/trace" }
-embassy-time = { workspace = true }
-oer-protocols-network-core = { path = "../../../../protocols/network/core", optional = true }
 oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime", optional = true }
+oer-soc-espressif-esp32s31-composition = { path = "../composition" }
+oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
+oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor" }
+oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runtime" }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }

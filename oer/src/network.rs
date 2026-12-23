@@ -2,9 +2,9 @@
 //! a port of theirs is written in.
 //!
 //! An image has one struct of places a network, in a static the boot zeroes,
-//! under the brand of a right of the program's (`ImageNetwork<ProgramRight>`). Its group's setup makes the service
-//! there ([`runtime::Service::place`]), gives it to its task
-//! (`GroupBoot::network`) and the sockets' ends to the group's future.
+//! under the brand of a right of the program's (`ImageNetwork<N>`). Its start makes the
+//! service there ([`runtime::Service::place`]) and gives it to one of the program's
+//! futures, and the sockets' ends to another.
 
 pub use oer_protocols_ieee802_wire::{Eui48, ethernet::EthernetHeader};
 
