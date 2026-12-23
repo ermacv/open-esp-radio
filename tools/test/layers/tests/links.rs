@@ -246,8 +246,9 @@ fn cites_a_note(line: &str) -> bool {
 }
 
 /// A task's number in `line`, outside the reason of a debt, whose step has no
-/// other name. A reason is a lint's (`reason = "…"`) or a row of the layer
-/// tests' lists, a string that stands alone on its line.
+/// other name. A reason is a lint's (`reason = "…"`), a row of the layer tests'
+/// lists, a string that stands alone on its line, or the one place where those
+/// lists and the registry of terminal sites name their steps.
 fn names_a_task(path: &Path, line: &str) -> bool {
     let numbered = line.split(concat!("tas", "ks/")).skip(1).any(|after| {
         let after = after.strip_prefix('h').unwrap_or(after);
@@ -255,7 +256,12 @@ fn names_a_task(path: &Path, line: &str) -> bool {
     });
     let line = line.trim_start();
     let reason = line.starts_with("reason = \"")
-        || path.ends_with("tools/test/layers/tests/layers.rs") && line.starts_with('"');
+        || path.ends_with("tools/test/layers/tests/layers.rs")
+            && (line.starts_with('"') || line.starts_with("const BY_"))
+        || path.ends_with("tools/test/layers/terminal-sites.toml")
+            && line
+                .split_once(" = \"")
+                .is_some_and(|(_, step)| step.starts_with(concat!("tas", "ks/")));
     numbered && !reason
 }
 
@@ -308,7 +314,13 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
         ),
         (
             "tools/test/layers/tests/layers.rs",
-            format!("    // Of {task}.\n    \"{task}: a row's step\",\n"),
+            format!(
+                "    // Of {task}.\n    \"{task}: a row's step\",\nconst BY_IT: &str = \"{task}\";\n"
+            ),
+        ),
+        (
+            "tools/test/layers/terminal-sites.toml",
+            format!("it = \"{task}: the step\"\nproof = \"see {task}\"\n"),
         ),
         (
             "f/README.md",
@@ -328,6 +340,7 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
             "b/facts/chip.toml:1",
             "c/README.md:1",
             "g/src/lib.rs:1",
+            "tools/test/layers/terminal-sites.toml:2",
             "tools/test/layers/tests/layers.rs:1"
         ]
     );

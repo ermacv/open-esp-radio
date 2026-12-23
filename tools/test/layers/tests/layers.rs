@@ -6974,17 +6974,10 @@ fn hal_production_code_gains_no_waits_or_sequences() {
     assert!(unassigned.is_empty(), "no removing series: {unassigned:?}");
 }
 
-/// The removal of the Wi-Fi DMA's machines from the HAL.
-const WIFI_DMA: &str = "tasks/734: the descriptors' ownership with the MAC's unit";
-/// The receive ring's atoms over the arena: the HAL's custody
-/// of the walker's buffers, which the old receive machines give way to.
-const RX_RING_ATOMS: &str = "tasks/734: the receive ring's atoms with the MAC's unit";
 /// The transmit installation's atoms over its placed buffers: they stay the
 /// HAL's, and their order is the S31 port's transmit device's.
 const TX_INSTALLATION_ATOMS: &str =
     "the transmit installation's atoms, which stay; the S31 port's transmit device has their order";
-/// The removal of the PHY's calibration machines and temperature resource.
-const PHY_DRIVER: &str = "step 23: the analog bus with the PHY's blocks";
 
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
@@ -6993,16 +6986,16 @@ const PHY_DRIVER: &str = "step 23: the analog bus with the PHY's blocks";
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 320, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/descriptor.rs", 320, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 831, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         368,
         TX_INSTALLATION_ATOMS,
     ),
-    ("radio/ieee80211/dma/space.rs", 69, WIFI_DMA),
-    ("radio/phy/i2c.rs", 206, PHY_DRIVER),
-    ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
+    ("radio/ieee80211/dma/space.rs", 69, BY_MAC_UNIT),
+    ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
+    ("radio/phy/i2c/commands.rs", 522, BY_PHY_BLOCKS),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
