@@ -36,8 +36,10 @@ use core::task::Poll;
 
 use super::LevelHost;
 use crate::Given;
+use crate::given::{Slot, turn};
 use crate::task::Wakes;
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_memory_placement::ClaimCell;
 
 /// What a level task's place holds now. `Started`: the start's slot holds a
 /// start. `Running`: the storage holds the future, made around the handle of
@@ -63,7 +65,7 @@ pub struct LevelPlace<H: LevelHost> {
     future: UnsafeCell<MaybeUninit<H::Future<'static>>>,
     pend: UnsafeCell<MaybeUninit<PendOf<H>>>,
     end: UnsafeCell<WakingSpscQueue<H::Output, 1>>,
-    sender: UnsafeCell<MaybeUninit<WakingSpscSender<'static, H::Output, 1>>>,
+    sender: ClaimCell<WakingSpscSender<'static, H::Output, 1>>,
 }
 
 /// The pend of host `H`'s line.
@@ -126,7 +128,7 @@ impl<H: LevelHost> LevelPlace<H> {
             future: UnsafeCell::new(MaybeUninit::uninit()),
             pend: UnsafeCell::new(MaybeUninit::uninit()),
             end: UnsafeCell::new(WakingSpscQueue::new()),
-            sender: UnsafeCell::new(MaybeUninit::uninit()),
+            sender: ClaimCell::new(),
         }
     }
 
@@ -144,9 +146,8 @@ impl<H: LevelHost> LevelPlace<H> {
         // SAFETY: the same, for the end's channel.
         let channel = unsafe { &mut *self.end.get() };
         let (sender, end) = channel.split();
-        // SAFETY: the same, for the sender's slot.
-        let sender_slot = unsafe { &mut *self.sender.get() };
-        sender_slot.write(sender);
+        // The bind is the place's one: the cell was empty.
+        let _installed = self.sender.install(sender);
         (
             LevelOwner { place: self, end },
             Resting { _host: PhantomData },
@@ -174,69 +175,32 @@ impl<H: LevelHost> LevelPlace<H> {
         make: impl FnOnce(Given<'static, H::Start>) -> H::Future<'static>,
         poll: impl FnOnce(Pin<&mut H::Future<'static>>) -> Poll<H::Output>,
     ) {
-        match self.stage.get() {
-            Stage::Started => {
-                self.stage.set(Stage::Running);
-                // SAFETY: the stage was `Started`, so the slot holds a start
-                // no handle took. The owner writes the slot next at a start,
-                // which needs the proof of rest, after this future's drop; and
-                // the handle does not outlive the future (the caller's
-                // contract).
-                self.make_in_place(unsafe { Given::of(&self.start) }, make);
-            }
-            Stage::Running => {}
+        let slot = match self.stage.get() {
+            Stage::Started => Slot::Started,
+            Stage::Running => Slot::Live,
             Stage::Empty | Stage::Ended => return,
-        }
-        // SAFETY: the entry's call alone reaches the storage while the stage
-        // is `Running`, so this reference to it is the only one.
-        let storage = unsafe { &mut *self.future.get() };
-        // SAFETY: the stage is `Running`, so the storage holds the future.
-        let future = unsafe { storage.assume_init_mut() };
-        // SAFETY: the future lies in the static place and is never moved: it
-        // is made there and dropped there.
-        let future = unsafe { Pin::new_unchecked(future) };
-        if let Poll::Ready(output) = poll(future) {
-            self.drop_in_place();
-            self.stage.set(Stage::Ended);
-            // SAFETY: only the entry uses the sender's slot, so this
-            // reference to it is the only one.
-            let slot = unsafe { &mut *self.sender.get() };
-            // SAFETY: the bind wrote the sender.
-            let sender = unsafe { slot.assume_init_mut() };
-            // The slot is free: one output a start, and the next start needs
-            // the proof of rest, which the return to rest gives only for the
-            // proof of the end, made only with the output received.
-            if let Some(permit) = sender.try_reserve() {
-                permit.send(output);
-            }
-        }
-    }
-
-    /// The future made in its storage around the start's handle. Never
-    /// inlined: a future the compiler assembles in this frame before it is
-    /// written stays out of the entry's.
-    #[inline(never)]
-    fn make_in_place(
-        &self,
-        start: Given<'static, H::Start>,
-        make: impl FnOnce(Given<'static, H::Start>) -> H::Future<'static>,
-    ) {
-        // SAFETY: the entry's call (`enter`), which holds no reference to the
-        // storage now; the write drops nothing, the last future being dropped
-        // at its end.
-        unsafe { &mut *self.future.get() }.write(make(start));
-    }
-
-    /// The future dropped in its storage, after its end. Never inlined: a
-    /// large future's state-dependent drop stays out of the entry's frame.
-    #[inline(never)]
-    fn drop_in_place(&self) {
-        // SAFETY: the entry's call (`enter`) after the future returned: no
-        // reference to the storage exists.
-        let storage = unsafe { &mut *self.future.get() };
-        // SAFETY: the stage is still `Running`, so the storage holds the
-        // future; it is dropped once and the storage not touched again.
-        unsafe { storage.assume_init_drop() };
+        };
+        self.stage.set(Stage::Running);
+        // SAFETY: the entry's call alone reaches the slot and the storage while
+        // the stage is `Started` or `Running`: at `Started` the slot holds a
+        // start no handle took, at `Running` the storage the future made from
+        // it. The owner writes the slot next at a start, which needs the proof
+        // of rest, after this future's drop; and the start's handle does not
+        // outlive the future (the caller's contract).
+        unsafe {
+            turn(&self.start, &self.future, slot, make, poll, |output| {
+                self.stage.set(Stage::Ended);
+                // The end's sender is the entry's alone. The slot is free: one
+                // output a start, and the next start needs the proof of rest,
+                // which the return to rest gives only for the proof of the
+                // end, made only with the output received.
+                let _sent = self.sender.lend(|sender| {
+                    if let Some(permit) = sender.try_reserve() {
+                        permit.send(output);
+                    }
+                });
+            })
+        };
     }
 }
 

@@ -141,17 +141,18 @@ macro_rules! time_driver {
         type ImageTimeDriver = $crate::TimeDriver<$binding, $observer>;
         #[cfg(not(oer_trace))]
         type ImageTimeDriver = $crate::TimeDriver<$binding, $crate::__trace::Noop>;
-        #[unsafe(link_section = $crate::__bind::section!(".critical.data", "executor_time"))]
-        static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
-            #[cfg(oer_trace)]
-            {
-                $crate::TimeDriver::new($observer)
-            }
-            #[cfg(not(oer_trace))]
-            {
-                $crate::TimeDriver::new()
-            }
-        };
+        $crate::__bind::placed_static! {
+            static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
+                #[cfg(oer_trace)]
+                {
+                    $crate::TimeDriver::new($observer)
+                }
+                #[cfg(not(oer_trace))]
+                {
+                    $crate::TimeDriver::new()
+                }
+            }, in critical_data "executor_time";
+        }
         #[unsafe(no_mangle)]
         fn _embassy_time_now() -> u64 {
             <ImageTimeDriver as $crate::__bind::Driver>::now(&EMBASSY_TIME_DRIVER)
