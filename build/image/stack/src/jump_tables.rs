@@ -15,24 +15,20 @@
 //!   function.
 //! - The sweep read every instruction of that function: no encoding it
 //!   could not decode or that is outside the image's set.
-//! - That function has a dispatch through the table whose base is exactly
-//!   its address: a constant of the sweep's linear facts
-//!   ([`crate::TableDispatch`]) or the value analysis's exact base of the
-//!   dispatch ([`crate::FunctionFacts::table_bases`]); or it has a
-//!   dispatch whose base neither knows, a jump through a loaded word that
-//!   stays unresolved. That jump is a hole of its own, which refuses every
-//!   bound through the function; the table is then not refused for it. A
-//!   compiler makes one where it carries the entry's address out of a loop
-//!   in a stack slot, with an index the analysis does not know.
+//!
+//! No dispatch has to be recognised: which instructions a compiler reads a
+//! table with is its choice. A function that makes the address of a table
+//! that holds is one with a `match` of its own ([`switches`]): its open plain
+//! jump may be that `match`, whose arms lie in the function.
 
 use std::collections::BTreeSet;
 
-use oer_analysis_riscv_model::{Result, Work};
+use oer_analysis_riscv_model::Work;
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_analysis_riscv_program::rv32::Role;
 use oer_portable_values_address_space::{Address, Image};
 
-use crate::{Analysis, FunctionFacts, Reason, Resolutions, TargetSource, TransferKind};
+use crate::{Analysis, FunctionFacts, Reason, Resolutions, TransferKind};
 
 /// One labelled table: its start and its words, or `None` where they are
 /// not the image's read-only words.
@@ -63,7 +59,7 @@ pub struct View {
 }
 
 /// The view of `image`'s labelled tables.
-pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> Result<View> {
+pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> oer_analysis_riscv_model::Result<View> {
     let mut tables = Vec::new();
     for start in image.jump_table_starts() {
         tables.push(Table {
@@ -94,7 +90,7 @@ pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> Result<View> {
 pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
     let mut resolutions = Resolutions::new();
     for table in &view.tables {
-        if let Some(failure) = failure(table, view, analysis) {
+        if let Err(failure) = function_of(table, view, analysis) {
             resolutions.refuse_every_bound(
                 Reason::JumpTable,
                 format!("the jump table at {:#010x}: {failure}", table.start),
@@ -102,6 +98,30 @@ pub fn resolutions(view: &View, analysis: &Analysis) -> Resolutions {
         }
     }
     resolutions
+}
+
+/// The open plain jumps that may be the `match` of their own function: those
+/// of a function that makes the address of a table whose words all lie in it.
+/// A jump that links is a call and none.
+pub fn switches(view: &View, analysis: &Analysis) -> BTreeSet<Address<Image>> {
+    let mut switches = BTreeSet::new();
+    for table in &view.tables {
+        let Ok(function) = function_of(table, view, analysis) else {
+            continue;
+        };
+        if !view.made.iter().any(|&(_, value)| table.holds(value)) {
+            continue;
+        }
+        let facts = &analysis.functions[&function];
+        switches.extend(
+            facts
+                .transfers
+                .iter()
+                .filter(|transfer| transfer.target.is_none() && transfer.kind == TransferKind::Tail)
+                .map(|transfer| transfer.site),
+        );
+    }
+    switches
 }
 
 /// The function that holds `address`, by its entry.
@@ -129,10 +149,10 @@ fn label(analysis: &Analysis, entry: Address<Image>) -> String {
         .map_or_else(|| format!("{entry:#010x}"), |name| format!("`{name}`"))
 }
 
-/// What `table` fails, if anything.
-fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
+/// The function whose table `table` is, by its entry, or what the table fails.
+fn function_of(table: &Table, view: &View, analysis: &Analysis) -> Result<Address<Image>, String> {
     let Some(words) = &table.words else {
-        return Some("its words are not the image's read-only words".to_owned());
+        return Err("its words are not the image's read-only words".to_owned());
     };
     // Each word is an address where it is read as one.
     let held: Vec<Option<(Address<Image>, &FunctionFacts)>> = words
@@ -152,7 +172,7 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
                     holder.map_or_else(|| "no function".to_owned(), |entry| label(analysis, entry))
                 })
                 .collect();
-            return Some(format!(
+            return Err(format!(
                 "its words lie not in one function but in {}",
                 if named.is_empty() {
                     "none".to_owned()
@@ -172,7 +192,7 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
         .iter()
         .find(|&&site| holder(analysis, site).map(|(entry, _)| entry) != Some(function))
     {
-        return Some(format!(
+        return Err(format!(
             "its address is made at {outside:#010x}, outside {}",
             label(analysis, function)
         ));
@@ -182,28 +202,12 @@ fn failure(table: &Table, view: &View, analysis: &Analysis) -> Option<String> {
         .iter()
         .find(|(_, reason)| matches!(reason, Reason::Undecoded | Reason::OutsideSet { .. }))
     {
-        return Some(format!(
+        return Err(format!(
             "the sweep of {} does not read the instruction at {site:#010x}",
             label(analysis, function)
         ));
     }
-    let dispatched = facts
-        .jump_tables
-        .iter()
-        .any(|dispatch| dispatch.table == table.start)
-        || facts.table_bases.values().any(|&base| base == table.start)
-        || facts.transfers.iter().any(|transfer| {
-            transfer.target.is_none()
-                && transfer.kind == TransferKind::Tail
-                && transfer.source == Some(TargetSource::Memory)
-        });
-    (!dispatched).then(|| {
-        format!(
-            "{} has no dispatch through it whose base is exactly its address, nor an \
-             unresolved jump through a loaded word",
-            label(analysis, function)
-        )
-    })
+    Ok(function)
 }
 
 #[cfg(test)]

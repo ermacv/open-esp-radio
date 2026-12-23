@@ -27,12 +27,12 @@ fn each_storage_is_made_in_a_zeroed_static() {
     static HOME: Zeroed<ReturnLane<'static, 'static, Brand, SIZE, 8>> = ZeroedStatic::new();
     static STOP: Zeroed<StopLane> = ZeroedStatic::new();
 
-    let socket: &'static mut _ = SocketLanes::place(SOCKET.take());
-    let lending: &'static mut _ = LendingLanes::place(LENDING.take());
-    let seats: &'static mut _ = SeatStorage::place(SEATS.take());
-    let table: &'static mut _ = ConnectionStorage::place(TABLE.take());
-    let home: &'static mut _ = ReturnLane::place(HOME.take());
-    let (stop, stopping) = STOP.take().write(StopLane::empty()).split();
+    let socket: &'static mut _ = SocketLanes::place(SOCKET.try_take().unwrap());
+    let lending: &'static mut _ = LendingLanes::place(LENDING.try_take().unwrap());
+    let seats: &'static mut _ = SeatStorage::place(SEATS.try_take().unwrap());
+    let table: &'static mut _ = ConnectionStorage::place(TABLE.try_take().unwrap());
+    let home: &'static mut _ = ReturnLane::place(HOME.try_take().unwrap());
+    let (stop, stopping) = STOP.try_take().unwrap().write(StopLane::empty()).split();
     stop.try_send(()).unwrap();
     assert_eq!(stopping.try_receive(), Some(()));
     let _ = (socket, lending, seats, table, home);
