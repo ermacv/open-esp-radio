@@ -22,7 +22,8 @@ use crate::{
     Error, line,
     mmio::{
         BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Register,
-        Space, bytes,
+        Space, VendorNarrowing, bytes,
+        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroRegisterWrite},
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{TypePlan, clean, render_type},
@@ -40,12 +41,31 @@ const PARTS: usize = 4;
 
 /// The unit's file, `facts/unit.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct UnitFile {
     inputs: Inputs,
     divisions: Vec<DivisionEntry>,
     #[serde(default)]
     undivided: Option<Undivided>,
+    #[serde(default)]
+    snapshots: Vec<InterruptSnapshot>,
+    #[serde(default)]
+    sequences: Vec<FixedRegisterSequence>,
+    #[serde(default)]
+    zero_writes: Vec<ZeroRegisterWrite>,
+    #[serde(default)]
+    narrowings: Vec<VendorNarrowing>,
+}
+
+/// The access forms of the unit's words that no field accessor expresses,
+/// each a method of the division that holds its words, a narrowing one of its
+/// field's writer. A register is named as the type names it.
+#[derive(Clone, Debug)]
+pub struct Forms {
+    pub snapshots: Vec<InterruptSnapshot>,
+    pub sequences: Vec<FixedRegisterSequence>,
+    pub zero_writes: Vec<ZeroRegisterWrite>,
+    pub narrowings: Vec<VendorNarrowing>,
 }
 
 /// What the block asks of the SoC around it, by role: a chip binds each
@@ -126,6 +146,9 @@ pub struct Unit {
     /// The divisions one block divides into, by position; empty when each
     /// stands alone.
     joined: Vec<usize>,
+    forms: Forms,
+    /// The division that has each form but a narrowing, by the form's name.
+    holders: BTreeMap<String, usize>,
 }
 
 /// What a word is still to be given: whole, or its trigger fields.
@@ -207,6 +230,16 @@ impl Unit {
         &self.file.divisions
     }
 
+    /// The access forms of its words.
+    pub const fn forms(&self) -> &Forms {
+        &self.forms
+    }
+
+    /// The division that has the form `name`, a narrowing apart.
+    pub fn holder(&self, name: &str) -> Option<&DivisionEntry> {
+        self.file.divisions.get(*self.holders.get(name)?)
+    }
+
     /// The division `name`.
     pub fn division(&self, name: &str) -> Option<&DivisionEntry> {
         self.file
@@ -251,7 +284,11 @@ impl Unit {
         format!("{}Division", names::camel(self.name()))
     }
 
-    fn check(block: BlockType, file: UnitFile, sources: &BTreeSet<String>) -> Result<Self, Error> {
+    fn check(
+        block: BlockType,
+        mut file: UnitFile,
+        sources: &BTreeSet<String>,
+    ) -> Result<Self, Error> {
         let name = block.name().to_owned();
         let cite = |entity: &str, cited: &[String]| -> Result<(), Error> {
             if cited.is_empty() {
@@ -387,11 +424,26 @@ impl Unit {
             }
         }
         let joined = join(&name, &reached)?;
+        let mut forms = Forms {
+            snapshots: std::mem::take(&mut file.snapshots),
+            sequences: std::mem::take(&mut file.sequences),
+            zero_writes: std::mem::take(&mut file.zero_writes),
+            narrowings: std::mem::take(&mut file.narrowings),
+        };
+        for snapshot in &mut forms.snapshots {
+            snapshot.clear = block
+                .clear_of(&snapshot.status)
+                .map_err(|reason| Error::new(&snapshot.name, reason))?
+                .to_owned();
+        }
+        let holders = hold(&block, &forms, &reached, &cite)?;
         Ok(Self {
             block,
             file,
             reached,
             joined,
+            forms,
+            holders,
         })
     }
 
@@ -412,8 +464,33 @@ impl Unit {
             words: self.reached.get(position)?,
             division: self.joined.contains(&position).then(|| self.joined_name()),
             place: None,
-            acknowledged: BTreeSet::new(),
+            // A snapshot's clear word is written only by its acknowledgement.
+            acknowledged: self
+                .held(position, &self.forms.snapshots, |snapshot| &snapshot.name)
+                .filter_map(|snapshot| self.offset(&snapshot.clear))
+                .collect(),
         })
+    }
+
+    /// The forms of `forms` that the division at `position` has.
+    fn held<'u, F>(
+        &'u self,
+        position: usize,
+        forms: &'u [F],
+        name: impl Fn(&F) -> &String + 'u,
+    ) -> impl Iterator<Item = &'u F> {
+        forms
+            .iter()
+            .filter(move |form| self.holders.get(name(form)) == Some(&position))
+    }
+
+    /// The offset of the element `name`.
+    fn offset(&self, name: &str) -> Option<Offset> {
+        self.block
+            .elements
+            .iter()
+            .find(|element| element.name == name)
+            .map(|element| element.offset)
     }
 
     /// The unit's Rust: the registers of its type, what it asks of its
@@ -424,7 +501,20 @@ impl Unit {
     ///
     /// A register or a division the render cannot give.
     pub fn render(&self) -> Result<String, Error> {
-        let plan = TypePlan::new(&self.block, &[], &BTreeMap::new(), &[])?;
+        let mut narrowings = Vec::new();
+        for narrowing in &self.forms.narrowings {
+            let (key, field) = narrowing
+                .field
+                .rsplit_once('.')
+                .filter(|(key, _)| self.block.templates.contains_key(*key))
+                .ok_or_else(|| Error::new(&narrowing.name, "it names no field of the type"))?;
+            narrowings.push((key, field, narrowing));
+        }
+        let plan = TypePlan::new(&self.block, &[], &BTreeMap::new(), &narrowings)?;
+        let offset_of = |entity: &str, name: &str| {
+            self.offset(name)
+                .ok_or_else(|| Error::new(entity, format!("{name} is no register of the type")))
+        };
         let mut output = String::new();
         let end = self
             .block
@@ -461,6 +551,21 @@ impl Unit {
             }
             let mut body = String::new();
             owner::render_accessors(&mut body, &plan, &owner)?;
+            let site = Site {
+                plan: &plan,
+                owner: &owner,
+                offset_of: &offset_of,
+            };
+            let forms = &self.forms;
+            for zero in self.held(position, &forms.zero_writes, |zero| &zero.name) {
+                forms::render_zero(&mut body, &site, zero)?;
+            }
+            for sequence in self.held(position, &forms.sequences, |sequence| &sequence.name) {
+                forms::render_sequence(&mut body, &site, sequence)?;
+            }
+            for snapshot in self.held(position, &forms.snapshots, |snapshot| &snapshot.name) {
+                forms::render_snapshot(&mut body, &mut output, &site, snapshot)?;
+            }
             owner::render_impl(&mut output, &owner, &body);
         }
         if !self.joined.is_empty() {
@@ -481,6 +586,82 @@ impl Unit {
         }
         Ok(output)
     }
+}
+
+/// Give each form but a narrowing the one division that holds every word it
+/// names; each has a method's name, its own, and cites a source.
+fn hold(
+    block: &BlockType,
+    forms: &Forms,
+    reached: &[Reached],
+    cite: &impl Fn(&str, &[String]) -> Result<(), Error>,
+) -> Result<BTreeMap<String, usize>, Error> {
+    let mut names = BTreeSet::new();
+    let mut begin = |name: &str, sources: &[String]| {
+        if !names::method(name) || !names.insert(name.to_owned()) {
+            return Err(Error::new(
+                name,
+                "the form's name is no lower_snake_case method or is taken",
+            ));
+        }
+        cite(name, sources)
+    };
+    let mut holders = BTreeMap::new();
+    let mut place = |name: &str, registers: &[&str]| {
+        let mut holder = None;
+        for register in registers {
+            let mut elements = block
+                .elements
+                .iter()
+                .filter(|element| element.name == *register || element.key == *register)
+                .peekable();
+            if elements.peek().is_none() {
+                return Err(Error::new(
+                    name,
+                    format!("{register} is no register of the type"),
+                ));
+            }
+            for element in elements {
+                let held = reached.iter().position(|words| {
+                    words.owned.contains(&element.offset)
+                        || words.triggers.contains_key(&element.offset)
+                });
+                let Some(held) = held else {
+                    return Err(Error::new(
+                        name,
+                        format!("no division holds {}", element.name),
+                    ));
+                };
+                if holder.replace(held).is_some_and(|first| first != held) {
+                    return Err(Error::new(name, "its words are held by several divisions"));
+                }
+            }
+        }
+        let holder = holder.ok_or_else(|| Error::new(name, "it names no register"))?;
+        holders.insert(name.to_owned(), holder);
+        Ok(())
+    };
+    for zero in &forms.zero_writes {
+        begin(&zero.name, &zero.sources)?;
+        place(&zero.name, &[&zero.register])?;
+    }
+    for sequence in &forms.sequences {
+        begin(&sequence.name, &sequence.sources)?;
+        let registers = sequence
+            .steps
+            .iter()
+            .map(|step| step.register.as_str())
+            .collect::<Vec<_>>();
+        place(&sequence.name, &registers)?;
+    }
+    for snapshot in &forms.snapshots {
+        begin(&snapshot.name, &snapshot.sources)?;
+        place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+    }
+    for narrowing in &forms.narrowings {
+        begin(&narrowing.name, &narrowing.sources)?;
+    }
+    Ok(holders)
 }
 
 /// The trait of what the type asks of its instance.
