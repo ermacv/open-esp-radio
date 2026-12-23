@@ -3,7 +3,7 @@
     expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")
 )]
 #![cfg_attr(target_arch = "riscv32", no_main, no_std)]
-#![deny(clippy::undocumented_unsafe_blocks)]
+#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! S31 cold boot: one reset root, bounded boot sequences, then stage two.
 

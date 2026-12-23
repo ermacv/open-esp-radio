@@ -29,6 +29,8 @@
 macro_rules! zeroed_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = zeroed in critical_bss $tail:literal;) => {
         $(#[$attribute])*
+        // The section is sound: the caller names its tail alone, and the
+        // static's one initializer is zero bytes, as the boot leaves them.
         #[unsafe(link_section = $crate::section!(".critical.bss", $tail))]
         $vis static $name: $ty = $crate::statics::__placement::zeroed::zeroed();
     };
@@ -67,9 +69,13 @@ macro_rules! retained_static {
     (@cell $(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, $section:tt, $held:tt) => {
         $(#[$attribute])*
         $vis static $name: $crate::statics::__placement::retained::RetainedCell<$ty> = {
+            // The section is sound: this macro names it, and what a boot finds
+            // there is any bytes, which are a value of the storage's type.
             #[unsafe(link_section = $crate::section!($section))]
             static STORAGE: $crate::statics::__placement::retained::RetainedStorage<$ty> =
                 $crate::statics::__placement::retained::RetainedStorage::new();
+            // The section is sound: this macro names it, every boot zeroes
+            // it, and `false` is a zero byte.
             #[unsafe(link_section = $crate::section!(".critical.bss", $held))]
             static HELD: ::core::sync::atomic::AtomicBool =
                 ::core::sync::atomic::AtomicBool::new(false);

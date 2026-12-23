@@ -649,6 +649,53 @@ fn every_crate_above_the_unsafe_boundary_forbids_unsafe_code() {
     );
 }
 
+/// Whether a root below the boundary holds `unsafe` to an allowance at its
+/// site: it denies it, and asks each block why it is sound. One that has none
+/// may forbid it, as a probe does.
+fn denies_unsafe_code(source: &str) -> bool {
+    root_lint(source, "forbid", "unsafe_code")
+        || root_lint(source, "deny", "unsafe_code")
+            && root_lint(source, "deny", "clippy::undocumented_unsafe_blocks")
+}
+
+#[test]
+fn every_crate_below_the_unsafe_boundary_denies_unsafe_code_at_its_root() {
+    let root = root();
+    let mut open = Vec::new();
+    for (package, manifest) in packages(&root) {
+        if !below_the_boundary(&package) || sans_io(&manifest) {
+            continue;
+        }
+        for path in crate_roots(&root.join(&package), &manifest) {
+            let source = std::fs::read_to_string(&path).expect("crate root");
+            if !denies_unsafe_code(&source) {
+                open.push(path.display().to_string());
+            }
+        }
+    }
+    assert!(
+        open.is_empty(),
+        "missing #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]:\n{}",
+        open.join("\n")
+    );
+}
+
+#[test]
+fn a_root_that_denies_half_of_the_policy_is_open() {
+    assert!(denies_unsafe_code("#![forbid(unsafe_code)]"));
+    assert!(denies_unsafe_code(
+        "#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]"
+    ));
+    for source in [
+        "",
+        "#![deny(unsafe_code)]",
+        "#![deny(clippy::undocumented_unsafe_blocks)]",
+        "#![warn(unsafe_code, clippy::undocumented_unsafe_blocks)]",
+    ] {
+        assert!(!denies_unsafe_code(source), "{source}");
+    }
+}
+
 #[test]
 fn root_policy_is_an_unconditional_inner_attribute() {
     assert!(root_lint(

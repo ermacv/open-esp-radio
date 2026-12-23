@@ -405,7 +405,7 @@ macro_rules! entry {
         // The image's own code has no name for it: `_runtime_start` alone
         // calls it.
         const _: () = {
-            // SAFETY: `_runtime_start` calls this one image entry with the C
+            // The export is sound: `_runtime_start` calls this one image entry with the C
             // ABI; defining a second `runtime_main` fails the link.
             #[unsafe(no_mangle)]
             extern "C" fn runtime_main() -> ! {
@@ -438,6 +438,8 @@ macro_rules! entry {
     ($main:path, $platform:ty, hook = $hook:path, exception = $exception:expr) => {
         $crate::entry!(@runtime_main $main, $platform);
         $crate::__exception_handler!($platform, $exception);
+        // The export is sound: no code calls the hook by its name; the image
+        // linker reads the symbol to place what it reaches.
         #[cfg(target_arch = "riscv32")]
         #[unsafe(no_mangle)]
         fn oer_platform_panic_hook(
@@ -479,13 +481,15 @@ macro_rules! entry {
 macro_rules! secondary_entry {
     ($hart:literal, $mailbox:ident: $platform:ty, $parts:ty => $main:path) => {
         /// The launch mailbox of the hart's owners, in internal SRAM.
+        // The section is sound: this macro names it, and the image loads the
+        // static's initializer there before a hart runs.
         #[unsafe(link_section = $crate::section!(".critical.data", concat!("secondary_mailbox_h", $hart)))]
         static $mailbox: $crate::secondary::Mailbox<
             <$platform as $crate::__port::SecondaryStart>::Interrupts,
             $parts,
         > = $crate::secondary::Mailbox::new();
         const _: () = {
-            // SAFETY: the hart's generated entry tail-calls this one root
+            // The export is sound: the hart's generated entry tail-calls this one root
             // with the C ABI on the hart's own task stack; a second
             // definition fails the link.
             #[unsafe(export_name = concat!("runtime_secondary_main_h", $hart))]

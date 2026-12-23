@@ -105,7 +105,9 @@ formatting. Interrupt-context records omit text and location metadata that
 may be cached; task-context records can retain them. An optional hook receives
 `PanicDetails` and the winning terminal claim after capture with the local hart
 masked and the others stopped, or the stop failure. Hooks and their callees/data
-stay in SRAM or retained memory and take no locks. The image resets.
+stay in SRAM or retained memory and take no locks. The image resets. A panic
+inside this path finds the claim held: it records nothing, calls no hook and
+resets, so the first record stays.
 
 The exception entry captures `mcause`, `mepc` and `mtval` in the existing
 96-byte frame before Rust/platform work. It commits that frame before peer stop

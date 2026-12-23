@@ -39,7 +39,7 @@ establish it too. The machine outliner needs no condition: an outlined body
 holds no instance's body, so a site in it takes no class and stays a hole,
 and its jump through `t0` is a return only by rule 3
 ([below](#the-alternate-link-registers-return)). Prebuilt compiler-runtime
-code retains its separate [coverage boundary](../../../docs/unsafe.md).
+code has rules of its own ([below](#the-toolchains-archives)).
 
 ## A link's taken fact
 

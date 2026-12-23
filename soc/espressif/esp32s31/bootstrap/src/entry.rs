@@ -22,12 +22,14 @@ const FLASH_IMAGE: u32 = include!(concat!(env!("OUT_DIR"), "/flash-image.rs"));
 
 // The link section is sound: the linker owns this immutable payload
 // section in flash.
+#[expect(unsafe_code, reason = "the payload's section")]
 #[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".psram.runtime.payload"))]
 static RUNTIME_PAYLOAD: [u8; include_bytes!(env!("PSRAM_RUNTIME_BIN")).len()] =
     *include_bytes!(env!("PSRAM_RUNTIME_BIN"));
 
 // The link section is sound: a disjoint, cold flash span, never executed
 // or read after tuning.
+#[expect(unsafe_code, reason = "the tuning reference's section")]
 #[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".flash_tuning.reference"))]
 static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
     let mut pages: profile::TuningPages = [[0; _]; _];
@@ -47,6 +49,7 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
 // initialization and its PMA program, with that program's outcome in its
 // four argument registers, and no other definition has its name.
 // Inside a constant's block it has no name here: only the entry reaches it.
+#[expect(unsafe_code, reason = "the reset entry's root and the cold start it calls")]
 const _: () = {
     #[unsafe(no_mangle)]
     extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
