@@ -8,7 +8,9 @@ use std::{
 
 use super::{
     BlockType, Definitions, Error, ErrorKind, ExpansionBudget,
-    render::{Call, Carried, Mode, Region, TypePlan, render_methods, render_register_module},
+    render::{
+        Addressed, Call, Carried, Mode, Region, TypePlan, render_methods, render_register_module,
+    },
 };
 
 const TYPE: &str = r#"
@@ -79,7 +81,8 @@ const WINDOW: &[Region<'_>] = &[Region {
 #[test]
 fn a_type_renders_its_registers_and_its_accessors_without_a_chip() {
     let block = read(TYPE).expect("the type passes its checks");
-    let plan = TypePlan::new(&block, WINDOW, &BTreeMap::new(), &[]).expect("the type plans");
+    let plan = TypePlan::new(&block, Addressed::Chip(WINDOW), &BTreeMap::new(), &[])
+        .expect("the type plans");
     assert_eq!(plan.module, "timer");
     let config = plan
         .templates
@@ -112,7 +115,7 @@ fn a_pointer_s_region_is_the_caller_s_and_a_missing_one_is_refused() {
         base: 0x5000_0000,
     }];
     for regions in [&[][..], &other] {
-        let error = TypePlan::new(&block, regions, &BTreeMap::new(), &[])
+        let error = TypePlan::new(&block, Addressed::Chip(regions), &BTreeMap::new(), &[])
             .err()
             .expect("no region of its name, no prefix");
         assert_eq!(error.entity, "TIMER.BUFFER.HEAD");
@@ -134,8 +137,13 @@ fn a_range_a_field_carries_is_the_caller_s_and_a_missing_one_is_refused() {
         word: "u16",
     };
     let named = |name: &str| BTreeMap::from([(name.to_owned(), range.clone())]);
-    let plan =
-        TypePlan::new(&block, WINDOW, &named("RECORD.CONTROL"), &[]).expect("the type plans");
+    let plan = TypePlan::new(
+        &block,
+        Addressed::Chip(WINDOW),
+        &named("RECORD.CONTROL"),
+        &[],
+    )
+    .expect("the type plans");
     let carried = plan
         .templates
         .iter()
@@ -145,7 +153,7 @@ fn a_range_a_field_carries_is_the_caller_s_and_a_missing_one_is_refused() {
         .collect::<Vec<_>>();
     assert_eq!(carried, ["RecordControl"]);
     for ranges in [BTreeMap::new(), named("RECORD.STATUS")] {
-        let error = TypePlan::new(&block, WINDOW, &ranges, &[])
+        let error = TypePlan::new(&block, Addressed::Chip(WINDOW), &ranges, &[])
             .err()
             .expect("no range of its name, no accessors");
         assert_eq!(error.entity, "TIMER.CONFIG.DIVIDER");
@@ -237,7 +245,8 @@ fn stored_whole(from: &str, to: &str) -> String {
 #[test]
 fn a_word_stored_whole_takes_every_named_field_and_keeps_the_reserved_bits() {
     let block = read(&stored_whole("", "")).expect("the word is stored whole");
-    let plan = TypePlan::new(&block, WINDOW, &BTreeMap::new(), &[]).expect("the type plans");
+    let plan = TypePlan::new(&block, Addressed::Chip(WINDOW), &BTreeMap::new(), &[])
+        .expect("the type plans");
     let config = plan
         .templates
         .iter()
@@ -275,7 +284,8 @@ fn a_store_of_a_whole_word_keeps_its_read_only_field_as_read() {
     // The divider, two bits of the word, is only read now.
     let text = stored_whole("class = \"plain\"", "class = \"read-only\"");
     let block = read(&text).expect("a read-only field is no reason to refuse the word");
-    let plan = TypePlan::new(&block, WINDOW, &BTreeMap::new(), &[]).expect("the type plans");
+    let plan = TypePlan::new(&block, Addressed::Chip(WINDOW), &BTreeMap::new(), &[])
+        .expect("the type plans");
     let config = plan
         .templates
         .iter()

@@ -295,6 +295,11 @@ impl LayoutField {
         !self.placement.is_empty() || self.points_to.is_some()
     }
 
+    /// Whether it holds an index of a chip's memory in place of an address.
+    pub fn is_word_index(&self) -> bool {
+        self.encoding == Some(PointerEncoding::BleCompressed)
+    }
+
     fn mask(&self) -> u64 {
         u64::from(ones(self.width))
             .checked_shl(self.low)
@@ -1060,7 +1065,9 @@ pub fn carried(layouts: &[MemoryLayout], module: &'static str) -> BTreeMap<Strin
     layouts
         .iter()
         .flat_map(|layout| {
-            layout.units.iter().map(move |range| {
+            // A word that names a memory is no plain value of a register.
+            let plain = |range: &&LayoutUnit| !range.fields.iter().any(LayoutField::is_address);
+            layout.units.iter().filter(plain).map(move |range| {
                 let reach = range.fields.iter().fold(0_u32, |reach, field| {
                     reach | ones(field.width).checked_shl(field.low).unwrap_or(0)
                 });
@@ -1196,12 +1203,105 @@ fn sources_line(review: &[ReviewAnnotation], entity: &str) -> Option<String> {
     (!review.sources.is_empty()).then(|| format!("SOURCE: {}.", review.sources.join(", ")))
 }
 
+/// Which memory an address in a layout lies in.
+#[derive(Clone, Copy, Debug)]
+pub enum Reach<'r> {
+    /// A chip's: its RAM regions by name, each `start..end`.
+    Chip(&'r BTreeMap<String, (u64, u64)>),
+    /// Its instance's: what holds an address, and what is placed for one,
+    /// names it by a parameter `M`.
+    Instance,
+}
+
+/// How a type of the rendered module names the memory of its addresses.
+#[derive(Clone, Copy)]
+struct Memory {
+    /// After the type's name in its definition.
+    declared: &'static str,
+    /// After `impl`.
+    bound: &'static str,
+    /// After the type's name where it is used.
+    used: &'static str,
+    /// The marker's value, after a tuple's word.
+    marker: &'static str,
+    /// The marker's type, after a tuple's word.
+    marked: &'static str,
+}
+
+impl Memory {
+    /// A type that names none.
+    const NONE: Self = Self {
+        declared: "",
+        bound: "",
+        used: "",
+        marker: "",
+        marked: "",
+    };
+    /// A type of its instance's memory.
+    const INSTANCE: Self = Self {
+        declared: "<M: oer_portable_memory_dma::DmaWindow>",
+        bound: "<M: oer_portable_memory_dma::DmaWindow>",
+        used: "<M>",
+        marker: ", core::marker::PhantomData",
+        marked: ", core::marker::PhantomData<fn() -> M>",
+    };
+
+    const fn of(named: bool) -> Self {
+        if named { Self::INSTANCE } else { Self::NONE }
+    }
+
+    const fn is_named(self) -> bool {
+        !self.used.is_empty()
+    }
+}
+
+impl Reach<'_> {
+    /// How the type of `layout` itself names its memory: a layout placed for
+    /// an address does.
+    fn of_layout(self, layout: &MemoryLayout) -> Memory {
+        Memory::of(matches!(self, Self::Instance) && layout.is_dma_target())
+    }
+
+    /// How the types of `unit`'s word name it: a word that holds an address
+    /// does.
+    fn of_word(self, unit: &LayoutUnit) -> Memory {
+        Memory::of(
+            matches!(self, Self::Instance) && unit.fields.iter().any(LayoutField::is_address),
+        )
+    }
+}
+
+/// The types of a unit's `layouts` that name its instance's memory: a chip's
+/// PAC gives each its own.
+pub fn of_an_instance(layouts: &[MemoryLayout]) -> Vec<String> {
+    let mut types = Vec::new();
+    for layout in layouts {
+        let ty = camel(&layout.name);
+        if Reach::Instance.of_layout(layout).is_named() {
+            types.push(ty.clone());
+        }
+        for unit in &layout.units {
+            if Reach::Instance.of_word(unit).is_named() {
+                let value = format!("{ty}{}", camel(&unit.name));
+                types.push(format!("{value}Cell"));
+                types.push(value);
+            }
+        }
+    }
+    types
+}
+
 /// Render the layouts as one `layouts` module of the PAC API: the RAM
 /// regions they name, a type per layout, a cell and a value per shared word,
-/// a value per owned byte range. `regions` gives each named RAM region's
-/// `start..end`.
-pub fn render(layouts: &[MemoryLayout], regions: &BTreeMap<String, (u64, u64)>) -> Result<String> {
+/// a value per owned byte range; `reach` says whose memory their addresses
+/// are in.
+pub fn render(layouts: &[MemoryLayout], reach: Reach<'_>) -> Result<String> {
     let mut output = String::new();
+    let none = BTreeMap::new();
+    let regions = match reach {
+        Reach::Chip(regions) => regions,
+        Reach::Instance => &none,
+    };
     let dma_region = regions.contains_key(DMA_REGION);
     if layouts.is_empty() && !dma_region {
         return Ok(output);
@@ -1213,7 +1313,8 @@ pub fn render(layouts: &[MemoryLayout], regions: &BTreeMap<String, (u64, u64)>) 
          pub mod layouts {\n",
     );
     let mut named = BTreeSet::new();
-    for layout in layouts {
+    // An instance's memory has no name here.
+    for layout in layouts.iter().filter(|_| matches!(reach, Reach::Chip(_))) {
         named.extend(layout.placement.iter().map(String::as_str));
         for unit in &layout.units {
             for field in &unit.fields {
@@ -1251,8 +1352,22 @@ pub fn render(layouts: &[MemoryLayout], regions: &BTreeMap<String, (u64, u64)>) 
         .flat_map(|layout| &layout.units)
         .flat_map(|unit| &unit.fields)
         .any(LayoutField::is_address);
-    if addressed || dma_region {
+    if matches!(reach, Reach::Chip(_)) && (addressed || dma_region) {
         render_addresses(&mut output, layouts, regions)?;
+    }
+    for layout in layouts {
+        let memory = reach.of_layout(layout);
+        if memory.is_named() {
+            crate::line(
+                &mut output,
+                format_args!(
+                    "impl{} oer_portable_memory_dma::DmaLayout for {}{} {{\ntype Window = M;\n}}\n",
+                    memory.bound,
+                    camel(&layout.name),
+                    memory.used,
+                ),
+            );
+        }
     }
     for layout in layouts {
         if layout.carrier == LayoutCarrier::CpuNumber {
@@ -1260,9 +1375,9 @@ pub fn render(layouts: &[MemoryLayout], regions: &BTreeMap<String, (u64, u64)>) 
             continue;
         }
         match layout.kind {
-            LayoutKind::Words => render_words(&mut output, layout),
+            LayoutKind::Words => render_words(&mut output, layout, reach),
             LayoutKind::Bytes => render_bytes(&mut output, layout),
-            LayoutKind::Array => render_array(&mut output, layout),
+            LayoutKind::Array => render_array(&mut output, layout, reach),
             LayoutKind::ByteArray => {
                 let element = layout
                     .array
@@ -1396,11 +1511,20 @@ fn ble_prefix(
     Ok(Some(*start))
 }
 
-fn render_array(output: &mut String, layout: &MemoryLayout) {
+fn render_array(output: &mut String, layout: &MemoryLayout, reach: Reach<'_>) {
     let Some(array) = &layout.array else { return };
     let ty = camel(&layout.name);
     let element = camel(&array.element);
     let count = array.count;
+    let memory = reach.of_layout(layout);
+    let Memory {
+        declared,
+        bound,
+        used,
+        ..
+    } = memory;
+    // An array and its element lie in one memory: the loader checked it.
+    let (zeroable, checked) = checked_as(memory);
     push_doc(output, &layout.description, "");
     if let Some(line) = sources_line(&layout.review, &layout.name) {
         crate::line(output, format_args!("/// {line}"));
@@ -1408,27 +1532,46 @@ fn render_array(output: &mut String, layout: &MemoryLayout) {
     crate::line(
         output,
         format_args!(
-            "#[repr(C, align({}))]\n#[derive(bytemuck::Zeroable)]\npub struct {ty} {{ entries: [{element}; {count}] }}\n\
-        const _: () = {{ if core::mem::size_of::<{ty}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
-        if core::mem::align_of::<{ty}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }} }};\n\
-        impl {ty} {{\n\
+            "#[repr(C, align({}))]\n#[derive(bytemuck::Zeroable)]\n{zeroable}pub struct {ty}{declared} {{ entries: [{element}{used}; {count}] }}\n\
+        const _: () = {{ {checked}if core::mem::size_of::<{ty}{any}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
+        if core::mem::align_of::<{ty}{any}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }} }};\n\
+        impl{bound} {ty}{used} {{\n\
         pub const SIZE: usize = {};\n\
         pub const ALIGN: usize = {};\n\
         pub const PLACEMENT: &'static [core::ops::Range<u32>] = &[{}];\n\
         pub const fn zeroed() -> Self {{ Self {{ entries: [const {{ {element}::zeroed() }}; {count}] }} }}\n\
-        pub fn entry(&self, index: usize) -> Option<&{element}> {{ self.entries.get(index) }}\n\
+        pub fn entry(&self, index: usize) -> Option<&{element}{used}> {{ self.entries.get(index) }}\n\
         }}\n",
             layout.align,
             layout.size,
             layout.align,
             layout.size,
             layout.align,
-            placement_list(&layout.placement)
+            placement_list(&layout.placement, memory),
+            any = if memory.is_named() { "<AnyMemory>" } else { "" },
         ),
     );
 }
 
-fn placement_list(regions: &[String]) -> String {
+/// What a definition over `memory` adds: the bound its derive must not ask,
+/// and a memory of no address to measure the type with.
+const fn checked_as(memory: Memory) -> (&'static str, &'static str) {
+    if memory.is_named() {
+        (
+            "#[zeroable(bound = \"\")]\n",
+            "struct AnyMemory;\n\
+             impl oer_portable_memory_dma::DmaWindow for AnyMemory {\n\
+             const RANGE: core::ops::Range<u32> = 0..0;\n}\n",
+        )
+    } else {
+        ("", "")
+    }
+}
+
+fn placement_list(regions: &[String], memory: Memory) -> String {
+    if memory.is_named() {
+        return "M::RANGE".to_owned();
+    }
     regions
         .iter()
         .map(|region| region_constant(region))
@@ -1436,8 +1579,17 @@ fn placement_list(regions: &[String]) -> String {
         .join(", ")
 }
 
-fn render_words(output: &mut String, layout: &MemoryLayout) {
+fn render_words(output: &mut String, layout: &MemoryLayout, reach: Reach<'_>) {
     let ty = camel(&layout.name);
+    let memory = reach.of_layout(layout);
+    let Memory {
+        declared,
+        bound,
+        used,
+        ..
+    } = memory;
+    let (zeroable, checked) = checked_as(memory);
+    let any = if memory.is_named() { "<AnyMemory>" } else { "" };
     push_doc(output, &layout.description, "");
     crate::line(
         output,
@@ -1452,23 +1604,31 @@ fn render_words(output: &mut String, layout: &MemoryLayout) {
     crate::line(
         output,
         format_args!(
-            "#[repr(C, align({}))]\n#[derive(bytemuck::Zeroable)]\npub struct {ty} {{",
+            "#[repr(C, align({}))]\n#[derive(bytemuck::Zeroable)]\n{zeroable}pub struct {ty}{declared} {{",
             layout.align
         ),
     );
     for unit in &layout.units {
         crate::line(
             output,
-            format_args!("    {}: {ty}{}Cell,", snake(&unit.name), camel(&unit.name)),
+            format_args!(
+                "    {}: {ty}{}Cell{},",
+                snake(&unit.name),
+                camel(&unit.name),
+                reach.of_word(unit).used
+            ),
         );
+    }
+    if memory.is_named() {
+        output.push_str("    memory: core::marker::PhantomData<fn() -> M>,\n");
     }
     crate::line(
         output,
         format_args!(
             "}}\n\n\
          const _: () = {{\n\
-         if core::mem::size_of::<{ty}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
-         if core::mem::align_of::<{ty}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }}\n\
+         {checked}if core::mem::size_of::<{ty}{any}>() != {} {{ panic!(\"the layout's size is the hardware's\") }}\n\
+         if core::mem::align_of::<{ty}{any}>() != {} {{ panic!(\"the layout's alignment is the hardware's\") }}\n\
          }};\n",
             layout.size, layout.align
         ),
@@ -1476,7 +1636,7 @@ fn render_words(output: &mut String, layout: &MemoryLayout) {
     crate::line(
         output,
         format_args!(
-            "impl {ty} {{\n\
+            "impl{bound} {ty}{used} {{\n\
          /// The structure's size in bytes.\n\
          pub const SIZE: usize = {};\n\
          /// The alignment the hardware requires, in bytes.\n\
@@ -1488,18 +1648,22 @@ fn render_words(output: &mut String, layout: &MemoryLayout) {
          Self {{",
             layout.size,
             layout.align,
-            placement_list(&layout.placement)
+            placement_list(&layout.placement, memory)
         ),
     );
     for unit in &layout.units {
         crate::line(
             output,
             format_args!(
-                "{}: {ty}{}Cell(oer_portable_memory_dma::VolatileCell::new(0)),",
+                "{}: {ty}{}Cell(oer_portable_memory_dma::VolatileCell::new(0){}),",
                 snake(&unit.name),
-                camel(&unit.name)
+                camel(&unit.name),
+                reach.of_word(unit).marker
             ),
         );
+    }
+    if memory.is_named() {
+        output.push_str("memory: core::marker::PhantomData,\n");
     }
     output.push_str("}\n}\n");
     for unit in &layout.units {
@@ -1513,21 +1677,36 @@ fn render_words(output: &mut String, layout: &MemoryLayout) {
         crate::line(
             output,
             format_args!(
-                "    pub const fn {}(&self) -> &{value}Cell {{\n&self.{}\n}}",
+                "    pub const fn {}(&self) -> &{value}Cell{} {{\n&self.{}\n}}",
                 snake(&unit.name),
+                reach.of_word(unit).used,
                 snake(&unit.name)
             ),
         );
     }
     output.push_str("}\n\n");
     for unit in &layout.units {
-        render_word(output, layout, unit, &ty);
+        render_word(output, layout, unit, &ty, reach.of_word(unit));
     }
 }
 
-fn render_word(output: &mut String, layout: &MemoryLayout, unit: &LayoutUnit, ty: &str) {
+fn render_word(
+    output: &mut String,
+    layout: &MemoryLayout,
+    unit: &LayoutUnit,
+    ty: &str,
+    memory: Memory,
+) {
     let entity = format!("{}.{}", layout.name, unit.name);
     let value = format!("{ty}{}", camel(&unit.name));
+    let Memory {
+        declared,
+        bound,
+        used,
+        marker,
+        marked,
+    } = memory;
+    let (zeroable, _) = checked_as(memory);
     let description = described(&layout.review, &entity, unit.description.as_deref());
     crate::line(
         output,
@@ -1535,14 +1714,14 @@ fn render_word(output: &mut String, layout: &MemoryLayout, unit: &LayoutUnit, ty
             "/// The `{}.{}` word as the hardware may change it: volatile access only.\n\
          #[repr(transparent)]\n\
          #[derive(bytemuck::Zeroable)]\n\
-         pub struct {value}Cell(oer_portable_memory_dma::VolatileCell<u32>);\n\n\
-         impl {value}Cell {{\n\
+         {zeroable}pub struct {value}Cell{declared}(oer_portable_memory_dma::VolatileCell<u32>{marked});\n\n\
+         impl{bound} {value}Cell{used} {{\n\
          /// One volatile read of the word.\n\
          #[inline]\n\
-         pub fn read(&self) -> {value} {{\n{value}(self.0.get())\n}}\n\n\
+         pub fn read(&self) -> {value}{used} {{\n{value}(self.0.get(){marker})\n}}\n\n\
          /// One volatile write of the whole word.\n\
          #[inline]\n\
-         pub fn write(&self, value: {value}) {{\nself.0.set(value.0);\n}}\n\
+         pub fn write(&self, value: {value}{used}) {{\nself.0.set(value.0);\n}}\n\
          }}\n",
             layout.name, unit.name
         ),
@@ -1561,18 +1740,51 @@ fn render_word(output: &mut String, layout: &MemoryLayout, unit: &LayoutUnit, ty
     crate::line(
         output,
         format_args!(
-            "#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]\n\
-         pub struct {value}(pub(crate) u32);\n\n\
-         impl {value} {{\n\
+            "{}pub struct {value}{declared}(pub(crate) u32{marked});\n\n\
+         impl{bound} {value}{used} {{\n\
          /// The all-zero word.\n\
-         pub const ZERO: Self = Self(0);\n"
+         pub const ZERO: Self = Self(0{marker});\n",
+            if memory.is_named() {
+                ""
+            } else {
+                "#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]\n"
+            }
         ),
     );
+    if memory.is_named() {
+        output.push_str(
+            "const fn of(image: u32) -> Self { Self(image, core::marker::PhantomData) }\n",
+        );
+    }
     for field in &unit.fields {
-        render_field(output, layout, unit, field, "u32", true);
+        render_field(output, layout, unit, field, "u32", Some(memory));
     }
     output.push_str("}\n\n");
-    render_layout_word(output, &value, "u32");
+    if memory.is_named() {
+        render_word_traits(output, &value, memory);
+    }
+    render_layout_word(output, &value, "u32", memory);
+}
+
+/// What a derive gives a word's value, for one that names a memory: a derive
+/// would ask it of the memory too.
+fn render_word_traits(output: &mut String, value: &str, memory: Memory) {
+    let Memory { bound, used, .. } = memory;
+    crate::line(
+        output,
+        format_args!(
+            "impl{bound} Clone for {value}{used} {{ fn clone(&self) -> Self {{ *self }} }}\n\
+         impl{bound} Copy for {value}{used} {{}}\n\
+         impl{bound} core::fmt::Debug for {value}{used} {{\n\
+         fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n\
+         formatter.debug_tuple(\"{value}\").field(&self.0).finish()\n}}\n}}\n\
+         impl{bound} Default for {value}{used} {{ fn default() -> Self {{ Self::ZERO }} }}\n\
+         impl{bound} Eq for {value}{used} {{}}\n\
+         impl{bound} core::hash::Hash for {value}{used} {{\n\
+         fn hash<H: core::hash::Hasher>(&self, state: &mut H) {{ core::hash::Hash::hash(&self.0, state); }}\n}}\n\
+         impl{bound} PartialEq for {value}{used} {{ fn eq(&self, other: &Self) -> bool {{ self.0 == other.0 }} }}\n"
+        ),
+    );
 }
 
 fn render_field(
@@ -1581,8 +1793,16 @@ fn render_field(
     unit: &LayoutUnit,
     field: &LayoutField,
     unit_type: &str,
-    builders: bool,
+    written: Option<Memory>,
 ) {
+    let builders = written.is_some();
+    let memory = written.unwrap_or(Memory::NONE);
+    // The value made of a new image: a word that names a memory has a maker.
+    let of = if memory.is_named() {
+        "Self::of"
+    } else {
+        "Self"
+    };
     let entity = format!("{}.{}.{}", layout.name, unit.name, field.name);
     let name = snake(&field.name);
     let constant = &field.name;
@@ -1648,12 +1868,16 @@ fn render_field(
             &mut doc,
             format_args!(
                 " The address lies in {}.",
-                field
-                    .placement
-                    .iter()
-                    .map(|region| format!("[`{}`]", region_constant(region)))
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                if memory.is_named() {
+                    "the instance's memory".to_owned()
+                } else {
+                    field
+                        .placement
+                        .iter()
+                        .map(|region| format!("[`{}`]", region_constant(region)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
             ),
         );
     }
@@ -1685,13 +1909,13 @@ fn render_field(
                 output,
                 format_args!(
                     "    /// This value with `{0}` set to one.\n\
-                 pub const fn with_{name}(self) -> Self {{ Self({bit}::constant::<1>().place::<{low}>(self.0)) }}\n\n\
+                 pub const fn with_{name}(self) -> Self {{ {of}({bit}::constant::<1>().place::<{low}>(self.0)) }}\n\n\
                  /// This value with `{0}` cleared to zero.\n\
-                 pub const fn without_{name}(self) -> Self {{ Self({bit}::ZERO.place::<{low}>(self.0)) }}\n\n\
+                 pub const fn without_{name}(self) -> Self {{ {of}({bit}::ZERO.place::<{low}>(self.0)) }}\n\n\
                  /// This value with `{0}` one if `value`, zero otherwise.\n\
                  pub const fn with_{name}_assigned(self, value: bool) -> Self {{\n\
                  let bit = if value {{ {bit}::constant::<1>() }} else {{ {bit}::ZERO }};\n\
-                 Self(bit.place::<{low}>(self.0))\n\
+                 {of}(bit.place::<{low}>(self.0))\n\
                  }}\n",
                     field.name
                 ),
@@ -1734,11 +1958,11 @@ fn render_field(
                         "    /// Set a BLE pointer, preserving the other fields; reject an unencodable address.\n\
                     pub const fn with_{name}(self, value: {parameter}) -> Option<Self> {{\n\
                     let index = {index};\n\
-                    Some(Self({placed}))\n\
+                    Some({of}({placed}))\n\
                     }}\n\
                     /// Copy the encoded pointer from another word image, preserving every other bit.\n\
                     pub const fn with_{name}_from(self, image: Self) -> Self {{\n\
-                    Self({number}::field::<{low}>(image.0).place::<{low}>(self.0))\n\
+                    {of}({number}::field::<{low}>(image.0).place::<{low}>(self.0))\n\
                     }}\n"
                     ),
                 );
@@ -1747,7 +1971,7 @@ fn render_field(
                         output,
                         format_args!(
                             "    /// Clear the buffer pointer, preserving the other fields.\n\
-                        pub const fn without_{name}(self) -> Self {{ Self({number}::ZERO.place::<{low}>(self.0)) }}\n"
+                        pub const fn without_{name}(self) -> Self {{ {of}({number}::ZERO.place::<{low}>(self.0)) }}\n"
                         ),
                     );
                 }
@@ -1761,18 +1985,24 @@ fn render_field(
         if !builders {
             return;
         }
+        let used = memory.used;
+        let home = if memory.is_named() {
+            "oer_portable_memory_dma::"
+        } else {
+            ""
+        };
         let (parameter, image) = match &field.points_to {
             Some(target) => (
-                format!("Option<DmaRef<{}>>", camel(target)),
+                format!("Option<{home}DmaRef<{}{used}>>", camel(target)),
                 "match value { Some(reference) => reference.address().get(), None => 0 }",
             ),
-            None => ("DmaWindowAddress".to_owned(), "value.get()"),
+            None => (format!("{home}DmaWindowAddress{used}"), "value.get()"),
         };
         crate::line(
             output,
             format_args!(
                 "    /// This value with `{}` set to `value`.\n\
-             pub const fn with_{name}(self, value: {parameter}) -> Self {{ Self({image}) }}\n",
+             pub const fn with_{name}(self, value: {parameter}) -> Self {{ {of}({image}) }}\n",
                 field.name
             ),
         );
@@ -1823,9 +2053,9 @@ fn render_field(
     );
     if field.width == field_type_bits {
         let combined = if field.width == unit_bits {
-            "Self(value)".to_owned()
+            format!("{of}(value)")
         } else {
-            format!("Self({placed})")
+            format!("{of}({placed})")
         };
         crate::line(
             output,
@@ -1842,7 +2072,7 @@ fn render_field(
                 "    /// This value with `{}` set to `value`, a number of its {} bits.\n\
              pub const fn with_{name}(self, value: {field_number}) -> Self {{\n\
              let value = value.get();\n\
-             Self({placed})\n\
+             {of}({placed})\n\
              }}\n",
                 field.name, field.width
             ),
@@ -1853,7 +2083,7 @@ fn render_field(
                 "    /// This value with `{}` set to `VALUE`, checked at compile time.\n\
              pub const fn with_{name}_constant<const VALUE: {field_type}>(self) -> Self {{\n\
              let value = {field_number}::constant::<VALUE>().get();\n\
-             Self({placed})\n\
+             {of}({placed})\n\
              }}\n",
                 field.name
             ),
@@ -1946,11 +2176,11 @@ fn render_bytes(output: &mut String, layout: &MemoryLayout) {
                 unit,
                 field,
                 unit_type,
-                field.is_cpu_written(),
+                field.is_cpu_written().then_some(Memory::NONE),
             );
         }
         output.push_str("}\n\n");
-        render_layout_word(output, &value, unit_type);
+        render_layout_word(output, &value, unit_type, Memory::NONE);
     }
     if layout.units.iter().any(LayoutUnit::is_cpu_written) {
         render_bytes_mut(output, layout);
@@ -2059,11 +2289,12 @@ fn render_number(output: &mut String, layout: &MemoryLayout) {
 /// An image's word, read through `oer_portable_machine_mmio::LayoutWord`: probes and
 /// tests read it, the product does not (the root `clippy.toml` bans the
 /// method).
-fn render_layout_word(output: &mut String, value: &str, word: &str) {
+fn render_layout_word(output: &mut String, value: &str, word: &str, memory: Memory) {
+    let Memory { bound, used, .. } = memory;
     crate::line(
         output,
         format_args!(
-            "impl oer_portable_machine_mmio::LayoutWord for {value} {{\n\
+            "impl{bound} oer_portable_machine_mmio::LayoutWord for {value}{used} {{\n\
          type Word = {word};\n\n\
          #[inline]\nfn word(self) -> {word} {{ self.0 }}\n}}\n"
         ),

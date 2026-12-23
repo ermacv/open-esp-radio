@@ -160,7 +160,7 @@ fn a_field_carries_a_range_the_unit_states_and_the_field_holds() {
 }
 
 #[test]
-fn a_layout_cites_the_unit_s_sources_and_names_no_ram() {
+fn a_layout_cites_the_unit_s_sources_and_names_no_region_of_a_chip() {
     refused(
         "sources = [\"SRC\"]",
         "sources = [\"OTHER\"]",
@@ -168,13 +168,68 @@ fn a_layout_cites_the_unit_s_sources_and_names_no_ram() {
     );
     refused(
         "align = 4",
-        "align = 4\nplacement = [\"dma-window\"]",
-        "names a RAM region or an address in one",
+        "align = 4\nplacement = [\"psram\"]",
+        "names the RAM region psram, a chip's",
     );
     refused(
         "bits = \"7:0\"\nwriter = \"hardware\"",
-        "bits = \"31:0\"\nwriter = \"cpu\"\nplacement = [\"dma-window\"]",
-        "names a RAM region or an address in one",
+        "bits = \"31:0\"\nwriter = \"cpu\"\nplacement = [\"psram\"]",
+        "a typed address lies in the dma-window region only",
     );
     refused("size = 4", "size = 8", "do not cover the layout's size");
+}
+
+/// A register's address is of a layout of the unit's own, placed in the
+/// instance's memory.
+#[test]
+fn a_pointer_names_the_instance_s_memory_and_a_layout_placed_in_it() {
+    let pointing = |to: &str, placement: &str, source: &str| {
+        let text = TYPE.replace(
+            "carries = [\"PULSE_RECORD.CONTROL\"]",
+            &format!(
+                "pointer = {{ points-to = \"{to}\", placement = \"{placement}\", encoding = {{ width = 32, shift = 0 }}, sources = [\"{source}\"] }}"
+            ),
+        );
+        assert_ne!(text, TYPE);
+        let placed = RECORD.replace("align = 4", "align = 4\nplacement = [\"dma-window\"]");
+        let fs = files(Some(&placed));
+        fs.put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            text.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+        Unit::load(&fs, Path::new(DIRECTORY))
+    };
+    let unit = pointing("PULSE_RECORD", "dma-window", "SRC").expect("its own layout, placed");
+    assert!(unit.addresses_memory());
+    for (to, placement, source, why) in [
+        (
+            "OTHER",
+            "dma-window",
+            "SRC",
+            "it points to OTHER, no layout of the unit",
+        ),
+        (
+            "PULSE_RECORD",
+            "dma-window",
+            "OTHER",
+            "cites OTHER, no source of the unit",
+        ),
+        (
+            "PULSE_RECORD",
+            "psram",
+            "SRC",
+            "its address lies in psram, a chip's region",
+        ),
+    ] {
+        let error = pointing(to, placement, source).expect_err(why);
+        assert_eq!(error.entity, "PULSE.RECORD.VALUE");
+        assert!(error.reason.contains(why), "{error}");
+    }
+    // Neither pointer nor address: its instance names no memory.
+    assert!(
+        !load(Some(RECORD))
+            .expect("the unit loads")
+            .addresses_memory()
+    );
 }

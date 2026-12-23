@@ -29,8 +29,8 @@ offset from the block's base; its file's format is the register model's
 ([block type file](../model/README.md#block-type-file-schema--3)). What a
 chip adds comes in as values: the numbers its facts give a symbol are in
 the text before `BlockType::read`, the dictionaries its types share are
-`Definitions`, and the RAM regions and the layouts' ranges a field names are
-`TypePlan::new`'s arguments. The render gives a register's module and the
+`Definitions`, and the memory its addresses lie in and the layouts' ranges a
+field names are `TypePlan::new`'s arguments. The render gives a register's module and the
 accessors of an owner's words, and an owner's type (`mmio::owner`): a part
 of a chip's policy and a division of a unit alike. Four access forms no field
 accessor expresses (`mmio::forms`) are the same in both: an interrupt snapshot,
@@ -75,15 +75,22 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
   format of the register model's
   ([memory layouts](../model/README.md)); every file there is one, no list
   names them. They render as the module `layouts` of the unit's registers. A
-  field's `carries` names a range of the unit's own layouts. A layout with a
-  `placement`, and one with an address in it, is refused: a RAM region is a
-  chip's;
+  field's `carries` names a range of the unit's own layouts. The one memory a
+  unit names is its instance's, `dma-window`: the `placement` of a layout, of an
+  address in it and of a register's `pointer`, whose target is a layout of the
+  unit placed there. A chip's region, and an index of a chip's memory in place
+  of an address, are refused;
 - `sources.toml`, what these cite.
 
 The render gives the registers, a type a division, generic over the place of
 its instance, and `Outputs`, a trait of the instance with a constant an
 output: a handler's division has its interrupt source only at an instance
-that gives them. Divisions that split a word are divided from one block
+that gives them. What
+holds an address names its memory by a parameter `M`: a layout placed for one, its
+words that hold one, and the writer of a register that takes one or its high bits,
+whose accessor asks that the placement reaches `M` (`Reaches` of
+`oer-portable-machine-mmio`). The high bits are the start of `M`'s range, and the
+build refuses a memory they do not cover. Divisions that split a word are divided from one block
 (`<unit>_divide`); a unit has at most one such set.
 
 This crate reads no file of a chip and depends on no `build/chip` crate.

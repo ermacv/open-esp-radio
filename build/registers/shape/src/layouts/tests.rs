@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use oer_os_files::Memory;
 
-use super::{LayoutKind, MemoryLayout};
+use super::{LayoutKind, MemoryLayout, Reach};
 
 /// A reviewed two-word node: a control word with a flag, an opaque bit and
 /// a length, and a link to the next node.
@@ -179,6 +179,14 @@ fn prefix_reviewed() -> String {
     text
 }
 
+/// The layouts as a chip with `regions` renders them.
+fn render(
+    layouts: &[MemoryLayout],
+    regions: &BTreeMap<String, (u64, u64)>,
+) -> super::Result<String> {
+    super::render(layouts, Reach::Chip(regions))
+}
+
 /// The layouts `files` (name, text), parsed and checked as a chip root
 /// includes them.
 struct Loaded(Vec<MemoryLayout>);
@@ -263,7 +271,7 @@ fn a_positional_review_keeps_a_field_opaque_without_claiming_its_meaning() {
         review.completeness,
         Some(oer_build_registers_evidence::FactCompleteness::Unknown)
     );
-    let rust = super::render(model.layouts(), &regions()).expect("render positional review");
+    let rust = render(model.layouts(), &regions()).expect("render positional review");
     assert!(rust.contains("Opaque: meaning not established."));
 }
 
@@ -451,7 +459,7 @@ fn regions() -> BTreeMap<String, (u64, u64)> {
 #[test]
 fn a_word_layout_renders_cells_values_and_its_placement() {
     let model = load(&[("node.toml", NODE)]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     for item in [
         "pub mod layouts {",
         "pub const DMA_WINDOW: core::ops::Range<u32> = 0x30000000..0x30080000;",
@@ -493,7 +501,7 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
 fn a_byte_layout_renders_a_fixed_size_decoder() {
     let prefix = prefix_reviewed();
     let model = load(&[("prefix.toml", &prefix)]).unwrap();
-    let rust = super::render(model.layouts(), &BTreeMap::new()).unwrap();
+    let rust = render(model.layouts(), &BTreeMap::new()).unwrap();
     for item in [
         "pub struct Prefix<'a> {\nbytes: &'a [u8; 8],",
         "pub const fn new(bytes: &'a [u8; 8]) -> Self",
@@ -527,7 +535,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
         text += &named_review(entity);
     }
     let model = load(&[("prefix.toml", &text)]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     for item in [
         "pub struct HeadMut<'a> {\nbytes: &'a mut [u8; 8],",
         "pub fn set_flags(&mut self, value: HeadFlags)",
@@ -579,7 +587,7 @@ fn code_reviewed() -> String {
 #[test]
 fn a_cpu_number_renders_its_split_alone() {
     let model = load(&[("code.toml", &code_reviewed())]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     for item in [
         "pub struct Code {",
         "pub low: oer_portable_values_bounded::bits::U8<3>,",
@@ -624,7 +632,7 @@ fn the_cpu_number_mark_is_refused_on_what_the_hardware_touches() {
 #[test]
 fn rendering_needs_every_named_region() {
     let model = load(&[("node.toml", NODE)]).unwrap();
-    let message = super::render(model.layouts(), &BTreeMap::new())
+    let message = render(model.layouts(), &BTreeMap::new())
         .unwrap_err()
         .to_string();
     assert!(
@@ -635,7 +643,7 @@ fn rendering_needs_every_named_region() {
 
 #[test]
 fn a_model_without_layouts_or_a_dma_region_renders_nothing() {
-    assert_eq!(super::render(&[], &BTreeMap::new()).unwrap(), "");
+    assert_eq!(render(&[], &BTreeMap::new()).unwrap(), "");
 }
 
 fn twin() -> String {
@@ -736,7 +744,7 @@ fields = []
     assert_eq!((layout.size, layout.align), (4, 4));
     assert_eq!(layout.units.len(), 1);
     assert!(layout.units[0].fields.is_empty());
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     assert!(rust.contains("pub struct EmptyWord0000Opaque(pub(crate) u32)"));
     assert!(!rust.contains("with_bits_0_31_opaque"));
     assert!(
@@ -928,8 +936,8 @@ fn default_resolution_preserves_rendered_layout_output() {
     let compact = load(&[("node.toml", &compact)]).expect("a valid layout review fixture");
     let regions = BTreeMap::from([("dma-window".to_owned(), (0x2000, 0x4000))]);
     assert_eq!(
-        super::render(original.layouts(), &regions).expect("a valid layout review fixture"),
-        super::render(compact.layouts(), &regions).expect("a valid layout review fixture")
+        render(original.layouts(), &regions).expect("a valid layout review fixture"),
+        render(compact.layouts(), &regions).expect("a valid layout review fixture")
     );
 }
 
@@ -940,7 +948,7 @@ fn layout_field_values_and_geometry_follow_the_field() {
         "name = \"LENGTH\"\nvalues = [{ name = \"SHORT\", value = 3 }]",
     );
     let model = load(&[("node.toml", &text)]).expect("named layout field");
-    let rust = super::render(model.layouts(), &regions()).expect("layout values render");
+    let rust = render(model.layouts(), &regions()).expect("layout values render");
     assert!(rust.contains("pub const LENGTH_SHORT: u16 = 3;"));
     assert!(rust.contains("pub const LENGTH_WIDTH: u32 = 14;"));
     assert!(rust.contains("pub const LENGTH_MAX: u32 = 0x3fff;"));
@@ -960,7 +968,7 @@ fn layout_field_values_and_geometry_follow_the_field() {
 fn a_layout_field_is_read_from_its_own_start() {
     // A 14-bit length at bit 14 of a 32-bit unit: cut there into its u16.
     let model = load(&[("node.toml", NODE)]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     assert!(
         rust.contains(
             "pub const fn length(self) -> u16 { oer_portable_values_bounded::bits::U16::<14>::field_u32::<14>(self.0).get() }"
@@ -970,7 +978,7 @@ fn a_layout_field_is_read_from_its_own_start() {
     // A 20-bit length at bit 8: its raw type is the unit's, cut there.
     let wide = node_with("bits = \"27:14\"", "bits = \"27:8\"");
     let model = load(&[("node.toml", &wide)]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     assert!(
         rust.contains(
             "pub const fn length(self) -> u32 { oer_portable_values_bounded::bits::U32::<20>::field::<8>(self.0).get() }"
@@ -986,7 +994,7 @@ fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
         "fields = [{ name = \"ADDRESS\", bits = \"31:12\", writer = \"cpu\", points-to = \"NODE\", encoding = \"ble-compressed\" }]",
     );
     let model = load(&[("node.toml", &node)]).unwrap();
-    let rust = super::render(model.layouts(), &regions()).unwrap();
+    let rust = render(model.layouts(), &regions()).unwrap();
     for item in [
         // The word index is the field's twenty bits from bit 12.
         "pub const fn address(self) -> u32 { oer_portable_values_bounded::bits::U32::<20>::field::<12>(self.0).get() }",
@@ -1006,10 +1014,10 @@ fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
     // no index names.
     for (start, end) in [(0x3010_0000, 0x3018_0000), (0x3000_0000, 0x3040_0001)] {
         let regions = BTreeMap::from([("dma-window".to_owned(), (start, end))]);
-        assert!(super::render(model.layouts(), &regions).is_err());
+        assert!(render(model.layouts(), &regions).is_err());
     }
     let whole = BTreeMap::from([("dma-window".to_owned(), (0x3000_0000, 0x3040_0000))]);
-    assert!(super::render(model.layouts(), &whole).is_ok());
+    assert!(render(model.layouts(), &whole).is_ok());
 }
 
 /// The S31's layouts with the BLE pointer of the fixture, each placed as

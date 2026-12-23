@@ -21,11 +21,19 @@ pub(super) fn check(
             path: &block.path,
             ..context
         };
+        // A unit's pointers point to its own layouts, and cite its own sources,
+        // which it has checked.
+        let unit = units.get(block.name());
+        let layouts = unit.map_or(layouts, |placed| placed.unit.layouts());
         // The fixed address prefix each high field supplies, by field.
         let mut prefixes = BTreeMap::new();
         for (key, register) in &block.templates {
             for field in &register.fields {
-                if field.pointer.is_some() {
+                if let Some(pointer) = &field.pointer {
+                    if unit.is_none() {
+                        let entity = format!("{}.{key}.{}", block.name(), field.name);
+                        context.sources(&entity, &pointer.sources)?;
+                    }
                     check_pointer(context, block, key, field, layouts, regions, &mut prefixes)?;
                 }
             }
@@ -53,7 +61,6 @@ fn check_pointer<'b>(
     };
     let entity = format!("{}.{key}.{}", block.name(), field.name);
     let fail = |reason: String| refused(context, &entity, mmio::ErrorKind::Pointer(reason));
-    context.sources(&entity, &pointer.sources)?;
     if !matches!(
         field.class,
         FieldClass::Plain | FieldClass::WriteOnly | FieldClass::ReadOnly
