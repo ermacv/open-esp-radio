@@ -3,10 +3,11 @@
 //! command on the boot hart's thread context.
 
 use oer_hil_services_ecc_facts::{self as service, Request};
-use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_ports_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
+use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -18,13 +19,12 @@ use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterru
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_family_platform_executor::Executor;
 
 use crate::bench::{Bench, Crypto};
 use crate::usb;
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; }
@@ -68,9 +68,8 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         InterruptTable,
         board::BootstrapPsram,
         |hardware| {
-            let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
-                hardware.reset_cause,
-            );
+            let reset_causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             (
                 hardware.aes,
                 hardware.ecc,

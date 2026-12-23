@@ -1,0 +1,38 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish.workspace = true
+description = "The ESP32-S31 Wi-Fi port: its receive side over the HAL's ring (the keeper as a level's task, the queues it serves, the port's start and stop and the indication) and its transmit device over the MAC's queues"
+readme = "README.md"
+
+[dependencies]
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
+oer-soc-espressif-family-radio-ieee80211-receive-list = { workspace = true }
+oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table" }
+oer-soc-espressif-family-contracts-platform = { path = "../../../../family/contracts/platform" }
+oer-portable-memory-hot = { path = "../../../../../../portable/memory/hot" }
+oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
+oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
+oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
+oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }
+oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
+oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../family/radio/ieee80211/transmit-book" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
+oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
+
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table", features = ["test-support"] }
+oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv", features = ["test-support"] }
+
+[lints]
+workspace = true

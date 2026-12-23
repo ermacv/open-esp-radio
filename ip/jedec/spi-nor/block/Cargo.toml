@@ -11,8 +11,8 @@ readme = "README.md"
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
-oer-portable-values-byte-registers = { path = "../../../../portable/values/byte-registers" }
-oer-portable-ports-command-port = { path = "../../../../portable/ports/command-port" }
+oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
 
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }

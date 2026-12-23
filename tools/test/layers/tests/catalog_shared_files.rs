@@ -18,7 +18,7 @@ use std::{
 };
 
 use oer_build_image_build::esp_idf::catalog;
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 
 /// `path` with its `.` and `..` resolved by its names alone.
 fn normal(path: &Path) -> PathBuf {

@@ -114,7 +114,7 @@ pub(super) fn baseband<T, R, O>(
     request: ChannelRequest,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {
@@ -167,7 +167,7 @@ pub(super) fn transmit<T, R>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let (results, record) = state.tx_results_and_record();
@@ -219,7 +219,7 @@ pub(super) fn receive<T, R>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
@@ -289,7 +289,7 @@ pub(super) fn channel<T, R, O>(
     request: ChannelRequest,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {

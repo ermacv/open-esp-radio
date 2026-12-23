@@ -15,10 +15,10 @@ use core::task::{Context, Poll};
 
 use crate::boundary::{Bell, Queue, Receiver, Sender};
 use embassy_futures::select::select4;
+use oer_protocols_network_contracts_ethernet::{EthernetFrame, FrameLengthError};
 use oer_protocols_network_core::{
     Arrival, Datagram, GROUPS, LentDatagram, Loan, Loans, Remote, Undelivered,
 };
-use oer_protocols_network_port::{EthernetFrame, FrameLengthError};
 
 use super::{Socket, SocketClosed, SocketLanes, lanes};
 
@@ -372,10 +372,12 @@ mod tests {
     use std::vec::Vec;
 
     use oer_protocols_ieee802_wire::{EtherType, Eui48};
+    use oer_protocols_network_contracts_ethernet::{
+        EthernetFrame, EthernetFrameView, FrameLengthError,
+    };
     use oer_protocols_network_core::{
         Arrival, BlockPlace, Brand, Datagram, NetworkClaim, Pool, Remote, claim, with_local_network,
     };
-    use oer_protocols_network_port::{EthernetFrame, EthernetFrameView, FrameLengthError};
     use oer_protocols_network_wire::address::Ipv4Address;
 
     use super::{LendingLanes, LendingSocket, LentDatagram, LentEnd, Received, lending_lanes};

@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 // Exact lexical counts, including tests: remove or reduce an entry when its
@@ -39,7 +39,7 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     // The handler cell, moved from the memory core to the interrupt
     // table: the cell hands its value to the handler's context.
     (
-        "soc/espressif/family/platform/interrupt-table/src/handler_cell.rs",
+        "soc/espressif/family/interrupt-table/src/handler_cell.rs",
         2,
     ),
 ];
@@ -203,9 +203,9 @@ fn a_new_crate_with_unsafe_sync_is_rejected_even_below_the_unsafe_boundary() {
 
 #[test]
 fn exception_counts_must_match_including_removed_files_and_zero_entries() {
-    let file = "soc/espressif/family/platform/interrupt-table/src/signal.rs";
+    let file = "soc/espressif/family/interrupt-table/src/signal.rs";
     let fs = fixture(
-        "soc/espressif/family/platform/interrupt-table",
+        "soc/espressif/family/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {}",
     );
@@ -239,9 +239,9 @@ fn exception_counts_must_match_including_removed_files_and_zero_entries() {
 
 #[test]
 fn an_exception_does_not_allow_more_impls_or_another_file() {
-    let file = "soc/espressif/family/platform/interrupt-table/src/signal.rs";
+    let file = "soc/espressif/family/interrupt-table/src/signal.rs";
     let fs = fixture(
-        "soc/espressif/family/platform/interrupt-table",
+        "soc/espressif/family/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {} unsafe impl Send for Cell {}",
     );
@@ -253,7 +253,7 @@ fn an_exception_does_not_allow_more_impls_or_another_file() {
     );
     fs.rename(
         &Path::new(TREE).join(file),
-        &Path::new(TREE).join("soc/espressif/family/platform/interrupt-table/src/other.rs"),
+        &Path::new(TREE).join("soc/espressif/family/interrupt-table/src/other.rs"),
     )
     .expect("move source");
     assert_eq!(violations(&fs, Path::new(TREE), &[(file, 2)]).len(), 2);

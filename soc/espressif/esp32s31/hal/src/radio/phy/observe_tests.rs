@@ -3,7 +3,7 @@
 
 use core::cell::Cell;
 
-use oer_tools_test_journal::{Answers, Direction, JournalLog, Read, Write};
+use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
 use crate::radio::phy::{baseband, rx_dco};

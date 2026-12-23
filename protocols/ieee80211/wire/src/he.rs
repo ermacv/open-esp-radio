@@ -873,8 +873,8 @@ impl HeTxopDurationRtsThreshold {
     }
 
     /// The span of the domain `D` the threshold lasts: at most 1022 * 32 µs.
-    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
-        oer_portable_values_time::DomainDuration::from_micros(
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        oer_portable_time_values::DomainDuration::from_micros(
             (self.0.get() as u64).wrapping_mul(32),
         )
     }

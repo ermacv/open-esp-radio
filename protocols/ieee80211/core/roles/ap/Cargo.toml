@@ -9,9 +9,9 @@ description = "Executor- and chip-independent Wi-Fi access-point control plane"
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
-oer-portable-crypto-engine = { path = "../../../../../portable/crypto/engine" }
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn" }

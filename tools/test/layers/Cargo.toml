@@ -15,10 +15,10 @@ cargo-platform = { workspace = true }
 # (`image_critical_section`, `catalog_shared_files`).
 oer-build-image-build = { path = "../../../build/image/build" }
 oer-build-chip-profile = { path = "../../../build/chip/profile" }
-oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 # The register model, for the committed S31 model
 # (`esp32s31_register_model`).
-oer-build-registers-contracts = { path = "../../../build/registers/contracts" }
+oer-build-registers-evidence = { path = "../../../build/registers/evidence" }
 oer-build-registers-model = { path = "../../../build/registers/model" }
 oer-build-registers-shape = { path = "../../../build/registers/shape" }
 proc-macro2 = { workspace = true, features = ["span-locations"] }

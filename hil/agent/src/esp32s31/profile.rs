@@ -2,11 +2,11 @@
 //! (`oer-hil-services-profile`, `profile/sampler`).
 
 use oer_hil_services_profile::sampler::{Account, End, Sampler as Service, Served, Tick};
-use oer_portable_values_time::Duration;
-use oer_soc_espressif_esp32s31_platform_runtime::sampler::{
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::sampler::{
     self as chip, Idle, Opened, Period, Runs, SamplerTimer, Timer,
 };
-use oer_soc_espressif_family_platform_interrupt_table::Entry;
+use oer_soc_espressif_family_interrupt_table::Entry;
 
 /// The chip's sampler on the timer `T`, bound to the table's entry `I`, with
 /// room for `N` ticks.

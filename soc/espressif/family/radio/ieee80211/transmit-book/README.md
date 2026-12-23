@@ -11,7 +11,7 @@ categories may share one, and the queues of a category share its. A list costs
 three octets.
 
 The book implements the engine's side of the port contract
-([`TxPort`](../../../../../../protocols/ieee80211/contracts/port/README.md)):
+([`TxPort`](../../../../../../protocols/ieee80211/contracts/lower-mac/README.md)):
 
 - **lay** takes the free list's head, lets the producer write the frame
   through the device (with its interface's link) and links it at its

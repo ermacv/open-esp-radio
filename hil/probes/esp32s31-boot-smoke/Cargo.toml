@@ -14,14 +14,14 @@ oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
-oer-soc-espressif-esp32s31-platform-runtime = { path = "../../../soc/espressif/esp32s31/platform/runtime" }
+oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
-oer-portable-values-time = { path = "../../../portable/values/time" }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
+oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
-oer-portable-crypto-engine = { path = "../../../portable/crypto/engine" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 
 [build-dependencies]
 oer-build-chip-render = { path = "../../../build/chip/render" }
@@ -44,4 +44,4 @@ runtime = { firmware = 4 }
 bootstrap = { unnamed = 2 }
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

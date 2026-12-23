@@ -1,8 +1,8 @@
 use super::*;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_boot::wait::{BootBudget, WaitFailure};
-use oer_soc_espressif_family_platform_layout::{Region, stage_two};
-use oer_tools_test_time_virtual::VirtualClock;
+use oer_soc_espressif_family_contracts_layout::{Region, stage_two};
 use std::vec::Vec;
 
 /// A second of boot budget below a watchdog of two.

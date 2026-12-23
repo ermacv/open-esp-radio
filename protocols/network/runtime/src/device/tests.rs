@@ -8,7 +8,7 @@ use std::vec::Vec;
 
 use core::task::{Context, Poll, Waker};
 
-use oer_protocols_network_port::{
+use oer_protocols_network_contracts_ethernet::{
     CopyReason, EthernetFrameView, FrameLengthError, FrameMeta, FramePort, FrameSource,
     FrameStorage, Holding, Keep, LentFrame, LinkSnapshot, LinkState, NetDevice, OwnedTransmit,
     PortRefusal, PortWakes, ReceivedFrame, StorageAdvanceRefused, Taken, Unpublished, WorkLeft,
@@ -199,7 +199,7 @@ impl OwnedTransmit for Transmit {
     fn publish<E>(
         &mut self,
         meta: FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
+        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
     ) -> Result<u32, Unpublished<PortRefusal, E>> {
         if self.switches.has(TransmitSwitch::Down) {
             return Err(Unpublished::Port(PortRefusal::LinkDown));
@@ -211,8 +211,10 @@ impl OwnedTransmit for Transmit {
             return Err(Unpublished::Port(PortRefusal::BadFrame));
         }
         let mut bytes = std::vec![0; meta.length];
-        fill(&mut oer_protocols_network_port::Slot::new(&mut bytes, None))
-            .map_err(Unpublished::Fill)?;
+        fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
+            &mut bytes, None,
+        ))
+        .map_err(Unpublished::Fill)?;
         self.free -= 1;
         self.tickets += 1;
         self.sent.push(bytes);
@@ -274,7 +276,7 @@ const fn meta(length: usize) -> FrameMeta {
 #[derive(Debug, Eq, PartialEq)]
 struct Declined;
 
-fn octets(slot: &mut oer_protocols_network_port::Slot<'_>) -> Result<(), Declined> {
+fn octets(slot: &mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), Declined> {
     slot.open().0.fill(7);
     Ok(())
 }
@@ -282,7 +284,7 @@ fn octets(slot: &mut oer_protocols_network_port::Slot<'_>) -> Result<(), Decline
 /// A fill no port may call.
 fn unreachable_fill(
     why: &'static str,
-) -> impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), Declined> {
+) -> impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), Declined> {
     move |_| panic!("{why}")
 }
 

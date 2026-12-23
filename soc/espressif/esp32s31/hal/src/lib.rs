@@ -78,5 +78,5 @@ pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 pub use oer_soc_espressif_esp32s31_pac::layouts;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_layout::section;
+pub use oer_soc_espressif_family_contracts_layout::section;
 pub mod peripherals;

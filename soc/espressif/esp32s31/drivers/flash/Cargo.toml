@@ -17,20 +17,20 @@ oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-ip-jedec-spi-nor-block = { path = "../../../../../ip/jedec/spi-nor/block" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
-oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
-oer-portable-ports-command-port = { path = "../../../../../portable/ports/command-port" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-bus-contracts-command-port = { path = "../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-model = { path = "../../ip/spi1-mem-c/model" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
-oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
+oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]
 workspace = true

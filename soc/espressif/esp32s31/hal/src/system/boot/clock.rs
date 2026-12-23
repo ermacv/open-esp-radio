@@ -2,7 +2,7 @@
 //! CPU's rates and the runtime's reader of the CPU clock. The clock words
 //! themselves are the ip crates' devices.
 
-use oer_portable_values_byte_registers::FieldValue;
+use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;

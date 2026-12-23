@@ -30,8 +30,8 @@ use core::num::NonZeroU64;
 use zeroize::Zeroizing;
 
 use super::{ConstantTimeEq, Eui48, Zeroize, ZeroizeOnDrop, hmac_sha256};
-use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::sae::SAE_ANTI_CLOGGING_TOKEN_LEN;
 
 /// How long a period of the tokens lasts.

@@ -11,7 +11,7 @@
 //! levels it forces) the front end passes them by name. PBUS's modem
 //! enables are a model of their own region.
 
-use oer_tools_test_journal::{Answers, Read, Region, Write, offset};
+use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
 
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 use crate::regions;
@@ -221,10 +221,10 @@ impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
 mod tests {
     use core::cell::Cell;
 
+    use oer_portable_machine_model::{Answers, Read, Region, Width, Write};
     use oer_soc_espressif_esp32s31_pac::{
         fe::estimator_control, modem_syscon::wifi_bb_cfg, pmu::imm_hp_ck_power_0,
     };
-    use oer_tools_test_journal::{Answers, Read, Region, Width, Write};
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
     use crate::host_idle::HostIdle;
@@ -252,7 +252,7 @@ mod tests {
             width: Width::Word,
             value: u32::MAX,
             word: u32::MAX,
-            now: oer_tools_test_journal::RunInstant::EPOCH,
+            now: oer_portable_machine_model::RunInstant::EPOCH,
         }
     }
 

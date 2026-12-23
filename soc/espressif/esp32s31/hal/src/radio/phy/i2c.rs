@@ -102,7 +102,7 @@ const CALIBRATION_LOW: u8 = 2;
 ///
 /// A bus wait ran out: the byte it stopped at; the bytes before it were
 /// written.
-pub fn run_bluetooth_tx_power_control<W: oer_portable_ports_settle::Wait>(
+pub fn run_bluetooth_tx_power_control<W: oer_portable_time_contracts_settle::Wait>(
     registers: &mut impl SharedPhyAccess,
     operation: BluetoothTxPowerControlOperation,
     wait: W,
@@ -126,7 +126,7 @@ pub fn run_bluetooth_tx_power_control<W: oer_portable_ports_settle::Wait>(
 
 /// The four bytes in the vendor's order: both low bytes whole, then each
 /// high byte read and `high` placed into it.
-fn write_bluetooth_tx_power_control<P: Placement, W: oer_portable_ports_settle::Wait>(
+fn write_bluetooth_tx_power_control<P: Placement, W: oer_portable_time_contracts_settle::Wait>(
     master: &mut analog_bus::Master<'_, P>,
     low: u8,
     high: Placed,

@@ -267,12 +267,13 @@ const fn exit_pbus_transaction(index: u8) -> ForceTest {
 }
 
 /// The 2 µs before each comparator measurement.
-const COMPARATOR_SETTLE: oer_portable_ports_settle::SettleLimit = crate::wait::SETTLE_TWO_MICROS;
+const COMPARATOR_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    crate::wait::SETTLE_TWO_MICROS;
 /// The 5 µs between the tone's paths and its stop control.
 const TONE_STOP_MICROS: u64 = 5;
-const TONE_STOP_SETTLE: oer_portable_ports_settle::SettleLimit =
-    match oer_portable_ports_settle::SettleLimit::new(
-        oer_portable_values_time::Duration::from_micros(TONE_STOP_MICROS),
+const TONE_STOP_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    match oer_portable_time_contracts_settle::SettleLimit::new(
+        oer_portable_time_values::Duration::from_micros(TONE_STOP_MICROS),
     ) {
         Some(limit) => limit,
         None => panic!("the tone's stop settle lies within the longest a settle may wait"),
@@ -284,12 +285,12 @@ const TONE_STOP_SETTLE: oer_portable_ports_settle::SettleLimit =
 /// observation settle, its two final force tests and its tone's 5 µs; the
 /// exit's seven force tests and the work mode's two settles.
 #[cfg(test)]
-pub(crate) const TX_DC_BOUND: oer_portable_values_time::Duration = {
+pub(crate) const TX_DC_BOUND: oer_portable_time_values::Duration = {
     let force = crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
     let iteration = 2 * force + 2 + crate::wait::poll::OBSERVATION_MICROS;
     let gain =
         3 * force + PHY_TX_DC_ITERATION_COUNT as u64 * iteration + 2 * force + TONE_STOP_MICROS;
-    oer_portable_values_time::Duration::from_micros(
+    oer_portable_time_values::Duration::from_micros(
         ENTER_PBUS_COUNT as u64 * force
             + PHY_TX_DC_GAIN_COUNT as u64 * gain
             + EXIT_PBUS_COUNT as u64 * force
@@ -310,7 +311,7 @@ struct Entered<'a, K: ?Sized, R> {
 }
 
 impl<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, K, R>
 {
@@ -373,7 +374,7 @@ struct Exiting<'a, K: ?Sized, R> {
 }
 
 impl<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
@@ -417,7 +418,7 @@ struct Tone<'a, K: ?Sized, R> {
 }
 
 impl<
-    K: oer_portable_ports_settle::SettleCounter + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, K, R>
 {
@@ -458,7 +459,9 @@ impl<K: ?Sized, R> Tone<'_, K, R> {
 ///
 /// [`crate::fault::PhyFault`]: no read saw ready; the record
 /// keeps `site`.
-fn await_ready<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn await_ready<
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
@@ -500,7 +503,10 @@ fn await_ready<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTa
 /// [`crate::fault::PhyFault`]: a force test ran out, the record
 /// keeping its command and `site`; [`crate::fault::PhyFault`]:
 /// the comparators never reported ready, the record keeping `site`.
-pub fn tx_dc<'a, K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub fn tx_dc<
+    'a,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     mode: PhyTxDcMode,

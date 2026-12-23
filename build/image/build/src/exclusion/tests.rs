@@ -1,10 +1,10 @@
 use super::*;
-use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+use oer_os_files::{Errno, Fault, Memory, Operation};
 use std::{cell::Cell, rc::Rc};
 
 /// A build's hold in a test: it holds nothing of the host and counts its
 /// releases. The kernel's exclusion of a [`FileLock`] is held by
-/// `oer-tools-os-process`'s lock tests.
+/// `oer-os-process`'s lock tests.
 pub(crate) struct Held(Rc<Cell<u32>>);
 
 impl sealed::Sealed for Held {}

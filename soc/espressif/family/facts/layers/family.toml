@@ -30,13 +30,13 @@ observed-functions = [
 
 # The interrupt contract the interrupt-stack check reads: the staged runtime
 # (soc/espressif/family/platform/runtime) installs these vectors and stacks; the
-# symbols are the interrupt table's (soc/espressif/family/platform/interrupt-table) and the staged
+# symbols are the interrupt table's (soc/espressif/family/interrupt-table) and the staged
 # runtime's (soc/espressif/family/platform/runtime stacks.rs). A chip adds its harts
 # and their guards.
 [interrupts]
 table-symbol = "__OER_INTERRUPT_TABLE"
-# `oer_soc_espressif_family_platform_interrupt_table::Binding`: source u16 at 0, CPU line u8 at 2, level
-# u8 at 3, class u8 at 4 (`oer_soc_espressif_family_platform_interrupt_table::Class`), hart u8 at 5,
+# `oer_soc_espressif_family_interrupt_table::Binding`: source u16 at 0, CPU line u8 at 2, level
+# u8 at 3, class u8 at 4 (`oer_soc_espressif_family_interrupt_table::Class`), hart u8 at 5,
 # handler word at 8; fields as [offset, bytes].
 table-entry-bytes = 12
 table-source = [0, 2]
@@ -46,7 +46,7 @@ table-class = [4, 1]
 table-core = [5, 1]
 table-handler = 8
 # The image's level tasks (`Class::LevelTask`, class byte 4), a table of
-# their own (`oer_soc_espressif_family_platform_interrupt_table::TaskBinding`): line
+# their own (`oer_soc_espressif_family_interrupt_table::TaskBinding`): line
 # u8 at 0, level u8 at 1, hart u8 at 2, handler word at 4. A task has no
 # source, so no element of the source table carries class 4; its table is
 # its class.
@@ -104,7 +104,7 @@ level-bits = 3
 # bits, equal-level lines arbitrate by descending ID, without peer preemption.
 tie-break = "highest-line"
 # Routes and line levels are written through the interrupt table's router
-# (soc/espressif/family/platform/interrupt-table) by the chip's controller, whose writer
+# (soc/espressif/family/interrupt-table) by the chip's controller, whose writer
 # functions this list names with the contexts they may run in.
 level-writers = []
 
@@ -349,7 +349,7 @@ access = "rw"
 absent = ["cached"]
 consumer = "strict code reads and writes it with the cache off or missing"
 
-# Hot code (`oer-portable-machine-hot`) runs from memory no cache miss slows.
+# Hot code (`oer-portable-memory-hot`) runs from memory no cache miss slows.
 [[link.requirements]]
 name = "hot-code"
 access = "rx"
@@ -421,8 +421,8 @@ after = ".critical.bss"
 name = ".strict.bss"
 carries = "strict-zeroed"
 
-# SOURCE: the name `.hot.<N>.text.*` is oer-portable-machine-hot's: `#[hot(N)]` writes
-# it (portable/machine/hot/src/lib.rs, its contract), and no chip's row names it for
+# SOURCE: the name `.hot.<N>.text.*` is oer-portable-memory-hot's: `#[hot(N)]` writes
+# it (portable/memory/hot/src/lib.rs, its contract), and no chip's row names it for
 # the code. These rows follow it.
 [[link.inserts]]
 after = ".hot.text"
@@ -541,7 +541,7 @@ span = "isr"
 region = "sram"
 requires = "strict-code"
 
-# Hot code: a function marked `#[hot(N)]` (oer-portable-machine-hot) has an input
+# Hot code: a function marked `#[hot(N)]` (oer-portable-memory-hot) has an input
 # section of its own, `.hot.<N>.text.*`. The image linker inserts an output
 # section `.hot.<N>.text` a level the image takes between these two; the
 # levels it does not take fall into `.text`.
@@ -895,7 +895,7 @@ stack-swap = [
 ]
 
 # The staged boot's host contract: the stage-two header the image pipeline
-# packs (soc/espressif/family/platform/layout stage_two.rs). The input sections the
+# packs (soc/espressif/family/contracts/layout stage_two.rs). The input sections the
 # runtime linker script zeroes, which the image linker refuses initialized
 # bytes in, are `[[sections]]`' (`zeroed-inputs`, derived).
 [staged]

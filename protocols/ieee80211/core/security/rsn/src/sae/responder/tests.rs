@@ -16,7 +16,7 @@ use super::super::whole::{
     SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, engine_scalar,
 };
 use super::*;
-use oer_portable_crypto_engine::random::RandomRefused;
+use oer_portable_crypto_contracts_engine::random::RandomRefused;
 
 const SSID: &[u8] = b"byteme";
 const PASSWORD: &[u8] = b"mekmitasdigoat";
@@ -667,7 +667,9 @@ fn a_bad_commit_costs_a_comparison_or_one_check_and_is_told_why() {
 /// product: the shared secret would be infinity.
 #[test]
 fn an_element_that_makes_the_secret_infinity_is_a_bad_point() {
-    use oer_portable_crypto_engine::curve::{FieldElement, Multiply, Point, Request, Scalar, Step};
+    use oer_portable_crypto_contracts_engine::curve::{
+        FieldElement, Multiply, Point, Request, Scalar, Step,
+    };
     struct Times<'s>(&'s Scalar, &'s Point);
     impl Step for Times<'_> {
         type Kind = Multiply;

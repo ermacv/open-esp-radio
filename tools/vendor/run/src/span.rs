@@ -13,9 +13,9 @@
 use core::ops::Range;
 use oer_portable_values_address_space::Offset;
 
+use oer_analysis_journal_run::planes::{Mark, Planed, Time, Viewed};
+use oer_portable_machine_model::{Direction, Entry, Region};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_tools_test_journal::{Direction, Entry, Region};
-use oer_tools_vendor_journal_run::planes::{Mark, Planed, Time, Viewed};
 
 /// The device models' analog registers written behind the bus, each with
 /// its last byte, as a span's edge takes them.

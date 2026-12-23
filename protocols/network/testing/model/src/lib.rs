@@ -19,9 +19,9 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
-use oer_protocols_network_port::{
+use oer_protocols_network_contracts_ethernet::{
     EthernetFrameView, FramePort, FrameSource, PortWakes, Unpublished,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -461,14 +461,14 @@ impl FramePort for Medium {
     type Refusal = NoRoom;
     type Ticket = Ticket;
 
-    fn leaves(NoRoom: &NoRoom) -> oer_protocols_network_port::WorkLeft {
-        oer_protocols_network_port::WorkLeft::Waits
+    fn leaves(NoRoom: &NoRoom) -> oer_protocols_network_contracts_ethernet::WorkLeft {
+        oer_protocols_network_contracts_ethernet::WorkLeft::Waits
     }
 
     fn publish<E>(
         &mut self,
-        meta: oer_protocols_network_port::FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
+        meta: oer_protocols_network_contracts_ethernet::FrameMeta,
+        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
     ) -> Result<Ticket, Unpublished<NoRoom, E>> {
         let length = meta.length;
         let mut state = self.0.borrow_mut();
@@ -482,8 +482,10 @@ impl FramePort for Medium {
             return Err(Unpublished::Port(NoRoom));
         };
         let mut frame = vec![0; length];
-        fill(&mut oer_protocols_network_port::Slot::new(&mut frame, None))
-            .map_err(Unpublished::Fill)?;
+        fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
+            &mut frame, None,
+        ))
+        .map_err(Unpublished::Fill)?;
         Ok(state.fly(place, &frame))
     }
 }
@@ -504,16 +506,16 @@ impl PortWakes for Medium {
 impl FrameSource for Medium {
     type Notice = Notice;
     /// The medium lends no buffer: each frame is its copy.
-    type Held = oer_protocols_network_port::NeverHeld;
+    type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
 
     fn take_frame(
         &mut self,
         read: impl FnOnce(
             EthernetFrameView<'_>,
-            oer_protocols_network_port::Holding,
-        ) -> oer_protocols_network_port::Keep,
-    ) -> oer_protocols_network_port::Taken<Self::Held> {
-        use oer_protocols_network_port::{CopyReason, Holding, Taken};
+            oer_protocols_network_contracts_ethernet::Holding,
+        ) -> oer_protocols_network_contracts_ethernet::Keep,
+    ) -> oer_protocols_network_contracts_ethernet::Taken<Self::Held> {
+        use oer_protocols_network_contracts_ethernet::{CopyReason, Holding, Taken};
         let Some(frame) = self.0.borrow_mut().received.pop_front() else {
             return Taken::Empty;
         };
@@ -545,9 +547,9 @@ impl FrameSource for Medium {
     }
 
     /// The model's medium is up from the start, at one epoch.
-    fn link(&self) -> oer_protocols_network_port::LinkSnapshot {
-        oer_protocols_network_port::LinkSnapshot {
-            state: oer_protocols_network_port::LinkState::Up,
+    fn link(&self) -> oer_protocols_network_contracts_ethernet::LinkSnapshot {
+        oer_protocols_network_contracts_ethernet::LinkSnapshot {
+            state: oer_protocols_network_contracts_ethernet::LinkState::Up,
             epoch: 1,
         }
     }

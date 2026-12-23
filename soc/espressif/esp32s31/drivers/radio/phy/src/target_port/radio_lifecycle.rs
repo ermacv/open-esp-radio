@@ -13,8 +13,8 @@ use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 /// (nothing sampled or written) or a bus wait that ran out. The record
 /// keeps [`crate::record::WaitSite::CloseTemperature`].
 pub fn observe_temperature_with_hal<
-    K: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    K: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally
         + ?Sized,
 >(
@@ -54,7 +54,7 @@ pub fn observe_temperature_with_hal<
 /// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
 /// close's other writes run all the same: a stop writes known values.
 pub fn execute_rf_close_with_hal<
-    C: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    C: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &C,
     registers: &mut impl SharedPhyAccess,
@@ -123,7 +123,9 @@ pub fn execute_rf_close_with_hal<
 /// until idle, one observation settle a host, so at most two polls and a
 /// longest stretch of 40 µs of polls and the pulses.
 pub(crate) fn reset_wake_i2c_master<
-    C: oer_portable_ports_clock::Clock + ?Sized + oer_portable_ports_settle::SettleCounter,
+    C: oer_portable_time_contracts_clock::Clock
+        + ?Sized
+        + oer_portable_time_contracts_settle::SettleCounter,
 >(
     clock: &C,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -174,8 +176,8 @@ pub(crate) fn reset_wake_i2c_master<
 /// stable goes on (the record keeps it).
 pub async fn execute_rf_wake_with_hal(
     timer: &(
-         impl oer_portable_ports_clock::Timer
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Timer
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
     registers: &mut impl PhyInitializationAccess,
@@ -208,8 +210,8 @@ pub async fn execute_rf_wake_with_hal(
 /// the BBPLL calibration's proof, the others the registers.
 async fn wake_body<R: PhyInitializationAccess>(
     timer: &(
-         impl oer_portable_ports_clock::Timer
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Timer
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
     software: &mut SoftwareFrequency<'_, R>,
@@ -294,7 +296,7 @@ async fn wake_body<R: PhyInitializationAccess>(
     // vendor's 10 µs cadence through the timer.
     use crate::record::{Transaction, WaitSite};
     const READY: WaitSite = WaitSite::WakeFrequencyReady;
-    let Ok(deadline) = timer.deadline_after(oer_portable_values_time::Duration::from_micros(20))
+    let Ok(deadline) = timer.deadline_after(oer_portable_time_values::Duration::from_micros(20))
     else {
         state
             .record_mut()

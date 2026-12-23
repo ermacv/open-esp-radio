@@ -38,12 +38,12 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Console> {
 ///
 /// The image names no package, or its `console` names no protocol.
 pub fn of_image(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &std::path::Path,
     image: &str,
 ) -> Result<Console> {
     // The workspace is the host's, as `cargo metadata` reads it.
-    let package = crate::images::package(&oer_tools_os_durable::Host, root, image)?;
+    let package = crate::images::package(&oer_os_files::Host, root, image)?;
     of_metadata(
         &crate::manifest::workspace_metadata(parent, root)?,
         &package,

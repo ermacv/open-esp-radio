@@ -1275,7 +1275,7 @@ a `Field<D>`, typed with its dictionary `D`: an enum of the values, each
 with its `SOURCE:`, whose `code()` places without a refusal; no bare code
 stands beside it), and `Placed`, a value placed in one field: it names its
 field and so the byte register it is written to. The shape's value types
-are `portable/values/byte-registers`, a crate below the PAC; each
+are `portable/bus/byte-registers`, a crate below the PAC; each
 transport's address type is its own. The shape's reading and render are
 `oer-build-registers-shape` ([the tool's cut](#the-tools-cut)).
 
@@ -1314,7 +1314,7 @@ type.
 
 | Crate | Reads | Depends on |
 | --- | --- | --- |
-| `oer-build-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/values/bounded`, `portable/values/address-space`, `tools/os/durable`, `build/registers/contracts`: no chip, no `build/chip` crate |
+| `oer-build-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/values/bounded`, `portable/values/address-space`, `os/files`, `build/registers/evidence`: no chip, no `build/chip` crate |
 | `oer-build-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `build/chip/*` |
 | a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`), a block's or a part's beside the SoC | its own directory | the shape alone |
 

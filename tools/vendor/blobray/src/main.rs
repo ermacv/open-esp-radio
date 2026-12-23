@@ -28,15 +28,13 @@ use std::{
 
 mod chip_facts;
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+fn main() -> oer_os_process::stub::Role<ExitCode> {
     // The heap's limit, first: a program the stub starts runs without it.
-    if let Err(error) =
-        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
-    {
+    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
         eprintln!("error: the heap's limit: {error}");
-        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+        return oer_os_process::stub::Role::Tool(ExitCode::FAILURE);
     }
-    oer_tools_os_process::route(|parent| {
+    oer_os_process::route(|parent| {
         let args: Vec<_> = std::env::args_os().collect();
         oer_analysis_cli::door::blobray(&args, &mut HostInputs { parent })
     })
@@ -86,7 +84,7 @@ impl Binding for Pinned {
 /// The host's files, and the pins' store whose pins are fetched under
 /// `parent`; held by no test.
 struct HostInputs {
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
 }
 
 impl Files for HostInputs {
@@ -103,10 +101,10 @@ impl Inputs<Pinned> for HostInputs {
         let (path, isa) = match location {
             Location::Pin { chip, id } => {
                 let root = root()?;
-                chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
+                chip_facts::check(&oer_os_files::Host, &root, &chip)?;
                 let path = oer_build_pins_artifacts::artifacts::ensure(
                     self.parent,
-                    &oer_tools_os_durable::Host,
+                    &oer_os_files::Host,
                     &root,
                     &chip,
                     &id,
@@ -140,18 +138,14 @@ fn refuse_store_path(path: &Path) -> Result<()> {
     let store = oer_build_pins_artifacts::artifacts::store()
         .map_err(|error| invalid(&format!("the pins' store: {error}")))?;
     refuse_inside(
-        &oer_tools_os_durable::Host,
+        &oer_os_files::Host,
         path,
         &[&store, &root()?.join("target/vendor")],
     )
 }
 
 /// Refuse `path` when it resolves in `fs` below one of `stores`.
-fn refuse_inside(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    path: &Path,
-    stores: &[&Path],
-) -> Result<()> {
+fn refuse_inside(fs: &dyn oer_os_files::FileSystem, path: &Path, stores: &[&Path]) -> Result<()> {
     let Ok(resolved) = fs.canonicalize(path) else {
         return Ok(());
     };
@@ -181,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_path_into_the_pins_store_is_refused_and_others_pass() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let store = Path::new("/cache/vendor");
         let pinned = store.join("libphy.a");
         let own = Path::new("/work/image.elf");

@@ -15,8 +15,8 @@ use std::vec::Vec;
 use std::{format, vec};
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::life::{PortKey, StopFrom, forge};
-use oer_protocols_ieee80211_contracts_port::{GateNow, TransmitGate};
+use oer_protocols_ieee80211_contracts_lower_mac::life::{PortKey, StopFrom, forge};
+use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, TransmitGate};
 
 /// The channel a run asks.
 const CHANNEL: u8 = 6;

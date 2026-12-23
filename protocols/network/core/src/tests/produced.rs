@@ -9,7 +9,7 @@ use std::vec::Vec;
 
 use super::*;
 use crate::{Declined, Ends, Payload, TagState, WorkId};
-use oer_protocols_network_port::Held;
+use oer_protocols_network_contracts_ethernet::Held;
 
 /// The data a producer writes for `work`: its place, then a count.
 fn pattern(length: usize) -> Vec<u8> {

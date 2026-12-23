@@ -28,7 +28,7 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Vec<Install
 
 /// [`of_metadata`] of the checkout at `root`.
 pub(crate) fn declared(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &std::path::Path,
     package: &str,
 ) -> Result<Vec<InstalledTrap>> {

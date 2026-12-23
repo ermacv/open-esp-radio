@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 use crate::Result;
 
@@ -30,7 +30,7 @@ impl<'a> Files<'a> {
     /// The Git checkout at `root` when it holds `.git`, otherwise every file
     /// below `root`; Git starts under `parent`.
     pub fn load(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         fs: &'a dyn FileSystem,
         root: &Path,
     ) -> Result<Self> {
@@ -43,12 +43,12 @@ impl<'a> Files<'a> {
 
     /// The files Git lists: what it prints is read by no test.
     fn from_git(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         fs: &'a dyn FileSystem,
         root: &Path,
     ) -> Result<Self> {
         let list = |arguments: &[&str]| -> Result<Vec<String>> {
-            let output = oer_tools_repository_checkout::git::output(parent, root, arguments)
+            let output = oer_build_repository_checkout::git::output(parent, root, arguments)
                 .map_err(|error| format!("git ls-files failed: {error}"))?;
             let listing = String::from_utf8(output)
                 .map_err(|_| "git ls-files printed a non-UTF-8 path".to_owned())?;
@@ -120,7 +120,7 @@ impl<'a> Files<'a> {
 
     /// The text of `file`.
     pub fn read(&self, file: &str) -> Result<String> {
-        oer_tools_os_durable::inputs::Inputs::default()
+        oer_os_files::inputs::Inputs::default()
             .read_to_string(self.fs, &self.root.join(file))
             .map_err(|error| format!("cannot read {file}: {error}").into())
     }

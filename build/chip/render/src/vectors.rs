@@ -68,12 +68,12 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
         );
     }
     text.push_str(
-        "}\n\n/// The generated entry of secondary hart `H`; `None` for the boot hart\n/// or a hart outside the geometry.\npub(crate) fn secondary_entry<const H: u8>() -> Option<oer_soc_espressif_family_platform_layout::handoff::SecondaryEntry> {\n    match H {\n",
+        "}\n\n/// The generated entry of secondary hart `H`; `None` for the boot hart\n/// or a hart outside the geometry.\npub(crate) fn secondary_entry<const H: u8>() -> Option<oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry> {\n    match H {\n",
     );
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        {hart} => Some(unsafe {{\n            oer_soc_espressif_family_platform_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}),",
+            "        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        {hart} => Some(unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}),",
             entry = Vectors::secondary_entry(hart),
         );
     }
@@ -189,12 +189,12 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
          // facts' interrupt contract; edit those, not this.\n\n\
          /// The CPU lines of the chip's CLIC: peripheral sources route to\n\
          /// lines {first} to {last}, a line holds levels 1 to {levels}, on harts 0 to {last_hart}.\n\
-         pub const LINES: oer_soc_espressif_family_platform_interrupt_table::Lines = oer_soc_espressif_family_platform_interrupt_table::Lines {{\n\
+         pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = oer_soc_espressif_family_interrupt_table::Lines {{\n\
          \x20   first: {first},\n\
          \x20   count: {lines},\n\
          \x20   levels: {levels},\n\
          \x20   harts: {harts},\n\
-         \x20   tie_break: oer_soc_espressif_family_platform_interrupt_table::TieBreak::{tie_break},\n\
+         \x20   tie_break: oer_soc_espressif_family_interrupt_table::TieBreak::{tie_break},\n\
          }};\n\n\
          /// The words of one hart's vector table in `_runtime_mtvt`; lines 0 to\n\
          /// {last} have their word.\n\

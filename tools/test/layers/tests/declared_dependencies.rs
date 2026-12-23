@@ -698,7 +698,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
     );
 }
 
-/// `oer-tools-os-process` hands a tool's `main` its parent through `route`;
+/// `oer-os-process` hands a tool's `main` its parent through `route`;
 /// its one other maker, `Parent::test_owner`, exists only for tests
 /// (`layers.rs`' `a_right_is_forged_only_by_tests` holds its feature to
 /// the dev-dependencies). No package that depends on the crate writes its
@@ -707,7 +707,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
 #[test]
 fn only_tests_name_the_test_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found = production_writers(&root, "oer_tools_os_process", "test_owner")
+    let found = production_writers(&root, "oer_os_process", "test_owner")
         .unwrap_or_else(|Unreadable(reason)| panic!("{reason}"));
     assert!(
         found.is_empty(),

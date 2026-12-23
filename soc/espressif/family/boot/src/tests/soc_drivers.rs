@@ -5,8 +5,8 @@ use crate::{
     wait::{BootBudget, BootDeadline, WaitFailure},
 };
 use core::cell::Cell;
-use oer_portable_values_time::Duration;
-use oer_tools_test_time_virtual::VirtualClock;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::Duration;
 use std::{vec, vec::Vec};
 
 fn budget() -> BootBudget {

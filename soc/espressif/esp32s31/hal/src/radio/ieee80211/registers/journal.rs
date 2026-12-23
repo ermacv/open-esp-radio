@@ -3,7 +3,7 @@
 //! device's words. The memories are the radio's ([`RadioMemories`]).
 
 use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
-use oer_tools_test_journal::{Answers, JournalLog};
+use oer_portable_machine_model::{Answers, JournalLog};
 
 use crate::radio::ieee80211::dma::receive::{Walker as _, WalkerEdge, WalkerEnabled};
 
@@ -128,9 +128,9 @@ impl WalkerEdge {
 /// each by its byte offset in the block: what a tool outside the HAL writes an
 /// expectation with.
 pub mod words {
+    use oer_portable_machine_model::{Region, offset};
     use oer_portable_values_address_space::Offset;
     use oer_soc_espressif_esp32s31_pac::wifi_mac;
-    use oer_tools_test_journal::{Region, offset};
 
     /// The block's region.
     pub const REGION: Region = oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION;

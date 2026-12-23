@@ -9,15 +9,15 @@ description = "The installation machine: every transition of a port's installati
 readme = "README.md"
 
 [dependencies]
-oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
-oer-portable-values-time = { path = "../../../../portable/values/time" }
-oer-protocols-radio-port = { path = "../../../radio/port" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port", features = ["test-support"] }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 
 [package.metadata.open-radio]

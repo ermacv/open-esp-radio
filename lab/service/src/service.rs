@@ -35,8 +35,8 @@ use oer_lab_records::{
     history::LeaseOutcome,
 };
 
-use oer_tools_os_clock::{Received, WaitClock};
-use oer_tools_os_process::lock::Released;
+use oer_os_clock::{Received, WaitClock};
+use oer_os_process::lock::Released;
 
 use oer_lab_client::protocol::{
     Frame, HolderStatus, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -1308,7 +1308,7 @@ impl Service {
         }
         inner.recovering.insert(recovery.resource.clone());
         // The driver's thread holds the sender: its end closes the mailbox.
-        let (driving, returned) = oer_tools_os_clock::mailbox::<std::convert::Infallible>();
+        let (driving, returned) = oer_os_clock::mailbox::<std::convert::Infallible>();
         let driver = self.clone();
         let running = recovery.clone();
         std::thread::spawn(move || {
@@ -1334,7 +1334,7 @@ impl Service {
             let clock = &*service.shared.wait_clock;
             let deadline = clock
                 .now()
-                .saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE));
+                .saturating_add(oer_os_clock::span(RECOVERY_DEADLINE));
             match returned.receive(clock, deadline) {
                 Received::Message(never) => match never {},
                 // The driver returned in time and applied its confirmation.

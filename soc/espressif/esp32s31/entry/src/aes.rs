@@ -9,16 +9,16 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use super::{AesPeripheral, Boot, CryptoPeripheral, Error};
 
 /// The accelerator as a synchronous AES-128 engine
-/// (`oer_portable_crypto_engine::block::Aes128Engine`): each block waits on its `STATE`
+/// (`oer_portable_crypto_contracts_engine::block::Aes128Engine`): each block waits on its `STATE`
 /// flag within its settle, and the AES interrupt stays silent. An operation
-/// borrows it for the length of its call (`oer_portable_crypto_engine::rfc3394::unwrap`),
+/// borrows it for the length of its call (`oer_portable_crypto_contracts_engine::rfc3394::unwrap`),
 /// so it is free again on return.
-pub type AesEngine<'a> = oer_soc_espressif_esp32s31_platform_runtime::crypto::AesEngine<'a>;
+pub type AesEngine<'a> = oer_soc_espressif_esp32s31_composition::crypto::AesEngine<'a>;
 
 /// What the engine's last stop observed: its record, which the engine's
 /// holder reads (`AesEngine::last_stop`); the engine's callers see only that
 /// it stopped.
-pub use oer_soc_espressif_esp32s31_platform_runtime::crypto::AesStop;
+pub use oer_soc_espressif_esp32s31_composition::crypto::AesStop;
 
 impl AesPeripheral {
     /// The accelerator for an engine that polls it.
@@ -47,7 +47,7 @@ pub struct AesAccelerator {
 impl AesAccelerator {
     /// The image's AES engine, on the clock [`CryptoClocksOn::lend`] gives.
     pub const fn engine<'a>(&'a mut self, clock: AesClock<'a>) -> AesEngine<'a> {
-        oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
+        oer_soc_espressif_esp32s31_composition::crypto::aes_engine(
             &mut self.accelerator,
             clock,
             self.cycles,

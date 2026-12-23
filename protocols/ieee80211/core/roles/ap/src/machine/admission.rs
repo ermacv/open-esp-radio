@@ -1,7 +1,7 @@
 //! Who is admitted: the place a newcomer takes, and the association a client
 //! may begin.
 
-use oer_portable_crypto_engine::random::{RandomSource, draw};
+use oer_portable_crypto_contracts_engine::random::{RandomSource, draw};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_core_security_rsn::{

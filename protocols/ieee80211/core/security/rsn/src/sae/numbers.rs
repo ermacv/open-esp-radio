@@ -4,7 +4,7 @@
 //! engine's, and the two sums modulo the order are
 //! [`curve::Scalar`]'s.
 
-use oer_portable_crypto_engine::curve::{self, MAP_LEN, Parity};
+use oer_portable_crypto_contracts_engine::curve::{self, MAP_LEN, Parity};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{Eui48, SAE_PRIME_LEN, hkdf_expand, hmac_sha256, kdf_sha256, max_min};

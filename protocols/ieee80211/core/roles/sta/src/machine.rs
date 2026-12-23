@@ -4,7 +4,7 @@
 //! The machine takes the port's events, the channel arbiter's answers and
 //! notices, its commands and time as [`StaInput`] values, and leaves what
 //! the port and the arbiter must do as [`StaAction`] values, in their own
-//! terms (`oer-protocols-ieee80211-contracts-port`, `oer-protocols-ieee80211-core-arbiter`): a thin
+//! terms (`oer-protocols-ieee80211-contracts-lower-mac`, `oer-protocols-ieee80211-core-arbiter`): a thin
 //! service loop feeds it and carries its actions out, and holds no logic
 //! of its own:
 //!
@@ -69,7 +69,7 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, GroupAddress, IndividualAddress};
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
 /// carries it.
@@ -79,11 +79,11 @@ use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
-use oer_portable_crypto_engine::curve::{Completion, Operation};
-use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
+use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_records_events::{EventSink, report};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
     SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
     SupportedEdca, SupportedFilter, TxOutcome,
@@ -134,9 +134,9 @@ use {
 use crate::association::{StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 #[cfg(test)]
-use oer_protocols_ieee80211_contracts_port::RxEvidence;
+use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
@@ -148,7 +148,7 @@ use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 /// The station's PMKSA cache: per access point and SSID.
 type StaPmksaCache = PmksaCache<Bssid, heapless::Vec<u8, MAX_SSID_LEN>>;
 use crate::request::StationListenInterval;
-use oer_protocols_radio_port::{PoolPath, Root};
+use oer_protocols_radio_contracts_installation::{PoolPath, Root};
 mod block_ack;
 mod commands;
 mod deferred_eapol;
@@ -192,10 +192,10 @@ pub enum TxRefusal {
     /// Service rate selection found no rate for the current phase.
     NoRate,
     /// A frame's bytes no longer held the frame its description named.
-    Layout(oer_protocols_ieee80211_contracts_port::StorageTooShort),
+    Layout(oer_protocols_ieee80211_contracts_lower_mac::StorageTooShort),
     /// The port refused the frame: its key was issued by an earlier
     /// installation of the port
-    /// ([`WithdrawCause::StalePermission`](oer_protocols_ieee80211_contracts_port::WithdrawCause::StalePermission)).
+    /// ([`WithdrawCause::StalePermission`](oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::StalePermission)).
     /// The link cannot send under it again.
     StaleKey,
 }
@@ -404,7 +404,7 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Response and before the link's data, the HE20 association. `Off`
     /// again at the leave of an HE BSS; the port's stop ends the
     /// association without it. No input follows.
-    SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
+    SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
     /// Install the pairwise key ([`StaInput::PairwiseKeyEnded`]).
     InstallPairwiseKey {
         /// The access point.
@@ -656,12 +656,12 @@ pub enum StaRatePlan {
 impl StaFrameClass {
     /// The coexistence class the port gives the frame: the connection's
     /// setup and keys go first, any other frame at its access category.
-    pub const fn coex_operation(self) -> oer_protocols_ieee80211_contracts_port::TxOperation {
+    pub const fn coex_operation(self) -> oer_protocols_ieee80211_contracts_lower_mac::TxOperation {
         match self {
             Self::Connection(frame) => {
-                oer_protocols_ieee80211_contracts_port::TxOperation::Connection(frame)
+                oer_protocols_ieee80211_contracts_lower_mac::TxOperation::Connection(frame)
             }
-            Self::Normal => oer_protocols_ieee80211_contracts_port::TxOperation::Data,
+            Self::Normal => oer_protocols_ieee80211_contracts_lower_mac::TxOperation::Data,
         }
     }
 }
@@ -675,12 +675,12 @@ impl StaRatePlan {
     /// frames have no path through the port's transmit book yet, and no
     /// caller but the tests reads this plan.
     ///
-    /// [`TxStage`]: oer_protocols_ieee80211_contracts_port::TxStage
+    /// [`TxStage`]: oer_protocols_ieee80211_contracts_lower_mac::TxStage
     pub fn individual<R, M: RxMetadata, A, BA>(
         self,
         rates: &impl RateSelection<M, A, BA>,
-        carried: impl Fn(oer_protocols_ieee80211_contracts_port::PhyRate) -> Option<R>,
-    ) -> Option<oer_protocols_ieee80211_contracts_port::RetryPlan<R>> {
+        carried: impl Fn(oer_protocols_ieee80211_contracts_lower_mac::PhyRate) -> Option<R>,
+    ) -> Option<oer_protocols_ieee80211_contracts_lower_mac::RetryPlan<R>> {
         match self {
             // A Null's retries are its plan's.
             Self::Null => rates
@@ -693,7 +693,7 @@ impl StaRatePlan {
     /// The one rate of a group frame: the first stage of the probe record.
     pub fn group<R, M: RxMetadata, A, BA>(
         rates: &impl RateSelection<M, A, BA>,
-        carried: impl Fn(oer_protocols_ieee80211_contracts_port::PhyRate) -> Option<R>,
+        carried: impl Fn(oer_protocols_ieee80211_contracts_lower_mac::PhyRate) -> Option<R>,
     ) -> Option<R> {
         rates
             .plan(FrameRates::Probe, carried)
@@ -706,10 +706,10 @@ impl<K: Ieee80211Capabilities> StaTransmit<'_, K> {
     /// control governs QoS data only.
     pub const ACCESS_CATEGORY: WmmAccessCategory = WmmAccessCategory::Voice;
     /// A station frame goes without an RTS/CTS or CTS-to-self exchange.
-    pub const PROTECTION: oer_protocols_ieee80211_contracts_port::Protection =
-        oer_protocols_ieee80211_contracts_port::Protection::None;
+    pub const PROTECTION: oer_protocols_ieee80211_contracts_lower_mac::Protection =
+        oer_protocols_ieee80211_contracts_lower_mac::Protection::None;
     /// A station frame goes at the port's calibrated power.
-    pub const POWER: oer_protocols_ieee80211_contracts_port::SupportedPower<K> =
+    pub const POWER: oer_protocols_ieee80211_contracts_lower_mac::SupportedPower<K> =
         oer_protocols_ieee80211_core_datapath::calibrated_power::<K>();
 }
 
@@ -734,7 +734,7 @@ pub enum StaRxError<S> {
 
 /// What the station's AES engine answers when it stops.
 pub type AesStop<C> =
-    <<C as StaCallbacks>::AesEngine as oer_portable_crypto_engine::block::Aes128Engine>::Stop;
+    <<C as StaCallbacks>::AesEngine as oer_portable_crypto_contracts_engine::block::Aes128Engine>::Stop;
 
 impl<S> From<oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason> for StaRxError<S> {
     fn from(reason: oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason) -> Self {
@@ -847,7 +847,7 @@ pub trait StaCallbacks {
     /// the chip's accelerator. A refused key or block fails the operation as
     /// a handled error: an unwrap like corrupted key data, a received
     /// management frame like one that does not verify.
-    type AesEngine: oer_portable_crypto_engine::block::Aes128Engine;
+    type AesEngine: oer_portable_crypto_contracts_engine::block::Aes128Engine;
     /// Fresh randomness for each handshake and PMF SA Query procedure.
     fn nonce(&mut self) -> [u8; 32];
     /// The engine for the next AES operation.
@@ -1052,7 +1052,10 @@ enum Configuration {
 }
 
 /// Terminal-only output; finalization never requests a port operation.
-pub enum StaFinalOutput<'id, Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>> {
+pub enum StaFinalOutput<
+    'id,
+    Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
+> {
     CommandCompleted(StaCommandTerminal<'id, Path>),
     Notify(StaNotice),
 }
@@ -1694,7 +1697,7 @@ fn tx_agreements<'c, T: StaTypes, K>(
 fn block_ack_admission<T: StaTypes, K>(connected: &Connected<T, K>) -> BlockAckAdmission {
     if connected.qos == PeerQos::Qos
         && connected.peer.associated.phy.format()
-            != oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt
+            != oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::NonHt
     {
         BlockAckAdmission::Admitted
     } else {
@@ -1836,7 +1839,7 @@ impl ConnectedRsn {
     }
 
     #[inline(never)]
-    fn receive<E: oer_portable_crypto_engine::block::Aes128Engine>(
+    fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
@@ -1857,7 +1860,7 @@ impl ConnectedRsn {
         }
     }
 
-    fn receive_eapol<E: oer_portable_crypto_engine::block::Aes128Engine>(
+    fn receive_eapol<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
@@ -2007,7 +2010,7 @@ impl ConnectedRsn {
         &mut self,
         frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-        engine: &mut impl oer_portable_crypto_engine::block::Aes128Engine,
+        engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<(), StaDisconnectReason> {
         match self.supplicant.prepare_group_key_install(frame, engine) {
@@ -2275,7 +2278,7 @@ enum Owed<'id, T: StaTypes, K> {
     Release(Lease<'id, K, T::ArbiterPath>),
     Upstream(UpstreamFact<K>),
     Configure(StaReceive<K>),
-    SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
+    SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
     /// A frame in the station's buffer.
     Transmit(Encoded<K>),
     /// Ask the link's holder for the TID's next Sequence Number.
@@ -3764,7 +3767,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             done,
             Done::Tx {
                 completion: TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_port::WithdrawCause::Disabled
+                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled
                 ),
                 ..
             }
@@ -3778,7 +3781,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             done,
             Done::Tx {
                 completion: TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_port::WithdrawCause::StalePermission
+                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::StalePermission
                 ),
                 ..
             }
@@ -4744,7 +4747,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             LeaveStep::NeedConfigure if *self.he => {
                 *self.he = false;
                 Some(Owed::SetHe(
-                    oer_protocols_ieee80211_contracts_port::StationHe::Off,
+                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off,
                 ))
             }
             LeaveStep::NeedConfigure if matches!(*self.configuration, Configuration::Idle) => {
@@ -5709,7 +5712,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
             // HE BSS with the color the scan heard, `Off` for any other.
             JoinStep::NeedConfigure if !join.he_set => {
-                use oer_protocols_ieee80211_contracts_port::{HeBssColor, StationHe};
+                use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, StationHe};
                 let he = if matches!(join.phy, NegotiatedPhy::He { .. }) {
                     match oer_protocols_ieee80211_wire::he::parse_he_operation(
                         join.access_point.he_operation_ie_bytes(),
@@ -5910,8 +5913,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 key,
             } => {
                 let he = peer.associated.he_association.map_or(
-                    oer_protocols_ieee80211_contracts_port::StationHe::Off,
-                    oer_protocols_ieee80211_contracts_port::StationHe::He,
+                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off,
+                    oer_protocols_ieee80211_contracts_lower_mac::StationHe::He,
                 );
                 (
                     JoinStep::StartLink {
@@ -6412,7 +6415,11 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
         step: LeaveStep::Disabled,
     }
 }
-fn finish_handshake_install<T: StaTypes, K, E: oer_portable_crypto_engine::block::Aes128Engine>(
+fn finish_handshake_install<
+    T: StaTypes,
+    K,
+    E: oer_portable_crypto_contracts_engine::block::Aes128Engine,
+>(
     handshake: &mut Handshake<T, K>,
     request: RsnStaGroupInstall,
     protection: EapolProtection,

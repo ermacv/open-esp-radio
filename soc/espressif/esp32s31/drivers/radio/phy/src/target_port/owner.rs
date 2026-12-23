@@ -29,7 +29,7 @@
 //! fn requires_clone<C: Clone>() {}
 //! fn check<T>()
 //! where
-//!     T: oer_portable_ports_clock::Clock + oer_portable_ports_settle::SettleCounter + WaitTally + 'static,
+//!     T: oer_portable_time_contracts_clock::Clock + oer_portable_time_contracts_settle::SettleCounter + WaitTally + 'static,
 //! {
 //!     requires_clone::<Phy<'static, 'static, T>>();
 //! }
@@ -75,8 +75,8 @@ pub(in crate::target_port) enum RfState {
 /// registration borrows it for the guard's life.
 pub struct PhyPlace<'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -88,8 +88,8 @@ where
 
 impl<'a, T> PhyPlace<'a, T>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
@@ -108,8 +108,8 @@ where
 
 impl<'a, T, P> PhyPlace<'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -135,8 +135,8 @@ where
 
 impl<T, P> PhyPlace<'_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -159,15 +159,15 @@ where
 #[must_use = "letting the guard go takes the PHY down"]
 pub struct Phy<'p, 'a, T, P = ChipPlacement>(pub(in crate::target_port) &'p mut PhyPlace<'a, T, P>)
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement;
 
 impl<T, P> Drop for Phy<'_, '_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -184,8 +184,8 @@ where
 /// The view of the state RF is in ([`Phy::rf`]).
 pub enum Rf<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -200,8 +200,8 @@ where
 impl<T, P> oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::LendsRadio
     for Phy<'_, '_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -213,8 +213,8 @@ where
 
 impl<'a, T, P> Phy<'_, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -244,8 +244,8 @@ where
 /// state. Two words: the place's borrow and the channel tuned last.
 pub struct RfOpen<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -257,8 +257,8 @@ where
 /// released: a wake alone. Two words: the place's borrow and the channel.
 pub struct RfClosed<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -270,8 +270,8 @@ macro_rules! registered_view {
     ($view:ident) => {
         impl<T, P> $view<'_, '_, T, P>
         where
-            T: oer_portable_ports_clock::Clock
-                + oer_portable_ports_settle::SettleCounter
+            T: oer_portable_time_contracts_clock::Clock
+                + oer_portable_time_contracts_settle::SettleCounter
                 + crate::wait::WaitTally,
             P: RadioPlacement,
         {
@@ -321,8 +321,8 @@ pub async fn register<'p, 'a, T, P, O>(
     observer: O,
 ) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
     O: PhyObserver,
@@ -363,8 +363,8 @@ where
 
 impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -481,7 +481,7 @@ where
                 decided,
             )?
         };
-        state.mark_tracked(oer_portable_ports_clock::Clock::now(timer));
+        state.mark_tracked(oer_portable_time_contracts_clock::Clock::now(timer));
         place.rf = RfState::Open(channel);
         Ok((Self { place, channel }, outcome))
     }
@@ -489,8 +489,8 @@ where
 
 impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -549,8 +549,8 @@ where
 
 impl<'g, 'a, T, P> RfClosed<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -628,8 +628,8 @@ pub(crate) fn take_down_hardware<
     P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
     timer: &(
-         impl oer_portable_ports_clock::Clock
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Clock
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
          + ?Sized
      ),
@@ -648,8 +648,8 @@ pub(in crate::target_port) fn take_down_phy_registers<
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 >(
     timer: &(
-         impl oer_portable_ports_clock::Clock
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Clock
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
          + ?Sized
      ),

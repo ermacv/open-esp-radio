@@ -34,7 +34,7 @@ execution, network service or concurrent collaborative editing.
 SVD/PAC publication belongs to the register tool, which consumes reviewed
 hardware models rather than investigations; its publication policies do not
 shape the analysis engine.
-An executed comparison (`tools/vendor/journal-run`) prints its verdicts.
+An executed comparison (`analysis/journal-run`) prints its verdicts.
 
 ## Information boundaries
 

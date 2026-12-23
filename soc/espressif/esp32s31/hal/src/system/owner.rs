@@ -382,7 +382,7 @@ pub trait SensorAccess: SharedPhyAccess {
     /// # Errors
     ///
     /// The transaction's fault: its wait ran out.
-    fn read_temperature_dac<W: oer_portable_ports_settle::Wait>(
+    fn read_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
@@ -393,7 +393,7 @@ pub trait SensorAccess: SharedPhyAccess {
     /// # Errors
     ///
     /// The transaction's fault: its wait ran out.
-    fn write_temperature_dac<W: oer_portable_ports_settle::Wait>(
+    fn write_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
         dac: crate::peripherals::temperature_sensor::SensorDac,
         wait: W,
@@ -405,14 +405,14 @@ impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
         self.sensor.code()
     }
 
-    fn read_temperature_dac<W: oer_portable_ports_settle::Wait>(
+    fn read_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
         self.sensor.read_dac(self.hardware.bus.master(), wait)
     }
 
-    fn write_temperature_dac<W: oer_portable_ports_settle::Wait>(
+    fn write_temperature_dac<W: oer_portable_time_contracts_settle::Wait>(
         &mut self,
         dac: crate::peripherals::temperature_sensor::SensorDac,
         wait: W,
@@ -672,7 +672,7 @@ impl MacInterruptEnableRegisters {
     /// bound to its handler, or no line receiving the source.
     pub fn with_events(
         self,
-        _authority: &impl oer_soc_espressif_family_platform_interrupt_table::EventAuthority<
+        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<
             MacInterruptEventRegisters,
         >,
     ) -> MacInterruptEnable {

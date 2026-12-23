@@ -7,7 +7,7 @@
 //! Every constructor validates the combination, so a held value is a rate
 //! IEEE 802.11-2020/802.11ax-2021 defines.
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 
 /// Preamble of a DSSS or CCK PPDU (IEEE 802.11-2020 16.2.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

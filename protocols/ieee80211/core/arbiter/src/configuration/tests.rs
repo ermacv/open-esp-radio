@@ -1,6 +1,6 @@
 use super::*;
 use oer_protocols_ieee802_wire::IndividualAddressError;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     MacInterfaceCapabilities, MacOperationOwner, MacOperationOwnership, MacResourceLimits,
 };
 
@@ -40,11 +40,12 @@ const fn capabilities(interfaces: MacInterfaceCapabilities) -> MacServiceCapabil
 }
 
 const ALL_INTERFACES: MacInterfaceCapabilities = MacInterfaceCapabilities {
-    standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Supported,
-    monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Supported,
-    raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-    normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Supported,
-    protocol_validated_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+    standalone_monitor: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    monitor_with_interfaces: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    raw_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    normalized_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    protocol_validated_monitor_tap:
+        oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 };
 
 fn address(last: u8) -> IndividualAddress {
@@ -113,12 +114,12 @@ fn standalone_monitor_plan_proves_exclusive_rx_ownership() {
 #[test]
 fn rejects_taps_not_owned_by_the_complete_service() {
     let without_taps = MacInterfaceCapabilities {
-        standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-        monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-        raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-        normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+        standalone_monitor: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+        monitor_with_interfaces: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+        raw_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+        normalized_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
         protocol_validated_monitor_tap:
-            oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
     };
     assert_eq!(
         WifiConfig::station(WifiStationConfig::new(address(1)))
@@ -146,12 +147,12 @@ fn rejects_duplicate_station_and_ap_addresses() {
 #[test]
 fn distinguishes_standalone_monitor_from_concurrent_interface_tap() {
     let standalone_only = MacInterfaceCapabilities {
-        standalone_monitor: oer_protocols_ieee80211_contracts_port::Support::Supported,
-        monitor_with_interfaces: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-        raw_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-        normalized_monitor_tap: oer_protocols_ieee80211_contracts_port::Support::Supported,
+        standalone_monitor: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+        monitor_with_interfaces: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+        raw_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+        normalized_monitor_tap: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
         protocol_validated_monitor_tap:
-            oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
     };
     assert!(
         WifiConfig::monitor(WifiMonitorConfig::normalized())

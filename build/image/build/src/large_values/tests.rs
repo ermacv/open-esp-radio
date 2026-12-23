@@ -88,7 +88,7 @@ impl Cache for View {
     }
 
     fn digest(&self, path: &Path) -> Result<String> {
-        Ok(oer_tools_os_durable::sha256_bytes(&self.entry(path)?.bytes))
+        Ok(oer_os_files::sha256_bytes(&self.entry(path)?.bytes))
     }
 
     fn read(&self, path: &Path) -> Result<Vec<u8>> {

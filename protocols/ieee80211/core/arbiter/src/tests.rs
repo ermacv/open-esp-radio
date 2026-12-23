@@ -1,16 +1,16 @@
 //! The arbiter on a host port it plays itself.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::PhyFormat;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_contracts_port::Width;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     ArbiterPool, Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport,
 };
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
-use oer_protocols_radio_port::{Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::vec::Vec;
 
 mod regressions;
@@ -41,19 +41,19 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),
             he: Width::Mhz20.set(),
         },
         rates: RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
 
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             spatial_streams: 1,
         },
         services: HardwareService::Fcs.set(),
@@ -80,7 +80,7 @@ fn channel(number: u8) -> SupportedChannel<Caps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(
-                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                     Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
                 ),
             )
@@ -942,7 +942,7 @@ fn a_join_where_the_access_point_may_not_follow_stops_it_by_the_default_policy()
         let five = SupportedChannel::new(
             oer_protocols_radio_regulatory::TEST_DOMAIN
                 .permit(
-                    oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                    oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                         Channel::ghz5(36, ChannelWidth::Mhz20).unwrap(),
                     ),
                 )
@@ -1446,7 +1446,7 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
                     target: SupportedChannel::new(
                         oer_protocols_radio_regulatory::TEST_DOMAIN
                             .permit(
-                                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                                     Channel::ghz5(36, ChannelWidth::Mhz20).unwrap(),
                                 ),
                             )

@@ -59,7 +59,7 @@ struct ForceHeld<'r, 't, T, R> {
 
 impl<T, R> Level for ForceHeld<'_, '_, T, R>
 where
-    T: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
     type SetUpFault = core::convert::Infallible;
@@ -133,7 +133,7 @@ pub(super) fn before_calibration<T, R>(
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
     frequency::reset_module(registers);
@@ -197,7 +197,7 @@ pub(super) async fn registration<T, R, O>(
     channel: ChannelRequest,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {

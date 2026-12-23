@@ -610,7 +610,7 @@ mod thread_signals {
     use super::*;
     use crate::context::Running;
     use oer_portable_memory_placement::signal::SignalList;
-    use oer_soc_espressif_family_platform_interrupt_table::signal::{
+    use oer_soc_espressif_family_interrupt_table::signal::{
         ContextToken, ForeignTask, IrqSignal, SignalExecutor,
     };
 
@@ -650,8 +650,8 @@ mod thread_signals {
     impl SignalExecutor for TestThread {
         type Context = Self;
         type Task = TaskId;
-        const SOURCE: oer_soc_espressif_family_platform_interrupt_table::SourceNumber =
-            oer_soc_espressif_family_platform_interrupt_table::SourceNumber::new(5);
+        const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
+            oer_soc_espressif_family_interrupt_table::SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {
             pend(EXECUTOR);
@@ -681,7 +681,7 @@ mod thread_signals {
         let running = RUNNING.with(|running| *running);
         let mut more = false;
         running.enter(EXECUTOR, LEVEL.with(Cell::get), || {
-            oer_soc_espressif_family_platform_interrupt_table::signal::service::<TestThread>();
+            oer_soc_espressif_family_interrupt_table::signal::service::<TestThread>();
             more = CURRENT.with(|current| round::<T>(current));
         });
         more
@@ -734,7 +734,7 @@ mod thread_signals {
             Poll::Pending
         }
     }
-    use oer_soc_espressif_family_platform_interrupt_table::signal::ForeignContext;
+    use oer_soc_espressif_family_interrupt_table::signal::ForeignContext;
 }
 
 #[test]
@@ -763,7 +763,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
 
 #[test]
 fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_signals() {
-    use oer_soc_espressif_family_platform_interrupt_table::signal::ForeignContext;
+    use oer_soc_espressif_family_interrupt_table::signal::ForeignContext;
     use thread_signals::{PREEMPTED_SIGNAL, Preempted, Seized, run_round};
     probe_set!(Set, Thread, Preempted);
     let seized: &'static core::cell::RefCell<Seized> = Box::leak(Box::default());

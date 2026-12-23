@@ -6,11 +6,11 @@
 //! comparison. [`AggregateRetry`] is how often a frame a BlockAck missed is
 //! retried.
 
-use oer_portable_values_time::Duration;
-use oer_protocols_ieee80211_contracts_port::PhyRate;
+use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
 
 /// The most subframes one data aggregate holds: the width of the port's
-/// frame sets ([`FrameSet`](oer_protocols_ieee80211_contracts_port::FrameSet)).
+/// frame sets ([`FrameSet`](oer_protocols_ieee80211_contracts_lower_mac::FrameSet)).
 pub const MAX_AGGREGATE: usize = 64;
 
 /// The most one aggregate takes: subframes, and octets with delimiters and

@@ -1,7 +1,7 @@
 //! The flash contents of an image, encoded at build time with the `espflash`
 //! library: the ESP application image and the ROM-readable second-stage
 //! bootloader. The partition table and the OTA selection are the vendor
-//! SDK's (`oer-build-boot-chain`).
+//! SDK's (`oer-build-chip-boot-chain`).
 //!
 //! The ROM reads the bootloader in its first image's mode (DIO); the second
 //! stage enables the application header's (QIO). The application is
@@ -55,7 +55,7 @@ impl Encoding {
     /// `header` on a flash of `flash_mib` MiB, with MMU pages of
     /// `mmu_page_size` bytes.
     pub fn application(
-        header: &oer_build_boot_chain::second_stage::ApplicationHeader,
+        header: &oer_build_chip_boot_chain::second_stage::ApplicationHeader,
         flash_mib: u32,
         mmu_page_size: u32,
     ) -> Result<Self> {
@@ -71,7 +71,7 @@ impl Encoding {
     /// the mode `rom` reads its first image in.
     pub fn bootloader(
         rom: &oer_build_chip_facts::RomBoot,
-        header: &oer_build_boot_chain::second_stage::ApplicationHeader,
+        header: &oer_build_chip_boot_chain::second_stage::ApplicationHeader,
         flash_mib: u32,
         mmu_page_size: u32,
     ) -> Result<Self> {
@@ -141,7 +141,7 @@ pub fn chip(name: &str) -> Result<Chip> {
 /// Encode the ELF `elf` for `chip` as `espflash save-image` does: the
 /// application image and the chip's bundled bootloader. The partition
 /// table is not espflash's to read: the image pipeline writes the vendor
-/// SDK's (`oer-build-boot-chain`), so espflash encodes with its default
+/// SDK's (`oer-build-chip-boot-chain`), so espflash encodes with its default
 /// table, whose rows reach neither output (the application image's bytes do
 /// not depend on its partition), and the pipeline audits the application
 /// against the facts' application partition.

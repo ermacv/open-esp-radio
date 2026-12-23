@@ -9,12 +9,12 @@ description = "Host model of one shared medium with several peers, for the netwo
 readme = "README.md"
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
-oer-portable-values-time = { path = "../../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../../ieee80211/core/upper-mac" }
 oer-protocols-ieee80211-runtime = { path = "../../../ieee80211/runtime" }
-oer-protocols-network-port = { path = "../../port" }
+oer-protocols-network-contracts-ethernet = { path = "../../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../../wire" }
 
 [dev-dependencies]
@@ -22,11 +22,11 @@ oer-portable-crypto-software-aes = { path = "../../../../portable/crypto/softwar
 embassy-futures = "0.1.2"
 heapless = "0.9.3"
 oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../../soc/espressif/family/radio/ieee80211/policy" }
-oer-portable-records-events = { path = "../../../../portable/records/events" }
+oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
-oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
+oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-portable-values-wire = { path = "../../../../portable/values/wire" }
-oer-protocols-ieee80211-contracts-port = { path = "../../../ieee80211/contracts/port" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-core-arbiter = { path = "../../../ieee80211/core/arbiter" }
 oer-protocols-ieee80211-core-roles-sta = { path = "../../../ieee80211/core/roles/sta" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../../../ieee80211/core/security/cipher" }
@@ -37,7 +37,7 @@ oer-protocols-network-core = { path = "../../core" }
 oer-protocols-network-runtime = { path = "../../runtime" }
 # The test-only link publisher, for a network side composed without a lifecycle.
 oer-protocols-ieee80211-runtime = { path = "../../../ieee80211/runtime" }
-oer-protocols-radio-port = { path = "../../../radio/port" }
+oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 # Another reading of the same RFCs, the peer of our TCP's and datagrams' tests: no product package
 # asks it, which a layer test holds.
 smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }

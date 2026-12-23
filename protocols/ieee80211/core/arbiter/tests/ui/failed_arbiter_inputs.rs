@@ -2,8 +2,8 @@
 use oer_protocols_ieee80211_core_arbiter::{
     Arbiter, ArbiterEnd, ChannelRequest, FailedArbiter, LeaseId, LeasePlace, PendingRetune, UpstreamFact,
 };
-use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
-use oer_portable_values_time::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_portable_time_values::Instant;
 
 pub fn start<'id, K: Ieee80211Capabilities>(mut arbiter: Arbiter<'id, K>) {
     let mut failed = arbiter.finish(ArbiterEnd::PortFailed);
@@ -54,7 +54,7 @@ pub fn ready<'id, K: Ieee80211Capabilities>(
 
 pub fn restart<'id, K: Ieee80211Capabilities>(
     mut failed: FailedArbiter<'id, K>,
-    channel: oer_protocols_ieee80211_contracts_port::SupportedChannel<K>,
+    channel: oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel<K>,
 ) {
     #[cfg(ui_reject)]
     drop(failed.restart(channel)); // ui-error: E0599

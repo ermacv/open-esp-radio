@@ -1,8 +1,8 @@
 //! Ownership boundary for the cold MAC handshake prefix.
 
 use crate::radio::ieee80211::mac::WifiMacColdHal;
-use oer_portable_ports_clock::Timer;
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::Duration;
 
 /// The wait between two samples of the ready edge.
 pub const MAC_COLD_HANDSHAKE_RESAMPLE: Duration = Duration::from_micros(10);

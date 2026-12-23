@@ -15,7 +15,7 @@
 //! it. An MSDU the pool cannot take stays in the network's queue.
 
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee80211_contracts_port::{TxEstimate, TxQueue, TxQueuePlace};
+use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxQueue, TxQueuePlace};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;

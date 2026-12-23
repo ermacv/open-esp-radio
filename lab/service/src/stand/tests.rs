@@ -1,4 +1,4 @@
-use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
+use oer_os_files::{Errno, Fault, FileSystem as _, Memory};
 
 use super::*;
 
@@ -388,9 +388,9 @@ fn a_lease_s_end_resets_over_rts_where_the_ladder_lists_it_wherever_it_stands() 
 
 /// The stand's drivers on `fs`, its stand file at [`STAND_FILE`].
 fn drivers(fs: &Memory) -> StandDrivers {
-    let fs: Arc<dyn oer_tools_os_durable::FileSystem> = Arc::new(fs.clone());
+    let fs: Arc<dyn oer_os_files::FileSystem> = Arc::new(fs.clone());
     StandDrivers::new(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         Arc::clone(&fs),
         PathBuf::from("/repository"),
         PathBuf::from(STAND_FILE),
@@ -419,7 +419,7 @@ fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
     );
     // One that cannot be looked at is no missing stand file.
     fs.fail(
-        oer_tools_os_durable::Operation::Metadata,
+        oer_os_files::Operation::Metadata,
         Fault::Refuse(Errno::ACCESS),
     );
     let refusal = Drivers::resources(&drivers(&fs)).unwrap_err();
@@ -447,7 +447,7 @@ fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
         reset_cause: Some(3),
         boot_stage: Some(oer_lab_board::stand::BootStageRead {
             word: RUNTIME_ENTERED,
-            stage: oer_soc_espressif_family_platform_layout::boot_stage::BootStage::read(
+            stage: oer_soc_espressif_family_contracts_layout::boot_stage::BootStage::read(
                 RUNTIME_ENTERED,
             ),
         }),

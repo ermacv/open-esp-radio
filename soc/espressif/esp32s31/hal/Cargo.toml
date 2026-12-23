@@ -14,7 +14,7 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 test-support = [
     "oer-portable-machine-riscv/test-support",
     "oer-portable-machine-mmio/test-support",
-    "dep:oer-tools-test-journal",
+    "dep:oer-portable-machine-model",
     "dep:oer-portable-values-address-space",
     "dep:oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -23,7 +23,7 @@ test-support = [
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
-oer-portable-ports-clock = { path = "../../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-radio-phy = { path = "../../family/radio/phy" }
 oer-soc-espressif-family-radio-power = { path = "../../family/radio/power" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
@@ -33,22 +33,22 @@ oer-soc-espressif-family-drivers-system-timer = { path = "../../family/drivers/s
 oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }
-oer-soc-espressif-family-platform-layout.workspace = true
+oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
+oer-soc-espressif-family-contracts-layout.workspace = true
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 static_cell = { workspace = true }
-oer-tools-test-journal = { path = "../../../../tools/test/journal", optional = true }
+oer-portable-machine-model = { path = "../../../../portable/machine/model", optional = true }
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models", optional = true }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 pin-project = "1.1.13"
-oer-portable-values-byte-registers = { path = "../../../../portable/values/byte-registers" }
+oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
 oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
-oer-portable-values-time = { path = "../../../../portable/values/time" }
-oer-portable-ports-settle = { path = "../../../../portable/ports/settle" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-pac = { path = "../pac" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../ip/lp-aon-clkrst/block" }
@@ -61,24 +61,24 @@ oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../ip/lp-ana/block" }
 oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../ip/lp-wdt/block" }
 oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../ip/memspi2/block" }
 oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../ip/memspi3/block" }
-oer-portable-ports-command-port = { path = "../../../../portable/ports/command-port" }
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
 oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../ip/spi-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../ip/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../family/radio/coex" }
 oer-soc-espressif-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
-oer-protocols-radio-coex = { path = "../../../../protocols/radio/coex" }
-oer-soc-espressif-family-drivers-receive-list = { path = "../../family/drivers/receive-list" }
+oer-protocols-radio-contracts-coex = { path = "../../../../protocols/radio/contracts/coex" }
+oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "../../family/radio/ieee80211/receive-list" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
-oer-soc-espressif-family-platform-port = { path = "../../family/platform/port", features = ["esp32s31"] }
+oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform", features = ["esp32s31"] }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [dev-dependencies]
-oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
+oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
 critical-section = { version = "1.2.0", features = ["std"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
@@ -87,7 +87,7 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 # alone, not through a feature another package unifies into the workspace.
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
-oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models" }
 serde_json = "=1.0.157"

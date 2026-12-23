@@ -53,7 +53,7 @@ _bootstrap_trap:
     .size _bootstrap_trap, . - _bootstrap_trap
 "#,
     mie = const oer_portable_machine_riscv::machine::status::MIE,
-    boot_hart = const oer_soc_espressif_family_platform_layout::boot::BOOT_HART,
+    boot_hart = const oer_soc_espressif_family_contracts_layout::boot::BOOT_HART,
     pma_failed = const crate::startup::PMA_FAILED,
 );
 

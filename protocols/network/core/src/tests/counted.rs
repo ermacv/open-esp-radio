@@ -8,7 +8,7 @@ use core::cell::Cell;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::vec::Vec;
 
-use oer_protocols_network_port::Holding;
+use oer_protocols_network_contracts_ethernet::Holding;
 
 use super::*;
 use crate::{Count, Intake};

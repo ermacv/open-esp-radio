@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_process::{Parent, Program};
+use oer_os_process::{Parent, Program};
 
 use crate::{Result, strict};
 
@@ -112,13 +112,12 @@ pub fn image(root: &Path, package: &str, rust_target: &str) -> PathBuf {
 /// `package` is not a verification package of a supported chip, or the
 /// build failed.
 pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
-    let chips: Vec<String> =
-        oer_build_chip_profile::Profile::all(&oer_tools_os_durable::Host, root)?
-            .into_iter()
-            .map(|profile| profile.facts.id)
-            .collect();
+    let chips: Vec<String> = oer_build_chip_profile::Profile::all(&oer_os_files::Host, root)?
+        .into_iter()
+        .map(|profile| profile.facts.id)
+        .collect();
     let chip = chip_of(package, &chips)?;
-    let profile = oer_build_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?;
+    let profile = oer_build_chip_profile::Profile::load(&oer_os_files::Host, root, chip)?;
     let analysis = analysis(
         root,
         package,
@@ -128,7 +127,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
     let policy = oer_build_chip_profile::policy::StackPolicy::load(
-        &oer_tools_os_durable::Host,
+        &oer_os_files::Host,
         &root.join(&analysis.stack_policy),
     )?
     .for_image(&analysis.harts)?
@@ -159,25 +158,16 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         },
     )?;
     crate::link_inputs(&mut cargo, &profile);
-    let specification = strict::configure(
-        &oer_tools_os_durable::Host,
-        &mut cargo,
-        &analysis,
-        &output,
-        true,
-    )?;
+    let specification =
+        strict::configure(&oer_os_files::Host, &mut cargo, &analysis, &output, true)?;
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(
-        parent,
-        &oer_tools_os_durable::Host,
-        &output.join("build.log"),
-    )?;
+    let log = crate::BuildLog::create(parent, &oer_os_files::Host, &output.join("build.log"))?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {
-                let status = oer_tools_os_process::owned::Child::spawn(
+                let status = oer_os_process::owned::Child::spawn(
                     parent,
                     crate::cargo::command(parent)
                         .current_dir(root)
@@ -222,7 +212,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         },
         || {
             runtime_links_match(
-                &oer_tools_os_durable::Host,
+                &oer_os_files::Host,
                 &images.borrow(),
                 &output,
                 &specification,
@@ -245,7 +235,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
             oer_build_image_checks::stack::reachability::probe(
                 parent,
                 oer_build_image_checks::stack::Environment {
-                    fs: &oer_tools_os_durable::Host,
+                    fs: &oer_os_files::Host,
                 },
                 root,
                 &profile,
@@ -322,7 +312,7 @@ fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
 /// Whether every runtime image of `images` in `fs` keeps the link its
 /// placement record in `output` names (`strict::restore_if_matching`).
 fn runtime_links_match(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     images: &[PathBuf],
     output: &Path,
     specification: &Path,
@@ -370,7 +360,7 @@ mod tests {
     fn a_probe_that_launches_hart_1_links_hart_1s_stacks() {
         let root = Path::new("/repository");
         let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         fs.put(
             &root.join(profile.stack_policy()),
             include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
@@ -447,7 +437,7 @@ mod tests {
         };
         use oer_build_image_checks::linker::strict::{Fingerprint, PARTS, PLACEMENT, Placement};
 
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let root = Path::new("/probes");
         let ordinary = root.join("probe");
         let runtime = root.join("probe-dma");
@@ -486,7 +476,7 @@ mod tests {
         // one must invalidate the package instead of passing unexamined.
         assert!(matches(std::slice::from_ref(&ordinary)));
         assert!(!matches(std::slice::from_ref(&runtime)));
-        let digest = |path: &Path| oer_tools_os_durable::sha256_file(&fs, path).unwrap();
+        let digest = |path: &Path| oer_os_files::sha256_file(&fs, path).unwrap();
         let placement = Placement {
             fingerprint: Some(Fingerprint {
                 elf_sha256: digest(&runtime),

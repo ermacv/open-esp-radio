@@ -41,7 +41,7 @@
 use std::path::Path;
 
 use oer_build_registers_model::Chip;
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 pub mod checks;
 mod host;
@@ -69,7 +69,7 @@ pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 /// - `stack-coverage.toml`, the stack analysis's (the image checks', in
 ///   memory).
 pub fn build_outputs(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn a_print_writes_each_build_output_by_its_reader_s_name() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let directory = Path::new("/review");
         fs.put(&directory.join("other"), b"kept").unwrap();
         let outputs = facts_outputs("esp32s31").unwrap().to_vec();

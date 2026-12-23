@@ -39,8 +39,8 @@
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 use oer_build_pins_artifacts::GitPin;
-use oer_tools_os_durable::{FileSystem, Host, Kind};
-use oer_tools_os_process::Parent;
+use oer_os_files::{FileSystem, Host, Kind};
+use oer_os_process::Parent;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -73,18 +73,18 @@ const ARCHIVE_EXTENSION: &str = ".a";
 /// that commit. The checkout's `origin` is `repository`, so git resolves
 /// relative submodule URLs against the upstream rather than the directory.
 fn checkout(parent: Parent, directory: &Path, repository: &str, revision: &str) -> Result<()> {
-    if oer_tools_repository_checkout::git::text(parent, directory, ["rev-parse", "HEAD"])
+    if oer_build_repository_checkout::git::text(parent, directory, ["rev-parse", "HEAD"])
         .is_ok_and(|head| head == revision)
         && directory.join(".git").exists()
     {
-        if oer_tools_repository_checkout::git::text(
+        if oer_build_repository_checkout::git::text(
             parent,
             directory,
             ["remote", "get-url", "origin"],
         )
         .is_err()
         {
-            oer_tools_repository_checkout::git::text(
+            oer_build_repository_checkout::git::text(
                 parent,
                 directory,
                 ["remote", "add", "origin", repository],
@@ -92,7 +92,7 @@ fn checkout(parent: Parent, directory: &Path, repository: &str, revision: &str) 
             // Submodules initialized without an origin resolved against the
             // directory; take their URLs from `.gitmodules` again.
             if directory.join(".gitmodules").is_file() {
-                oer_tools_repository_checkout::git::text(
+                oer_build_repository_checkout::git::text(
                     parent,
                     directory,
                     ["submodule", "sync", "--quiet"],
@@ -105,18 +105,18 @@ fn checkout(parent: Parent, directory: &Path, repository: &str, revision: &str) 
         std::fs::remove_dir_all(directory)?;
     }
     std::fs::create_dir_all(directory)?;
-    oer_tools_repository_checkout::git::text(parent, directory, ["init", "--quiet"])?;
-    oer_tools_repository_checkout::git::text(
+    oer_build_repository_checkout::git::text(parent, directory, ["init", "--quiet"])?;
+    oer_build_repository_checkout::git::text(
         parent,
         directory,
         ["remote", "add", "origin", repository],
     )?;
-    oer_tools_repository_checkout::git::text(
+    oer_build_repository_checkout::git::text(
         parent,
         directory,
         ["fetch", "--quiet", "--depth", "1", "origin", revision],
     )?;
-    oer_tools_repository_checkout::git::text(
+    oer_build_repository_checkout::git::text(
         parent,
         directory,
         ["checkout", "--quiet", "FETCH_HEAD"],
@@ -158,7 +158,7 @@ fn normalize(repository: &str) -> String {
 
 /// Submodule paths of `tree` by resolved upstream repository.
 fn submodules(parent: Parent, tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
-    let listing = oer_tools_repository_checkout::git::text(
+    let listing = oer_build_repository_checkout::git::text(
         parent,
         tree,
         [
@@ -209,7 +209,7 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
         };
         let directory = tree.join(path);
         checkout(parent, &directory, &pin.repository, &pin.revision)?;
-        oer_tools_repository_checkout::git::text(
+        oer_build_repository_checkout::git::text(
             parent,
             &tree,
             [
@@ -218,16 +218,13 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
                 &format!("160000,{},{path}", pin.revision),
             ],
         )?;
-        oer_tools_repository_checkout::git::text(
+        oer_build_repository_checkout::git::text(
             parent,
             &tree,
             ["submodule", "init", "--quiet", path],
         )?;
         for (artifact, sha256) in &pin.artifacts {
-            let actual = oer_tools_os_durable::sha256_file(
-                &oer_tools_os_durable::Host,
-                &directory.join(artifact),
-            )?;
+            let actual = oer_os_files::sha256_file(&oer_os_files::Host, &directory.join(artifact))?;
             if &actual != sha256 {
                 return Err(format!("{path}/{artifact}: sha256 {actual}, pinned {sha256}").into());
             }
@@ -244,13 +241,13 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
 /// Run `script` with `env` under `parent`, its output into `log`.
 fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
     let file = std::fs::File::create(log)?;
-    let mut command = oer_tools_os_process::Program::new("bash");
+    let mut command = oer_os_process::Program::new("bash");
     command
         .args(["-ec", script])
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdout(file.try_clone()?)
         .stderr(file);
-    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?.wait()?;
+    let status = oer_os_process::owned::Child::spawn(parent, &mut command)?.wait()?;
     if !status.success() {
         return Err(format!("command failed; see {}", log.display()).into());
     }
@@ -259,7 +256,7 @@ fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Resu
 
 /// The host-wide cache of ESP-IDF trees and tools.
 pub fn cache_directory() -> Result<PathBuf> {
-    oer_tools_os_durable::xdg::esp_idf_cache()
+    oer_os_files::xdg::esp_idf_cache()
 }
 
 /// Directory name of the tree prepared for `pins`: the IDF revision and a
@@ -371,8 +368,7 @@ fn unpinned_archives(
             .map(|(_, sha256)| sha256.as_str())
             .collect::<Vec<_>>();
         if !digests.is_empty()
-            && !digests
-                .contains(&oer_tools_os_durable::sha256_file(fs, Path::new(&archive))?.as_str())
+            && !digests.contains(&oer_os_files::sha256_file(fs, Path::new(&archive))?.as_str())
         {
             unpinned.push(archive);
         }
@@ -434,7 +430,7 @@ pub fn recipe(fs: &dyn FileSystem, root: &Path, pins: &str, project: &Project) -
 /// The configuration a tracked chip gives its peer builds: its module's
 /// flash size, which the bootloader the build writes must describe, and the
 /// vendor SDK's one partition table of the chip, at the offset its second
-/// stage reads it at (`oer-build-boot-chain`).
+/// stage reads it at (`oer-build-chip-boot-chain`).
 pub struct FactsDefaults {
     flash_size_mib: u32,
     partition_table_offset: u32,
@@ -479,10 +475,10 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     let flash_mib = facts
         .memory_mib(oer_build_chip_facts::DeviceRole::Flash)
         .ok_or_else(|| format!("{chip}'s facts fit no sized flash, which a peer build needs"))?;
-    let (stage, _) =
-        oer_build_boot_chain::tracked::second_stage(chip).map_err(|error| error.to_string())?;
-    let partitions = oer_build_boot_chain::partitions::file(chip);
-    let table = oer_build_boot_chain::tracked::text(&partitions)
+    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage(chip)
+        .map_err(|error| error.to_string())?;
+    let partitions = oer_build_chip_boot_chain::partitions::file(chip);
+    let table = oer_build_chip_boot_chain::tracked::text(&partitions)
         .ok_or_else(|| format!("{partitions} is not a tracked file"))?;
     // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
     // choice `ESPTOOLPY_FLASHSIZE`: 1, 2, 4, 8, 16, 32, 64 and 128 MB.
@@ -514,25 +510,25 @@ fn project_recipe(
     files.sort();
     let mut text = format!("tree {}\n", tree_name(pins, revision));
     for file in files {
-        let digest = oer_tools_os_durable::sha256_file(fs, &source.join(&file))?;
+        let digest = oer_os_files::sha256_file(fs, &source.join(&file))?;
         text.push_str(&format!("{digest} {}\n", file.display()));
     }
     let mut shared = shared.to_vec();
     shared.sort();
     for file in shared {
         let path = source.join(&file);
-        let digest = oer_tools_os_durable::sha256_file(fs, &path)
+        let digest = oer_os_files::sha256_file(fs, &path)
             .map_err(|error| format!("shared file {}: {error}", path.display()))?;
         text.push_str(&format!("{digest} shared {}\n", file.display()));
     }
     if let Some(facts) = facts {
         let fragment = facts.render(Path::new(&facts.partitions));
-        let digest = oer_tools_os_durable::sha256_bytes(fragment.as_bytes());
+        let digest = oer_os_files::sha256_bytes(fragment.as_bytes());
         text.push_str(&format!("{digest} facts {FACTS_DEFAULTS}\n"));
-        let digest = oer_tools_os_durable::sha256_bytes(facts.table.as_bytes());
+        let digest = oer_os_files::sha256_bytes(facts.table.as_bytes());
         text.push_str(&format!("{digest} facts {}\n", facts.partitions));
     }
-    Ok(oer_tools_os_durable::sha256_bytes(text.as_bytes()))
+    Ok(oer_os_files::sha256_bytes(text.as_bytes()))
 }
 
 /// Every file below `directory`, relative to the project root.
@@ -594,11 +590,7 @@ fn built_tree(fs: &dyn FileSystem, output: &Path) -> Option<(String, Option<Path
 /// sdkconfig starts afresh, since ESP-IDF applies `sdkconfig.defaults` only
 /// to options an existing sdkconfig lacks.
 fn configure_recipe(fs: &dyn FileSystem, output: &Path, recipe: &str) -> Result<()> {
-    oer_tools_os_durable::create_directories(
-        fs,
-        output,
-        oer_tools_os_durable::jsonl::Durability::Cached,
-    )?;
+    oer_os_files::create_directories(fs, output, oer_os_files::jsonl::Durability::Cached)?;
     remove_if_present(fs, &output.join(BUILD_RECORD))?;
     let marker = output.join(CONFIGURED_RECIPE);
     if read_text(fs, &marker).as_deref() != Some(recipe) {
@@ -611,7 +603,7 @@ fn configure_recipe(fs: &dyn FileSystem, output: &Path, recipe: &str) -> Result<
 /// `std::fs::write` makes: a new file, or the one already there emptied and
 /// written. A directory under the name is refused.
 fn write(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
-    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+    oer_os_files::write(fs, path, bytes, oer_os_files::NEW_FILE_MODE)
         .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
@@ -636,16 +628,16 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
     let pins = oer_build_pins_artifacts::git_pins(&Host, root, pins)?;
     let cache = cache_directory()?;
     std::fs::create_dir_all(&cache)?;
-    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+    use oer_os_process::lock::{FileLock, Mode, Moved};
     // Exclusive while the tree and tools may change, then shared for the
     // builds; the lock is downgraded in place.
     let mut lock = FileLock::acquire(
         &cache.join(".lock"),
         Mode::Exclusive,
-        Moved::Variables(&oer_tools_os_durable::xdg::ESP_IDF_CACHE_VARIABLES),
+        Moved::Variables(&oer_os_files::xdg::ESP_IDF_CACHE_VARIABLES),
     )?;
     let (tree, overrides) = prepare_tree(parent, &cache, &pins)?;
-    let revision = oer_tools_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;
+    let revision = oer_build_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
         tools = install_tools(parent, &cache, &tree, &project.chip, &revision)?;
@@ -708,7 +700,7 @@ idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSD
             idf_revision: revision.clone(),
             idf_tree: Some(tree.clone()),
             overrides: overrides.clone(),
-            application_sha256: oer_tools_os_durable::sha256_file(&Host, &application)?,
+            application_sha256: oer_os_files::sha256_file(&Host, &application)?,
             application: application.display().to_string(),
             elf: elf.display().to_string(),
             recipe,
@@ -737,7 +729,7 @@ fn described<'a>(description: &'a serde_json::Value, key: &str) -> Result<&'a st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     #[test]
     fn a_project_description_without_a_key_is_refused_by_its_name() {
@@ -897,8 +889,8 @@ mod tests {
         // Any other failure is kept.
         fs.put(Path::new("/output/sdkconfig"), b"s").unwrap();
         fs.fail(
-            oer_tools_os_durable::Operation::RemoveFile,
-            oer_tools_os_durable::Fault::Refuse(oer_tools_os_durable::Errno::ACCESS),
+            oer_os_files::Operation::RemoveFile,
+            oer_os_files::Fault::Refuse(oer_os_files::Errno::ACCESS),
         );
         assert!(remove_if_present(&fs, Path::new("/output/sdkconfig")).is_err());
     }
@@ -1005,7 +997,7 @@ mod tests {
         let flash_mib = facts
             .memory_mib(oer_build_chip_facts::DeviceRole::Flash)
             .expect("the S31's flash");
-        let (stage, _) = oer_build_boot_chain::tracked::second_stage("esp32s31").unwrap();
+        let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
         let defaults = facts_defaults("esp32s31").unwrap().unwrap();
         let fragment = defaults.render(Path::new("/checkout/soc/espressif/table.csv"));
         assert!(
@@ -1020,7 +1012,7 @@ mod tests {
         );
         assert_eq!(
             defaults.partitions,
-            oer_build_boot_chain::partitions::file("esp32s31")
+            oer_build_chip_boot_chain::partitions::file("esp32s31")
         );
         assert!(facts_defaults("esp32c5").unwrap().is_none());
     }
@@ -1063,7 +1055,7 @@ mod tests {
         fs.put(&tree.join("libmain.a"), b"local").unwrap();
         fs.put(&tree.join("chip-a-bt-lib/libble_app.a"), b"substituted")
             .unwrap();
-        let digest = |bytes: &[u8]| oer_tools_os_durable::sha256_bytes(bytes);
+        let digest = |bytes: &[u8]| oer_os_files::sha256_bytes(bytes);
         let pins = [GitPin {
             id: "esp-phy-lib".into(),
             repository: String::new(),

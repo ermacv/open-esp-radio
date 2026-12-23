@@ -17,7 +17,7 @@ use oer_analysis_elf::{
     Executable,
     dwarf::{Symbolizer, load},
 };
-use oer_tools_repository_toolchain::{Tool, program};
+use oer_build_repository_toolchain::{Tool, program};
 use std::{process::Command, sync::Arc};
 
 mod build;
@@ -80,8 +80,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         let output = |name: &str| directory.join(name).into_os_string().into_string().unwrap();
         let compiler = || {
             let mut compiler = Command::new(
-                program(oer_tools_os_process::Parent::test_owner(), Tool::Rustc)
-                    .expect("pinned rustc"),
+                program(oer_os_process::Parent::test_owner(), Tool::Rustc).expect("pinned rustc"),
             );
             // The compiler's own temporaries stay in its build directory.
             compiler

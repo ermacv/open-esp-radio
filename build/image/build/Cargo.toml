@@ -20,16 +20,16 @@ oer-build-image-esp-idf = { path = "../esp-idf" }
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 # The vendor SDK's second stage and partition table the bundle places.
-oer-build-boot-chain = { path = "../../boot-chain" }
+oer-build-chip-boot-chain = { path = "../../chip/boot-chain" }
 # The link of a chip's runtime the image linker gets for an image on the
 # application entry.
 oer-build-chip-render = { path = "../../chip/render" }
 # The stage-two contract the writer packs for: its payload CRC.
-oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
-oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
-oer-tools-os-process = { path = "../../../tools/os/process" }
-oer-portable-values-riscv-isa = { path = "../../../portable/values/riscv-isa" }
+oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
+oer-build-repository-toolchain = { path = "../../repository/toolchain" }
+oer-os-files = { path = "../../../os/files" }
+oer-os-process = { path = "../../../os/process" }
+oer-portable-machine-isa = { path = "../../../portable/machine/isa" }
 espflash = { version = "4.7.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -38,9 +38,9 @@ toml = { workspace = true }
 
 [dev-dependencies]
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 object = { workspace = true, features = ["elf", "std", "write"] }
-oer-tools-os-process = { path = "../../../tools/os/process", features = ["test-support"] }
+oer-os-process = { path = "../../../os/process", features = ["test-support"] }
 # The memfds the toolchain test hands lld its inputs in.
 rustix = { workspace = true, features = ["fs"] }
 

@@ -9,13 +9,13 @@
 use std::time::{Duration, Instant};
 
 use crate::Result;
+use oer_build_repository_checkout::Checkout;
 use oer_lab_client::{
     client::{Client, Input},
     protocol::{Operation, Request},
 };
 use oer_lab_model::rom::ResetPath;
-use oer_tools_os_clock::{HostClock, Mailbox, Received, WaitClock, span};
-use oer_tools_repository_checkout::Checkout;
+use oer_os_clock::{HostClock, Mailbox, Received, WaitClock, span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Via {
@@ -125,10 +125,8 @@ struct Target {
 }
 
 fn target(board: &str) -> Result<Target> {
-    let stand = oer_lab_model::Stand::load(
-        &oer_tools_os_durable::Host,
-        &oer_lab_model::paths::stand_file()?,
-    )?;
+    let stand =
+        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
     let entry = stand.resolve(board)?.clone();
     Ok(Target {
         mac: entry.device_id()?,
@@ -215,10 +213,7 @@ pub(crate) fn board(
                 .join("target/hil/console")
                 .join(target.mac.compact());
             std::fs::create_dir_all(&log)?;
-            let log = log.join(format!(
-                "console-{}.log",
-                oer_tools_os_durable::unix_seconds()?
-            ));
+            let log = log.join(format!("console-{}.log", oer_os_files::unix_seconds()?));
             let (lines, input) = console_lines(&mut lease, &target)?;
             let seen = capture(&lines, &HostClock::new(), duration, until.as_deref(), &log)?;
             let _ = input.cancel();
@@ -311,7 +306,7 @@ fn soak(
                             .join(target.mac.compact())
                             .join(format!(
                                 "soak-failure-{}.log",
-                                oer_tools_os_durable::unix_seconds()?
+                                oer_os_files::unix_seconds()?
                             ));
                         std::fs::create_dir_all(log.parent().ok_or("no parent")?)?;
                         if let Ok((lines, input)) = console_lines(&mut leased, &target) {
@@ -481,7 +476,7 @@ fn check(target: &Target, lease: &mut Client, board: &str) -> Result<()> {
     );
     // What the board runs is its receipt's; the journal is history.
     println!("  image: {}", text("image"));
-    let arbiter = oer_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_tools_os_durable::Host))?;
+    let arbiter = oer_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_os_files::Host))?;
     match arbiter.journal().latest_flash(mac)? {
         Some(event) => println!("  last journaled flash: {event}"),
         None => println!("  last journaled flash: none"),
@@ -562,7 +557,7 @@ fn reset_paths(board: &oer_lab_model::Board, profiled: bool) -> String {
 mod tests {
     use std::sync::Arc;
 
-    use oer_tools_os_clock::{Sender, VirtualTime};
+    use oer_os_clock::{Sender, VirtualTime};
 
     use super::*;
 
@@ -607,7 +602,7 @@ mod tests {
     /// A console that wrote `text` and is still open, and the time its
     /// readers wait on.
     fn lines(text: &[&str]) -> (Sender<std::io::Result<Vec<u8>>>, Lines, Arc<VirtualTime>) {
-        let (sender, received) = oer_tools_os_clock::mailbox();
+        let (sender, received) = oer_os_clock::mailbox();
         for line in text {
             sender.send(Ok(line.as_bytes().to_vec())).unwrap();
         }

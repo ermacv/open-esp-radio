@@ -25,7 +25,7 @@ fn stand_text(lab: &Path) -> impl Fn(&str, &str) -> Option<String> {
 
 /// The equipment the stand file at `lab` reaches over SSH: the lab router
 /// and the air observer, probed by `ssh` under `parent`.
-pub fn probe_remote(parent: oer_tools_os_process::Parent, lab: &Path) -> Vec<Fixture> {
+pub fn probe_remote(parent: oer_os_process::Parent, lab: &Path) -> Vec<Fixture> {
     let text = stand_text(lab);
     let mut hosts = Vec::new();
     if let Some(target) = text("router", "ssh_target") {
@@ -46,7 +46,7 @@ pub fn probe_remote(parent: oer_tools_os_process::Parent, lab: &Path) -> Vec<Fix
     })
 }
 
-fn openwrt(parent: oer_tools_os_process::Parent, role: &str, target: &str) -> Fixture {
+fn openwrt(parent: oer_os_process::Parent, role: &str, target: &str) -> Fixture {
     let mut fixture = Fixture {
         role: role.to_owned(),
         name: target.to_owned(),

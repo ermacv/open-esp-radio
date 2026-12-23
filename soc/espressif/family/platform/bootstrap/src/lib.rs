@@ -36,7 +36,7 @@ pub mod startup;
 pub use runtime::*;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_layout::section;
+pub use oer_soc_espressif_family_contracts_layout::section;
 #[cfg(target_arch = "riscv32")]
 #[expect(unsafe_code, reason = "reset entry before the Rust stack exists")]
 mod entry;

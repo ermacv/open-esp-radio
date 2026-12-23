@@ -115,7 +115,7 @@ fails it, and so does a stale entry.
 | | `layers.rs` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
 | Air formats | `layers.rs`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
-| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-tools-test-time-virtual` | review |
+| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-model` | review |
 | | That a test ends when the code it checks is broken: its own waits are bounded, and what did not come is a failed assertion | review |
 | Generated files | The build scripts' outputs, made at every build | build |
 | | What a change does to the PAC and the linker scripts: CI prints them for a pull request and for its base (`cargo registers generate --print`) and reports the difference | report |
@@ -131,7 +131,7 @@ fails it, and so does a stale entry.
 | | The analyzer names no vendor, no chip and nothing of this repository but `portable/`: `layers.rs` `the_analyzer_takes_only_the_analyzer_and_portable` (a package under `analysis/` depends, by every edge, only on `analysis/` and `portable/`) | build |
 | | Its words, in names, comments and printed text | review |
 | | A recipe names packages of `build/` alone and reaches nothing that fetches, reads a vendor's file or starts a program: `layers.rs` `a_recipe_names_what_an_image_is_made_with_and_opens_nothing_outside`; it compiles no product crate: `no_build_recipe_compiles_a_product_crate` | build |
-| | `build/` stands on `portable/`, `analysis/`, `tools/os` and `tools/repository`: `layers.rs` `what_an_image_is_made_with_stands_below_every_program`, whose list names the one edge into a chip's code | build |
+| | `build/` stands on `portable/`, `analysis/`, `os` and `build/repository`: `layers.rs` `what_an_image_is_made_with_stands_below_every_program`, whose list names the one edge into a chip's code | build |
 | | A library of `portable/` lies in a group, and a group stands on `values/` and itself: `layers.rs` `a_library_of_portable_lies_in_a_group`, `a_group_of_portable_stands_on_values_and_itself`; that it answers the group's question | build; review |
 | | `board/` knows of no laboratory: `layers.rs` `a_board_needs_no_laboratory` (no package of it takes one of `lab/`, by any edge); the clients of the LAB service do not reach it: `lab_service_boundary.rs` `clients_reach_the_hardware_only_through_the_lab_service` | build |
 | | Lints: `wildcard_imports`, `enum_glob_use`, `macro_use_extern_crate`, `unused_macro_rules` | build |

@@ -11,7 +11,7 @@ description = "The finite Linux fixture helpers of the stand: the station client
 [dependencies]
 rustix = { workspace = true, features = ["event", "fs", "net", "process", "time"] }
 oer-lab-fixture = { path = "../fixture" }
-oer-tools-os-process = { path = "../../tools/os/process", features = ["linux-socket"] }
+oer-os-process = { path = "../../os/process", features = ["linux-socket"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

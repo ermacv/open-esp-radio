@@ -4,7 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU64};
 
-use oer_portable_values_time::{DomainDuration, DomainInstant};
+use oer_portable_time_values::{DomainDuration, DomainInstant};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
 /// microseconds of a BSS's TSF (IEEE Std 802.11-2020 11.1.3), the protocol

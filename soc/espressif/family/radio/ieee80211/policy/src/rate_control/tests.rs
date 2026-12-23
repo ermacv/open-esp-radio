@@ -364,8 +364,8 @@ fn ampdu_owner_accepts_checked_counts_without_a_post_mutation_error() {
 
 #[test]
 fn the_vendor_word_wraps_from_the_clock_start() {
-    use oer_portable_ports_clock::CLOCK_EPOCH_OFFSET;
-    use oer_portable_values_time::Duration;
+    use oer_portable_time_contracts_clock::CLOCK_EPOCH_OFFSET;
+    use oer_portable_time_values::Duration;
     // A clock starts at the epoch offset: the vendor word has bit 31 set
     // from the first read and wraps 2^31 us later.
     let start = Instant::EPOCH.checked_add(CLOCK_EPOCH_OFFSET).unwrap();
@@ -591,7 +591,7 @@ fn non_data_frames_use_the_association_control_schedule() {
 }
 
 mod seam {
-    use oer_protocols_ieee80211_contracts_port::{BlockAckSnr, LinkMetric, SnrSample};
+    use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
 
     /// BlockAck evidence named by its hardware condition, as the S31's is.
     enum Evidence {
@@ -636,7 +636,7 @@ mod seam {
             0xff,
         ]);
         RatePeer {
-            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz20 }.mode(),
+            phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20 }.mode(),
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -735,7 +735,7 @@ mod seam {
         element[..6].copy_from_slice(&[45, 26, info, 0, 0x17, 0xff]);
         RatePeer {
             phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz40,
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz40,
             }
             .mode(),
             ht_capabilities: ht_peer_capabilities(&element),
@@ -805,7 +805,7 @@ mod seam {
         assert_eq!(control.association().filtered_ack_snr(), None);
         assert_eq!(
             control.observe_ampdu(
-                oer_portable_values_time::Instant::from_micros(1_000),
+                oer_portable_time_values::Instant::from_micros(1_000),
                 tally(4, 4),
                 &Evidence::Measured(30)
             ),
@@ -821,7 +821,7 @@ mod seam {
             &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
             metric(60),
         );
-        let now = oer_portable_values_time::Instant::from_micros(1_000);
+        let now = oer_portable_time_values::Instant::from_micros(1_000);
         assert_eq!(
             control.observe_ampdu(now, tally(4, 4), &Evidence::Measured(30)),
             Ok(())
@@ -860,7 +860,7 @@ mod seam {
         let before = control.ampdu_rate();
         assert_eq!(
             control.observe_ampdu(
-                oer_portable_values_time::Instant::from_micros(1_000),
+                oer_portable_time_values::Instant::from_micros(1_000),
                 tally(4, 4),
                 &Evidence::Measured(30)
             ),
@@ -1022,7 +1022,7 @@ fn the_last_record_of_every_table_is_the_slowest() {
 }
 
 use crate::rate_record::RateScheduleRef;
-use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 
 #[test]
 fn a_dot11g_link_begins_at_its_metric_s_record() {

@@ -3,9 +3,9 @@
 //! measures, each step of a connect and each frame its scan heard.
 //!
 //! The station reports each as a [`StaEvent`] to the sink its caller lends a
-//! call ([`oer_portable_records_events`]). It keeps no count of them.
+//! call ([`oer_portable_records_contracts_events`]). It keeps no count of them.
 
-use oer_protocols_ieee80211_contracts_port::{SingleEnd, SingleOutcome, TxOutcome};
+use oer_protocols_ieee80211_contracts_lower_mac::{SingleEnd, SingleOutcome, TxOutcome};
 
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,23 +21,23 @@ pub enum StaEvent {
     /// The station's step of a connect at `at`, reported at every entry
     /// whether it changed or not: a sink keeps the changes.
     ConnectStep {
-        at: oer_portable_values_time::Instant,
+        at: oer_portable_time_values::Instant,
         step: ConnectStep,
         /// The channel a scan visits or a join uses.
         channel: Option<u8>,
     },
     /// A beacon or probe response reached the scan at `at`.
     ScanHeard {
-        at: oer_portable_values_time::Instant,
+        at: oer_portable_time_values::Instant,
         heard: ScanHeard,
     },
     /// The scan built its probe at `at` and handed it to the port.
     ScanProbeBuilt {
-        at: oer_portable_values_time::Instant,
+        at: oer_portable_time_values::Instant,
     },
     /// The port ended the scan's probe at `at`.
     ScanProbeEnded {
-        at: oer_portable_values_time::Instant,
+        at: oer_portable_time_values::Instant,
         end: ScanProbeEnd,
     },
 }

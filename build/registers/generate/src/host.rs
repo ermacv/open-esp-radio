@@ -2,8 +2,8 @@
 //! the plain write of the outputs through the file system its caller
 //! passes.
 use crate::Result;
-use oer_tools_os_durable::{Creation, FileSystem, Kind, NEW_FILE_MODE};
-use oer_tools_os_process::deadline::Deadline;
+use oer_os_files::{Creation, FileSystem, Kind, NEW_FILE_MODE};
+use oer_os_process::deadline::Deadline;
 use std::time::{Duration, Instant};
 use std::{
     fs::File,
@@ -43,7 +43,7 @@ fn memory(name: &str) -> Result<File> {
 /// end within `limit` of its spawn. Its input, output and diagnostics are memory files,
 /// so no pipe can fill and no reader thread is needed.
 pub(crate) fn format(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     source: &str,
     edition: &str,
     limit: Duration,
@@ -53,13 +53,13 @@ pub(crate) fn format(
     input.seek(SeekFrom::Start(0))?;
     let mut output = memory("rustfmt-output")?;
     let mut errors = memory("rustfmt-errors")?;
-    let mut command = oer_tools_os_process::Program::new("rustfmt");
+    let mut command = oer_os_process::Program::new("rustfmt");
     command
         .args(["--edition", edition, "--style-edition", edition])
         .stdin(input)
         .stdout(output.try_clone()?)
         .stderr(errors.try_clone()?);
-    let mut child = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?;
+    let mut child = oer_os_process::owned::Child::spawn(parent, &mut command)?;
     let status = child.wait_until(Deadline::after(Instant::now(), limit))?;
     if !status.success() {
         errors.seek(SeekFrom::Start(0))?;
@@ -98,7 +98,7 @@ pub(crate) fn write(fs: &dyn FileSystem, path: &Path, contents: &str) -> std::io
 /// outputs written before it.
 pub(crate) fn publish(fs: &dyn FileSystem, outputs: &[(PathBuf, String)]) -> Result<()> {
     for (written, (path, contents)) in outputs.iter().enumerate() {
-        oer_tools_os_process::check_cancelled()?;
+        oer_os_process::check_cancelled()?;
         if is_link(fs, path) {
             return Err(format!(
                 "publication destination became a symlink: {} ({written} outputs written before it)",
@@ -119,7 +119,7 @@ pub(crate) fn publish(fs: &dyn FileSystem, outputs: &[(PathBuf, String)]) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+    use oer_os_files::{Errno, Fault, Memory, Operation};
 
     fn text(fs: &Memory, path: &Path) -> String {
         String::from_utf8(fs.read(path).unwrap()).unwrap()
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(fs.metadata(&a).unwrap().mode & 0o777, 0o600);
         assert_eq!(
             fs.metadata(&b).unwrap().mode & 0o777,
-            NEW_FILE_MODE & !oer_tools_os_durable::UMASK
+            NEW_FILE_MODE & !oer_os_files::UMASK
         );
         assert_eq!(names(&fs, Path::new("/out")), ["a.rs", "b.x"]);
     }

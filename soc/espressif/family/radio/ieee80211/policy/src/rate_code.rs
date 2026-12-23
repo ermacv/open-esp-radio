@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_wire::phy::{
     PpduBandwidth, SpatialStreams,
 };
 
-use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 
 /// The non-HT rate of a code.
 pub const fn legacy_rate(code: u8) -> Option<LegacyRate> {

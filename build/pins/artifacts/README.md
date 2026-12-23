@@ -8,7 +8,7 @@ catalog image whose recipe builds them and by no digest. This crate is its only 
 `Manifest::location`, `artifacts::fetched(root, chip, id)` for one verified artifact
 such as the ROM ELF the firmware stack gate reads). It resolves every
 artifact in the host-wide store (`$OER_VENDOR_CACHE`, default `open-esp-radio/vendor` in the
-user's XDG cache directory, through `oer-tools-os-durable`, linked from each
+user's XDG cache directory, through `oer-os-files`, linked from each
 checkout's `target/vendor`), and fetches and verifies what is missing.
 
 An artifact that declares no architecture (`Tag_RISCV_arch`) names in its

@@ -80,13 +80,13 @@ fn the_grant_protect_guard_programs_timer_5_and_its_end_disables_it() {
 
 /// The coexistence block's writes `log` holds, in their order.
 fn writes(
-    log: &oer_tools_test_journal::JournalLog<oer_tools_test_journal::AsWritten>,
+    log: &oer_portable_machine_model::JournalLog<oer_portable_machine_model::AsWritten>,
 ) -> Vec<(u32, u32)> {
     log.accesses()
         .into_iter()
         .filter(|access| {
             access.region == oer_soc_espressif_esp32s31_testing_models::regions::coex::REGION
-                && access.direction == oer_tools_test_journal::Direction::Write
+                && access.direction == oer_portable_machine_model::Direction::Write
         })
         .map(|access| (access.offset.get(), access.value))
         .collect()
@@ -100,7 +100,7 @@ fn writes(
 #[test]
 fn the_grant_protect_guard_s_life_is_the_request_then_the_release_in_the_journal() {
     use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
-    use oer_tools_test_journal::{AsWritten, JournalLog};
+    use oer_portable_machine_model::{AsWritten, JournalLog};
 
     let mut vendor = JournalLog::new(AsWritten);
     let block = vendor.block(

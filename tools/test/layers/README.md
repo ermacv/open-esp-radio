@@ -7,7 +7,7 @@ manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
 HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
 are trees of files reads through the tree its caller passes, an
-`oer-tools-os-durable` `FileSystem`: the checkout through `Host`, a synthetic
+`oer-os-files` `FileSystem`: the checkout through `Host`, a synthetic
 tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
@@ -43,10 +43,10 @@ the other groups of `portable/` support, firmware images, and the host's roots
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/ports/clock` and `tools/test/time-virtual` (the values of `portable/values/time`, not its ports) |
+| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/time/contracts/clock` and `portable/time/model` (the values of `portable/time/values`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
-| `TestSupport` | `tools/test/journal`, `tools/test/time-virtual` | portable, hardware access, the tests' time |
+| `TestSupport` | `portable/machine/model`, `portable/time/model` | portable, hardware access, the tests' time |
 
 Roles outside this table keep their own rules. The backend rule holds for
 facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
@@ -54,17 +54,17 @@ contracts and protocol models: no normal path, direct or transitive, reaches a
 protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
-`portable/ports/settle`, the one busy-wait a driver may make, is hardware code's: the
+`portable/time/contracts/settle`, the one busy-wait a driver may make, is hardware code's: the
 chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
-`tools/test/time-virtual` may depend on it, and so may a host tool (role `Tool`),
+`portable/time/model` may depend on it, and so may a host tool (role `Tool`),
 which lends a settle counter to the hardware code it runs on the host
 (`tools/vendor/run`) and reaches no image; no other package does, a
 protocol package among them.
 
 `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
 package for which `must_not_wait` holds (below) has a normal or build
-dependency on `oer-portable-ports-clock`, the monotonic clock and timer ports, or
-on `oer-portable-ports-settle`; it takes time as values from `oer-portable-values-time`.
+dependency on `oer-portable-time-contracts-clock`, the monotonic clock and timer ports, or
+on `oer-portable-time-contracts-settle`; it takes time as values from `oer-portable-time-values`.
 The strict codecs may take those values and nothing else beyond their lists,
 and the IEEE 802.11 wire reaches the ports of time by no path.
 
@@ -72,14 +72,14 @@ and the IEEE 802.11 wire reaches the ports of time by no path.
 
 `TestSupport` is the role of a host library that a product package builds
 only for tests: the register journal's record, memories and comparison
-(`tools/test/journal`). `test_support_is_reached_only_by_tests` reads every
+(`portable/machine/model`). `test_support_is_reached_only_by_tests` reads every
 member's manifest:
 
 - only the HAL and the host tools have a normal edge to a `TestSupport`
   package. The HAL's edge is optional, and only the HAL's own
   `test-support` feature names it, as `dep:`; no other feature names it, so
   no implicit feature enables it. A host tool reaches no image and takes
-  the edge plainly (`tools/vendor/journal-run`, whose bus records a
+  the edge plainly (`analysis/journal-run`, whose bus records a
   run onto the journal, and `tools/vendor/run`, which runs our procedure
   and the vendor's over the HAL's models);
 - outside the host tools (role `Tool`) and the test-support packages
@@ -89,9 +89,9 @@ member's manifest:
   no other feature enables it, and no `default` contains `test-support`.
   Both kinds are built for the host alone; the tools that take a
   dependency's `test-support` are `build/registers/model-rendered` (a
-  build-dependency), `tools/vendor/journal-run` (`portable/machine/mmio`'s, the
+  build-dependency), `analysis/journal-run` (`portable/machine/mmio`'s, the
   hook its bus calls) and `tools/vendor/run` (the HAL's and
-  `portable/machine/mmio`'s), and `tools/test/journal` takes `portable/machine/mmio`'s,
+  `portable/machine/mmio`'s), and `portable/machine/model` takes `portable/machine/mmio`'s,
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
 
@@ -209,7 +209,7 @@ direct normal edge from any package under `protocols/ieee80211/` to
 `oer-portable-records-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
 package, resolving `package =` and including optional and target-specific
 entries. Development and build edges are outside the rule. Protocol owners
-report to a caller-lent `oer-portable-records-events` sink instead.
+report to a caller-lent `oer-portable-records-contracts-events` sink instead.
 
 ## External async crates
 
@@ -222,7 +222,7 @@ are outside this rule; it does not inspect third-party dependency closures.
 | --- | --- |
 | `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
 | `embassy-sync` | None |
-| `embassy-time` | `portable/embassy/time`, `oer` (the executors' clock) |
+| `embassy-time` | `portable/time/embassy`, `oer` (the executors' clock) |
 | `embassy-time-driver` | `soc/espressif/family/platform/executor` |
 | `trouble-host` | `portable/embassy/trouble`, `firmware/*` |
 | `bt-hci` | None |
@@ -348,7 +348,7 @@ roots, as the HAL scan below does, and compares what it finds with its list:
 - `protocol_cores_never_wait_outside_their_tests`: the identifiers `async`,
   `Future`, `Poll`, `Waker` and `Context` in every package under
   `protocols/` whose leaf is not `runtime`, `port`, `model` or `agent`, not
-  under `testing/` and not `protocols/radio/port` (`must_not_wait`): the set
+  under `testing/` and not `protocols/radio/contracts/installation` (`must_not_wait`): the set
   is computed, so a new core is covered when it appears;
   `WAITING_DEVIATIONS` lists the files that still wait.
 - `hal_code_that_decides_is_listed_and_only_shrinks`: the production lines

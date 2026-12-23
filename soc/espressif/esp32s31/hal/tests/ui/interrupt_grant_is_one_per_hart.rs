@@ -4,7 +4,7 @@ use oer_soc_espressif_esp32s31_hal::{
         Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptController, InterruptGrant,
     },
 };
-use oer_soc_espressif_family_platform_interrupt_table::{NoBindings, Router};
+use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 
 fn send<T: Send>() {}
 fn keep(_: Hart1Grant) {}

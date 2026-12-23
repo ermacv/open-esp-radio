@@ -370,7 +370,7 @@ fn one_turn_sends_its_budget_in_turn() {
 /// Each turn's beginning, frames and publishing end, as the sink hears them.
 struct TurnMarks(Planned);
 
-impl oer_portable_records_events::EventSink<crate::ServiceEvent> for TurnMarks {
+impl oer_portable_records_contracts_events::EventSink<crate::ServiceEvent> for TurnMarks {
     fn event(&mut self, event: crate::ServiceEvent) {
         let step = match event {
             crate::ServiceEvent::TurnBegan => Step::Turn,
@@ -382,7 +382,9 @@ impl oer_portable_records_events::EventSink<crate::ServiceEvent> for TurnMarks {
     }
 }
 
-impl oer_portable_records_events::EventSink<oer_protocols_network_core::NetEvent> for TurnMarks {
+impl oer_portable_records_contracts_events::EventSink<oer_protocols_network_core::NetEvent>
+    for TurnMarks
+{
     fn event(&mut self, _: oer_protocols_network_core::NetEvent) {}
 }
 

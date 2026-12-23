@@ -13,7 +13,10 @@ fn alarm_startup_requires_the_initialized_time_driver_authority_and_grants_move_
         "riscv32imafc-unknown-none-elf",
         &[
             ("oer-soc-espressif-family-platform-executor", Some("chip")),
-            ("oer-soc-espressif-family-platform-port", Some("esp32s31")),
+            (
+                "oer-soc-espressif-family-contracts-platform",
+                Some("esp32s31"),
+            ),
         ],
         &[
             "soc/espressif/family/platform/executor/tests/chip-ui/time_driver_ready.rs",

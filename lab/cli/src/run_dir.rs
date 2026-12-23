@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 use crate::Result;
 
@@ -38,16 +38,14 @@ pub(crate) struct Run {
 /// each file's path and bytes, in order.
 pub(crate) fn run(fs: &dyn FileSystem, executable: &Path, root: &Path) -> Result<Run> {
     let files = oer_build_chip_profile::service_inputs(fs, root)?;
-    let mut summary = oer_tools_os_durable::sha256_bytes(&fs.read(executable)?);
+    let mut summary = oer_os_files::sha256_bytes(&fs.read(executable)?);
     for file in &files {
         summary.push('\n');
         summary.push_str(&file.to_string_lossy());
         summary.push('\0');
-        summary.push_str(&oer_tools_os_durable::sha256_bytes(
-            &fs.read(&root.join(file))?,
-        ));
+        summary.push_str(&oer_os_files::sha256_bytes(&fs.read(&root.join(file))?));
     }
-    let digest = oer_tools_os_durable::sha256_bytes(summary.as_bytes());
+    let digest = oer_os_files::sha256_bytes(summary.as_bytes());
     Ok(Run {
         id: digest.chars().take(ID_LENGTH).collect(),
         executable: executable.to_owned(),
@@ -116,7 +114,7 @@ fn create_all(fs: &dyn FileSystem, directory: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     const TOOL: &str = "/data/stand-tool";
 

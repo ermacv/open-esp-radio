@@ -6,7 +6,7 @@
 use crate::pair::{Readings, cause_and_power, power, push};
 use crate::radio::{Radio, poll_apart, saturated};
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
-use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
     PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
 };

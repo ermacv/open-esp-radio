@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 
 /// Only build outputs and Git internals are skipped.
 const SKIPPED: [&str; 2] = ["target", ".git"];

@@ -3,7 +3,7 @@ use oer_build_image_report::memory::{
     Hole, Measurements, Memory as Storage, Section, SectionClass, StackBound, TYPE_MIN_BYTES,
 };
 use oer_build_image_report::{Analysis, EmbeddedPayload, Provenance, Sizes};
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 fn summary() -> Report {
     Report {
@@ -265,12 +265,8 @@ fn directory_comparison_is_read_only_and_reports_every_image() {
     let head = Path::new("/sizes/head");
     for root in [base, head] {
         let image = root.join("nested/image");
-        oer_tools_os_durable::create_directories(
-            &fs,
-            &image,
-            oer_tools_os_durable::jsonl::Durability::Cached,
-        )
-        .unwrap();
+        oer_os_files::create_directories(&fs, &image, oer_os_files::jsonl::Durability::Cached)
+            .unwrap();
         publish(summary(), &fs, &image);
         // A hidden directory is not searched.
         fs.put(&root.join(".hidden/report.json"), b"not read")
@@ -576,7 +572,7 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
         (embedded.address, embedded.bytes),
         (17, payload.len() as u64)
     );
-    assert_eq!(embedded.sha256, oer_tools_os_durable::sha256_bytes(payload));
+    assert_eq!(embedded.sha256, oer_os_files::sha256_bytes(payload));
     assert_eq!(s.memory.image_files["application.bin"], 11);
     fs.put(&directory.join("runtime.bin"), b"not the embedded runtime")
         .unwrap();
@@ -595,7 +591,7 @@ fn refresh_cannot_write_inside_its_input_tree() {
     fs.create_dir(directory).unwrap();
     let nested = directory.join("output");
     let error = super::super::refresh(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         &fs,
         directory,
         &nested,
@@ -660,7 +656,7 @@ fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
         .unwrap();
     let output = directory.join("new/nested/output");
     let error = super::super::refresh(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         &fs,
         &input,
         &output,
@@ -794,22 +790,17 @@ fn an_unused_interrupt_stack_is_an_allocation_difference_not_an_incompatible_bui
 
 #[test]
 fn an_entry_removed_during_the_walk_is_absent_and_any_other_failure_is_kept() {
-    use oer_tools_os_durable::{Errno, Fault, Operation};
+    use oer_os_files::{Errno, Fault, Operation};
     let fs = Memory::new();
     let root = Path::new("/sizes/head");
     let image = root.join("nested/image");
-    oer_tools_os_durable::create_directories(
-        &fs,
-        &image,
-        oer_tools_os_durable::jsonl::Durability::Cached,
-    )
-    .unwrap();
+    oer_os_files::create_directories(&fs, &image, oer_os_files::jsonl::Durability::Cached).unwrap();
     publish(summary(), &fs, &image);
     // Listed after `nested`: an image directory another job removes.
-    oer_tools_os_durable::create_directories(
+    oer_os_files::create_directories(
         &fs,
         &root.join("vanished"),
-        oer_tools_os_durable::jsonl::Durability::Cached,
+        oer_os_files::jsonl::Durability::Cached,
     )
     .unwrap();
     // `nested` and `nested/image` are looked at; `vanished` is gone by then.

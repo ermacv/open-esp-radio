@@ -16,7 +16,7 @@ use super::Image;
 /// `elf` names the probe's ELF, the stem its reports take and its link's
 /// facts.
 pub fn probe(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     environment: super::Environment<'_>,
     root: &std::path::Path,
     profile: &oer_build_chip_profile::Profile,
@@ -79,10 +79,10 @@ pub fn probe(
     } else {
         omitted.push("IRQ contexts: no staged interrupt table; no IRQ completeness claim.".into());
     }
-    oer_tools_os_durable::create_directories(
+    oer_os_files::create_directories(
         environment.fs,
         output,
-        oer_tools_os_durable::jsonl::Durability::Cached,
+        oer_os_files::jsonl::Durability::Cached,
     )?;
     let part = report.part(StackReport::Runtime, roots, omitted);
     crate::write_over(environment.fs, output.join(part.file()), part.render())?;

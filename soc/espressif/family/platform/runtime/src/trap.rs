@@ -183,7 +183,7 @@ fn capture_first<'a>(
 /// the first committed frame. A fault before frame/commit completion remains
 /// subject to hardware protection and the preserved watchdog (best effort).
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn handle<P: oer_soc_espressif_family_platform_port::Platform>(
+pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
     frame: &TrapFrame,
     hook: impl for<'a, 'b> FnOnce(&Claim<'_>, &TrapFrame, Result<&'b P::Stop<'a>, P::StopError>),
 ) -> ! {

@@ -17,13 +17,13 @@ oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
 oer-build-registers-model = { path = "../../../build/registers/model" }
 oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
-oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
-oer-tools-os-process = { path = "../../os/process" }
-oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-repository-checkout = { path = "../../repository/checkout" }
-oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
+oer-os-command-line = { path = "../../../os/command-line" }
+oer-os-process = { path = "../../../os/process" }
+oer-os-files = { path = "../../../os/files" }
+oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
+oer-build-repository-toolchain = { path = "../../../build/repository/toolchain" }
 oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
-oer-tools-vendor-lineage = { path = "../lineage" }
+oer-analysis-lineage = { path = "../../../analysis/lineage" }
 oer-tools-vendor-provenance = { path = "../provenance" }
 clap = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }

@@ -11,7 +11,7 @@
 //! acknowledgement tell of a loss (RFC 5681, 3.2, with RFC 6582). What goes
 //! again, and how much at a time, is the same for both.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{
     SackBlock, SegmentSize, SequenceNumber, Span, Then, Way, Window,
 };

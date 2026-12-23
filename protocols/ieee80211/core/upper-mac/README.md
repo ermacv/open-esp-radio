@@ -1,7 +1,7 @@
 # IEEE 802.11 upper-MAC state and policy
 
 `oer-protocols-ieee80211-core-upper-mac` holds the transmit decisions that lie above the
-[lower-MAC port](../../contracts/port/README.md): one port submission is one hardware
+[lower-MAC port](../../contracts/lower-mac/README.md): one port submission is one hardware
 transmission attempt, and everything a backend does not report as a
 `HardwareServices` offload is decided here, once for every backend, except
 the contention draw, which each backend does for its queues below the port. The

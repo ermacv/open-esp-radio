@@ -2,7 +2,7 @@
 
 use crate::AkmKeys;
 use hmac::{Hmac, Mac};
-use oer_portable_crypto_engine::Aes128Key;
+use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use sha1::Sha1;

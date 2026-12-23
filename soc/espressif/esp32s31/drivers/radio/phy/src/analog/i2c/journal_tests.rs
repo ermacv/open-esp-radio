@@ -8,7 +8,9 @@ use core::cell::{Cell, RefCell};
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs_by};
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
@@ -31,8 +33,6 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
@@ -68,13 +68,13 @@ impl<'t> Ticking<'t> {
     }
 }
 
-impl oer_portable_ports_clock::Clock for Ticking<'_> {
+impl oer_portable_time_contracts_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::from(self.time.now()))
     }
 }
 
-impl oer_portable_ports_clock::Timer for Ticking<'_> {
+impl oer_portable_time_contracts_clock::Timer for Ticking<'_> {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
         let ahead = at.as_micros().saturating_sub(u64::from(self.time.now()));
         self.delays.borrow_mut().push(ahead);
@@ -84,8 +84,8 @@ impl oer_portable_ports_clock::Timer for Ticking<'_> {
     }
 }
 
-impl oer_portable_ports_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+impl oer_portable_time_contracts_settle::SettleCounter for Ticking<'_> {
+    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
@@ -372,7 +372,7 @@ fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction()
     for (operation, commands) in operations().into_iter().zip([2, 3, 6, 3, 2, 2, 18, 26]) {
         for host in [
             HostIdle::AtFirstRead,
-            HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(5)),
+            HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(5)),
         ] {
             same_order(
                 || idle(host),
@@ -587,7 +587,7 @@ const RC_RESULT: u8 = 0x2a;
 /// before; every other register reads `fill`, whatever was written.
 struct Rc {
     fill: u8,
-    pulse_at: Cell<Option<oer_tools_test_journal::RunInstant>>,
+    pulse_at: Cell<Option<oer_portable_machine_model::RunInstant>>,
 }
 
 impl Rc {
@@ -600,13 +600,13 @@ impl Rc {
 }
 
 impl AnalogSpace for Rc {
-    fn written(&self, address: Address, _: u8, now: oer_tools_test_journal::RunInstant) {
+    fn written(&self, address: Address, _: u8, now: oer_portable_machine_model::RunInstant) {
         if address == analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE.address() {
             self.pulse_at.set(Some(now));
         }
     }
 
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
         // SOURCE: `super::procedure::RC_DELAY_MICROS`, the vendor's 100 µs
         // between the pulse and the result.
@@ -754,8 +754,8 @@ impl Lock {
     /// Reached at `now`, started at `start`; never before a start.
     fn reached(
         self,
-        now: oer_tools_test_journal::RunInstant,
-        start: Option<oer_tools_test_journal::RunInstant>,
+        now: oer_portable_machine_model::RunInstant,
+        start: Option<oer_portable_machine_model::RunInstant>,
     ) -> bool {
         match (self, start) {
             (Lock::After(after), Some(start)) => now
@@ -791,7 +791,7 @@ struct Pump {
     /// The value's byte as last written; none before.
     value: Cell<Option<u8>>,
     /// When the calibration's byte was last written; none before.
-    pulsed_at: Cell<Option<oer_tools_test_journal::RunInstant>>,
+    pulsed_at: Cell<Option<oer_portable_machine_model::RunInstant>>,
 }
 
 fn pump(lock: Lock, result: u8) -> Pump {
@@ -805,14 +805,14 @@ fn pump(lock: Lock, result: u8) -> Pump {
 }
 
 impl AnalogSpace for Pump {
-    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
+    fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
         if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
             self.value.set(Some(byte));
             self.pulsed_at.set(Some(now));
         }
     }
 
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{
             ADDRESS, CHARGE_PUMP_LOCK_STATUS, CHARGE_PUMP_RESULT,
         };
@@ -1013,16 +1013,16 @@ fn sdm(stable: Lock) -> Sdm {
 }
 
 impl AnalogSpace for Sdm {
-    fn written(&self, _: Address, _: u8, _: oer_tools_test_journal::RunInstant) {}
+    fn written(&self, _: Address, _: u8, _: oer_portable_machine_model::RunInstant) {}
 
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             return ANSWERED;
         }
         self.samples.set(self.samples.get().saturating_add(1));
         if self
             .stable
-            .reached(now, Some(oer_tools_test_journal::RunInstant::EPOCH))
+            .reached(now, Some(oer_portable_machine_model::RunInstant::EPOCH))
         {
             PHY_I2C_SDM_STABLE_VALUE
         } else {

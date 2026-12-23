@@ -7,8 +7,8 @@ use oer_ip_espressif_ecc_block::{
     split,
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::Address;
-use oer_tools_test_journal::{JournalLog, Region, RunInstant};
 
 use super::{Ecc, Ending, NO_ANSWER, Pace, arithmetic::ZERO};
 

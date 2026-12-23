@@ -1,0 +1,47 @@
+[package]
+name = "oer-soc-espressif-esp32s31-composition"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "The ESP32-S31 side of an image's platform over the Espressif staged runtime and executor: the executor's chip binding and the chip's retained fault records"
+
+[features]
+
+[dependencies]
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
+oer-soc-espressif-esp32s31-drivers-aes = { path = "../drivers/aes" }
+oer-soc-espressif-esp32s31-drivers-ecc = { path = "../drivers/ecc" }
+embassy-futures = "0.1.2"
+oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
+oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
+oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-family-platform-runtime.workspace = true
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+# The executor runs on the chip target only.
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+embedded-io-async = "0.7.0"
+oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
+oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
+oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
+oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+static_cell.workspace = true
+oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor", features = ["chip"] }
+oer-soc-espressif-family-boot = { path = "../../family/boot" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-hal = { path = "../hal", features = ["test-support"] }

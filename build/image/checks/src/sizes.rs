@@ -16,7 +16,7 @@ mod types;
 /// Reobserve an existing ELF with the normal, unchanged analysis budget.
 /// No compilation, linking or check reports are produced.
 pub fn remeasure(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     environment: crate::stack::Environment<'_>,
     root: &std::path::Path,
     profile: &Profile,

@@ -71,7 +71,7 @@ impl ChipPolicy {
     /// Load the policy at `path` in `fs` over `model` and check every rule.
     /// Every `sources` entry must be an ID of `evidence`.
     pub fn load(
-        fs: &dyn oer_tools_os_durable::FileSystem,
+        fs: &dyn oer_os_files::FileSystem,
         path: &Path,
         model: &ChipModel,
         evidence: &RegisterEvidenceSet,

@@ -57,7 +57,7 @@ use clap::{Parser, Subcommand};
 mod copies;
 mod lineage;
 mod phy_archive;
-use oer_tools_repository_checkout::Checkout;
+use oer_build_repository_checkout::Checkout;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -144,20 +144,20 @@ fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
     oer_build_pins_artifacts::artifacts::project::projects(&ctx.root)
 }
 
-fn provenance(parent: oer_tools_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
+fn provenance(parent: oer_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
     if !oer_build_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
         oer_build_pins_artifacts::artifacts::fetch_vendor_sources(parent, &ctx.root, chip)?;
     }
     oer_tools_vendor_provenance::registry::check(parent, &ctx.root, chip)
 }
 
-fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
+fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
     let cli = Cli::parse();
     let ctx = match cli.root {
         Some(root) => Checkout::new(root)?,
         None => Checkout::discover("vendor-check")?,
     };
-    let _signals = oer_tools_os_process::install_signal_handlers()?;
+    let _signals = oer_os_process::install_signal_handlers()?;
     match cli.command {
         Command::Lineage(arguments) => lineage::run(parent, arguments)?,
         Command::PhyArchive { archive, sources } => {
@@ -195,25 +195,21 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+fn main() -> oer_os_process::stub::Role<ExitCode> {
     // The heap's limit, first: a program the stub starts runs without it.
-    if let Err(error) =
-        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
-    {
+    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
         eprintln!("error: the heap's limit: {error}");
-        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+        return oer_os_process::stub::Role::Tool(ExitCode::FAILURE);
     }
-    oer_tools_os_process::route(vendor)
+    oer_os_process::route(vendor)
 }
 
-fn vendor(parent: oer_tools_os_process::Parent) -> ExitCode {
-    if oer_tools_repository_command_tree::requested() {
+fn vendor(parent: oer_os_process::Parent) -> ExitCode {
+    if oer_os_command_line::requested() {
         use clap::CommandFactory as _;
-        let tree = oer_tools_repository_command_tree::command_tree(
-            &Cli::command(),
-            &[String::from("vendor-check")],
-        );
-        return match oer_tools_repository_command_tree::json(&tree) {
+        let tree =
+            oer_os_command_line::command_tree(&Cli::command(), &[String::from("vendor-check")]);
+        return match oer_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS

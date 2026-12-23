@@ -70,7 +70,7 @@ pub fn detect(port: &Path) -> crate::Result<String> {
 /// such paths are no match; one that cannot be resolved for another reason
 /// is the error.
 fn same_port(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     enumerated: &Path,
     port: &Path,
 ) -> Result<bool, crate::host::Unreadable> {
@@ -98,11 +98,7 @@ fn connect(
     let port_name = port.to_string_lossy().into_owned();
     let mut found = None;
     for info in serialport::available_ports()? {
-        if same_port(
-            &oer_tools_os_durable::Host,
-            Path::new(&info.port_name),
-            port,
-        )? {
+        if same_port(&oer_os_files::Host, Path::new(&info.port_name), port)? {
             found = Some(info);
             break;
         }

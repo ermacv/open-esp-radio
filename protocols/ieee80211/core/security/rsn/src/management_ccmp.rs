@@ -25,7 +25,7 @@
 //!
 //! Received frames reach this module; nothing here panics on them.
 
-use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::management_ccmp::{
     ManagementCcmpError, ManagementCcmpFrame,

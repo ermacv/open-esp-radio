@@ -39,6 +39,7 @@ use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
 use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_model::{Read, Region, Write, offset};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{
         self, CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
@@ -48,7 +49,6 @@ use oer_soc_espressif_esp32s31_pac::{
     dictionaries::L1CacheMap,
     instances,
 };
-use oer_tools_test_journal::{Read, Region, Write, offset};
 
 #[cfg(test)]
 mod tests;

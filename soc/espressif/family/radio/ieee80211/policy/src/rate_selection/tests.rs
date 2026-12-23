@@ -3,13 +3,13 @@
 extern crate std;
 
 use core::num::NonZeroU16;
-use oer_protocols_ieee80211_contracts_port::PhyFormat;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_contracts_port::Width;
-use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 use std::vec::Vec;
 
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     HardwareService, LowerMacCapabilities, RETRY_STAGES, RateSupport,
 };
 use oer_protocols_ieee80211_wire::{
@@ -19,10 +19,10 @@ use oer_protocols_ieee80211_wire::{
 
 use super::*;
 use crate::rate_schedule::schedule_state;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Air, IndeterminateCause, SingleEnd, SingleResponse, TxOutcome, WithdrawCause,
 };
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, LinkMetric, RxMeta, RxMetadata,
 };
 
@@ -32,19 +32,19 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),
             he: Width::Mhz20.set(),
         },
         rates: RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
 
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             spatial_streams: 1,
         },
         services: HardwareService::Fcs.set(),
@@ -111,7 +111,7 @@ fn ht_peer_at_20_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x20, 0, 0x17, 0xff]);
     RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz20 }.mode(),
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20 }.mode(),
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],
@@ -267,7 +267,7 @@ fn an_aggregate_goes_once_at_the_controls_ampdu_rate_and_only_when_associated() 
     .unwrap();
     let delivered: AggregateOutcome<Snr, ()> = TxOutcome::Ended(AggregateEnd::Delivered {
         air: air(1),
-        report: oer_protocols_ieee80211_contracts_port::BlockAckReport::new(
+        report: oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport::new(
             oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
             0b111,
         ),
@@ -390,7 +390,7 @@ fn ht_peer_at_40_mhz() -> RatePeer {
     let mut element = [0_u8; 28];
     element[..6].copy_from_slice(&[45, 26, 0x02, 0, 0x17, 0xff]);
     RatePeer {
-        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_port::Width::Mhz40 }.mode(),
+        phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht { width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz40 }.mode(),
         legacy_rates:
             oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                 &[2, 4, 11, 22, 12, 18, 24, 36],

@@ -18,13 +18,13 @@ heapless = { version = "0.9.3", features = ["zeroize"] }
 # Erase the stream wrapper's buffered keystream as well as the ChaCha core.
 cipher = { version = "0.5", default-features = false, features = ["zeroize"] }
 chacha20 = { version = "0.10.2", default-features = false, features = ["cipher", "zeroize"] }
-oer-portable-crypto-engine = { path = "../../../../../portable/crypto/engine" }
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../cipher" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 hmac = { version = "0.12.1", default-features = false }
 sha1 = { version = "0.10.7", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
@@ -32,7 +32,7 @@ subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]
-oer-portable-crypto-engine = { path = "../../../../../portable/crypto/engine", features = ["test-support"] }
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/software/aes" }
 # The tests' second computation of SAE, with whole points (`sae::whole`).

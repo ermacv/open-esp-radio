@@ -47,8 +47,8 @@ fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> i64 {
 /// settle, the start's enable settle, and a poll that never sees ready
 /// followed by the disable's settle.
 #[cfg(test)]
-pub(crate) const SIGNAL_POWER_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         3 * crate::calibration::estimator::ENABLE_SETTLE_MICROS
             + crate::calibration::estimator::READINESS_SAMPLES as u64
                 * crate::calibration::estimator::READINESS_HOLD_MICROS,
@@ -65,7 +65,7 @@ pub(crate) const SIGNAL_POWER_BOUND: oer_portable_values_time::Duration =
 /// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 pub(crate) fn signal_power<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,

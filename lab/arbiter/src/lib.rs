@@ -73,4 +73,4 @@ pub use estimate::{DEFAULT_ESTIMATE, EstimateSource, estimate, parse_duration};
 pub use state::Priority;
 pub use store::Arbiter;
 
-pub type Result<T> = oer_tools_os_process::Result<T>;
+pub type Result<T> = oer_os_process::Result<T>;

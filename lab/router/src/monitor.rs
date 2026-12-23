@@ -616,7 +616,7 @@ pub mod ssh {
     /// `tcpdump` on the router, its stream read by a [`Stream`].
     pub struct SshProcess {
         ssh: Ssh,
-        child: oer_tools_os_process::owned::Child,
+        child: oer_os_process::owned::Child,
         stream: Stream,
         ready: mpsc::Receiver<()>,
         pid: Arc<Mutex<Option<u32>>>,
@@ -686,7 +686,7 @@ pub mod ssh {
             let within = clock.remaining(until);
             let waited = self
                 .child
-                .wait_until(oer_tools_os_process::deadline::Deadline::after(
+                .wait_until(oer_os_process::deadline::Deadline::after(
                     std::time::Instant::now(),
                     within,
                 ));

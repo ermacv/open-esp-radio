@@ -18,22 +18,22 @@ console = []
 group = []
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-entry = { path = "../../family/entry" }
 
 # The chip implementation runs on the chip target only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
 oer-portable-memory-waker = { path = "../../../../portable/memory/waker" }
-oer-portable-embassy-time = { path = "../../../../portable/embassy/time" }
-oer-portable-values-time = { path = "../../../../portable/values/time" }
+oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../platform/board" }
-oer-soc-espressif-esp32s31-platform-runtime = { path = "../platform/runtime" }
+oer-soc-espressif-esp32s31-composition = { path = "../composition" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
 oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor" }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }
+oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runtime" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-records-trace = { path = "../../../../portable/records/trace" }

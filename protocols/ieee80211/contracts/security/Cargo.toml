@@ -9,7 +9,7 @@ description = "IEEE 802.11 installed-protection contract: the affine CCMP-128 te
 readme = "README.md"
 
 [dependencies]
-oer-portable-crypto-engine = { path = "../../../../portable/crypto/engine" }
+oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]

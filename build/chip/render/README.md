@@ -45,7 +45,7 @@ it.
   for an image on the application entry, and `first_link_stacks` the
   stacks of an image's first link;
 
-- `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-platform-layout`), from
+- `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-contracts-layout`), from
   its facts and its stack policy's analysis placeholders
   `analysis_stack_bytes` and `analysis_isr_stack_bytes`
   (`soc/<vendor>/<id>/facts/stack.toml`), which its layout crate's build writes;
@@ -83,7 +83,7 @@ it.
 - `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
   checked hart identities and the debug triggers each hart has.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
-  `oer-soc-espressif-esp32s31-platform-bootstrap`, in the HAL port's named source
+  `oer-soc-espressif-esp32s31-bootstrap`, in the HAL port's named source
   type; the encodings remain the register model's.
 - `interrupt_table`: the image's interrupt table template with the chip's
   `[interrupt-layout]`.

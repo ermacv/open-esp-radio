@@ -125,7 +125,7 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     let build = Build::new(&format!("placement-{name}"), OnFailure::Remove);
     let output = build.case("link").join("bootstrap.elf");
     let result = std::process::Command::new(
-        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
+        oer_build_repository_toolchain::lld(oer_os_process::Parent::test_owner()).unwrap(),
     )
     .current_dir(build::root())
     .args([

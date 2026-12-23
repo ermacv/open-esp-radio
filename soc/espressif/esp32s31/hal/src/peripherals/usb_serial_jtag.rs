@@ -23,7 +23,7 @@
 use core::marker::PhantomData;
 
 use oer_portable_records_diagnostics::{Note, Patience, Written};
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     hp_sys_clkrst::UsbSerialJtagBusClock,
@@ -274,9 +274,7 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
 
     fn enable_events(
         &mut self,
-        _authority: &impl oer_soc_espressif_family_platform_interrupt_table::EventAuthority<
-            Self::Interrupt,
-        >,
+        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
     ) {
         self.0.modify_int_ena(|enables| {
             enables
@@ -311,9 +309,7 @@ impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
 
     fn enable_events(
         &mut self,
-        authority: &impl oer_soc_espressif_family_platform_interrupt_table::EventAuthority<
-            Self::Interrupt,
-        >,
+        authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
     ) {
         self.0.enable_events(authority);
     }

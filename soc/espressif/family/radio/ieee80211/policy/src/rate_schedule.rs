@@ -24,7 +24,7 @@ const RATE_SCHEDULE_KINDS: [RateScheduleKind; 9] = [
 ];
 
 use crate::rate_record::{RATE_SCHEDULE_RECORD_SIZE, RateScheduleRecordState, RateScheduleRef};
-use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 
 #[repr(C, align(4))]
 struct ScheduleArena<const RECORDS: usize>([[u8; RATE_SCHEDULE_RECORD_SIZE]; RECORDS]);

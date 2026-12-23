@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use oer_tools_os_process::{Parent, Program};
+use oer_os_process::{Parent, Program};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,7 +62,7 @@ impl Cache for HostCache {
     }
 
     fn digest(&self, path: &Path) -> Result<String> {
-        oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, path)
+        oer_os_files::sha256_file(&oer_os_files::Host, path)
     }
 
     fn read(&self, path: &Path) -> Result<Vec<u8>> {
@@ -164,7 +164,7 @@ pub(crate) fn configure(
     limit: u64,
 ) -> Result<String> {
     let binary = crate::compiler::build_host_tool(parent, root, target, BINARY, BINARY)?;
-    let identity = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)?;
+    let identity = oer_os_files::sha256_file(&oer_os_files::Host, &binary)?;
     let manifests: Vec<_> = workspace(&HostCache, &metadata(parent, root, target)?)?
         .packages
         .into_iter()

@@ -109,7 +109,7 @@ Unresolved addresses remain in the output and cannot identify a register bit.
 
 - **Research method:** static analysis. An analysis is not an executed trace
   or an equivalence proof. An executed run, beside these analyses, is
-  [`journal-run`](../tools/vendor/journal-run/README.md)'s: a function's bytes run on the
+  [`journal-run`](journal-run/README.md)'s: a function's bytes run on the
   evaluator over device models onto a journal, and two journals compared;
   `cargo vendor-run` ([`tools/vendor/run`](../tools/vendor/run/README.md)) runs
   a vendor's functions so against our procedures.

@@ -1,11 +1,11 @@
 use std::vec::Vec;
 
-use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_values_time::Duration;
+use oer_portable_machine_model::{Entry, JournalLog};
+use oer_portable_time_contracts_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
-use oer_tools_test_journal::{Entry, JournalLog};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,
@@ -22,7 +22,7 @@ type Outcome = Result<(), analog_bus::Fault<Unsettled>>;
 
 /// Each command on the bus: its direction, its byte's address and the byte
 /// written or read.
-fn bus_commands<A: oer_tools_test_journal::Answers>(
+fn bus_commands<A: oer_portable_machine_model::Answers>(
     log: &JournalLog<A>,
 ) -> Vec<(ReadWrite, Address, u8)> {
     bus_view(&log.entries())
@@ -38,7 +38,7 @@ fn bus_commands<A: oer_tools_test_journal::Answers>(
 
 /// `operations` in order on a PHY over `log`, the bytes `seeded` written
 /// first; each operation's outcome.
-fn run<A: oer_tools_test_journal::Answers>(
+fn run<A: oer_portable_machine_model::Answers>(
     log: &mut JournalLog<A>,
     seeded: &[(BluetoothTxPowerControlRegister, u8)],
     operations: &[BluetoothTxPowerControlOperation],
@@ -125,7 +125,7 @@ fn a_bus_wait_that_runs_out_names_its_byte() {
             ),
             oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband::Enabled,
             AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
-            oer_tools_test_journal::AsWritten,
+            oer_portable_machine_model::AsWritten,
         ),
     );
     let outcome = run(&mut log, &[], &[ConfigureCalibration]);

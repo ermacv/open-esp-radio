@@ -3,7 +3,7 @@
 //!
 //! Runtime startup selects/enables XTAL through the watchdog's retained
 //! clock/reset word. Adopting these parts performs no hardware writes. The
-//! level task's alarm (`oer-soc-espressif-esp32s31-platform-runtime`'s
+//! level task's alarm (`oer-soc-espressif-esp32s31-composition`'s
 //! `level_alarm`) programs it, and the image binds its IRQ owner as a
 //! `Hardware` entry above the task it pends.
 
@@ -12,10 +12,10 @@ use oer_ip_espressif_timg_block::{
     registers::{Timer0, Timer0Interrupt, int_ena_timers::T0IntEna, t0alarmhi, t0alarmlo},
 };
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals};
-use oer_soc_espressif_family_platform_interrupt_table::EventAuthority;
+use oer_soc_espressif_family_interrupt_table::EventAuthority;
 
 #[cfg(test)]
 mod tests;

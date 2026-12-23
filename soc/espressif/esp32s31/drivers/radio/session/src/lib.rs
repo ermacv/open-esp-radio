@@ -13,7 +13,7 @@
 
 //! The radio's session: one task of the application's level that owns the
 //! radio's domain, the PHY, the sensor's use and Wi-Fi's power and clocks, and
-//! answers what the port asks ([`link`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link)).
+//! answers what the port asks ([`link`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link)).
 //!
 //! Three scopes, one inside the other, each a guard whose end takes its level
 //! down on every way out:
@@ -47,10 +47,10 @@ use core::task::Poll;
 
 use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
-use oer_portable_ports_clock::Timer;
-use oer_portable_ports_settle::SettleCounter;
-use oer_portable_values_time::Instant;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_values::Instant;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Answers, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};

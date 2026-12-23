@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_crypto_engine::block::{BlockEngine, EngineStopped};
+use oer_portable_crypto_contracts_engine::block::{BlockEngine, EngineStopped};
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use std::vec::Vec;
 
@@ -159,7 +159,7 @@ impl Aes128Engine for Refusing {
 
     fn load(
         &mut self,
-        key: &oer_portable_crypto_engine::Aes128Key,
+        key: &oer_portable_crypto_contracts_engine::Aes128Key,
     ) -> Result<RefusingKeyed, EngineStopped> {
         let Ok(blocks) = SoftwareAes128.load(key);
         Ok(RefusingKeyed {
@@ -174,7 +174,7 @@ impl BlockEngine for RefusingKeyed {
 
     fn encrypt(
         &mut self,
-        block: &mut oer_portable_crypto_engine::block::Block,
+        block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), EngineStopped> {
         self.left = self.left.checked_sub(1).ok_or(EngineStopped)?;
         let Ok(()) = self.blocks.encrypt(block);
@@ -183,7 +183,7 @@ impl BlockEngine for RefusingKeyed {
 
     fn decrypt(
         &mut self,
-        block: &mut oer_portable_crypto_engine::block::Block,
+        block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), EngineStopped> {
         self.left = self.left.checked_sub(1).ok_or(EngineStopped)?;
         let Ok(()) = self.blocks.decrypt(block);

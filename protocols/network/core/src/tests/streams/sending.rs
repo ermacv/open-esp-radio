@@ -2,7 +2,7 @@ extern crate std;
 
 use std::vec::Vec;
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_protocols_network_wire::tcp::{Header, Then};
 
 use super::super::at;

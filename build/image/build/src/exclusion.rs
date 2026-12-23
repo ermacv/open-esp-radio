@@ -1,5 +1,5 @@
 //! Build exclusion: one mechanism, the foundation's advisory file lock
-//! ([`oer_tools_os_process::lock::FileLock`]), for every place builds must not
+//! ([`oer_os_process::lock::FileLock`]), for every place builds must not
 //! overlap.
 //!
 //! - [`Lease`]: one build owns a bundle's output; a second build of it
@@ -17,8 +17,8 @@
 //! The lock is the kernel's `flock`: released when its owner exits, however
 //! it exits, so a crashed build never leaves a stale lock behind.
 use crate::Result;
-use oer_tools_os_durable::{FileSystem, create_directories, jsonl::Durability};
-use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+use oer_os_files::{FileSystem, create_directories, jsonl::Durability};
+use oer_os_process::lock::{FileLock, Mode, Moved};
 use std::{
     fs,
     path::{Path, PathBuf},

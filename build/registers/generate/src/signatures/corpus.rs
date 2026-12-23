@@ -13,7 +13,7 @@ const PROFILE: &str = "signature-corpus";
 const LIMITS: OperationLimits = OperationLimits {
     work_units: 1_000_000_000,
 };
-use oer_tools_repository_checkout::Checkout;
+use oer_build_repository_checkout::Checkout;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -69,7 +69,7 @@ pub(super) struct Corpus {
 }
 
 pub(super) fn capture(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     ctx: &Checkout,
     chip: &str,
     output: &Path,
@@ -88,7 +88,7 @@ pub(super) fn capture(
         }
         inputs.push(Input {
             role: pin.id.clone(),
-            sha256: oer_tools_os_durable::sha256_bytes(&bytes),
+            sha256: oer_os_files::sha256_bytes(&bytes),
         });
         // An archive's members, or the one file of either kind (a pinned
         // ROM is an executable): each read at its symbols' places.
@@ -137,7 +137,7 @@ pub(super) fn capture(
         return Err(format!("no pinned binary/function corpus for {chip}").into());
     }
     let names: Vec<_> = names.into_iter().collect();
-    let host = oer_tools_repository_toolchain::workspace::build(
+    let host = oer_build_repository_toolchain::workspace::build(
         parent,
         &ctx.root,
         "oer-tools-vendor-blobray",
@@ -178,7 +178,7 @@ pub(super) fn capture(
     );
     command
         .stdout(fs::File::create(&path).map_err(|error| format!("{}: {error}", path.display()))?);
-    if !oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+    if !oer_os_process::owned::Child::spawn(parent, &mut command)?
         .wait()?
         .success()
     {

@@ -566,7 +566,7 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
             let entries = log.entries();
             reads[run].set(entries.len() - without_tone_word_reads(&entries).len());
         };
-        let difference = oer_tools_test_journal::compare_runs(
+        let difference = oer_portable_machine_model::compare_runs(
             || models(found_at_once_then_moving()),
             |log| {
                 let (result, _) = marked(log, |counter, hardware, record| {
@@ -722,7 +722,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
             let mut devices = models(Samples::Constant(at_power(0x40)));
             devices.fe.pbus =
                 oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(PbusScript::Idle(
-                    HostIdle::After(oer_portable_values_time::Duration::from_micros(40)),
+                    HostIdle::After(oer_portable_time_values::Duration::from_micros(40)),
                 ));
             devices
         },

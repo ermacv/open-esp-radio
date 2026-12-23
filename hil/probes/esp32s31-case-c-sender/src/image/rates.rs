@@ -1,6 +1,6 @@
 //! The sender's capabilities, and the air's rates of the service's.
 use oer_hil_services_radio_pair as service;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Band, FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
     PhyRate, RateSupport, ReceiveRule, Support, Width,
 };

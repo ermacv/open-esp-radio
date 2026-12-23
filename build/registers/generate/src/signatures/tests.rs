@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 use std::path::Path;
 
 /// The header most cases inspect.
@@ -255,7 +255,7 @@ fn inspect(
         );
         assert_eq!(
             recorded.header_sha256,
-            oer_tools_os_durable::sha256_file(fs, &request.header).unwrap(),
+            oer_os_files::sha256_file(fs, &request.header).unwrap(),
             "{}: {relative} was recorded from another text",
             case.name
         );
@@ -340,7 +340,7 @@ fn compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words() {
     );
     assert_eq!(
         r.signatures["wide"].sha256,
-        oer_tools_os_durable::sha256_file(&fs, &Path::new(ROOT).join(API)).unwrap()
+        oer_os_files::sha256_file(&fs, &Path::new(ROOT).join(API)).unwrap()
     );
 }
 
@@ -467,7 +467,7 @@ fn a_tree_configured_for_another_chip_is_refused_by_its_scan() {
 
 #[test]
 fn the_scan_takes_the_chip_s_headers_and_follows_no_link() {
-    use oer_tools_os_durable::FileSystem as _;
+    use oer_os_files::FileSystem as _;
     let (fs, options, _) =
         fixture("compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words");
     let root = Path::new(ROOT);

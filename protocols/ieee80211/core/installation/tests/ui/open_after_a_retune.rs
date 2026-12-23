@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{GatePort, LiveRunning, ShutGate};
+use oer_protocols_ieee80211_contracts_lower_mac::{GatePort, LiveRunning, ShutGate};
 use oer_protocols_ieee80211_core_installation::Request;
 // A retune's request takes the controller's half of the run: until its end
 // gives one back, nothing opens the gate.

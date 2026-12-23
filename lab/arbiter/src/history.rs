@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use oer_lab_records::history::LeaseRecord;
-use oer_tools_os_durable::{Creation, FileSystem};
+use oer_os_files::{Creation, FileSystem};
 
 /// A history larger than this keeps only its newest records.
 const MAX_BYTES: u64 = 1 << 20;
@@ -75,7 +75,7 @@ pub fn rename_owner(fs: &dyn FileSystem, path: &Path, old: &str, new: &str) -> c
 
 /// Write the history at `path` of `fs` again as `text`, plainly.
 fn write(fs: &dyn FileSystem, path: &Path, text: &[u8]) -> crate::Result<()> {
-    oer_tools_os_durable::write(fs, path, text, oer_tools_os_durable::NEW_FILE_MODE)
+    oer_os_files::write(fs, path, text, oer_os_files::NEW_FILE_MODE)
         .map_err(|error| format!("write {}: {error}", path.display()).into())
 }
 
@@ -83,14 +83,14 @@ fn write(fs: &dyn FileSystem, path: &Path, text: &[u8]) -> crate::Result<()> {
 /// version cannot parse are skipped.
 /// The history at `path` of `fs`, unreadable lines skipped.
 pub fn read(fs: &dyn FileSystem, path: &Path) -> crate::Result<Vec<LeaseRecord>> {
-    oer_tools_os_durable::jsonl::read_lossy(fs, path)
+    oer_os_files::jsonl::read_lossy(fs, path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use oer_lab_records::history::LeaseOutcome;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     const HISTORY: &str = "/arbiter/history.jsonl";
 
@@ -164,8 +164,8 @@ mod tests {
     fn a_history_that_cannot_be_appended_to_is_refused() {
         let (fs, path) = arbiter();
         fs.fail(
-            oer_tools_os_durable::Operation::OpenAppend,
-            oer_tools_os_durable::Fault::Refuse(oer_tools_os_durable::Errno::ACCESS),
+            oer_os_files::Operation::OpenAppend,
+            oer_os_files::Fault::Refuse(oer_os_files::Errno::ACCESS),
         );
         let error = append(&fs, path, &record("phy", LeaseOutcome::Released))
             .unwrap_err()

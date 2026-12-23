@@ -3,7 +3,7 @@ use crate::Result;
 use oer_build_image_report::Report;
 use oer_build_image_report::growth::{Diff, Verdict, compare, compiler_flags};
 use oer_build_image_report::memory::{Measurements, Memory};
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,

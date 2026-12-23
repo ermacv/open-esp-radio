@@ -123,7 +123,7 @@ fn connection_context_preserves_the_typed_cause_and_diagnostic() {
 
 #[test]
 fn two_ports_that_resolve_to_nothing_are_not_the_same_port() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let tty = Path::new("/dev/ttyACM0");
     fs.put(tty, b"").unwrap();
     let link = Path::new("/dev/serial/by-id/link");

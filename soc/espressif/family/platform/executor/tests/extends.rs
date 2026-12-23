@@ -26,9 +26,9 @@ fn a_right_converts_only_to_a_set_of_its_own_executor() {
         .expect("paired extends case")
         .replace("__SRC__", &manifest.join("src").to_string_lossy());
     fs::write(scratch.path().join("Cargo.toml"), format!(
-        "[package]\nname = \"extends-executor\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[lints.rust]\nunexpected_cfgs = \"allow\"\n[features]\ndefault = [\"chip\"]\nchip = []\n[dependencies]\noer-soc-espressif-family-platform-interrupt-table = {{ path = {:?} }}\noer-soc-espressif-family-platform-port = {{ path = {:?} }}\noer-portable-machine-riscv = {{ path = {:?} }}\noer-portable-records-trace = {{ path = {:?} }}\n",
-        manifest.join("../interrupt-table"),
-        manifest.join("../port"),
+        "[package]\nname = \"extends-executor\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[lints.rust]\nunexpected_cfgs = \"allow\"\n[features]\ndefault = [\"chip\"]\nchip = []\n[dependencies]\noer-soc-espressif-family-interrupt-table = {{ path = {:?} }}\noer-soc-espressif-family-contracts-platform = {{ path = {:?} }}\noer-portable-machine-riscv = {{ path = {:?} }}\noer-portable-records-trace = {{ path = {:?} }}\n",
+        manifest.join("../../interrupt-table"),
+        manifest.join("../../contracts/platform"),
         manifest.join("../../../../../portable/machine/riscv"),
         // The executor's observer hook names it in a trace build.
         manifest.join("../../../../../portable/records/trace"),

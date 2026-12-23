@@ -16,7 +16,7 @@ oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
-oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 
 [lints]
 workspace = true

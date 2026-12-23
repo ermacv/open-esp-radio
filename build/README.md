@@ -15,6 +15,6 @@ names packages of this root alone; the rules are in the
 | `pins/` | what comes from outside: `artifacts/` reads and fetches the vendor pins, `cli/` is `cargo pins` |
 
 It stands on `portable/`, `analysis/` and the two domains under all host code,
-`tools/os` and `tools/repository`, and opens no board. What fetches or starts a
+`os` and `build/repository`, and opens no board. What fetches or starts a
 program (`pins/`, `image/esp-idf`) is reached by no recipe. `cargo fw`, which also
 speaks to boards, stands above it: [`tools/fw`](../tools/fw/README.md).

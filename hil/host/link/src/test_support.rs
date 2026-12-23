@@ -16,13 +16,13 @@ use std::{
     sync::{Arc, PoisonError},
 };
 
-use oer_portable_ports_clock::Clock as _;
-use oer_portable_values_time::Instant;
+use oer_portable_time_contracts_clock::Clock as _;
+use oer_portable_time_values::Instant;
 use oer_protocols_hil_protocol::{
     Envelope, FrameDecoder, FrameEncoder, Key, Message, WireKind, base::Hello,
 };
 
-use oer_tools_os_clock::{VirtualTime, WaitClock};
+use oer_os_clock::{VirtualTime, WaitClock};
 
 use crate::{Link, Shared};
 

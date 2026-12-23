@@ -17,7 +17,7 @@ depends on the other.
   then the port's channels, the policy's passes and the halted MAC's reset, until
   the MAC is home.
 - **The link** is the port's (`link` of
-  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port`): the port asks four
+  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211`): the port asks four
   questions, each in a place of its own, and the session tells it one thing
   unasked, that a stop is needed.
 - **A failure is named** (`NoRadio`, `TuneFailed`) and not tried again: whoever

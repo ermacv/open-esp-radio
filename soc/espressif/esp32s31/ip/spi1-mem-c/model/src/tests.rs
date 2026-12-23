@@ -5,9 +5,9 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
+use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::U32;
-use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
 
 use super::*;
 

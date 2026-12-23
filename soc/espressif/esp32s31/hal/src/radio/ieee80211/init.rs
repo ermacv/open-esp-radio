@@ -13,8 +13,8 @@ mod low_rate;
 pub use low_rate::MacLowRateHardware;
 
 use crate::types::MacDelaySlot;
-use oer_portable_ports_clock::Timer;
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::Duration;
 
 pub use self::{
     cold::{

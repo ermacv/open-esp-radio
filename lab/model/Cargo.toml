@@ -10,7 +10,7 @@ description = "The owner's stand file: its one reader"
 
 [dependencies]
 oer-board-identity = { path = "../../board/identity" }
-oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-os-files = { path = "../../os/files" }
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
 serde = { workspace = true, features = ["derive"] }

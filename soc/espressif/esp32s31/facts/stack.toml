@@ -94,6 +94,6 @@ handoff = "_runtime_start"
 # a local of `Flash::tune`, inlined into this function. It runs once, on the
 # bootstrap's stack, and is cleared in its place.
 [[frame_exceptions.bootstrap]]
-function = "<oer_soc_espressif_esp32s31_platform_bootstrap::profile::startup::S31 as oer_soc_espressif_family_platform_bootstrap::startup::BootProfile>::tune_flash"
+function = "<oer_soc_espressif_esp32s31_bootstrap::profile::startup::S31 as oer_soc_espressif_family_platform_bootstrap::startup::BootProfile>::tune_flash"
 reason = "The flash timing sweep's reference, 16 pages of 4096 bytes, is a local of this frame for the sweep."
 ceiling_bytes = 66112

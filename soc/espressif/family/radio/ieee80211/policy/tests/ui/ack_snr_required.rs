@@ -1,6 +1,6 @@
 #![no_std]
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
-use oer_protocols_ieee80211_contracts_port::{AckSnr, Ieee80211Capabilities, SignalMetadata};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, Ieee80211Capabilities, SignalMetadata};
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::RateSelection;
 
 fn for_port<M: SignalMetadata, A>(_: impl RateSelection<M, A>) {}
@@ -10,8 +10,8 @@ fn for_port<M: SignalMetadata, A>(_: impl RateSelection<M, A>) {}
 pub struct Snr(i8);
 
 impl AckSnr for Snr {
-    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_port::SnrSample {
-        oer_protocols_ieee80211_contracts_port::SnrSample::Measured(self.0)
+    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_lower_mac::SnrSample {
+        oer_protocols_ieee80211_contracts_lower_mac::SnrSample::Measured(self.0)
     }
 }
 
@@ -27,14 +27,14 @@ pub fn select<K: Ieee80211Capabilities, M: SignalMetadata>() {
 }
 
 // Both evidences also serve as BlockAck evidence: only the ACK SNR differs.
-impl oer_protocols_ieee80211_contracts_port::BlockAckSnr for Snr {
-    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_port::SnrSample {
-        oer_protocols_ieee80211_contracts_port::SnrSample::Measured(self.0)
+impl oer_protocols_ieee80211_contracts_lower_mac::BlockAckSnr for Snr {
+    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_lower_mac::SnrSample {
+        oer_protocols_ieee80211_contracts_lower_mac::SnrSample::Measured(self.0)
     }
 }
 
-impl oer_protocols_ieee80211_contracts_port::BlockAckSnr for Unmeasured {
-    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_port::SnrSample {
-        oer_protocols_ieee80211_contracts_port::SnrSample::Unmeasured
+impl oer_protocols_ieee80211_contracts_lower_mac::BlockAckSnr for Unmeasured {
+    fn snr_sample(&self) -> oer_protocols_ieee80211_contracts_lower_mac::SnrSample {
+        oer_protocols_ieee80211_contracts_lower_mac::SnrSample::Unmeasured
     }
 }

@@ -132,9 +132,9 @@ const fn default_dco(index: u8) -> ForceTest {
 }
 
 /// The 10 µs before each measurement of the search.
-const SEARCH_SETTLE: oer_portable_ports_settle::SettleLimit =
-    match oer_portable_ports_settle::SettleLimit::new(
-        oer_portable_values_time::Duration::from_micros(10),
+const SEARCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    match oer_portable_time_contracts_settle::SettleLimit::new(
+        oer_portable_time_values::Duration::from_micros(10),
     ) {
         Some(limit) => limit,
         None => panic!("the search's settle lies within the longest a settle may wait"),
@@ -154,8 +154,8 @@ const MEASUREMENT_BOUND: u64 = 4 * crate::analog::pbus::FORCE_TEST_BOUND.as_micr
 /// The longest [`tx_dc_pwdet_search`] spins: both components' every
 /// measurement and the four force tests of the commit.
 #[cfg(test)]
-pub(crate) const TX_DC_PWDET_SEARCH_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_DC_PWDET_SEARCH_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         COMPONENT_COUNT as u64 * COMPONENT_MEASUREMENTS * MEASUREMENT_BOUND
             + 4 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros(),
     );
@@ -165,9 +165,9 @@ pub(crate) const TX_DC_PWDET_SEARCH_BOUND: oer_portable_values_time::Duration =
 /// each row its two force tests and its search; the cleanup's nine force
 /// tests and the work mode's two settles.
 #[cfg(test)]
-pub(crate) const TX_DC_PWDET_BOUND: oer_portable_values_time::Duration = {
+pub(crate) const TX_DC_PWDET_BOUND: oer_portable_time_values::Duration = {
     let force = crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
-    oer_portable_values_time::Duration::from_micros(
+    oer_portable_time_values::Duration::from_micros(
         (5 + 3 + 11 + 2) * force
             + 1
             + TX_BB_GAIN.len() as u64 * (2 * force + TX_DC_PWDET_SEARCH_BOUND.as_micros())
@@ -211,7 +211,9 @@ impl Component {
 }
 
 /// The four DCO force tests of `word`, in the archive's order.
-fn force_dco<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn force_dco<
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     word: [u16; 4],
@@ -269,7 +271,7 @@ fn force_dco<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTall
 /// keeping its command and `site`; [`crate::fault::PhyFault`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -291,7 +293,7 @@ pub(crate) fn tx_dc_pwdet_search<
 // as before the span, keeps the image's text unchanged (tasks/657).
 #[inline(always)]
 fn search_within<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -362,7 +364,7 @@ struct PwdetPath<'a, K: ?Sized, R> {
 }
 
 impl<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, K, R>
 {
@@ -430,7 +432,7 @@ impl<K: ?Sized, R> PwdetPath<'_, K, R> {
 /// [`crate::fault::PhyFault`]: a search's conversion never saw
 /// ready. The body's fault is the answer over the cleanup's.
 pub(crate) fn tx_dc_pwdet<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,

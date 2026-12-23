@@ -1,4 +1,4 @@
-//! The boot's stage word ([`oer_soc_espressif_family_platform_layout::boot_stage`])
+//! The boot's stage word ([`oer_soc_espressif_family_contracts_layout::boot_stage`])
 //! as the bootstrap reads and writes it.
 //!
 //! Two writers take turns on the one word at the chip's fixed address
@@ -9,12 +9,12 @@
 //! word of the previous boot before its first write; the host reads it
 //! through the board's JTAG.
 
-use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
 oer_portable_memory_placement::__retained_static! {
     static WORD: u32,
-    in oer_soc_espressif_family_platform_layout::section!(".retained.boot_stage"),
-    held in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "boot_stage");
+    in oer_soc_espressif_family_contracts_layout::section!(".retained.boot_stage"),
+    held in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "boot_stage");
 }
 
 /// What the word held when the bootstrap started.
@@ -63,7 +63,7 @@ pub fn reached(stage: BootStage) {
 #[cfg(test)]
 mod tests {
     use super::{Previous, previous, reached};
-    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
     fn the_word_keeps_the_last_stage_written_and_names_it() {

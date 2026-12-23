@@ -198,15 +198,15 @@ const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 
 const RX_DCO_CONTROL: u16 = 0x0fa0;
 /// The settle before each estimate, the same calls' third argument.
 pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
-const RX_DCO_SETTLE: oer_portable_ports_settle::SettleLimit =
-    oer_portable_ports_settle::SettleLimit::constant::<RX_DCO_SETTLE_MICROS>();
+const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<RX_DCO_SETTLE_MICROS>();
 
 /// The longest [`rx_dco`] spins: every iteration's two force tests, its
 /// settle and a DC/IQ estimate whose poll never sees ready, after the four
 /// set-up force tests.
 #[cfg(test)]
-pub(crate) const RX_DCO_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const RX_DCO_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         (4 + 2 * MAX_ITERATIONS as u64) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
             + MAX_ITERATIONS as u64
                 * (RX_DCO_SETTLE_MICROS + crate::calibration::estimator::DC_IQ_BOUND.as_micros()),
@@ -266,7 +266,7 @@ impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> crate::s
 /// an estimate ([`crate::fault::PhyFault`]); the record
 /// keeps `site`.
 pub(crate) fn rx_dco<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -279,7 +279,9 @@ pub(crate) fn rx_dco<
     })
 }
 
-fn rx_dco_rounds<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn rx_dco_rounds<
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     configuration: [u32; 2],
@@ -384,8 +386,8 @@ fn rx_dco_rounds<K: oer_portable_ports_settle::SettleCounter + crate::wait::Wait
 /// The longest [`rx_dc_minimum`] spins: every attempt a DC/IQ estimate
 /// whose poll never sees ready.
 #[cfg(test)]
-pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         RX_DC_MINIMUM_MAX_ATTEMPTS as u64 * crate::calibration::estimator::DC_IQ_BOUND.as_micros(),
     );
 
@@ -400,7 +402,7 @@ pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_values_time::Duration =
 /// [`crate::fault::PhyFault`]: an estimate's poll never saw
 /// ready; the record keeps `site`.
 pub(crate) fn rx_dc_minimum<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,

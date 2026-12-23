@@ -8,10 +8,10 @@
 
 use core::cell::Cell;
 
-use oer_portable_values_time::Duration;
+use oer_portable_machine_model::{Answers, Read, RunInstant, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::control;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{Answers, Read, RunInstant, Write, offset};
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,7 +41,7 @@ impl<A> MacActivityModel<A> {
         }
     }
 
-    fn is_control(region: oer_tools_test_journal::Region, at: u32) -> bool {
+    fn is_control(region: oer_portable_machine_model::Region, at: u32) -> bool {
         region == regions::wifi_mac::REGION && at / 4 == offset!(control::OFFSET).get() / 4
     }
 

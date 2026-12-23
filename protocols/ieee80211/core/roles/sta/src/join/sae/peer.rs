@@ -3,10 +3,10 @@
 
 use std::vec::Vec;
 
-use oer_portable_crypto_engine::block::EngineStopped;
-use oer_portable_crypto_engine::curve::{Completion, Operation};
-use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_crypto_contracts_engine::block::EngineStopped;
+use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};

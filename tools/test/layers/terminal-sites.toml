@@ -8,11 +8,11 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 
 [sites]
 
-# soc/espressif/esp32s31/platform/runtime/src/exception.rs
-"soc/espressif/esp32s31/platform/runtime/src/exception.rs:crate::exception:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["cpu-exception"] }
+# soc/espressif/esp32s31/composition/src/exception.rs
+"soc/espressif/esp32s31/composition/src/exception.rs:crate::exception:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["cpu-exception"] }
 
-# soc/espressif/esp32s31/platform/runtime/src/secondary.rs
-"soc/espressif/esp32s31/platform/runtime/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"] }
+# soc/espressif/esp32s31/composition/src/secondary.rs
+"soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware"] }
 
 # soc/espressif/esp32s31/hal/src/system/cores.rs
 "soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart" }
@@ -224,9 +224,9 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::answer_beats:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"] }
 "hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::supervise_hart1:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["cancellation", "software-invariant"] }
 
-# soc/espressif/esp32s31/platform/bootstrap/src/entry.rs
-"soc/espressif/esp32s31/platform/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/platform/bootstrap", classes = ["configuration-boot"] }
-"soc/espressif/esp32s31/platform/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/platform/bootstrap", classes = ["rust-panic"] }
+# soc/espressif/esp32s31/bootstrap/src/entry.rs
+"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"] }
+"soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"] }
 
 # hil/probes/esp32s31-case-c-sender/src/diagnostic.rs
 "hil/probes/esp32s31-case-c-sender/src/diagnostic.rs:crate::diagnostic:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "cpu-exception", "rust-panic"] }
@@ -263,9 +263,9 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"] }
 
 # Facade/platform terminal bindings.
-"soc/espressif/esp32s31/platform/runtime/src/sampler.rs:crate::sampler::chip::impl Storage < I , N , T >::init:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"soc/espressif/esp32s31/composition/src/sampler.rs:crate::sampler::chip::impl Storage < I , N , T >::init:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
 
-"soc/espressif/esp32s31/platform/runtime/src/console.rs:crate::console::impl Binding::open:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"soc/espressif/esp32s31/composition/src/console.rs:crate::console::impl Binding::open:terminal-reference:reset_binding:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
 
 # hil/images/aes/src/entry.rs
 "hil/images/aes/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"] }

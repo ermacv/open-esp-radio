@@ -20,7 +20,7 @@
 //! service tasks ([`SdkTasks`]) and the image's tasks share it. An entry no
 //! driver binds routes no source.
 
-use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -40,7 +40,7 @@ use oer_soc_espressif_family_platform_runtime::{Adopted, Handoff};
 // The family's shared parts keep their paths in this crate.
 use oer_soc_espressif_family_entry::{boot, channel};
 
-pub use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+pub use oer_soc_espressif_esp32s31_composition::Esp32s31;
 
 /// Time on the executors' clock: timers, timeouts, instants.
 pub use embassy_time as time;
@@ -79,13 +79,13 @@ mod console;
 #[cfg(feature = "console")]
 pub use console::{Console, ConsolePeripheral, UsbConsole};
 
-/// Why a hart left reset.
-pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::ResetCause;
 /// What the interrupt controller showed after the previous boot's
 /// exception trapped.
-pub use oer_soc_espressif_esp32s31_platform_runtime::exception::{
+pub use oer_soc_espressif_esp32s31_composition::exception::{
     LineView, Observed, Terminal, TrapIdentity,
 };
+/// Why a hart left reset.
+pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::ResetCause;
 /// The record of the previous boot's panic.
 pub use oer_soc_espressif_family_platform_runtime::panic::PanicRecord;
 /// The previous boot's exception as the trap left it.
@@ -166,11 +166,8 @@ pub struct NoNet;
 impl Boot {
     pub(crate) fn router(
         &mut self,
-    ) -> &mut oer_soc_espressif_family_platform_interrupt_table::Router<
-        InterruptController,
-        0,
-        InterruptTable,
-    > {
+    ) -> &mut oer_soc_espressif_family_interrupt_table::Router<InterruptController, 0, InterruptTable>
+    {
         self.adopted.router()
     }
 
@@ -216,7 +213,7 @@ pub fn boot_id() -> u64 {
 
 /// A nonzero boot identity from `rng`.
 pub(crate) fn draw_boot_id(
-    rng: &mut oer_soc_espressif_esp32s31_platform_runtime::platform::Entropy,
+    rng: &mut oer_soc_espressif_esp32s31_composition::platform::Entropy,
 ) -> Result<u64, oer_soc_espressif_esp32s31_hal::peripherals::entropy::EntropyError> {
     let mut bytes = [0; 8];
     rng.fill(&mut bytes)?;
@@ -370,14 +367,11 @@ pub type AppNotify = oer_portable_memory_waker::AtomicWaker;
 #[cfg(not(feature = "group"))]
 pub type GroupNotify = oer_portable_memory_waker::AtomicWaker;
 #[cfg(feature = "group")]
-pub type AppNotify = &'static oer_soc_espressif_family_platform_interrupt_table::signal::PeerNotify<
-    Executor<Esp32s31, 0>,
->;
+pub type AppNotify =
+    &'static oer_soc_espressif_family_interrupt_table::signal::PeerNotify<Executor<Esp32s31, 0>>;
 #[cfg(feature = "group")]
 pub type GroupNotify =
-    &'static oer_soc_espressif_family_platform_interrupt_table::signal::PeerNotify<
-        Executor<Esp32s31, 1>,
-    >;
+    &'static oer_soc_espressif_family_interrupt_table::signal::PeerNotify<Executor<Esp32s31, 1>>;
 
 impl<A, B, const N: usize> Channel<A, B, N> {
     /// A channel between the application's future and the group's.
@@ -555,59 +549,59 @@ pub fn start<S: Started, H: GroupStarted>(
                 trap,
                 // Only the observations of this trap: an earlier trap's
                 // record may outlive it.
-                observed: oer_soc_espressif_esp32s31_platform_runtime::exception::peek_previous()
+                observed: oer_soc_espressif_esp32s31_composition::exception::peek_previous()
                     .filter(|observed| observed.follows(&trap)),
             }
         });
     let Some(root) = Root::take() else {
         fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
-    let (hardware, _psram, adopted) =
-        match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
-            handoff,
-            root.into_runtime(),
-            InterruptTable,
-            oer_soc_espressif_esp32s31_platform_board::BootstrapPsram,
-            |hardware| {
-                let causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
-                    hardware.reset_cause,
+    let (hardware, _psram, adopted) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
+        Esp32s31,
+        _,
+        _,
+        _,
+    >(
+        handoff,
+        root.into_runtime(),
+        InterruptTable,
+        oer_soc_espressif_esp32s31_platform_board::BootstrapPsram,
+        |hardware| {
+            let causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
+            oer_soc_espressif_esp32s31_composition::exception::report_previous();
+            if let Some(record) = previous {
+                let mut console =
+                    oer_soc_espressif_family_platform_runtime::diagnostics::Console::shared(whole);
+                let _ = oer_soc_espressif_family_platform_runtime::diagnostics::previous_panic(
+                    &mut console,
+                    &record,
                 );
-                oer_soc_espressif_esp32s31_platform_runtime::exception::report_previous();
-                if let Some(record) = previous {
-                    let mut console =
-                        oer_soc_espressif_family_platform_runtime::diagnostics::Console::shared(
-                            whole,
-                        );
-                    let _ = oer_soc_espressif_family_platform_runtime::diagnostics::previous_panic(
-                        &mut console,
-                        &record,
-                    );
-                }
-                Owned {
-                    reset_cause: causes
-                        .of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
-                    entropy: hardware.entropy,
-                    aes: AesPeripheral(hardware.aes),
-                    crypto: CryptoPeripheral {
-                        clocks: hardware.crypto_clocks,
-                        reference_240: hardware.reference_240,
-                    },
-                    system_timer: hardware.system_timer,
-                    software: hardware.software_interrupts,
-                    watchdog: hardware.watchdogs.rtc,
-                    #[cfg(feature = "group")]
-                    hart1: hardware.hart1,
-                    #[cfg(feature = "group")]
-                    causes,
-                    cache_counters: hardware.cache_counters,
-                    cycles: hardware.cycles,
-                }
-            },
-        ) {
-            Ok(adopted) => adopted.into_parts(),
-            Err(error) => fail(error.name()),
-        };
-    oer_soc_espressif_esp32s31_platform_runtime::exception::report_stack_guard();
+            }
+            Owned {
+                reset_cause: causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
+                entropy: hardware.entropy,
+                aes: AesPeripheral(hardware.aes),
+                crypto: CryptoPeripheral {
+                    clocks: hardware.crypto_clocks,
+                    reference_240: hardware.reference_240,
+                },
+                system_timer: hardware.system_timer,
+                software: hardware.software_interrupts,
+                watchdog: hardware.watchdogs.rtc,
+                #[cfg(feature = "group")]
+                hart1: hardware.hart1,
+                #[cfg(feature = "group")]
+                causes,
+                cache_counters: hardware.cache_counters,
+                cycles: hardware.cycles,
+            }
+        },
+    ) {
+        Ok(adopted) => adopted.into_parts(),
+        Err(error) => fail(error.name()),
+    };
+    oer_soc_espressif_esp32s31_composition::exception::report_stack_guard();
     let Some(interrupts) = Interrupts::take() else {
         fail(Error::InterruptTaken.name());
     };
@@ -667,7 +661,7 @@ pub fn start<S: Started, H: GroupStarted>(
     let id = match (setup.boot_id, setup.entropy.take()) {
         (Some(id), _) => id,
         (None, Some(registers)) => {
-            let mut rng = oer_soc_espressif_esp32s31_platform_runtime::platform::Entropy::new(
+            let mut rng = oer_soc_espressif_esp32s31_composition::platform::Entropy::new(
                 registers,
                 setup.cycles,
             );
@@ -830,8 +824,8 @@ pub(crate) fn fail<const B: usize>(reason: oer_portable_records_diagnostics::Nam
 #[doc(hidden)]
 pub mod __private {
     pub use super::{no_group, start};
+    pub use oer_soc_espressif_esp32s31_composition::exception::capture as exception;
     pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-    pub use oer_soc_espressif_esp32s31_platform_runtime::exception::capture as exception;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
     pub use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, secondary_entry};
 }

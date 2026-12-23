@@ -5,8 +5,8 @@
 //! name of the standard is left out. The same option asks for the
 //! linker's relaxation (`relax`), which is no extension of the harts.
 
+use oer_portable_machine_isa::{Isa, Name};
 use oer_portable_values_bounded::Set;
-use oer_portable_values_riscv_isa::{Isa, Name};
 
 use crate::Result;
 
@@ -42,7 +42,7 @@ impl TargetFeatures {
     }
 
     /// The codegen option enabling the names, in the order of
-    /// [`oer_portable_values_riscv_isa::Name`], and then [`RELAX`].
+    /// [`oer_portable_machine_isa::Name`], and then [`RELAX`].
     pub fn option(self) -> String {
         let names: Vec<String> = self
             .0

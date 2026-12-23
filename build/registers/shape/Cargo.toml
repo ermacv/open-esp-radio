@@ -12,14 +12,14 @@ readme = "README.md"
 [dependencies]
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
-oer-build-registers-contracts = { path = "../contracts" }
+oer-os-files = { path = "../../../os/files" }
+oer-build-registers-evidence = { path = "../evidence" }
 serde = { workspace = true, features = ["derive"] }
 toml_edit = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

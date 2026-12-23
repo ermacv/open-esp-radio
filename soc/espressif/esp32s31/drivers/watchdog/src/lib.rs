@@ -52,7 +52,7 @@ extern crate std;
 
 pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -214,14 +214,14 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
 /// the clock's range ends the feeding, never the wait.
 pub async fn feed_every<P: Placement>(
     mut watchdog: ArmedRtcWatchdog<P>,
-    timer: &impl oer_portable_ports_clock::Timer,
+    timer: &impl oer_portable_time_contracts_clock::Timer,
     period: Duration,
 ) -> ! {
     loop {
         watchdog.feed();
         match timer.deadline_after(period) {
             Ok(deadline) => timer.wait_until(deadline).await,
-            Err(oer_portable_ports_clock::TimeOverflow) => core::future::pending().await,
+            Err(oer_portable_time_contracts_clock::TimeOverflow) => core::future::pending().await,
         }
     }
 }

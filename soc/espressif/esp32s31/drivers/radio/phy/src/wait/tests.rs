@@ -7,8 +7,8 @@ mod delays {
     use std::vec::Vec;
 
     use crate::wait::test_clock::VirtualClock;
-    use oer_portable_ports_clock::Clock;
-    use oer_portable_values_time::{Duration, Instant};
+    use oer_portable_time_contracts_clock::Clock;
+    use oer_portable_time_values::{Duration, Instant};
 
     use super::super::{Kind, delay};
     use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};

@@ -13,7 +13,7 @@
 //! Received frames reach this module; nothing here panics on them.
 
 use crate::ccm::{self, MIC_LEN, NONCE_LEN};
-use oer_portable_crypto_engine::{block::Aes128Engine, ccm::CcmError};
+use oer_portable_crypto_contracts_engine::{block::Aes128Engine, ccm::CcmError};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::protected::{CcmpAad, ProtectedMpdu, ProtectedMpduError};
 use oer_protocols_ieee80211_wire::security::Spp;

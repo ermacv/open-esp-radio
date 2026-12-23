@@ -185,8 +185,8 @@ impl Application {
 
 /// Build `spec`: the staged pipeline of its chip, with the instrumentation
 /// classes and the stack choices its application makes.
-pub fn build(parent: oer_tools_os_process::Parent, spec: &ImageSpec) -> Result<Built> {
-    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
+pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> {
+    let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let critical_section_hart =
@@ -205,7 +205,7 @@ pub fn build(parent: oer_tools_os_process::Parent, spec: &ImageSpec) -> Result<B
     staged::build(
         parent,
         staged::Environment {
-            fs: &oer_tools_os_durable::Host,
+            fs: &oer_os_files::Host,
             clock: &clock,
         },
         lease,
@@ -251,22 +251,15 @@ impl RuntimeCheck {
 /// image build's target, features and compiler configuration, without code
 /// generation, in its compile cache. Lints that need monomorphization
 /// (`large_assignments`) and the link-time gates still need [`build`].
-pub fn check(
-    parent: oer_tools_os_process::Parent,
-    spec: &ImageSpec,
-    check: RuntimeCheck,
-) -> Result<()> {
+pub fn check(parent: oer_os_process::Parent, spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
     // A type check makes no ELF: a requested check would pass unexamined.
     if spec.checks.is_some() {
         return Err("a runtime check builds no image; its gates need a build".into());
     }
-    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
+    let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
     let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
-    let policy = StackPolicy::load(
-        &oer_tools_os_durable::Host,
-        &spec.root.join(&spec.stack_policy),
-    )?
-    .for_image(&harts)?;
+    let policy = StackPolicy::load(&oer_os_files::Host, &spec.root.join(&spec.stack_policy))?
+        .for_image(&harts)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let cache = compile_cache(&spec.root, &instrumentation);
@@ -284,7 +277,7 @@ pub fn check(
     cargo::ensure_fetched(parent, &spec.root)?;
     // Through the shared runner, so a caller's output policy (xtask logs
     // child output by default) applies to the type check too.
-    oer_tools_os_process::run(parent, &mut command).map_err(|error| {
+    oer_os_process::run(parent, &mut command).map_err(|error| {
         format!(
             "the {} runtime {} failed: {error}",
             spec.application.package,
@@ -304,7 +297,7 @@ pub fn check(
 /// first-stage loader of its images, and its module, whose flash holds
 /// them.
 pub fn profile(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     root: &Path,
     chip: &str,
 ) -> Result<oer_build_chip_profile::Profile> {
@@ -319,13 +312,13 @@ pub fn profile(
 /// application package for the chip's target with the firmware profile, its
 /// features alone, against the committed pins.
 fn runtime_command(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     spec: &ImageSpec,
     profile: &oer_build_chip_profile::Profile,
     subcommand: &str,
     policy: &StackPolicy,
     instrumentation: &instrumentation::Instrumentation,
-) -> Result<oer_tools_os_process::Program> {
+) -> Result<oer_os_process::Program> {
     let application = &spec.application;
     let mut command = cargo::command(parent);
     command
@@ -378,7 +371,7 @@ fn runtime_command(
 /// Hand the image linker the chip's runtime layout of an image on the
 /// application entry, whose build script names no chip: the arguments a
 /// chip's layout crate prints for a probe or the bootstrap.
-fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -> Result<()> {
+fn runtime_link(command: &mut oer_os_process::Program, spec: &ImageSpec) -> Result<()> {
     let entry_feature = format!("oer/{}", spec.chip);
     if !spec.application.features.contains(&entry_feature) {
         return Ok(());
@@ -421,7 +414,7 @@ fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -
 /// initialized bytes in, and the harts' ISA, which every object's declared
 /// architecture is held against.
 pub(crate) fn link_inputs(
-    command: &mut oer_tools_os_process::Program,
+    command: &mut oer_os_process::Program,
     profile: &oer_build_chip_profile::Profile,
 ) {
     command.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
@@ -457,16 +450,16 @@ pub use crate::compiler::seed_build_cache;
 /// interpreting its status: its standard input closed, both outputs read
 /// whole.
 pub(crate) fn output(
-    parent: oer_tools_os_process::Parent,
-    command: &mut oer_tools_os_process::Program,
+    parent: oer_os_process::Parent,
+    command: &mut oer_os_process::Program,
 ) -> Result<std::process::Output> {
-    use oer_tools_os_process::Stream;
+    use oer_os_process::Stream;
     command
         .stdin(Stream::null())
         .stdout(Stream::piped())
         .stderr(Stream::piped());
-    oer_tools_os_process::owned::Child::spawn(parent, command)?
-        .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
+    oer_os_process::owned::Child::spawn(parent, command)?
+        .wait_with_output_until(oer_os_process::deadline::Deadline::never())
 }
 
 /// The mode of a new file of the compile cache: its owner's alone.
@@ -477,7 +470,7 @@ const CACHE_FILE_MODE: u32 = 0o600;
 /// changed one is written plainly, a new file at [`CACHE_FILE_MODE`]; one
 /// cut short differs from `source` and is written again by the next build.
 fn replace_if_changed(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     source: &Path,
     target: &Path,
 ) -> Result<()> {
@@ -485,18 +478,18 @@ fn replace_if_changed(
     if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    oer_tools_os_durable::write(fs, target, &bytes, CACHE_FILE_MODE)
+    oer_os_files::write(fs, target, &bytes, CACHE_FILE_MODE)
         .map_err(|error| format!("{}: {error}", target.display()).into())
 }
 
 /// What `path` itself names, without following a link: `None` when nothing
 /// is there (`ENOENT`, such as an entry removed since it was listed); any
-/// other error stays the error, as [`oer_tools_os_durable::FileSystem::kind`]
+/// other error stays the error, as [`oer_os_files::FileSystem::kind`]
 /// answers for what a link names.
 pub(crate) fn entry_kind(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     path: &Path,
-) -> std::io::Result<Option<oer_tools_os_durable::Kind>> {
+) -> std::io::Result<Option<oer_os_files::Kind>> {
     match fs.symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata.kind)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -507,11 +500,11 @@ pub(crate) fn entry_kind(
 /// Write `bytes` as the new file `path` in `fs`: a file of a build's
 /// emptied output, so one already there is refused.
 pub(crate) fn write_new(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     path: &Path,
     bytes: &[u8],
 ) -> Result<()> {
-    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
+    fs.create_new(path, oer_os_files::NEW_FILE_MODE)?
         .write_all(bytes)
         .map_err(|error| format!("{}: {error}", path.display()).into())
 }
@@ -520,11 +513,11 @@ pub(crate) fn write_new(
 /// `std::fs::write` makes: a new file, or the one already there emptied and
 /// written.
 pub(crate) fn write_over(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     path: &Path,
     bytes: &[u8],
 ) -> Result<()> {
-    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+    oer_os_files::write(fs, path, bytes, oer_os_files::NEW_FILE_MODE)
         .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
@@ -549,7 +542,7 @@ mod tests;
 /// the bundle's directory in `fs`; one that reports only is the record's
 /// [`Verdict::ReportOnly`](oer_build_image_report::Verdict::ReportOnly).
 pub(crate) fn apply_outcome(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     checks: &Gates,
     elf: CheckedElf,
     outcome: CheckOutcome,

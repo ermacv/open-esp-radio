@@ -1,6 +1,6 @@
 //! Stateless BIP-CMAC-128 management-frame integrity transforms.
 
-use oer_portable_crypto_engine::{Aes128Key, block::Aes128Engine, cmac::CmacVerifyError};
+use oer_portable_crypto_contracts_engine::{Aes128Key, block::Aes128Engine, cmac::CmacVerifyError};
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::bip::{BIP_MIC_LEN, BipFormatError, BipProtection};
 use zeroize::Zeroize;
@@ -63,12 +63,11 @@ impl<'a> BipFrame<'a> {
         key: &Aes128Key,
     ) -> Result<(), BipError<E::Stop>> {
         let keyed = engine.load(key).map_err(BipError::Engine)?;
-        oer_portable_crypto_engine::cmac::verify(keyed, self.0.mic_input(), self.0.mic()).map_err(
-            |error| match error {
+        oer_portable_crypto_contracts_engine::cmac::verify(keyed, self.0.mic_input(), self.0.mic())
+            .map_err(|error| match error {
                 CmacVerifyError::InvalidTag => BipError::InvalidMic,
                 CmacVerifyError::Engine(stop) => BipError::Engine(stop),
-            },
-        )
+            })
     }
 }
 
@@ -84,7 +83,7 @@ pub fn protect<E: Aes128Engine>(
     let protection = BipProtection::append(frame, length, key_id, packet_number)
         .map_err(|_| BipProtectError::InvalidFrame)?;
     let keyed = engine.load(key).map_err(BipProtectError::Engine)?;
-    let mut tag = oer_portable_crypto_engine::cmac::tag(keyed, protection.mic_input())
+    let mut tag = oer_portable_crypto_contracts_engine::cmac::tag(keyed, protection.mic_input())
         .map_err(BipProtectError::Engine)?;
     let mut mic = [0; BIP_MIC_LEN];
     for (out, byte) in mic.iter_mut().zip(tag) {

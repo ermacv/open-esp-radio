@@ -27,10 +27,10 @@
 //!   reaches the head; a stopping data's goes back.
 
 use heapless::Deque;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 
 use super::{CopyPermits, Flow, LendPermit, Room, RxRefusal};
-use oer_protocols_ieee80211_contracts_port::PLACES;
+use oer_protocols_ieee80211_contracts_lower_mac::PLACES;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RetainRoom;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::CONTEXTS;
 

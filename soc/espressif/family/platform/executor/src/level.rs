@@ -54,13 +54,13 @@ use core::{
     task::{Context, Poll, RawWaker, Waker},
 };
 
-use oer_portable_ports_clock::{Clock, Timer};
-use oer_soc_espressif_family_platform_interrupt_table::{
+use oer_portable_time_contracts_clock::{Clock, Timer};
+use oer_soc_espressif_family_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 mod place;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use place::{LevelEnded, LevelIdle, LevelOwner};
 
 use crate::Given;
@@ -140,7 +140,7 @@ pub struct LevelLine<H: LevelHost, K> {
 type Bound<H, K> = (
     LevelLine<H, K>,
     Resting<H>,
-    oer_soc_espressif_family_platform_interrupt_table::TaskBound<<H as LevelHost>::Entry>,
+    oer_soc_espressif_family_interrupt_table::TaskBound<<H as LevelHost>::Entry>,
 );
 
 /// Bind level task `H`'s line: the router binds it disabled and gives its
@@ -151,9 +151,9 @@ pub fn bind<H, C, const HART: u8, T>(
 ) -> Bound<H, C::TaskControl>
 where
     H: LevelHost,
-    H::Entry: oer_soc_espressif_family_platform_interrupt_table::Entry<Table = T>,
+    H::Entry: oer_soc_espressif_family_interrupt_table::Entry<Table = T>,
     C: TaskController<HART, TaskPend = <H::Binding as Wakes>::LevelPend>,
-    T: oer_soc_espressif_family_platform_interrupt_table::Table,
+    T: oer_soc_espressif_family_interrupt_table::Table,
 {
     let (bound, pend, control) = router.bind_task_line(token);
     // SAFETY: the bind consumed the entry's token, so this is the place's
@@ -209,7 +209,7 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     }
 }
 
-impl<H: LevelHost, K: TaskLineControl<0>> oer_soc_espressif_family_platform_port::LevelTaskLine
+impl<H: LevelHost, K: TaskLineControl<0>> oer_soc_espressif_family_contracts_platform::LevelTaskLine
     for LevelLine<H, K>
 {
     type Hart = OnHart<0>;
@@ -256,7 +256,7 @@ impl OwnLevel {
     }
 }
 
-impl oer_soc_espressif_family_platform_port::LevelWait for OwnLevel {
+impl oer_soc_espressif_family_contracts_platform::LevelWait for OwnLevel {
     fn next_entry(&self) -> impl Future<Output = ()> {
         next_entry::next_entry()
     }
@@ -320,7 +320,7 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 }
 
 /// The notify of a hand-over's end that level task `T` waits on: a pend of
-/// its line through its [`Pend`](oer_soc_espressif_family_platform_interrupt_table::Pend),
+/// its line through its [`Pend`](oer_soc_espressif_family_interrupt_table::Pend),
 /// whose type names the raisers; it stores no waker, so a task's
 /// registration does nothing. A notify on another hart than 0 takes the
 /// crossed-wake fault.
@@ -331,15 +331,13 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 /// the owner's hand-over to the radio level's task in the pair
 /// (`oer_portable_memory_hand_over::exchange::Exchange`, the probes' `RadioNotify`).
 pub struct LevelNotify<B, T, R, X, L> {
-    pend: oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
 }
 
 impl<B, T, R, X, L> LevelNotify<B, T, R, X, L> {
     /// The notify through `pend`.
-    pub const fn new(
-        pend: oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
-    ) -> Self {
+    pub const fn new(pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>) -> Self {
         Self {
             pend,
             _binding: PhantomData,
@@ -350,11 +348,11 @@ impl<B, T, R, X, L> LevelNotify<B, T, R, X, L> {
 impl<B, T, R, X, L> oer_portable_memory_hand_over::QueueNotify for LevelNotify<B, T, R, X, L>
 where
     B: Wakes,
-    T: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    R: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    X: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    L: oer_soc_espressif_family_platform_interrupt_table::PendLine<0>,
-    oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>: Sync,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
+    oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>: Sync,
 {
     fn register(&self, _cx: &mut Context<'_>) {}
     fn notify(&self) {
@@ -367,27 +365,27 @@ where
 
 /// A level task's raise of the level task below it on its hart: a pend of
 /// the lower task's line through its
-/// [`Pend`](oer_soc_espressif_family_platform_interrupt_table::Pend), whose raiser
+/// [`Pend`](oer_soc_espressif_family_interrupt_table::Pend), whose raiser
 /// above (`R`) is the raising level task, checked at build. A raise on
 /// another hart than 0 takes the crossed-wake fault.
 pub struct LevelRaise<B, T, R, X, L> {
     own: OwnLevel,
-    pend: oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
 }
 
 impl<B, T, R, X, L> LevelRaise<B, T, R, X, L>
 where
     B: Wakes,
-    T: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    R: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    X: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    L: oer_soc_espressif_family_platform_interrupt_table::PendLine<0>,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
 {
     /// The raise through `pend`, built with the raising task's own level.
     pub const fn new(
         own: OwnLevel,
-        pend: oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+        pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,
     ) -> Self {
         Self {
             own,
@@ -403,9 +401,7 @@ where
     }
 
     /// The pend the raise was built with: what a start carries across.
-    pub fn into_pend(
-        self,
-    ) -> oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0> {
+    pub fn into_pend(self) -> oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0> {
         self.pend
     }
 }
@@ -413,13 +409,13 @@ where
 /// A raise given back as the pend it was built with, at the end of the
 /// task that held it: what its start carries across again.
 impl<B, T, R, X, L> From<LevelRaise<B, T, R, X, L>>
-    for oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>
+    for oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>
 where
     B: Wakes,
-    T: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    R: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    X: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    L: oer_soc_espressif_family_platform_interrupt_table::PendLine<0>,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
 {
     fn from(raise: LevelRaise<B, T, R, X, L>) -> Self {
         raise.into_pend()
@@ -427,21 +423,22 @@ where
 }
 
 /// The raising task's wait for its own next entry: its own level's.
-impl<B, T, R, X, L> oer_soc_espressif_family_platform_port::LevelWait
+impl<B, T, R, X, L> oer_soc_espressif_family_contracts_platform::LevelWait
     for LevelRaise<B, T, R, X, L>
 {
     fn next_entry(&self) -> impl Future<Output = ()> {
-        oer_soc_espressif_family_platform_port::LevelWait::next_entry(&self.own)
+        oer_soc_espressif_family_contracts_platform::LevelWait::next_entry(&self.own)
     }
 }
 
-impl<B, T, R, X, L> oer_soc_espressif_family_platform_port::LevelRun for LevelRaise<B, T, R, X, L>
+impl<B, T, R, X, L> oer_soc_espressif_family_contracts_platform::LevelRun
+    for LevelRaise<B, T, R, X, L>
 where
     B: Wakes,
-    T: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    R: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    X: oer_soc_espressif_family_platform_interrupt_table::Entry,
-    L: oer_soc_espressif_family_platform_interrupt_table::PendLine<0>,
+    T: oer_soc_espressif_family_interrupt_table::Entry,
+    R: oer_soc_espressif_family_interrupt_table::Entry,
+    X: oer_soc_espressif_family_interrupt_table::Entry,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
 {
     fn raise(&self) {
         LevelRaise::raise(self);

@@ -1,7 +1,7 @@
 //! Interrupt classes: where each entry's class may sit, and what code of the
 //! `Hardware` class does that the class forbids. The
 //! class is the image's declaration in its tables
-//! (`oer_soc_espressif_family_platform_interrupt_table::Class`, and the level task
+//! (`oer_soc_espressif_family_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
 
 use oer_build_image_stack::{Analysis, Class, Resolutions, TableEntry, task_poll_sites};

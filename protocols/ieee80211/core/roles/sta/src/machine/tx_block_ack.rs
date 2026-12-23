@@ -11,7 +11,7 @@
 //! the recipient ends an agreement without an answer; a TID it refused, or
 //! whose attempts ran out, is offered no more in that association.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 
 use super::block_ack::{BlockAckAdmission, SendRoom};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{

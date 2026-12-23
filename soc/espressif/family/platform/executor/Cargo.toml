@@ -19,19 +19,19 @@ chip = [
 ]
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 static_cell = "2.1.1"
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
-oer-soc-espressif-family-platform-port = { path = "../port" }
-oer-soc-espressif-family-platform-layout.workspace = true
+oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
+oer-soc-espressif-family-contracts-layout.workspace = true
 embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }
 portable-atomic = { version = "1.11", default-features = false, optional = true }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../interrupt-table" }
+oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime", optional = true }
@@ -43,8 +43,8 @@ oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 [dev-dependencies]
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime" }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../interrupt-table", features = ["test-support"] }
-oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
+oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table", features = ["test-support"] }
+oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]
 workspace = true

@@ -2,7 +2,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::phy::{FecCoding, HeGiLtf, HeMcs, HtMcs, HtRate, SpatialStreams};
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::Protection;
+use oer_protocols_ieee80211_contracts_lower_mac::Protection;
 use oer_protocols_ieee80211_wire::protection::ErpProtection;
 
 /// Basic {1, 2, 5.5, 11} with all ERP-OFDM rates supported but not basic,

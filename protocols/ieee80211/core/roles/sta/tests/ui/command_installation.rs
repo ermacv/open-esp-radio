@@ -1,6 +1,6 @@
 #![no_std]
 use oer_protocols_ieee80211_core_roles_sta::machine::StaRequest;
-use oer_protocols_radio_port::PoolPath;
+use oer_protocols_radio_contracts_installation::PoolPath;
 
 pub fn request_for_installation<'a, 'b, Path: PoolPath>(
     local: StaRequest<'a, Path>,

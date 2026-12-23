@@ -38,7 +38,7 @@ is the last observation, not a claim about the exact failing instruction.
 
 Blobray, `oer-tools-vendor`, `registers`, `fw` and the image linker lower
 their own soft `RLIMIT_DATA` to 4 GiB first in `main`
-(`oer_tools_os_process::heap`; the analyzer's own `blobray` says the same
+(`oer_os_process::heap`; the analyzer's own `blobray` says the same
 itself); no option changes it. At the limit an
 allocation fails: Rust prints `memory allocation of N bytes failed` and the
 process aborts, with no document written. A program the tool starts (a

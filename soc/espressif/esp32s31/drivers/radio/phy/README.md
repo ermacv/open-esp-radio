@@ -335,7 +335,7 @@ runs the take-down once on every way out, a set-up that failed in its middle
 included, and the scope answers the set-up's fault, else the body's, else
 the take-down's, else the body's answer. No procedure holds a level's
 guard.
-Other required 1–20 us hardware settles are `oer_portable_ports_settle` holds on
+Other required 1–20 us hardware settles are `oer_portable_time_contracts_settle` holds on
 the settle counter the caller gives beside its timer (`wait::PhyTimer`):
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
@@ -398,7 +398,7 @@ mode, the loopback, the tone and the correction modes is held by a test of
 each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
 restoration. Longer registration, tracking and lifecycle operations wait on
-the caller's `oer_portable_ports_clock::Timer` through `wait::delay` and its
+the caller's `oer_portable_time_contracts_clock::Timer` through `wait::delay` and its
 `wait::Kind`.
 
 Direct PBus, analog-I2C and TX-DC/PWDET status observations use a named

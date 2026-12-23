@@ -79,7 +79,7 @@ image                boot (chosen peripherals and services), application tasks
 
 The family's `oer-soc-espressif-family-boot::drivers` holds
 secondary containment and release, access-filter and TRNG startup operations
-over register ports implemented by the HAL's owned boot parts. `oer-soc-espressif-esp32s31-platform-bootstrap` supplies
+over register ports implemented by the HAL's owned boot parts. `oer-soc-espressif-esp32s31-bootstrap` supplies
 S31 profiles, including the generated LP-fast source, which the chip's
 `drivers/lp-clocks` selects on the selector's IP device. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
@@ -191,7 +191,7 @@ management frames keep the Voice queue. A changed ACM applies to the next
 MSDU; a numbered one keeps its TID.
 
 Cryptographic operations shared by protocols have one contract each in
-`portable/crypto/engine` (`oer-portable-crypto-engine`). An operation is a function over what
+`portable/crypto/contracts/engine` (`oer-portable-crypto-contracts-engine`). An operation is a function over what
 its caller lends it for the call: a synchronous engine, the key and the
 buffer it works in place (`rfc3394::unwrap`, which answers the plaintext as
 a slice of that buffer); no operation outlives the call. Mode algorithms (CCM, CMAC, RFC 3394) have one copy there, over a
@@ -203,7 +203,7 @@ The S31 Typical AES engine lives in `soc/espressif/esp32s31/drivers/aes`, over t
 unit's atoms (`ip/espressif/aes`). Its gate, its reset and the source of its
 clock are the crypto clocks', a device of `ip/hp-sys-clkrst` that alone writes
 their word: it is set up once from the crystal or the 240 MHz reference, and
-the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
+the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-composition`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
 launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts, and its
@@ -220,14 +220,14 @@ engine's record for its holder (`last_stop`); nothing else of the failure
 outlives the keyed view, and the next key starts the accelerator as the first
 did. Its one owner is the image that takes it from the library
 (`AesAccelerator::engine`) or boot-smoke's hart-1 task. An
-operation borrows it for the length of its call (`oer_portable_crypto_engine::rfc3394::unwrap`),
+operation borrows it for the length of its call (`oer_portable_crypto_contracts_engine::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.
 
 An operation on the curve P-256 (SAE's multiplications, a point's check, an
 addition, a value's map to a point and the point of an x) takes longer than a
 step may hold its task, so it has the other form:
-`oer_portable_crypto_engine::curve` has the types of a request and of its completion, and no engine. A core asks as
+`oer_portable_crypto_contracts_engine::curve` has the types of a request and of its completion, and no engine. A core asks as
 a type of its own, its asker, and has at most one operation out. The request
 lends its operands for the start and carries the one maker of its completion,
 typed by the asker and by the operation and spent by the answer or by
@@ -242,7 +242,7 @@ computed in software after it. The software engine
 block, and it is where the `p256` crate is: `core/security/rsn` has no
 arithmetic modulo the prime, and takes the crate for a test's second opinion
 alone. The map and the point of an x are procedures over an engine's one
-multiplication (`oer_portable_crypto_engine::curve::procedure`), the same for a block
+multiplication (`oer_portable_crypto_contracts_engine::curve::procedure`), the same for a block
 and for software.
 The S31's block has its driver in `soc/espressif/esp32s31/drivers/ecc`, over the
 unit's atoms (`ip/espressif/ecc`): an operation is started, and awaited to its
@@ -257,12 +257,12 @@ never await, so they run under any executor and in host tests with virtual
 time; the layer tests scan every package under `protocols/` but a runtime,
 a port, a model, an agent and a testing package for waiting, with a list of
 the files that still wait which only shrinks. Time's values
-(`oer-portable-values-time`: the instant and span of a clock's domain, the window,
+(`oer-portable-time-values`: the instant and span of a clock's domain, the window,
 the relation of two domains) are every layer's, a codec's and a dictionary's
-included; its ports (`oer-portable-ports-clock`: the monotonic `Clock` and `Timer`)
+included; its ports (`oer-portable-time-contracts-clock`: the monotonic `Clock` and `Timer`)
 and the settle are not a core's, and the layer tests refuse a core that
 depends on either. Only a protocol's runtime awaits, and it binds no executor: time comes
-from `oer-portable-ports-clock`, interrupt signals from `portable/`, no executor,
+from `oer-portable-time-contracts-clock`, interrupt signals from `portable/`, no executor,
 `embassy-time`, `embassy-sync` or HAL dependency
 (`embassy-futures` is allowed). The firmware composition declares the tasks
 that poll the futures.
@@ -286,7 +286,7 @@ release cannot be written, and each request is closed by
 exactly one end. The machine is the one holder of the port's proofs and of
 the stop's right, so `drive` is the only caller of the port's transitions,
 by type.
-The neutral `oer-protocols-network-port::NetDevice` transfers Ethernet owners and publishes
+The neutral `oer-protocols-network-contracts-ethernet::NetDevice` transfers Ethernet owners and publishes
 the link epoch; the transmit owner (`OwnedTransmit`)
 writes each frame in the role's transmit buffer it goes to the radio in. The
 network core (`oer-protocols-network-core` and its runtime) is the one network:
@@ -306,7 +306,7 @@ including aliases, optional entries and target-specific entries:
   core-side policy, facts, PAC and HAL roles.
 - `embassy-sync` and `bt-hci` have no home: no package of the workspace
   depends on either.
-- `embassy-time` belongs to `portable/embassy/time` and the application
+- `embassy-time` belongs to `portable/time/embassy` and the application
   entry (`oer`), which re-exports the executors' clock;
   `embassy-time-driver` belongs to `soc/espressif/family/platform/executor`.
 
@@ -317,7 +317,7 @@ safety and panic rules cover every crate on it. Every package under
 `protocols/`, and every one under `portable/` but the unsafe homes, declares
 it, which the layer tests check. A crate elsewhere declares it when its ordinary dependency closure contains no
 PAC, HAL or mmio crate and not `oer-portable-machine-riscv` (the ISA string's reader
-`oer-portable-values-riscv-isa` is portable data) and its root forbids unsafe code;
+`oer-portable-machine-isa` is portable data) and its root forbids unsafe code;
 the layer tests check both for every crate that declares it. Build and
 development dependencies do not determine this membership.
 The workspace denies both `clippy::disallowed_methods` and
@@ -326,11 +326,11 @@ the whole catalogue for every product crate, and a sans-IO crate (testing
 packages aside) has no configuration of its own.
 
 The console `oer-soc-espressif-family-drivers-usb-serial-jtag` depends transitively on mmio
-through `oer-soc-espressif-family-platform-interrupt-table`, which owns platform interrupt
+through `oer-soc-espressif-family-interrupt-table`, which owns platform interrupt
 bindings below the unsafe boundary. Staged-layout owns an unsafe memory/ABI
 contract;
 platform-bootstrap, platform-runtime and executor depend on the platform.
-`oer-soc-espressif-family-platform-port` holds the family's platform contracts (the
+`oer-soc-espressif-family-contracts-platform` holds the family's platform contracts (the
 early console writer, the fatal path's mask, stop of the other harts and
 software reset, a secondary hart's release, boot-word retirement and the
 hand-over of its interrupt grant, which only that hart makes into its
@@ -355,7 +355,7 @@ The core driver likewise owns status, confirmation, peer-stop and reset
 preparation; HAL keeps ownership, fatal election, the sealing of the
 control owners that are not released before the reset, and the final
 system-reset trigger.
-`oer-soc-espressif-esp32s31-platform-runtime` is the chip's side of an image's platform: the
+`oer-soc-espressif-esp32s31-composition` is the chip's side of an image's platform: the
 executor's binding `Esp32s31`, which images name in every executor type
 (`Executor<Esp32s31, 0>`), and the Wi-Fi fault records,
 which need both the HAL's types and the runtime's retained memory and fatal
@@ -465,7 +465,7 @@ the image's parts for it through the image's SRAM mailbox
 run its own executor.
 
 A task reads the image's monotonic time and waits on it through the ports of
-`oer-portable-ports-clock`, which its owner or caller gives it: the executor's
+`oer-portable-time-contracts-clock`, which its owner or caller gives it: the executor's
 clock in an image, virtual time in a host test. A package that must not wait
 (a protocol core, a codec) depends on neither those ports nor the settle; it
 takes time as values.
@@ -534,7 +534,7 @@ to their end at each entry.
   a read of a pending byte (an observer's, the fatal path's) takes no
   proof.
 - A level between the handlers and the application runs one task: an entry
-  of the image's table (`oer-soc-espressif-family-platform-interrupt-table`) of
+  of the image's table (`oer-soc-espressif-family-interrupt-table`) of
   class `LevelTask` whose part lists no source, with the token, cell and
   binding every entry has and a handler `fn(&mut Part)` that runs the task
   to its end on each entry. Its line is a software line of its own that its
@@ -678,7 +678,7 @@ to their end at each entry.
   The AES driver waits for each Typical block synchronously on its `STATE`
   flag within such a settle, sourced from the measured block time; a block
   still working at its end is a typed timeout.
-  Every such settle is `oer_portable_ports_settle::settle`, counted in cycles of a
+  Every such settle is `oer_portable_time_contracts_settle::settle`, counted in cycles of a
   `SettleCounter`. On the chip that counter is the HAL's `CycleCounter`: the
   runtime handover adopts the CPU rate from the clock registers as a value
   (a clock of no known rate or a fractional divider is the adoption's
@@ -724,7 +724,7 @@ to their end at each entry.
   The table fails to compile when two entries share a line, or two entries or
   one part list a source twice, and a binding when its entry lies outside
   the chip's interrupt controller.
-- `soc/espressif/family/platform/interrupt-table` (`oer-soc-espressif-family-platform-interrupt-table`) owns
+- `soc/espressif/family/interrupt-table` (`oer-soc-espressif-family-interrupt-table`) owns
   the Espressif interrupt matrix contract, vector ABI and platform-runtime
   symbol names. Its controller contract binds a line at a level, disables
   it and checks it against the table, naming no trigger, enable or
@@ -1142,7 +1142,7 @@ The current mechanisms have narrower guarantees than the policy:
   failure records, the S31 exception observations, and RX-chain observations.
   PHY retains operation and epoch. None of these values grants ownership.
   Every S31 image on the staged runtime, the SDK's included, binds one
-  exception hook (`oer-soc-espressif-esp32s31-platform-runtime::exception`). It repeats none of the
+  exception hook (`oer-soc-espressif-esp32s31-composition::exception`). It repeats none of the
   frame's registers: after the stop it samples the trapping hart's pending
   sources and, for an interrupt of a line without a handler, the routes to
   that line and its state, recording whether the stop held, and copies the
@@ -1371,7 +1371,7 @@ This section describes what the build holds.
   time, and takes the PHY down after a failure or when the application asks the
   radio back. Everything it switches on is a guard in its frame.
 - **The port asks, the session answers** (`link` of
-  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port`): for the MAC, its
+  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211`): for the MAC, its
   block reset; for a channel, the MAC quiet or its core not open yet; for the
   halted MAC's reset; and it sends the MAC home. Each question has a place of its
   own and spends its asking end until the answer. The one thing the session tells
@@ -1459,7 +1459,7 @@ This section describes what the build holds.
 ## Radio ports
 
 A port is the contract between a protocol's logic and a chip backend
-([radio ports](radio-ports.md), [time](time.md)). `oer-protocols-radio-port` and the
+([radio ports](radio-ports.md), [time](time.md)). `oer-protocols-radio-contracts-installation` and the
 protocol ports are not frozen; they grow with the protocols, each change with
 its model and conformance case.
 
@@ -1473,7 +1473,7 @@ its model and conformance case.
   task on P2.
 - The Wi-Fi port is one owner, the task that holds it, whose contract is
   cut by plane (on the S31 its receive side is the port crate,
-  `soc/espressif/esp32s31/drivers/radio/ieee80211/port`): its types (`PortBase`: the
+  `soc/espressif/esp32s31/drivers/radio/ieee80211`): its types (`PortBase`: the
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
   (`TxPort`: the frames laid, published, settled and withdrawn over the
@@ -1501,13 +1501,13 @@ its model and conformance case.
   rule), each right of an interface typed by its interface, so that it
   reaches only that interface's calls; the machine holds every bundle
   while the data is stopped, the engine while it flows
-  ([the contract's interfaces](../protocols/ieee80211/contracts/port/README.md#interfaces)). The radio's life is called only by `drive`, from the steps of
+  ([the contract's interfaces](../protocols/ieee80211/contracts/lower-mac/README.md#interfaces)). The radio's life is called only by `drive`, from the steps of
   the installation machine, which alone holds the radio's rights and the
   stop's right; the transmit gate's state lies in its one place, the
   engine's, shut at each start and opened by the controller's half of the
   run alone, which a retune takes.
 - The transmit buffers and their book are the port's
-  ([the contract's transmit side](../protocols/ieee80211/contracts/port/README.md#the-transmit-side)):
+  ([the contract's transmit side](../protocols/ieee80211/contracts/lower-mac/README.md#the-transmit-side)):
   the engine lays a frame by copy into the buffer it is lent for the call,
   the engine's record beside it, and the network's memory goes home at
   once; a publication sends a logical queue's head as the engine's
@@ -1569,7 +1569,7 @@ its model and conformance case.
 ## Instrumentation and probes
 
 A protocol owner reports what it decided to the sink its caller lends one
-call ([portable/records/events](../portable/records/events/README.md)). The event is a
+call ([portable/records/contracts/events](../portable/records/contracts/events/README.md)). The event is a
 `Copy` value of the owner's own type, without a global identifier, encoding
 or time. It carries no affine owner and borrows no frame bytes or owner state;
 a field the caller supplied, such as a key, may borrow the caller's data, and

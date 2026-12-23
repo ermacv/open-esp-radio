@@ -40,9 +40,9 @@ use oer_ip_espressif_ecc_block::{
     Memory, Number, WORDS, WorkMode,
     registers::{conf, int_clr, int_ena, int_raw, int_st, k, px, py, qx, qy, qz},
 };
+use oer_portable_machine_model::{Answers, Read, Region, RunClock, RunInstant, Write, offset};
+use oer_portable_time_values::DomainDuration;
 use oer_portable_values_address_space::Offset;
-use oer_portable_values_time::DomainDuration;
-use oer_tools_test_journal::{Answers, Read, Region, RunClock, RunInstant, Write, offset};
 
 mod arithmetic;
 #[cfg(test)]

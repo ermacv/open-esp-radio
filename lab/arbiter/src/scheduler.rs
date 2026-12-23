@@ -11,7 +11,7 @@
 
 use std::{path::Path, time::Duration};
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 use oer_lab_records::{
     claims::{Claim, conflict, normalize},
@@ -173,11 +173,11 @@ impl Scheduler {
     /// midway (a full disk), leaves a part, which [`Scheduler::open`]
     /// refuses at the next start.
     pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::write(
+        oer_os_files::write(
             fs,
             path,
             &serde_json::to_vec_pretty(&self.state)?,
-            oer_tools_os_durable::NEW_FILE_MODE,
+            oer_os_files::NEW_FILE_MODE,
         )
         .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())

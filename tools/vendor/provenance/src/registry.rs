@@ -336,7 +336,7 @@ struct Survey {
     documents: Vec<String>,
 }
 
-fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<Survey> {
+fn survey(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Survey> {
     let registry = match std::fs::read_to_string(root.join(registry_path(root, chip)?)) {
         Ok(text) => oer_build_pins_artifacts::provenance::parse(&text)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -356,7 +356,7 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
     let scanned = Project::new(root, chip)?;
     let citable = citable_chips(root)?;
     let mut found = Found::default();
-    let repo = crate::files::Files::load(parent, &oer_tools_os_durable::Host, root)?;
+    let repo = crate::files::Files::load(parent, &oer_os_files::Host, root)?;
     for directory in PRODUCTION {
         production_words(
             &Scan {
@@ -369,9 +369,7 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
             &mut found,
         )?;
     }
-    for (file, text) in
-        oer_build_registers_model::descriptions(&oer_tools_os_durable::Host, root, chip)?
-    {
+    for (file, text) in oer_build_registers_model::descriptions(&oer_os_files::Host, root, chip)? {
         found.cite(&file.display().to_string(), &text);
     }
     let Found {
@@ -476,11 +474,7 @@ fn document_symbols(
 
 /// Every provenance violation of `chip`, one line each; Git starts under
 /// `parent`.
-pub fn violations(
-    parent: oer_tools_os_process::Parent,
-    root: &Path,
-    chip: &str,
-) -> Result<Vec<String>> {
+pub fn violations(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<Vec<String>> {
     Ok(problems_of(&survey(parent, root, chip)?))
 }
 
@@ -585,7 +579,7 @@ fn ambiguous_citations(survey: &Survey) -> Vec<String> {
 }
 
 /// The check: fails with every violation.
-pub fn check(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<()> {
+pub fn check(parent: oer_os_process::Parent, root: &Path, chip: &str) -> Result<()> {
     let problems = violations(parent, root, chip)?;
     if problems.is_empty() {
         println!(
@@ -610,7 +604,7 @@ fn survey_count(root: &Path, chip: &str) -> Result<usize> {
 /// the namesake files in `baseline` (the revision the facts were observed
 /// in) where present.
 pub fn update(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     chip: &str,
     accept: &[String],

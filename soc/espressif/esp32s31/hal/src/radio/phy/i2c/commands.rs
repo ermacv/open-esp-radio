@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use super::{Address, analog_i2c};
-use oer_portable_values_byte_registers::FieldValue;
+use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
 
 /// The byte `$address` as the analog bus routes it, built at compile time:
@@ -43,7 +43,7 @@ macro_rules! field_value {
 }
 use analog_i2c::bbpll::rstb_div_adc::AdcRateConfiguration as AdcRate;
 /// The BBPLL's ADC rate on its routed byte: its rates place without a refusal.
-const ADC_RATE: oer_portable_values_byte_registers::ByteField<Request, AdcRate> =
+const ADC_RATE: oer_portable_bus_byte_registers::ByteField<Request, AdcRate> =
     match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(
         analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
     ) {

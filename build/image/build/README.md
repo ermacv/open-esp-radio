@@ -281,7 +281,7 @@ An image's chip boots through three owners, which the pipeline reads apart
 | Owner | File | What the pipeline takes |
 | --- | --- | --- |
 | the ROM, the first-stage loader | `[rom.boot]` of the chip's ROM layer ([`oer-build-chip-facts`](../../chip/facts/README.md)), or `[rom.boot]` of `soc/<vendor>/<soc>/facts/peer.toml` for an ESP-IDF peer chip without a profile (`esp32c5`, schema 4) | where the bootloader lies, the mode it is read in, how a written image starts |
-| the vendor SDK's second stage | `soc/<vendor>/<soc>/vendor/esp-idf/second-stage.toml` ([`oer-build-boot-chain`](../../boot-chain/README.md)) | where the partition table lies, the application header, the mapped segments the loader maps |
+| the vendor SDK's second stage | `soc/<vendor>/<soc>/vendor/esp-idf/second-stage.toml` ([`oer-build-chip-boot-chain`](../../chip/boot-chain/README.md)) | where the partition table lies, the application header, the mapped segments the loader maps |
 | the vendor SDK's partition table | `soc/<vendor>/<soc>/vendor/esp-idf/partitions/applications.csv` (the same crate) | where the application and the OTA selection lie, the binary table |
 
 The flash size is the module's. A chip names its ROM once: a chip with a
@@ -299,7 +299,7 @@ the segment checksum and digest). `espflash` reads no partition table: it
 encodes with its default one, whose rows reach neither output, and the
 pipeline audits the application against the table's application partition.
 The binary partition table, its check and the OTA selection are
-`oer-build-boot-chain`'s (`partitions`); the pipeline writes the
+`oer-build-chip-boot-chain`'s (`partitions`); the pipeline writes the
 table and checks the binary table of a catalog ESP-IDF build with it.
 `espflash` remains the image encoder and a stand host tool, including its
 transitive dependencies. The build needs no `espflash` executable.
@@ -450,7 +450,7 @@ at every level and the exception. Both `Required::Product` and
 negative spare remains visible in the table.
 Its placement summary lines separate strict code in cached memory by hart/level
 from executor task code in PSRAM and name the task roots. A level's class is
-its table entries' (`oer_soc_espressif_family_platform_interrupt_table::Class`): the level of an `Executor`
+its table entries' (`oer_soc_espressif_family_interrupt_table::Class`): the level of an `Executor`
 entry is the executor's, every other level is hardware. Only an executor's
 level has a task boundary; it comes from
 the executor's task poll sites (`task_poll_sites`) through `Analysis::reached_cut`; each level
@@ -550,12 +550,12 @@ report or inspection error is explicit. The image JSON envelope and each
 crate's compiler facts have independent schema versions.
 
 The stage-two header, checksum and address map come from the
-[platform layout](../../../soc/espressif/family/platform/layout/README.md), which application
+[platform layout](../../../soc/espressif/family/contracts/layout/README.md), which application
 build scripts also use to configure the linker.
 
 The staged runtime's placement audit (`staged::placement`) checks the
 PSRAM/SRAM placement contract of the
-[platform layout](../../../soc/espressif/family/platform/layout/README.md) and that each
+[platform layout](../../../soc/espressif/family/contracts/layout/README.md) and that each
 PSRAM trap and interrupt entry first swaps to its SRAM stack; the caller's
 audit runs beside it.
 
@@ -566,7 +566,7 @@ name their stacks and pin their ROM inputs.
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
-(`oer_tools_os_process::lock::FileLock`, shared or exclusive): one build at a
+(`oer_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build

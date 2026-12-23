@@ -75,7 +75,7 @@ that controller. Geometry and level-bit
 mismatches return `BootError`. The returned `Adopted` lends its router and
 affine hart token for executor setup. `enable_interrupts` checks vectors,
 routes and lines, consumes pre-admission authority and returns the router
-with that same hart. [Interrupt-table](../interrupt-table/README.md) owns
+with that same hart. [Interrupt-table](../../interrupt-table/README.md) owns
 binding and its `Bound`/`Silent` event authority.
 
 Stage-two code, ordinary data and task stacks use PSRAM. Interrupt entries,
@@ -168,11 +168,11 @@ report printed and cleared them. Output refusal retains diagnostic bytes. A new 
 first terminal may replace an unreported older record. Retention is best effort;
 checksums are not a power-loss or `ResetRtc` retention guarantee.
 
-Chip composition owns PHY and Wi-Fi fault records (`oer-soc-espressif-esp32s31-platform-runtime`).
+Chip composition owns PHY and Wi-Fi fault records (`oer-soc-espressif-esp32s31-composition`).
 The runtime's generic `fatal::reset_recording` performs their final reset;
 protocol cores do not acquire that policy. The
 [bootstrap](../bootstrap/README.md) owns cold initialization and
-[staged layout](../layout/README.md) owns the image boundary.
+[staged layout](../../contracts/layout/README.md) owns the image boundary.
 
 `layout::payload_crc32` reads the image's identity from its own stage-two
 header: the payload CRC-32 the host packer wrote after the link (the linker

@@ -1,0 +1,22 @@
+[package]
+name = "oer-os-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Host files: plain writes, the board journal's JSON Lines log, content digests, timestamps and the user's state directories"
+
+[features]
+# The file system in memory (`Memory`) other packages' tests pass.
+test-support = []
+
+[dependencies]
+rustix = { workspace = true, features = ["std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

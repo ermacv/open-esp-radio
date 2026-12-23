@@ -15,7 +15,7 @@
 
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
     FrameSet, InterfaceRole, Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish,
     Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement,
@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_protocols_radio_port::{Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 const ANOMALIES: [Anomaly; 4] = [
     Anomaly::MacFatal,
@@ -106,7 +106,7 @@ impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
         &mut self,
         _head: &'r R,
         _rest: impl Iterator<Item = &'r R>,
-    ) -> oer_protocols_ieee80211_contracts_port::RemainingLifetime
+    ) -> oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime
     where
         R: 'r,
     {
@@ -368,7 +368,7 @@ fn a_units_addresses_are_written_before_its_ether_type() {
         model
             .port
             .land(&frame, RxMeta::unavailable(channel(1).channel()));
-        let mut round = Round::open(&mut model.port, oer_portable_values_time::Instant::EPOCH);
+        let mut round = Round::open(&mut model.port, oer_portable_time_values::Instant::EPOCH);
         let handle = round.staged().expect("the ring held a unit").take();
         let addresses = |ether_type_at| EthernetAddresses {
             destination: Eui48::new([1, 2, 3, 4, 5, 6]),
@@ -442,14 +442,13 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
             filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
         },
         access_point: address(9),
-        access_point_rule:
-            oer_protocols_ieee80211_contracts_port::AccessPointReceive {
-                filter: SupportedFilter::<
-                    ModelCaps,
-                    oer_protocols_ieee80211_contracts_port::AccessPoint,
-                >::new(ReceiveRule::BSS_MEMBER)
-                .unwrap(),
-            },
+        access_point_rule: oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive {
+            filter: SupportedFilter::<
+                ModelCaps,
+                oer_protocols_ieee80211_contracts_lower_mac::AccessPoint,
+            >::new(ReceiveRule::BSS_MEMBER)
+            .unwrap(),
+        },
         client: address(3),
     }
 }
@@ -535,7 +534,7 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
 /// close asks for another round while frames wait and a place is free.
 #[test]
 fn the_receive_fact_follows_the_ring_and_its_places() {
-    use oer_protocols_ieee80211_contracts_port::{PortWake, Rest, Signal};
+    use oer_protocols_ieee80211_contracts_lower_mac::{PortWake, Rest, Signal};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     port_of::<MODEL_PLACES>(|mut port| {
         assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
@@ -863,7 +862,7 @@ fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
 #[test]
 fn the_transmit_fact_follows_the_air() {
     use WmmAccessCategory as Ac;
-    use oer_protocols_ieee80211_contracts_port::PortWake;
+    use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
     transmitting(|model, _| {
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
@@ -903,7 +902,7 @@ fn the_transmit_fact_follows_the_air() {
 #[test]
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
     use WmmAccessCategory as Ac;
-    use oer_protocols_ieee80211_contracts_port::{KeyNow, KeyPlace};
+    use oer_protocols_ieee80211_contracts_lower_mac::{KeyNow, KeyPlace};
     transmitting(|model, station| {
         model.port.set_air(Ac::Voice, Air::Hold);
         send_one(model, Ac::Voice, ModelLink { protected: true });

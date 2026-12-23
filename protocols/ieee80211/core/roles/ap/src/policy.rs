@@ -1,8 +1,8 @@
 //! The application's numbers: every time and count the access point waits
 //! by. The core names none of them; the crate's README lists the vendor's.
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
-use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::SaePolicy;

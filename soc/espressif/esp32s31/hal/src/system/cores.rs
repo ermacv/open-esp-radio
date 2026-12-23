@@ -68,7 +68,7 @@ mod launch;
 mod tests;
 
 pub use launch::{LaunchPermit, Released, StartError};
-pub use oer_soc_espressif_family_platform_port::SecondaryEntry;
+pub use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;

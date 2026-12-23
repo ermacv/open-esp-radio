@@ -8,7 +8,9 @@ use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories, wit
 use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
-use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{
+    Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs,
+};
 
 type Log = JournalLog<AsWritten, Unmarked>;
 type Domain<'l> = crate::radio::domain::RadioDomain<JournalPlacement<'l, AsWritten, Unmarked>>;

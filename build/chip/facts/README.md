@@ -61,7 +61,7 @@ module names it.
   the image calls no ROM function. The bootstrap's SRAM and the boot's
   stage word are functions of this memory and the vendor SDK's second
   stage, computed by
-  [`oer-build-boot-chain`](../../boot-chain/README.md).
+  [`oer-build-chip-boot-chain`](../boot-chain/README.md).
 - `[memory] psram` is the part's PSRAM at the start of the chip's
   `psram-window`, which it must fit (a part whose PSRAM does not is
   refused);
@@ -131,7 +131,7 @@ files in the tree.
 
 No key of the chip facts names the second-stage bootloader or a
 partition: they are the vendor SDK's
-([`oer-build-boot-chain`](../../boot-chain/README.md)), and
+([`oer-build-chip-boot-chain`](../boot-chain/README.md)), and
 the ROM, the first stage, is the one link of the boot chain the chip states.
 
 For an interrupt-bearing chip, `properties.cores` is derived from

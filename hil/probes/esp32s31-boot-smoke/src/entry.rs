@@ -1,14 +1,14 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_crypto_engine::{
+use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::EngineStopped,
     rfc3394::{KeyUnwrapError, unwrap},
 };
-use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_platform_runtime::crypto::AesEngine;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::crypto::AesEngine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesPolled};
@@ -23,13 +23,13 @@ use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_family_platform_executor::peer::liveness::{self, Beat, Period, Responder, Supervisor};
 use oer_soc_espressif_family_platform_executor::peer::{Obligations, PeerClient, PeerError, PeerServer, PostError};
 use oer_soc_espressif_family_platform_executor::{AlarmGrant, Executor, InterruptExecutor};
-use oer_soc_espressif_family_platform_interrupt_table::signal::{FromPeerHart, IrqSignal};
+use oer_soc_espressif_family_interrupt_table::signal::{FromPeerHart, IrqSignal};
 use oer_soc_espressif_family_platform_runtime::diagnostics::{
     self, BootSmokePassed, Console, HartAes, HartExchange, HartLiveness, SecondaryReady,
 };
 use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, panic};
 use oer_portable_memory_hand_over::RequestSlot;
-use oer_portable_ports_clock::{Clock as _, Timer as _};
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; hart1_alarm: 3; }
@@ -89,28 +89,28 @@ const REQUEST: u16 = 7;
 /// records and resets: far above one software interrupt to hart 1 and back,
 /// and above one RFC 3394 unwrap of two semiblocks (twelve blocks of at
 /// most the engine's 1 ms each, on hart 1's timers).
-const EXCHANGE_DEADLINE: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(100);
+const EXCHANGE_DEADLINE: oer_portable_time_values::Duration = oer_portable_time_values::Duration::from_millis(100);
 
 /// The liveness supervision of hart 1: a beat every 100 ms, each echoed
 /// within 50 ms. Stated configuration, not a measured latency.
 const LIVENESS: Period = match Period::new(
-    oer_portable_values_time::Duration::from_millis(100),
-    oer_portable_values_time::Duration::from_millis(50),
+    oer_portable_time_values::Duration::from_millis(100),
+    oer_portable_time_values::Duration::from_millis(50),
 ) {
     Ok(period) => period,
     Err(_) => panic!("the liveness deadline lies within its period"),
 };
 /// When the boot task looks for the supervisor's first round again: by then
 /// that round completed or its expiry reset the image.
-const FIRST_ROUND: oer_portable_values_time::Duration =
-    match LIVENESS.deadline().checked_add(oer_portable_values_time::Duration::from_millis(1)) {
+const FIRST_ROUND: oer_portable_time_values::Duration =
+    match LIVENESS.deadline().checked_add(oer_portable_time_values::Duration::from_millis(1)) {
         Some(bound) => bound,
         None => panic!("the first round's bound fits"),
     };
 
 /// How long hart 1's AES task waits on its own timer before each unwrap:
 /// a wait the boot hart's writer must program on hart 1's comparator.
-const HART1_TIMER: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(2);
+const HART1_TIMER: oer_portable_time_values::Duration = oer_portable_time_values::Duration::from_millis(2);
 
 /// RFC 3394 §4.1 (Wrap 128 bits of Key Data with a 128-bit KEK): the KEK.
 const RFC3394_4_1_KEK: [u8; 16] = [
@@ -227,13 +227,13 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         ),
         _psram,
         mut adopted,
-    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, _, _, _>(
+    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
         handoff,
         root.into_runtime(),
         InterruptTable,
         board::BootstrapPsram,
         |hardware| {
-            let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
+            let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // The executor is not running yet: the early writer waits for room
             // within its budget and counts what it drops.
             // Every frame of this boot, the runtime's report of a previous
@@ -311,7 +311,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Ok(Some(mut cores)) = Cores::take() else {
         fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
     };
-    let hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
+    let hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
         reset_causes,
@@ -438,7 +438,7 @@ async fn respond(start: oer_soc_espressif_family_platform_executor::Given<'_, (S
 /// are hart 1's timers too) and hand the response back in the next exchange.
 async fn serve_aes(start: oer_soc_espressif_family_platform_executor::Given<'_, (AesServer, Hart1Aes, u16)>) {
     let (mut server, mut aes, hart) = start.take();
-    let mut engine: AesEngine<'_> = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
+    let mut engine: AesEngine<'_> = oer_soc_espressif_esp32s31_composition::crypto::aes_engine(
         &mut aes.accelerator,
         aes.clocks.lend().aes,
         aes.cycles,

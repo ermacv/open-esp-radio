@@ -22,7 +22,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Whether the crate root `source` takes an unstable feature, always or under
@@ -110,14 +110,14 @@ fn expected_name(path: &str) -> String {
 #[test]
 fn the_name_follows_the_path() {
     for (path, name) in [
-        ("portable/values/time", "oer-portable-values-time"),
+        ("portable/time/values", "oer-portable-time-values"),
         (
             "protocols/ieee80211/core/roles/sta",
             "oer-protocols-ieee80211-core-roles-sta",
         ),
         (
-            "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
-            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+            "soc/espressif/esp32s31/drivers/radio/ieee80211",
+            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
         ),
         (
             "hil/probes/esp32s31-boot-smoke",
@@ -181,16 +181,16 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/hal",
     "soc/espressif/esp32s31/platform/board",
     "soc/espressif/family/platform/bootstrap",
-    "soc/espressif/family/platform/layout",
+    "soc/espressif/family/contracts/layout",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/executor",
     "portable/memory/",
     "portable/machine/mmio",
     "portable/machine/riscv",
-    "soc/espressif/family/platform/interrupt-table",
-    "tools/os/process",
-    "tools/os/serial",
-    "soc/espressif/esp32s31/platform/bootstrap",
+    "soc/espressif/family/interrupt-table",
+    "os/process",
+    "os/serial",
+    "soc/espressif/esp32s31/bootstrap",
     "soc/espressif/esp32s31/drivers/psram",
     "hil/probes/",
 ];
@@ -209,19 +209,19 @@ fn the_boundary_is_named_by_package_or_domain() {
     for package in [
         "soc/espressif/esp32s31/hal",
         "soc/espressif/family/platform/runtime",
-        "tools/os/serial",
+        "os/serial",
         "hil/probes/esp32s31-case-c-sender",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }
     for package in [
-        "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+        "soc/espressif/esp32s31/drivers/radio/ieee80211",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "portable/records/trace",
         "portable/embassy/net",
-        "portable/embassy/time",
+        "portable/time/embassy",
         "portable/interrupt-table",
-        "tools/os/durable",
+        "os/files",
         "hil/host/link",
         "examples/example",
         "hil/images/aes",
@@ -374,13 +374,13 @@ fn the_space_of_a_unit_s_type_decides_and_the_edges_to_a_chip_are_refused() {
         "portable/machine/mmio",
         "portable/machine/riscv",
         "soc/espressif/esp32s31/pac",
-        "tools/test/journal",
+        "portable/machine/model",
         "ip/espressif/timg/block",
     ] {
         assert!(edge(part, to), "{to}");
         assert!(edge("ip/v/part/model", to), "{to}");
     }
-    assert!(!edge(part, "portable/ports/command-port"));
+    assert!(!edge(part, "portable/bus/contracts/command-port"));
     assert!(!edge("ip/v/part/model", part));
     assert!(edge("soc/espressif/esp32s31/pac", part));
     assert!(!edge(
@@ -789,7 +789,7 @@ fn smoltcp_is_the_peer_of_the_networks_tests_alone() {
 /// owner, by a part of its name, and the architecture's instructions
 /// (`oer-portable-machine-riscv`) by its exact name. A package whose name merely
 /// holds `riscv` is not one: the ISA string's reader
-/// (`oer-portable-values-riscv-isa`) is portable data, and the `riscv-*` crates of
+/// (`oer-portable-machine-isa`) is portable data, and the `riscv-*` crates of
 /// `analysis` are host tools, which no product reaches
 /// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
@@ -883,7 +883,7 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     // The ISA string's reader: taken.
     assert_eq!(
         forbidden_paths(
-            &graph("oer-portable-values-riscv-isa"),
+            &graph("oer-portable-machine-isa"),
             "facts",
             forbidden_dependency
         ),
@@ -901,7 +901,7 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
         build_dependencies: BTreeSet::new(),
     };
-    let isa = "portable/values/riscv-isa";
+    let isa = "portable/machine/isa";
     let members = [
         member(facts, &[isa, decode]),
         member(isa, &[]),
@@ -1389,11 +1389,11 @@ const ROLES: &[(&str, Role)] = &[
     ("soc/espressif/esp32s31/hal", Role::Hal),
     ("soc/espressif/family/registers/analog-i2c", Role::Facts),
     (
-        "soc/espressif/family/drivers/receive-keeper",
+        "soc/espressif/family/radio/ieee80211/receive-keeper",
         Role::HardwareDriver,
     ),
     (
-        "soc/espressif/family/drivers/receive-list",
+        "soc/espressif/family/radio/ieee80211/receive-list",
         Role::HardwareDriver,
     ),
     (
@@ -1422,7 +1422,7 @@ const ROLES: &[(&str, Role)] = &[
         Role::HardwareDriver,
     ),
     (
-        "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+        "soc/espressif/esp32s31/drivers/radio/ieee80211",
         Role::ChipAdapter,
     ),
     (
@@ -1461,21 +1461,24 @@ const ROLES: &[(&str, Role)] = &[
         Role::CoreSidePolicy,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table",
+        "soc/espressif/family/interrupt-table",
         Role::PlatformContract,
     ),
-    ("soc/espressif/family/platform/port", Role::PlatformContract),
     (
-        "soc/espressif/family/platform/layout",
+        "soc/espressif/family/contracts/platform",
+        Role::PlatformContract,
+    ),
+    (
+        "soc/espressif/family/contracts/layout",
         Role::PlatformContract,
     ),
     ("soc/espressif/family/platform/executor", Role::Platform),
     ("soc/espressif/family/platform/bootstrap", Role::Platform),
     ("soc/espressif/family/platform/runtime", Role::Platform),
     ("soc/espressif/esp32s31/platform/board", Role::Platform),
-    ("soc/espressif/esp32s31/platform/bootstrap", Role::Image),
+    ("soc/espressif/esp32s31/bootstrap", Role::Image),
     ("soc/espressif/esp32s31/platform/layout", Role::Platform),
-    ("soc/espressif/esp32s31/platform/runtime", Role::Composition),
+    ("soc/espressif/esp32s31/composition", Role::Composition),
     ("oer", Role::Sdk),
     ("soc/espressif/family/entry", Role::Sdk),
     ("soc/espressif/esp32s31/entry", Role::Sdk),
@@ -1501,8 +1504,8 @@ const ROLES: &[(&str, Role)] = &[
     // The register journal's record, memories and comparison: the HAL's
     // `test-support` names it for the device models it gives its own and
     // the radio crates' tests.
-    ("tools/test/journal", Role::TestSupport),
-    ("tools/test/time-virtual", Role::TestSupport),
+    ("portable/machine/model", Role::TestSupport),
+    ("portable/time/model", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
@@ -1674,8 +1677,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // Test support records what hooked placements load and store, and
         // takes the tests' time.
         Role::TestSupport => {
-            matches!(to, Role::HardwareAccess | Role::Portable)
-                || to_path == "tools/test/time-virtual"
+            matches!(to, Role::HardwareAccess | Role::Portable) || to_path == "portable/time/model"
         }
         // A chip's models answer the journal over the PAC's words, and
         // read the commands of a unit beside the SoC as the unit builds them.
@@ -1916,9 +1918,9 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         Some(ProtocolRole::Core)
     );
     for path in [
-        "protocols/radio/port",
+        "protocols/radio/contracts/installation",
         "protocols/hil/protocol",
-        "protocols/network/port",
+        "protocols/network/contracts/ethernet",
         "protocols/network/wire",
         "protocols/bridges/ieee80211-ethernet",
         "portable/values/wire",
@@ -1927,8 +1929,14 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         assert_eq!(protocol_role(path), None, "{path}");
     }
     for (path, expected) in [
-        ("protocols/radio/port", Some(Role::SharedVocabulary)),
-        ("protocols/network/port", Some(Role::SharedVocabulary)),
+        (
+            "protocols/radio/contracts/installation",
+            Some(Role::SharedVocabulary),
+        ),
+        (
+            "protocols/network/contracts/ethernet",
+            Some(Role::SharedVocabulary),
+        ),
         ("protocols/network/wire", Some(Role::SharedVocabulary)),
         ("protocols/bridges/ieee80211-ethernet", Some(Role::Bridge)),
         ("protocols/hil/protocol", Some(Role::HilProtocol)),
@@ -1945,7 +1953,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
             Some(Role::CoreSidePolicy),
         ),
         (
-            "soc/espressif/esp32s31/platform/runtime",
+            "soc/espressif/esp32s31/composition",
             Some(Role::Composition),
         ),
         // A new chip package has no role until it is listed, whatever its
@@ -2056,13 +2064,13 @@ fn the_ieee80211_port_reaches_no_core() {
     let graph = workspace_dependency_graph();
     for name in IEEE80211_CORES
         .iter()
-        .chain(&["oer-protocols-ieee80211-contracts-port"])
+        .chain(&["oer-protocols-ieee80211-contracts-lower-mac"])
     {
         assert!(graph.contains_key(*name), "{name} is a workspace package");
     }
     let violations = forbidden_paths(
         &graph,
-        "oer-protocols-ieee80211-contracts-port",
+        "oer-protocols-ieee80211-contracts-lower-mac",
         ieee80211_core,
     );
     assert!(violations.is_empty(), "port reaches a core: {violations:?}");
@@ -2084,7 +2092,7 @@ model = { package = "oer-protocols-ieee80211-core-upper-mac", version = "1" }
     let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
     let graph = BTreeMap::from([
         (
-            "oer-protocols-ieee80211-contracts-port".into(),
+            "oer-protocols-ieee80211-contracts-lower-mac".into(),
             normal_dependencies(&manifest, &workspace),
         ),
         (
@@ -2099,25 +2107,25 @@ model = { package = "oer-protocols-ieee80211-core-upper-mac", version = "1" }
     assert_eq!(
         forbidden_paths(
             &graph,
-            "oer-protocols-ieee80211-contracts-port",
+            "oer-protocols-ieee80211-contracts-lower-mac",
             ieee80211_core
         ),
         [
-            "oer-protocols-ieee80211-contracts-port -> oer-protocols-ieee80211-core-roles-sta",
-            "oer-protocols-ieee80211-contracts-port -> oer-protocols-ieee80211-wire -> helper -> oer-protocols-ieee80211-runtime",
+            "oer-protocols-ieee80211-contracts-lower-mac -> oer-protocols-ieee80211-core-roles-sta",
+            "oer-protocols-ieee80211-contracts-lower-mac -> oer-protocols-ieee80211-wire -> helper -> oer-protocols-ieee80211-runtime",
         ]
     );
     let clean = BTreeMap::from([(
-        "oer-protocols-ieee80211-contracts-port".into(),
+        "oer-protocols-ieee80211-contracts-lower-mac".into(),
         BTreeSet::from([
             "oer-protocols-ieee80211-wire".into(),
-            "oer-protocols-radio-port".into(),
+            "oer-protocols-radio-contracts-installation".into(),
         ]),
     )]);
     assert!(
         forbidden_paths(
             &clean,
-            "oer-protocols-ieee80211-contracts-port",
+            "oer-protocols-ieee80211-contracts-lower-mac",
             ieee80211_core
         )
         .is_empty()
@@ -2128,7 +2136,7 @@ model = { package = "oer-protocols-ieee80211-core-upper-mac", version = "1" }
 /// belong to the runtimes, and every IEEE 802.11 crate above the formats.
 /// The values of time are a codec's.
 fn above_ieee80211_wire(name: &str) -> bool {
-    name == "oer-portable-ports-clock"
+    name == "oer-portable-time-contracts-clock"
         || (name.starts_with("oer-protocols-ieee80211-") && name != "oer-protocols-ieee80211-wire")
 }
 
@@ -2161,7 +2169,7 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
-        || path == "tools/test/time-virtual"
+        || path == "portable/time/model"
         // A host tool lends a settle counter to the hardware code it runs on
         // the host (`tools/vendor/run`), and a chip's models lend one to its
         // tests; neither reaches an image.
@@ -2177,21 +2185,21 @@ fn settling(packages: &BTreeMap<String, toml::Value>, workspace: &toml::Value) -
         .filter(|(_, manifest)| {
             ["dependencies", "build-dependencies"].iter().any(|table| {
                 scoped_dependencies(manifest, workspace, table)
-                    .contains("oer-portable-ports-settle")
+                    .contains("oer-portable-time-contracts-settle")
             })
         })
         .map(|(path, _)| path.clone())
         .collect()
 }
 
-/// No package but hardware code names `portable/ports/settle`, no protocol package
+/// No package but hardware code names `portable/time/contracts/settle`, no protocol package
 /// among them.
 #[test]
 fn only_hardware_code_settles() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    assert!(packages.contains_key("portable/ports/settle"));
+    assert!(packages.contains_key("portable/time/contracts/settle"));
     let violations = settling(&packages, &workspace["workspace"]);
     assert!(violations.is_empty(), "not hardware code: {violations:?}");
 }
@@ -2201,7 +2209,7 @@ fn the_settle_rule_refuses_a_protocol_and_a_platform_and_takes_a_driver() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-pause = { package = "oer-portable-ports-settle", version = "1", optional = true }
+pause = { package = "oer-portable-time-contracts-settle", version = "1", optional = true }
 "#,
     )
     .expect("manifest");
@@ -2220,7 +2228,7 @@ pause = { package = "oer-portable-ports-settle", version = "1", optional = true 
         "soc/espressif/esp32s31/drivers/watchdog",
         "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
-        "tools/test/time-virtual",
+        "portable/time/model",
         "tools/vendor/run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
@@ -2228,10 +2236,10 @@ pause = { package = "oer-portable-ports-settle", version = "1", optional = true 
     for other in [
         "protocols/ieee80211/wire",
         "protocols/network/runtime",
-        "protocols/radio/port",
+        "protocols/radio/contracts/installation",
         "soc/espressif/family/platform/executor",
         "soc/espressif/esp32s31/entry",
-        "soc/espressif/esp32s31/platform/runtime",
+        "soc/espressif/esp32s31/composition",
         "portable/memory/dma",
         "portable/memory/placement",
         "hil/images/aes",
@@ -2275,7 +2283,10 @@ fn a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    for path in ["portable/ports/clock", "portable/ports/settle"] {
+    for path in [
+        "portable/time/contracts/clock",
+        "portable/time/contracts/settle",
+    ] {
         assert!(packages.contains_key(path), "{path}");
     }
     let violations = waiting_dependencies(&packages, &workspace["workspace"]);
@@ -2287,18 +2298,19 @@ fn the_waiting_dependency_rule_refuses_optional_and_build_edges_and_spares_tests
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-values = { package = "oer-portable-values-time", version = "1" }
+values = { package = "oer-portable-time-values", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-clock = { package = "oer-portable-ports-clock", version = "1", optional = true }
+clock = { package = "oer-portable-time-contracts-clock", version = "1", optional = true }
 [build-dependencies]
-pause = { package = "oer-portable-ports-settle", version = "1" }
+pause = { package = "oer-portable-time-contracts-settle", version = "1" }
 [dev-dependencies]
-test-clock = { package = "oer-portable-ports-clock", version = "1" }
+test-clock = { package = "oer-portable-time-contracts-clock", version = "1" }
 "#,
     )
     .expect("manifest");
     let tests_only: toml::Value =
-        toml::from_str("[dev-dependencies]\noer-portable-ports-clock = '1'").expect("dev manifest");
+        toml::from_str("[dev-dependencies]\noer-portable-time-contracts-clock = '1'")
+            .expect("dev manifest");
     let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
     let packages = BTreeMap::from([
         (
@@ -2321,8 +2333,8 @@ test-clock = { package = "oer-portable-ports-clock", version = "1" }
     assert_eq!(
         waiting_dependencies(&packages, &workspace),
         BTreeSet::from([
-            core("oer-portable-ports-clock"),
-            core("oer-portable-ports-settle")
+            core("oer-portable-time-contracts-clock"),
+            core("oer-portable-time-contracts-settle")
         ])
     );
 }
@@ -2335,8 +2347,8 @@ fn the_ieee80211_wire_reaches_neither_the_clock_nor_a_crate_above_it() {
     let graph = workspace_dependency_graph();
     for name in [
         "oer-protocols-ieee80211-wire",
-        "oer-protocols-ieee80211-contracts-port",
-        "oer-portable-ports-clock",
+        "oer-protocols-ieee80211-contracts-lower-mac",
+        "oer-portable-time-contracts-clock",
     ] {
         assert!(graph.contains_key(name), "{name} is a workspace package");
     }
@@ -2354,7 +2366,7 @@ fn the_ieee80211_wire_rule_rejects_direct_and_transitive_clock_and_upper_paths()
 [dependencies]
 format = { package = "oer-portable-values-wire", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-clock = { package = "oer-portable-ports-clock", version = "1", optional = true }
+clock = { package = "oer-portable-time-contracts-clock", version = "1", optional = true }
 [dev-dependencies]
 model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
 "#,
@@ -2372,20 +2384,20 @@ model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
         ),
         (
             "helper".into(),
-            BTreeSet::from(["oer-protocols-ieee80211-contracts-port".into()]),
+            BTreeSet::from(["oer-protocols-ieee80211-contracts-lower-mac".into()]),
         ),
     ]);
     assert_eq!(
         forbidden_paths(&graph, "oer-protocols-ieee80211-wire", above_ieee80211_wire),
         [
-            "oer-protocols-ieee80211-wire -> oer-portable-ports-clock",
-            "oer-protocols-ieee80211-wire -> oer-portable-values-wire -> helper -> oer-protocols-ieee80211-contracts-port",
+            "oer-protocols-ieee80211-wire -> oer-portable-time-contracts-clock",
+            "oer-protocols-ieee80211-wire -> oer-portable-values-wire -> helper -> oer-protocols-ieee80211-contracts-lower-mac",
         ]
     );
     let clean = BTreeMap::from([(
         "oer-protocols-ieee80211-wire".into(),
         BTreeSet::from([
-            "oer-portable-values-time".into(),
+            "oer-portable-time-values".into(),
             "oer-portable-values-wire".into(),
             "oer-protocols-radio-regulatory".into(),
         ]),
@@ -2440,13 +2452,13 @@ fn ieee80211_layer_allows(package: &str, name: &str, path: &str) -> bool {
             ["oer-protocols-ieee80211-wire", ADDRESSES, CONTRACT].contains(&name)
                 || path.starts_with("portable/")
         }
-        "oer-protocols-ieee80211-contracts-port" => {
+        "oer-protocols-ieee80211-contracts-lower-mac" => {
             ["oer-protocols-ieee80211-wire", ADDRESSES, CONTRACT].contains(&name)
                 || portable_or_radio(path)
         }
         "oer-protocols-ieee80211-testing-conformance" => {
             [
-                "oer-protocols-ieee80211-contracts-port",
+                "oer-protocols-ieee80211-contracts-lower-mac",
                 "oer-protocols-ieee80211-wire",
                 ADDRESSES,
                 CONTRACT,
@@ -2456,7 +2468,7 @@ fn ieee80211_layer_allows(package: &str, name: &str, path: &str) -> bool {
         }
         "oer-protocols-ieee80211-testing-model" => {
             [
-                "oer-protocols-ieee80211-contracts-port",
+                "oer-protocols-ieee80211-contracts-lower-mac",
                 "oer-protocols-ieee80211-testing-conformance",
                 "oer-protocols-ieee80211-wire",
                 ADDRESSES,
@@ -2476,7 +2488,7 @@ fn ieee80211_cipher_port_and_model_take_only_the_layers_below_them() {
     let paths = workspace_package_paths();
     for package in [
         "oer-protocols-ieee80211-core-security-cipher",
-        "oer-protocols-ieee80211-contracts-port",
+        "oer-protocols-ieee80211-contracts-lower-mac",
         "oer-protocols-ieee80211-testing-conformance",
         "oer-protocols-ieee80211-testing-model",
     ] {
@@ -2503,8 +2515,8 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "protocols/ieee802/wire".into(),
         ),
         (
-            "oer-protocols-ieee80211-contracts-port".into(),
-            "protocols/ieee80211/contracts/port".into(),
+            "oer-protocols-ieee80211-contracts-lower-mac".into(),
+            "protocols/ieee80211/contracts/lower-mac".into(),
         ),
         (
             "oer-protocols-ieee80211-core-security-cipher".into(),
@@ -2515,8 +2527,8 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "protocols/ieee80211/core/roles/sta".into(),
         ),
         (
-            "oer-protocols-radio-port".into(),
-            "protocols/radio/port".into(),
+            "oer-protocols-radio-contracts-installation".into(),
+            "protocols/radio/contracts/installation".into(),
         ),
         (
             "oer-portable-values-wire".into(),
@@ -2532,7 +2544,7 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
 [dependencies]
 format = { package = "oer-protocols-ieee80211-wire", version = "1" }
 addresses = { package = "oer-protocols-ieee802-wire", version = "1" }
-port = { package = "oer-protocols-ieee80211-contracts-port", version = "1" }
+port = { package = "oer-protocols-ieee80211-contracts-lower-mac", version = "1" }
 support = { package = "oer-portable-values-wire", version = "1" }
 aes = "0.8"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -2549,14 +2561,14 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
             ieee80211_layer_allows("oer-protocols-ieee80211-core-security-cipher", name, path)
         }),
         [
-            "oer-protocols-ieee80211-contracts-port (protocols/ieee80211/contracts/port)",
+            "oer-protocols-ieee80211-contracts-lower-mac (protocols/ieee80211/contracts/lower-mac)",
             "oer-soc-espressif-esp32s31-hal (soc/espressif/esp32s31/hal)",
         ]
     );
     let model = BTreeSet::from([
-        "oer-protocols-ieee80211-contracts-port".into(),
+        "oer-protocols-ieee80211-contracts-lower-mac".into(),
         "oer-protocols-ieee80211-core-security-cipher".into(),
-        "oer-protocols-radio-port".into(),
+        "oer-protocols-radio-contracts-installation".into(),
         "oer-protocols-ieee80211-core-roles-sta".into(),
     ]);
     assert_eq!(
@@ -2569,7 +2581,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 
 /// What the Wi-Fi runtime reaches by no normal path: chip crates (their
 /// HALs, drivers and executor binding among them), an executor and Embassy
-/// time. It binds no executor and takes time from `oer-portable-values-time`.
+/// time. It binds no executor and takes time from `oer-portable-time-values`.
 fn below_the_ieee80211_runtime(paths: &BTreeMap<String, String>, name: &str) -> bool {
     paths.get(name).is_some_and(|path| path.starts_with("soc/"))
         || ["embassy-time", "embassy-executor"].contains(&name)
@@ -2670,7 +2682,7 @@ fn must_not_wait(path: &str) -> bool {
     let leaf = below.rsplit('/').next().unwrap_or(below);
     !["runtime", "port", "model", "agent"].contains(&leaf)
         && !below.split('/').any(|part| part == "testing")
-        && path != "protocols/radio/port"
+        && path != "protocols/radio/contracts/installation"
 }
 
 /// The production files of a package that must not wait which still do,
@@ -2984,7 +2996,7 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
         "protocols/ieee80211/wire",
         "protocols/network/core",
         "protocols/bridges/ieee80211-ethernet",
-        "protocols/radio/coex",
+        "protocols/radio/contracts/coex",
         "protocols/hil/protocol",
         "protocols/ieee80211/contracts/security",
         // A core that does not exist yet is taken the day it appears.
@@ -2994,13 +3006,13 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
     }
     for other in [
         "protocols/ieee80211/runtime",
-        "protocols/network/port",
+        "protocols/network/contracts/ethernet",
         "protocols/example/model",
         "protocols/hil/agent",
         "protocols/ieee80211/testing/conformance",
         "protocols/network/testing/model",
-        "protocols/radio/port",
-        "portable/values/time",
+        "protocols/radio/contracts/installation",
+        "portable/time/values",
         "soc/espressif/esp32s31/hal",
     ] {
         assert!(!must_not_wait(other), "{other}");
@@ -3171,7 +3183,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         ),
         "embassy-sync" => false,
         "embassy-time" => {
-            path == "portable/embassy/time"
+            path == "portable/time/embassy"
                 // The application entry re-exports the executors' clock.
                 || path == "soc/espressif/esp32s31/entry"
         }
@@ -3293,7 +3305,7 @@ embassy-sync = "1"
 /// What an IEEE 802.11 protocol package never takes as a direct normal
 /// dependency: trace records, transport serialization, HIL and the network
 /// codec. Its owners report to the sink their caller lends a call
-/// (`oer-portable-records-events`); a composition or an image chooses what an event becomes and how
+/// (`oer-portable-records-contracts-events`); a composition or an image chooses what an event becomes and how
 /// it leaves the device. Network fields reach it only through the bridge
 /// (`protocols/bridges/ieee80211-ethernet`).
 fn ieee80211_foreign_dependency(dependency: &str) -> bool {
@@ -3328,13 +3340,13 @@ fn ieee80211_foreign_edges(members: &[Member]) -> BTreeSet<Edge> {
 const STRICT_CODECS: [(&str, &[&str]); 3] = [
     (
         "protocols/ieee802/wire",
-        &["oer-portable-values-time", "oer-portable-values-wire"],
+        &["oer-portable-time-values", "oer-portable-values-wire"],
     ),
     (
         "protocols/ieee80211/wire",
         &[
             "oer-portable-values-bounded",
-            "oer-portable-values-time",
+            "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
@@ -3343,7 +3355,7 @@ const STRICT_CODECS: [(&str, &[&str]); 3] = [
         "protocols/network/wire",
         &[
             "oer-portable-values-bounded",
-            "oer-portable-values-time",
+            "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
@@ -3388,8 +3400,8 @@ fn a_strict_codec_refuses_optional_target_and_build_dependencies() {
 [dependencies]
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-values-time = { path = "../../../portable/values/time" }
-clock = { package = "oer-portable-ports-clock", path = "../../../portable/ports/clock", optional = true }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+clock = { package = "oer-portable-time-contracts-clock", path = "../../../portable/time/contracts/clock", optional = true }
 regulatory = { package = "oer-protocols-radio-regulatory", path = "../../radio/regulatory", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 zeroize = "1"
@@ -3421,7 +3433,7 @@ tempfile = "3"
         strict_codec_edges(&[codec, other]),
         [
             "cc",
-            "oer-portable-ports-clock",
+            "oer-portable-time-contracts-clock",
             "oer-protocols-radio-regulatory",
             "zeroize",
         ]
@@ -3534,7 +3546,7 @@ fn ieee80211_foreign_dependencies_include_aliases_and_spare_other_families() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-events = { package = "oer-portable-records-events", path = "../../../portable/records/events" }
+events = { package = "oer-portable-records-contracts-events", path = "../../../portable/records/contracts/events" }
 records = { package = "oer-portable-records-trace", path = "../../../portable/records/trace" }
 fields = { package = "oer-protocols-network-wire", path = "../../network/wire" }
 bridge = { package = "oer-protocols-bridges-ieee80211-ethernet", path = "../../bridges/ieee80211-ethernet" }
@@ -3560,8 +3572,8 @@ serde = "1"
     let port = Member {
         dependencies,
         ..member(
-            "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
-            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+            "soc/espressif/esp32s31/drivers/radio/ieee80211",
+            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
             Built::Library,
             &[],
         )
@@ -3585,7 +3597,7 @@ serde = "1"
 #[test]
 fn external_crate_homes_and_futures_exclusions_are_explicit() {
     for (dependency, allowed) in [
-        ("embassy-time", vec!["portable/embassy/time"]),
+        ("embassy-time", vec!["portable/time/embassy"]),
         (
             "embassy-time-driver",
             vec!["soc/espressif/family/platform/executor"],
@@ -3637,7 +3649,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "soc/espressif/esp32s31/drivers/aes",
         "hil/services/aes",
         "hil/probes/esp32s31-case-c-sender",
-        "portable/crypto/engine",
+        "portable/crypto/contracts/engine",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -3666,7 +3678,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "soc/espressif/esp32s31/drivers/ecc",
         "ip/espressif/ecc/block",
         "hil/probes/esp32s31-timer-facts",
-        "portable/crypto/engine",
+        "portable/crypto/contracts/engine",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -3682,7 +3694,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("soc/espressif/esp32s31/pac", false),
         ("soc/espressif/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
-        ("protocols/ieee80211/contracts/port", true),
+        ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
         ("portable/embassy/net", true),
         ("hil/probes/esp32s31-peer-overdue", true),
@@ -3977,12 +3989,15 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
     };
     let tool = "tools/vendor/run";
     let members = [
-        member(tool, &["tools/test/journal", "analysis/elf"]),
+        member(tool, &["portable/machine/model", "analysis/elf"]),
         member("analysis/elf", &[]),
         member("hil/scenarios/aes", &["analysis/elf"]),
-        member("soc/espressif/esp32s31/hal", &["tools/test/journal", tool]),
-        member("portable/values/time", &["analysis/elf"]),
-        member("tools/test/journal", &["analysis/elf"]),
+        member(
+            "soc/espressif/esp32s31/hal",
+            &["portable/machine/model", tool],
+        ),
+        member("portable/time/values", &["analysis/elf"]),
+        member("portable/machine/model", &["analysis/elf"]),
         member("examples/example", &["hil/scenarios/aes"]),
     ];
     assert_eq!(
@@ -3990,8 +4005,8 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         BTreeSet::from(
             [
                 ("soc/espressif/esp32s31/hal", tool),
-                ("portable/values/time", "analysis/elf"),
-                ("tools/test/journal", "analysis/elf"),
+                ("portable/time/values", "analysis/elf"),
+                ("portable/machine/model", "analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
@@ -4065,20 +4080,20 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         // A recipe on a tool alone, whose closure is tools and portable/.
         member(
             "soc/espressif/esp32s31/platform/layout",
-            &["soc/espressif/family/platform/layout"],
+            &["soc/espressif/family/contracts/layout"],
             &["build/chip/render"],
         ),
         member("build/chip/render", &["build/chip/facts"], &[]),
-        member("build/chip/facts", &["portable/values/riscv-isa"], &[]),
-        member("portable/values/riscv-isa", &[], &[]),
+        member("build/chip/facts", &["portable/machine/isa"], &[]),
+        member("portable/machine/isa", &[], &[]),
         // A tool that reaches a product's code: every recipe on it does.
         member(
             "build/link/script",
-            &["soc/espressif/family/platform/layout"],
+            &["soc/espressif/family/contracts/layout"],
             &[],
         ),
         member(
-            "soc/espressif/family/platform/layout",
+            "soc/espressif/family/contracts/layout",
             &["portable/memory/placement"],
             &[],
         ),
@@ -4099,14 +4114,17 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         recipes_compiling_a_product(&members),
         BTreeSet::from(
             [
-                ("hil/probes/rx-ring", "soc/espressif/family/platform/layout"),
+                (
+                    "hil/probes/rx-ring",
+                    "soc/espressif/family/contracts/layout"
+                ),
                 (
                     "soc/espressif/esp32s31/hal",
                     "soc/espressif/esp32s31/platform/layout"
                 ),
                 (
                     "soc/espressif/esp32s31/hal",
-                    "soc/espressif/family/platform/layout"
+                    "soc/espressif/family/contracts/layout"
                 ),
                 ("examples/blink", "oer"),
                 ("build/image/build", "hil/probes/rx-ring"),
@@ -4187,9 +4205,9 @@ fn the_analyzer_takes_only_the_analyzer_and_portable() {
 fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
         ("oer-analysis-elf", "analysis/elf"),
-        ("oer-portable-values-time", "portable/values/time"),
-        ("oer-tools-os-durable", "tools/os/durable"),
-        ("oer-tools-test-journal", "tools/test/journal"),
+        ("oer-portable-time-values", "portable/time/values"),
+        ("oer-os-files", "os/files"),
+        ("oer-portable-machine-model", "portable/machine/model"),
         ("oer-tools-test-layers", "tools/test/layers"),
         (
             "oer-soc-espressif-esp32s31-hal",
@@ -4220,7 +4238,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             &paths,
         )
     };
-    let own = ["oer-analysis-elf", "oer-portable-values-time", "clap"];
+    let own = ["oer-analysis-elf", "oer-portable-time-values", "clap"];
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
         assert!(of("analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
@@ -4230,8 +4248,8 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-tools-vendor-run",
             "oer-build-chip-profile",
             "oer-tools-test-layers",
-            "oer-tools-os-durable",
-            "oer-tools-test-journal",
+            "oer-os-files",
+            "oer-portable-machine-model",
         ] {
             assert_eq!(
                 of("analysis/riscv-execute", manifest(table, &[refused])).len(),
@@ -4303,8 +4321,8 @@ fn build_may_take(path: &str) -> bool {
         "build/",
         "analysis/",
         "portable/",
-        "tools/os/",
-        "tools/repository/",
+        "os/",
+        "build/repository/",
         "tools/test/",
     ]
     .iter()
@@ -4317,8 +4335,8 @@ fn build_may_take(path: &str) -> bool {
 /// against what the chip's code has.
 const BUILD_ON_A_CHIP: [&str; 3] = [
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
-    "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
-    "build/image/build [dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
+    "build/image/build [dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
 ];
 
 /// How an image comes of facts and code needs no board, no laboratory and no
@@ -4370,11 +4388,23 @@ fn a_group_of_portable_stands_on_values_and_itself() {
     });
     assert!(found.is_empty(), "{found:?}");
     for (from, to, may) in [
-        ("portable/ports/clock", "portable/values/time", true),
+        (
+            "portable/time/contracts/clock",
+            "portable/time/values",
+            true,
+        ),
         ("portable/memory/hand-over", "portable/memory/waker", true),
-        ("portable/values/time", "portable/ports/clock", false),
+        (
+            "portable/time/values",
+            "portable/time/contracts/clock",
+            false,
+        ),
         ("portable/records/trace", "portable/machine/mmio", false),
-        ("portable/embassy/time", "portable/ports/clock", true),
+        (
+            "portable/time/embassy",
+            "portable/time/contracts/clock",
+            true,
+        ),
     ] {
         assert_eq!(group_may_take(from, to), may, "{from} -> {to}");
     }
@@ -4387,13 +4417,13 @@ fn a_library_of_portable_lies_in_a_group() {
         .into_keys()
         .filter(|path| portable_group(path).is_some_and(|group| !PORTABLE_GROUPS.contains(&group)))
         .collect::<Vec<_>>();
-    assert_eq!(outside, ["portable/embassy/time"]);
+    assert_eq!(outside, ["portable/time/embassy"]);
 }
 
 /// What a recipe may not reach: what fetches from a network, reads a vendor's
 /// file or starts a program.
 fn no_recipe_reaches(path: &str) -> bool {
-    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "tools/os/process"
+    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "os/process"
 }
 
 /// The recipes of `members` against their rule: a recipe of a package that is
@@ -4456,12 +4486,12 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
         with("ip/c", &[], &["build/registers/shape"]),
         with("tools/fw", &[], &["tools/vendor/run"]),
         with("build/chip/render", &["build/chip/facts"], &[]),
-        with("build/chip/facts", &["tools/os/durable"], &[]),
+        with("build/chip/facts", &["os/files"], &[]),
         with("build/registers/shape", &["build/registers/model"], &[]),
         with("build/registers/model", &["build/pins/artifacts"], &[]),
-        with("build/pins/artifacts", &["tools/os/process"], &[]),
-        with("tools/os/process", &[], &[]),
-        with("tools/os/durable", &[], &[]),
+        with("build/pins/artifacts", &["os/process"], &[]),
+        with("os/process", &[], &[]),
+        with("os/files", &[], &[]),
         with("tools/vendor/run", &[], &[]),
     ];
     assert_eq!(
@@ -4470,7 +4500,7 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
             [
                 ("soc/b", "tools/vendor/run"),
                 ("ip/c", "build/pins/artifacts"),
-                ("ip/c", "tools/os/process"),
+                ("ip/c", "os/process"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
@@ -4510,8 +4540,8 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
     };
     let members = [
         member(
-            "soc/espressif/family/drivers/receive-list",
-            "oer-soc-espressif-family-drivers-receive-list",
+            "soc/espressif/family/radio/ieee80211/receive-list",
+            "oer-soc-espressif-family-radio-ieee80211-receive-list",
             Built::Library,
             &[],
         ),
@@ -4559,8 +4589,8 @@ tool = { package = "oer-tool-pins", version = "1" }
             &["oer-tool-pins", "oer-build-image-build"],
         ),
         member(
-            "portable/values/time",
-            "oer-portable-values-time",
+            "portable/time/values",
+            "oer-portable-time-values",
             Built::Library,
             &[
                 "oer-protocols-ieee80211-wire",
@@ -4595,8 +4625,8 @@ tool = { package = "oer-tool-pins", version = "1" }
     assert_eq!(
         forbidden_edges(&members, portable_reaches_a_protocol_or_a_chip),
         BTreeSet::from([
-            edge("portable/values/time", "protocols/ieee80211/wire"),
-            edge("portable/values/time", "soc/espressif/esp32s31/hal"),
+            edge("portable/time/values", "protocols/ieee80211/wire"),
+            edge("portable/time/values", "soc/espressif/esp32s31/hal"),
         ])
     );
 }
@@ -4606,7 +4636,7 @@ fn the_family_rule_sees_build_dependencies_and_ignores_dev_dependencies() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-port = { package = "oer-soc-espressif-family-platform-port", version = "1" }
+port = { package = "oer-soc-espressif-family-contracts-platform", version = "1" }
 [build-dependencies]
 facts = { package = "oer-build-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
@@ -4629,8 +4659,8 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
             )
         },
         member(
-            "soc/espressif/family/platform/port",
-            "oer-soc-espressif-family-platform-port",
+            "soc/espressif/family/contracts/platform",
+            "oer-soc-espressif-family-contracts-platform",
             Built::Library,
             &[],
         ),
@@ -4689,7 +4719,7 @@ fn outside_its_role(from: &Member, to: &Member) -> bool {
 /// Direct normal edges against [`role_allows`], with what removes each.
 const OUTSIDE_THE_ROLES: &[Deviation] = &[(
     "soc/espressif/esp32s31/hal",
-    "protocols/radio/coex",
+    "protocols/radio/contracts/coex",
     "the port in the radio's task; receive: radio/coex merges into the HAL",
 )];
 
@@ -4782,7 +4812,7 @@ fn feature_enables_test_support(entry: &str) -> bool {
 ///   own `test-support` feature, and `default` does not contain it, so no
 ///   image or library build of a product package reaches test support. A
 ///   host tool (`build/registers/model-rendered`'s build-dependency is the
-///   one today) and a test-support package (`tools/test/journal` takes
+///   one today) and a test-support package (`portable/machine/model` takes
 ///   `portable/machine/mmio`'s) are built for the host alone.
 fn test_support_breaches(
     path: &str,
@@ -4913,7 +4943,7 @@ fn test_support_is_reached_only_by_tests() {
 
 #[test]
 fn only_the_hal_takes_test_support() {
-    let journal = "tools/test/journal";
+    let journal = "portable/machine/model";
     assert_eq!(role(journal), Some(Role::TestSupport));
     assert!(role_allows(Role::Hal, Role::TestSupport, journal));
     for from in [
@@ -5070,7 +5100,7 @@ below = { path = "b", features = ["test-support"] }
         )
         .is_empty()
     );
-    assert!(breaches("tools/test/journal", takes).is_empty());
+    assert!(breaches("portable/machine/model", takes).is_empty());
     assert_eq!(
         breaches(hal, takes),
         ["soc/espressif/esp32s31/hal: below is taken with test-support"]
@@ -5111,10 +5141,14 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/drivers/receive-list",
+                "soc/espressif/family/radio/ieee80211/receive-list",
                 false,
             ),
-            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                false,
+            ),
         ],
     );
     assert_role_cases(
@@ -5124,7 +5158,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/drivers/receive-list",
+                "soc/espressif/family/radio/ieee80211/receive-list",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
@@ -5136,7 +5170,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::HardwareAccess, "portable/machine/riscv", true),
             (
                 Role::PlatformContract,
-                "soc/espressif/family/platform/layout",
+                "soc/espressif/family/contracts/layout",
                 true,
             ),
             (
@@ -5157,7 +5191,7 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             (Role::Pac, "soc/espressif/esp32s31/pac", true),
             (
                 Role::PlatformContract,
-                "soc/espressif/family/platform/port",
+                "soc/espressif/family/contracts/platform",
                 true,
             ),
             (Role::HardwareDriver, "soc/espressif/family/boot", true),
@@ -5168,7 +5202,7 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             ),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
             (
@@ -5176,8 +5210,16 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
                 "soc/espressif/family/platform/runtime",
                 false,
             ),
-            (Role::SharedVocabulary, "protocols/radio/coex", false),
-            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
+            (
+                Role::SharedVocabulary,
+                "protocols/radio/contracts/coex",
+                false,
+            ),
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                false,
+            ),
         ],
     );
 }
@@ -5188,12 +5230,12 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/drivers/receive-list",
+            "soc/espressif/family/radio/ieee80211/receive-list",
             true,
         ),
         (
             Role::PlatformContract,
-            "soc/espressif/family/platform/interrupt-table",
+            "soc/espressif/family/interrupt-table",
             true,
         ),
         (
@@ -5201,7 +5243,11 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
             "protocols/radio/instrumentation",
             true,
         ),
-        (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", true),
+        (
+            PROTOCOL_PORT,
+            "protocols/ieee80211/contracts/lower-mac",
+            true,
+        ),
         (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
         (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
         (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
@@ -5219,7 +5265,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         ),
         (
             Role::Composition,
-            "soc/espressif/esp32s31/platform/runtime",
+            "soc/espressif/esp32s31/composition",
             false,
         ),
         (Role::HilAgent, "protocols/hil/agent", false),
@@ -5232,7 +5278,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     assert!(role_allows(
         Role::ChipAdapter,
         Role::ChipAdapter,
-        "soc/espressif/esp32s31/drivers/radio/ieee80211/port"
+        "soc/espressif/esp32s31/drivers/radio/ieee80211"
     ));
 }
 
@@ -5251,7 +5297,7 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
         &[
             (
                 Role::PlatformContract,
-                "soc/espressif/family/platform/port",
+                "soc/espressif/family/contracts/platform",
                 true,
             ),
             (Role::HardwareDriver, "soc/espressif/family/boot", true),
@@ -5263,10 +5309,14 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
-            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                false,
+            ),
         ],
     );
 }
@@ -5280,7 +5330,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 true,
             ),
             (
@@ -5346,7 +5396,7 @@ fn an_observation_contract_names_values_and_no_owner() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
             (
@@ -5364,7 +5414,11 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
         Role::HilProtocol,
         &[
             (Role::Portable, "portable/memory/placement", true),
-            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                false,
+            ),
             (Role::EmbassyAdapter, "portable/embassy/net", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
@@ -5377,7 +5431,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
             (Role::HardwareAccess, "portable/machine/mmio", false),
@@ -5390,7 +5444,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::HilAgent, "protocols/hil/agent", true),
             (
                 Role::Composition,
-                "soc/espressif/esp32s31/platform/runtime",
+                "soc/espressif/esp32s31/composition",
                 true,
             ),
             (
@@ -5410,13 +5464,13 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::HilAgent, "protocols/hil/agent", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
             (Role::Portable, "portable/memory/placement", true),
-            (Role::Portable, "portable/values/time", true),
-            (Role::Portable, "portable/ports/clock", false),
-            (Role::EmbassyAdapter, "portable/embassy/time", false),
+            (Role::Portable, "portable/time/values", true),
+            (Role::Portable, "portable/time/contracts/clock", false),
+            (Role::EmbassyAdapter, "portable/time/embassy", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
         ],
@@ -5430,7 +5484,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::EmbassyAdapter, "portable/embassy/net", true),
             (
                 Role::Composition,
-                "soc/espressif/esp32s31/platform/runtime",
+                "soc/espressif/esp32s31/composition",
                 false,
             ),
             (
@@ -5452,11 +5506,15 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             ),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211",
                 false,
             ),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
-            (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                false,
+            ),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
@@ -5524,18 +5582,18 @@ fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
             "hil/images/aes",
             "image",
             Built::Executable,
-            &["oer", "oer-soc-espressif-esp32s31-platform-runtime"],
+            &["oer", "oer-soc-espressif-esp32s31-composition"],
         ),
         member(
             "hil/probes/esp32s31-boot-smoke",
             "hand-built",
             Built::Executable,
-            &["oer-soc-espressif-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-composition"],
         ),
         member("oer", "oer", Built::Library, &[]),
         member(
-            "soc/espressif/esp32s31/platform/runtime",
-            "oer-soc-espressif-esp32s31-platform-runtime",
+            "soc/espressif/esp32s31/composition",
+            "oer-soc-espressif-esp32s31-composition",
             Built::Library,
             &[],
         ),
@@ -5544,7 +5602,7 @@ fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
         outside_the_entry(&members),
         BTreeSet::from([(
             "hil/images/aes".to_owned(),
-            "soc/espressif/esp32s31/platform/runtime".to_owned(),
+            "soc/espressif/esp32s31/composition".to_owned(),
         )])
     );
 }
@@ -5581,18 +5639,18 @@ fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
             "hil/images/aes",
             "hand-built",
             Built::Executable,
-            &["oer-soc-espressif-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-composition"],
         ),
         member(
             "hil/probes/esp32s31-peer-overdue",
             "radio-root",
             Built::Executable,
-            &["oer-soc-espressif-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-composition"],
         ),
         member("oer", "oer", Built::Library, &[]),
         member(
-            "soc/espressif/esp32s31/platform/runtime",
-            "oer-soc-espressif-esp32s31-platform-runtime",
+            "soc/espressif/esp32s31/composition",
+            "oer-soc-espressif-esp32s31-composition",
             Built::Library,
             &[],
         ),
@@ -5619,7 +5677,7 @@ pac = { package = "oer-soc-espressif-esp32s31-pac", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 phy = { package = "oer-soc-espressif-esp32s31-drivers-radio-phy", version = "1", optional = true }
 [dev-dependencies]
-adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port", version = "1" }
+adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211", version = "1" }
 "#,
             ),
             ..member(
@@ -5952,7 +6010,7 @@ fn enables_feature_where(
 ///
 /// - a right of the radio's life is made only by the port contract's key,
 ///   which only an installation's mint hands out; the door is `forge`;
-/// - a parent of a child process is only what `oer-tools-os-process`'s
+/// - a parent of a child process is only what `oer-os-process`'s
 ///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
 ///   `declared_dependencies.rs` finds no name of it outside test code.
 ///
@@ -5963,8 +6021,11 @@ fn enables_feature_where(
 #[test]
 fn a_right_is_forged_only_by_tests() {
     const DOORS: [(&str, &str); 2] = [
-        ("oer-protocols-ieee80211-contracts-port", "test-support"),
-        ("oer-tools-os-process", "test-support"),
+        (
+            "oer-protocols-ieee80211-contracts-lower-mac",
+            "test-support",
+        ),
+        ("oer-os-process", "test-support"),
     ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
@@ -6619,7 +6680,7 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[];
 #[test]
 fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for library in [
-        "portable/values/time",
+        "portable/time/values",
         "protocols/network/core",
         "soc/espressif/esp32s31/hal",
         "oer",
@@ -6987,7 +7048,7 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
         "protocols/ieee80211/runtime",
         "oer-protocols-ieee80211-runtime",
         Built::Library,
-        &["oer-protocols-ieee80211-contracts-port"],
+        &["oer-protocols-ieee80211-contracts-lower-mac"],
     );
     runtime
         .build_dependencies
@@ -7008,7 +7069,7 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
             Role::Protocol(ProtocolRole::Model),
         ),
         (
-            "oer-protocols-ieee80211-contracts-port".to_owned(),
+            "oer-protocols-ieee80211-contracts-lower-mac".to_owned(),
             Role::Protocol(ProtocolRole::Port),
         ),
     ]);
@@ -7037,24 +7098,24 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
         "protocols/network/wire",
         &[
             "oer-portable-values-bounded",
-            "oer-portable-values-time",
+            "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
     ),
     (
-        "protocols/network/port",
+        "protocols/network/contracts/ethernet",
         &["oer-protocols-ieee802-wire", "oer-protocols-network-wire"],
     ),
     (
         "protocols/network/core",
         &[
             "oer-portable-values-bounded",
-            "oer-portable-records-events",
-            "oer-portable-values-time",
+            "oer-portable-records-contracts-events",
+            "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
-            "oer-protocols-network-port",
+            "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
         ],
     ),
@@ -7062,24 +7123,24 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
         "protocols/network/runtime",
         &[
             "oer-portable-values-bounded",
-            "oer-portable-ports-clock",
-            "oer-portable-records-events",
+            "oer-portable-time-contracts-clock",
+            "oer-portable-records-contracts-events",
             "oer-portable-memory-hand-over",
-            "oer-portable-values-time",
+            "oer-portable-time-values",
             "oer-protocols-network-core",
-            "oer-protocols-network-port",
+            "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
         ],
     ),
     (
         "protocols/network/testing/model",
         &[
-            "oer-portable-ports-clock",
-            "oer-portable-values-time",
+            "oer-portable-time-contracts-clock",
+            "oer-portable-time-values",
             "oer-protocols-ieee80211-core-upper-mac",
             "oer-protocols-ieee80211-runtime",
             "oer-protocols-ieee802-wire",
-            "oer-protocols-network-port",
+            "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
         ],
     ),
@@ -7135,8 +7196,8 @@ fn every_network_package_has_an_explicit_layer() {
 #[test]
 fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
     let port = member(
-        "protocols/network/port",
-        "oer-protocols-network-port",
+        "protocols/network/contracts/ethernet",
+        "oer-protocols-network-contracts-ethernet",
         Built::Library,
         &[
             "oer-protocols-network-wire",
@@ -7158,7 +7219,7 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
     );
     let workspace = [
         "oer-protocols-network-wire",
-        "oer-protocols-network-port",
+        "oer-protocols-network-contracts-ethernet",
         "oer-protocols-ieee80211-wire",
         "oer-portable-values-wire",
     ]
@@ -7169,7 +7230,7 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
     assert_eq!(
         edges,
         [(
-            "protocols/network/port".to_owned(),
+            "protocols/network/contracts/ethernet".to_owned(),
             "oer-protocols-ieee80211-wire".to_owned()
         )]
         .into()
@@ -7657,20 +7718,17 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/esp32s31/hal", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_PROGRAMS),
     ("soc/espressif/family/radio/phy", BY_PHY_PROGRAMS),
-    ("protocols/radio/port", BY_PHY_OWNER),
+    ("protocols/radio/contracts/installation", BY_PHY_OWNER),
     ("soc/espressif/family/radio/coex", BY_RECEIVE),
-    ("protocols/radio/coex", BY_RECEIVE),
-    ("soc/espressif/family/platform/interrupt-table", BY_PUMP),
+    ("protocols/radio/contracts/coex", BY_RECEIVE),
+    ("soc/espressif/family/interrupt-table", BY_PUMP),
     ("soc/espressif/family/platform/executor", BY_PUMP),
     ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
-    (
-        "soc/espressif/esp32s31/platform/runtime/src/sampler",
-        BY_PUMP,
-    ),
-    ("soc/espressif/esp32s31/platform/runtime", BY_EXCEPTION_PATH),
+    ("soc/espressif/esp32s31/composition/src/sampler", BY_PUMP),
+    ("soc/espressif/esp32s31/composition", BY_EXCEPTION_PATH),
     ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/platform/bootstrap", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/platform/layout", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/bootstrap", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/contracts/layout", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
     ("soc/espressif/family/boot", BY_UNOWNED_ROWS),
     ("soc/espressif/family/drivers/", BY_UNOWNED_ROWS),
@@ -7695,7 +7753,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/testing", BY_CONFORMANCE),
     ("hil/probes/", BY_PROBE),
     ("portable/memory", BY_TRANSMIT),
-    ("portable/values/time", BY_PUMP),
+    ("portable/time/values", BY_PUMP),
     ("portable/machine/riscv", BY_UNOWNED_ROWS),
     ("portable/records/diagnostics", BY_UNOWNED_ROWS),
     ("portable/records/trace", BY_UNOWNED_ROWS),
@@ -7705,10 +7763,10 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/wire/", BY_FINAL_CRATES),
     ("protocols/ieee80211/core/upper-mac/", BY_FINAL_CRATES),
     ("protocols/ieee80211/core/security/rsn/", BY_FINAL_CRATES),
-    ("protocols/ieee80211/contracts/port/", BY_FINAL_CRATES),
+    ("protocols/ieee80211/contracts/lower-mac/", BY_FINAL_CRATES),
     ("protocols/network/wire/", BY_FINAL_CRATES),
     ("protocols/network/core/", BY_FINAL_CRATES),
-    ("protocols/network/port/", BY_FINAL_CRATES),
+    ("protocols/network/contracts/ethernet/", BY_FINAL_CRATES),
     ("protocols/hil/", BY_FINAL_CRATES),
     (
         "soc/espressif/family/radio/ieee80211/policy/",
@@ -7803,7 +7861,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
 /// count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs",
+        "soc/espressif/esp32s31/composition/src/exception.rs",
         1,
         BY_EXCEPTION_PATH,
     ),
@@ -7871,32 +7929,32 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_committed",
+        "soc/espressif/esp32s31/composition/src/exception.rs::_committed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_observed",
+        "soc/espressif/esp32s31/composition/src/exception.rs::_observed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_reported",
+        "soc/espressif/esp32s31/composition/src/exception.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_written",
+        "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
+        "soc/espressif/esp32s31/composition/src/reset_causes.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs::_stale",
+        "soc/espressif/esp32s31/composition/src/sampler.rs::_stale",
         1,
         "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
     ),
@@ -7921,17 +7979,17 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/router.rs::_consumed",
+        "soc/espressif/family/interrupt-table/src/router.rs::_consumed",
         1,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/signal.rs::_pended",
+        "soc/espressif/family/interrupt-table/src/signal.rs::_pended",
         1,
         "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/signal.rs::_registered",
+        "soc/espressif/family/interrupt-table/src/signal.rs::_registered",
         1,
         BY_PUMP,
     ),
@@ -8053,22 +8111,22 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/binding.rs",
+        "soc/espressif/family/interrupt-table/src/binding.rs",
         9,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         1,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/router.rs",
+        "soc/espressif/family/interrupt-table/src/router.rs",
         4,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/signal.rs",
+        "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
         BY_PUMP,
     ),
@@ -8953,7 +9011,7 @@ fn the_rules_of_the_entries_find_them() {
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
     (
-        "soc/espressif/esp32s31/platform/runtime",
+        "soc/espressif/esp32s31/composition",
         0,
         1,
         BY_EXCEPTION_PATH,
@@ -8973,12 +9031,7 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     ("soc/espressif/family/platform/executor", 0, 0, BY_PUMP),
-    (
-        "soc/espressif/family/platform/interrupt-table",
-        0,
-        1,
-        BY_PUMP,
-    ),
+    ("soc/espressif/family/interrupt-table", 0, 1, BY_PUMP),
     (
         "soc/espressif/family/platform/runtime",
         0,
@@ -9103,7 +9156,7 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
     ));
     // A HAL or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
-        "soc/espressif/family/drivers/receive-list/src/lib.rs",
+        "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs",
         &expect(&parameters)
     ));
     // A package neither deferred nor of bits expects neither.
@@ -9466,7 +9519,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_PUMP,
     ),
     (
-        "soc/espressif/esp32s31/drivers/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
     ),
     (
@@ -9734,7 +9787,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_PUMP,
     ),
     (
-        "protocols/network/port/src/slot.rs::Slot.held",
+        "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",
         "correct: the run the port knows its buffer holds, absent when it knows of none (tasks/429)",
     ),
     (
@@ -10135,25 +10188,25 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "adopting the bootstrap's PSRAM mapping",
     ),
     (
-        "soc/espressif/esp32s31/platform/bootstrap/src/main.rs",
+        "soc/espressif/esp32s31/bootstrap/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "soc/espressif/esp32s31/platform/bootstrap/src/main.rs",
+        "soc/espressif/esp32s31/bootstrap/src/main.rs",
         "dead_code",
         1,
         "unknown, to read",
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/exception.rs",
+        "soc/espressif/esp32s31/composition/src/exception.rs",
         "clippy::disallowed_macros",
         1,
         "bytemuck's derive asserts the layout at build time",
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/lib.rs",
+        "soc/espressif/esp32s31/composition/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_EXCEPTION_PATH,
@@ -10327,7 +10380,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an atomic pointer is the lock-free form of a static reference",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/binding.rs",
+        "soc/espressif/family/interrupt-table/src/binding.rs",
         "clippy::disallowed_types",
         4,
         "kept binding: removed by step 17",
@@ -10363,61 +10416,61 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the slot access proof replaces its Sync promise",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/here.rs",
+        "soc/espressif/family/interrupt-table/src/here.rs",
         "unsafe_code",
         1,
         "the promise of an entry's vector, which runs on its hart by construction",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::disallowed_methods",
         5,
         "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "dead_code",
         3,
         "an image without bindings takes no token / no build binds the absent part",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "non_upper_case_globals",
         1,
         "image contexts are named by role",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "unsafe_code",
         2,
         "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/layout/src/handoff.rs",
+        "soc/espressif/family/contracts/layout/src/handoff.rs",
         "unsafe_code",
         3,
         "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
     ),
     (
-        "soc/espressif/family/platform/layout/src/lib.rs",
+        "soc/espressif/family/contracts/layout/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "soc/espressif/family/platform/layout/src/lib.rs",
+        "soc/espressif/family/contracts/layout/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_UNOWNED_ROWS,
@@ -10705,31 +10758,31 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a message: the image builds its answer once and publishes it",
     ),
     (
-        "portable/crypto/engine/src/conformance.rs",
+        "portable/crypto/contracts/engine/src/conformance.rs",
         "clippy::disallowed_macros",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/engine/src/conformance.rs",
+        "portable/crypto/contracts/engine/src/conformance.rs",
         "clippy::expect_used",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/engine/src/conformance.rs",
+        "portable/crypto/contracts/engine/src/conformance.rs",
         "clippy::indexing_slicing",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/engine/src/conformance.rs",
+        "portable/crypto/contracts/engine/src/conformance.rs",
         "clippy::panic",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/engine/src/conformance.rs",
+        "portable/crypto/contracts/engine/src/conformance.rs",
         "clippy::unwrap_used",
         1,
         "unknown, to read",
@@ -10807,7 +10860,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/handler_cell.rs",
+        "soc/espressif/family/interrupt-table/src/handler_cell.rs",
         "unsafe_code",
         3,
         "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
@@ -10831,7 +10884,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_TRANSMIT,
     ),
     (
-        "soc/espressif/family/platform/interrupt-table/src/link.rs",
+        "soc/espressif/family/interrupt-table/src/link.rs",
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
@@ -10933,7 +10986,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an ordering instruction / architectural CSR and wait instructions",
     ),
     (
-        "portable/ports/settle/src/lib.rs",
+        "portable/time/contracts/settle/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
@@ -10957,7 +11010,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "protocols/ieee80211/contracts/port/src/lib.rs",
+        "protocols/ieee80211/contracts/lower-mac/src/lib.rs",
         "missing_docs",
         2,
         "preserve the carried service vocabulary's documentation coverage",
@@ -12421,61 +12474,61 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "unsafe_code",
         1,
         "adopts the socket descriptor systemd passes and clears its variables",
     ),
     (
-        "tools/os/process/src/lib.rs",
+        "os/process/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/linux_socket.rs",
+        "os/process/src/linux_socket.rs",
         "unsafe_code",
         1,
         "rustix binds foreign address types through SocketAddrArg",
     ),
     (
-        "tools/os/serial/src/lib.rs",
+        "os/serial/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/os/serial/src/lib.rs",
+        "os/serial/src/lib.rs",
         "unsafe_code",
         1,
         "adopts the port descriptor serialport hands over",
@@ -12517,19 +12570,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "build/registers/contracts/src/lib.rs",
+        "build/registers/evidence/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "build/registers/contracts/src/lib.rs",
+        "build/registers/evidence/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "build/registers/contracts/src/lib.rs",
+        "build/registers/evidence/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -13012,7 +13065,7 @@ fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
     assert!(role_allows(
         Role::BlockModel,
         Role::TestSupport,
-        "tools/test/journal"
+        "portable/machine/model"
     ));
     assert!(!role_allows(Role::BlockModel, Role::Unit, "ip/v/u/block"));
     assert!(!role_allows(
@@ -13024,7 +13077,7 @@ fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
     assert!(role_allows(
         Role::UnitModel,
         Role::TestSupport,
-        "tools/test/journal"
+        "portable/machine/model"
     ));
     assert!(!role_allows(
         Role::UnitModel,

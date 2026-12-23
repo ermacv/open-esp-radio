@@ -2,7 +2,7 @@
 //! Through the core's calls a request is owed only beside the work that
 //! needs it, so the table is set here directly.
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 

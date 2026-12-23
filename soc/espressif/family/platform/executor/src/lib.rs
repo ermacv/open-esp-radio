@@ -82,8 +82,8 @@ pub use idle::{IdleAccount, IdleReading};
 /// Each hart's idle account ([`idle`]): its thread-mode executor's wait for
 /// an interrupt keeps it, in a build of the `cpu-load` class alone.
 #[cfg(all(feature = "chip", oer_cpu_load))]
-pub static IDLE: [IdleAccount; oer_soc_espressif_family_platform_port::HARTS] =
-    [const { IdleAccount::new() }; oer_soc_espressif_family_platform_port::HARTS];
+pub static IDLE: [IdleAccount; oer_soc_espressif_family_contracts_platform::HARTS] =
+    [const { IdleAccount::new() }; oer_soc_espressif_family_contracts_platform::HARTS];
 
 #[doc(hidden)]
 pub use oer_portable_records_trace as __trace;
@@ -134,7 +134,7 @@ pub use level::{
 #[cfg(any(feature = "chip", test))]
 #[doc(hidden)]
 pub mod __level {
-    pub use oer_soc_espressif_family_platform_interrupt_table::{Here, TaskHost};
+    pub use oer_soc_espressif_family_interrupt_table::{Here, TaskHost};
 }
 #[cfg(feature = "chip")]
 mod time_driver;
@@ -157,6 +157,6 @@ pub use time_driver::{AlarmGrant, TimeDriverReady, TimeSetup, alarm_interrupt, b
 #[doc(hidden)]
 pub mod __bind {
     pub use embassy_time_driver::Driver;
-    pub use oer_soc_espressif_family_platform_layout::section;
+    pub use oer_soc_espressif_family_contracts_layout::section;
     pub use oer_soc_espressif_family_platform_runtime::placed_static;
 }

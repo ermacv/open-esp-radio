@@ -2,7 +2,7 @@
 
 use core::task::{Context, Poll};
 
-use oer_protocols_network_port::{
+use oer_protocols_network_contracts_ethernet::{
     EthernetFrameView, FrameMeta, FramePort, FrameSource, Holding, Keep, LentFrame, LinkSnapshot,
     NetDevice, OwnedTransmit, PortRefusal, PortWakes, ReceivedFrame, Taken, Unpublished, WorkLeft,
 };
@@ -91,7 +91,7 @@ impl<D, X: OwnedTransmit> FramePort for DevicePort<D, X> {
     fn publish<E>(
         &mut self,
         meta: FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
+        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
     ) -> Result<X::Ticket, Unpublished<PortRefusal, E>> {
         let published = self.transmit.publish(meta, fill);
         // A failed fill is the frame's, not the port's: it waits for nothing.

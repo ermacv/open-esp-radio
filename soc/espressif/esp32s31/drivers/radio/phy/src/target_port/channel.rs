@@ -50,8 +50,8 @@ use crate::{
 /// branch's restore): its enter selects nothing and its leave forces
 /// again, one force of the three of [`LONGEST_STRETCH`].
 #[cfg(test)]
-pub(crate) const NESTED_STRETCH: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const NESTED_STRETCH: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         LONGEST_STRETCH.as_micros() - 2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros(),
     );
 
@@ -61,8 +61,8 @@ pub(crate) const NESTED_STRETCH: oer_portable_values_time::Duration =
 /// temperature's bound, the table frequency's, and the TX capacitance's
 /// write and read, one byte's transaction each.
 #[cfg(test)]
-pub(crate) const LONGEST_STRETCH: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const LONGEST_STRETCH: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         3 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
             + crate::analog::temperature::TEMPERATURE_BOUND.as_micros()
             + crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
@@ -140,7 +140,7 @@ pub fn channel<K, R, O>(
     request: ChannelRequest,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
@@ -192,7 +192,7 @@ fn tune<K, R, O>(
     request: ChannelRequest,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
@@ -260,7 +260,7 @@ fn publish_wifi_gain<K, R>(
     tuned: crate::analog::rfpll::TableFrequency,
     depth: ForceTxRxDepth,
 ) where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     // DATUM: the gain image, 186 bytes, built in this frame from the TX
@@ -309,7 +309,7 @@ fn channel_14_branch<K, R>(
     tuned: crate::analog::rfpll::TableFrequency,
     depth: ForceTxRxDepth,
 ) where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::{

@@ -2,10 +2,10 @@
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{ConsoleEndpoint, ConsoleInterrupt};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, EndpointRegisters};
-use oer_soc_espressif_family_platform_interrupt_table::signal::{IrqSignal, SignalExecutor};
-use oer_soc_espressif_family_platform_interrupt_table::{Bound, Silent};
+use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
+use oer_soc_espressif_family_interrupt_table::{Bound, Silent};
 
-pub fn endpoint<E: SignalExecutor, U: oer_soc_espressif_family_platform_interrupt_table::Entry<Part = ConsoleInterrupt>, O: oer_soc_espressif_family_platform_interrupt_table::Entry<Part = SystimerAlarm0>>(
+pub fn endpoint<E: SignalExecutor, U: oer_soc_espressif_family_interrupt_table::Entry<Part = ConsoleInterrupt>, O: oer_soc_espressif_family_interrupt_table::Entry<Part = SystimerAlarm0>>(
     registers: ConsoleEndpoint,
     signal: &'static IrqSignal<E>,
     usb: &Bound<U>,

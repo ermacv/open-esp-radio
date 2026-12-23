@@ -10,7 +10,7 @@
 //! (`oer-protocols-ieee80211-core-upper-mac::retry`) consumes it through
 //! [`RateLadder`].
 
-use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
+use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 use oer_protocols_ieee80211_core_upper_mac::RateLadder;
 use oer_protocols_ieee80211_wire::phy::{
     FecCoding, HeGiLtf, HeRate, HtRate, LegacyRate, PhyRate, PpduBandwidth,

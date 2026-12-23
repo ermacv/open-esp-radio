@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 use crate::host::{self, Unreadable};
 
@@ -60,7 +60,7 @@ pub fn attached_in(fs: &dyn FileSystem, devices: &Path) -> Result<Vec<Attached>,
 
 /// The boards attached to this host.
 pub fn attached() -> Result<Vec<Attached>, Unreadable> {
-    attached_in(&oer_tools_os_durable::Host, Path::new(SYSFS_USB_DEVICES))
+    attached_in(&oer_os_files::Host, Path::new(SYSFS_USB_DEVICES))
 }
 
 /// The board whose MAC is `mac` below the sysfs USB device directory
@@ -102,7 +102,7 @@ fn tty_of(
 
 #[cfg(test)]
 mod tests {
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     use super::*;
 

@@ -64,7 +64,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (
-            "soc/espressif/esp32s31/drivers/radio/ieee80211/port/src/link.rs",
+            "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
             11,
         ),
         ("protocols/hil/agent/src/line.rs", 3),

@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use oer_lab_records::readiness::{Emission, Readiness};
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 use crate::{Arbiter, balance::Balance, state::State};
 
@@ -152,11 +152,11 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
     // A state this import could not write whole is removed, so that the
     // next start imports again.
     let state_path = arbiter.state_path();
-    if let Err(error) = oer_tools_os_durable::write(
+    if let Err(error) = oer_os_files::write(
         fs,
         &state_path,
         &serde_json::to_vec_pretty(&state)?,
-        oer_tools_os_durable::NEW_FILE_MODE,
+        oer_os_files::NEW_FILE_MODE,
     ) {
         return Err(match fs.remove_file(&state_path) {
             Ok(()) => format!("write {}: {error}", state_path.display()),

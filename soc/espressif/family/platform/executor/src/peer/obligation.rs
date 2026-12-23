@@ -14,7 +14,7 @@
 //!
 //! Executor locality is checked, not assumed: every write takes the proof
 //! that the caller runs in executor `C`'s context
-//! ([`signal::enter`](oer_soc_espressif_family_platform_interrupt_table::signal::enter)), and
+//! ([`signal::enter`](oer_soc_espressif_family_interrupt_table::signal::enter)), and
 //! the supervisor registers its task only after proving that one of `C`'s
 //! tasks polls ([`signal::enter_task`]). So writer and reader never run at
 //! once (the executor polls one task at a time, and a context is one
@@ -24,7 +24,7 @@
 //! hart and needs no waker cell. The deadline's two words still go through a
 //! [`DeadlineCell`]: a torn read is skipped, never waited for.
 //!
-//! [`signal::enter_task`]: oer_soc_espressif_family_platform_interrupt_table::signal::enter_task
+//! [`signal::enter_task`]: oer_soc_espressif_family_interrupt_table::signal::enter_task
 
 use core::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -32,8 +32,8 @@ use core::{
 };
 
 use oer_portable_memory_placement::{ContextCell, Entered};
-use oer_portable_values_time::Instant;
-use oer_soc_espressif_family_platform_interrupt_table::signal::{ContextToken, SignalExecutor};
+use oer_portable_time_values::Instant;
+use oer_soc_espressif_family_interrupt_table::signal::{ContextToken, SignalExecutor};
 
 use crate::deadline_cell::DeadlineCell;
 

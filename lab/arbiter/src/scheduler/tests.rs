@@ -241,7 +241,7 @@ fn the_whole_stand_waits_for_every_resource() {
 
 #[test]
 fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
@@ -270,7 +270,7 @@ fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
 
 #[test]
 fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
@@ -299,7 +299,7 @@ fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
 
 #[test]
 fn a_state_of_another_schema_is_refused() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     fs.put(path, br#"{"schema": 1}"#).unwrap();
@@ -309,8 +309,8 @@ fn a_state_of_another_schema_is_refused() {
 
 #[test]
 fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
-    use oer_tools_os_durable::{Errno, Fault, Operation};
-    let fs = oer_tools_os_durable::Memory::new();
+    use oer_os_files::{Errno, Fault, Operation};
+    let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let (scheduler, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
@@ -402,7 +402,7 @@ fn a_merged_owner_keeps_one_balance() {
 
 #[test]
 fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
     fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();

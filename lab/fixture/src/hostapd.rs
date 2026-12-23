@@ -4,15 +4,15 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-use oer_tools_os_process as process;
-use oer_tools_os_process::{Parent, Program};
+use oer_os_process as process;
+use oer_os_process::{Parent, Program};
 use std::{fs, path::Path};
 
 const URL: &str = "https://w1.fi/releases/hostapd-2.12.tar.gz";
 const SOURCE_SHA256: &str = "f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd";
 
 fn verify_source(bytes: &[u8]) -> Result<()> {
-    if oer_tools_os_durable::sha256_bytes(bytes) != SOURCE_SHA256 {
+    if oer_os_files::sha256_bytes(bytes) != SOURCE_SHA256 {
         return Err("hostapd archive SHA-256 mismatch".into());
     }
     Ok(())
@@ -53,14 +53,14 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         ]),
     )?;
     let inputs = serde_json::json!({"schema":1,"source":URL,"source_sha256":SOURCE_SHA256,
-        "patch_sha256":oer_tools_os_durable::sha256_bytes(&patch),"config_sha256":oer_tools_os_durable::sha256_bytes(&config),"builder_sha256":oer_tools_os_durable::sha256_bytes(include_bytes!("lib.rs")),
+        "patch_sha256":oer_os_files::sha256_bytes(&patch),"config_sha256":oer_os_files::sha256_bytes(&config),"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("lib.rs")),
         "compiler":compiler,"libraries":libraries});
     let binary = output.join("hostapd");
     let provenance = output.join("provenance.json");
     if let (Ok(old), Ok(bytes)) = (fs::read(&provenance), fs::read(&binary))
         && let Ok(old) = serde_json::from_slice::<serde_json::Value>(&old)
         && old["inputs"] == inputs
-        && old["binary_sha256"] == oer_tools_os_durable::sha256_bytes(&bytes)
+        && old["binary_sha256"] == oer_os_files::sha256_bytes(&bytes)
     {
         eprintln!("hostapd build verified: {}", binary.display());
         return Ok(());
@@ -121,7 +121,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     // Written plainly, the provenance last: a binary or a provenance cut
     // short fails the check above, and the next run builds again.
     fs::copy(&built, &binary)?;
-    let hash = oer_tools_os_durable::sha256_bytes(&fs::read(&binary)?);
+    let hash = oer_os_files::sha256_bytes(&fs::read(&binary)?);
     let record = serde_json::json!({"inputs":inputs,"binary_sha256":hash});
     fs::write(&provenance, serde_json::to_vec_pretty(&record)?)?;
     eprintln!(

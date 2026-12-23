@@ -1,4 +1,4 @@
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits, TsfInstant};
 
 use super::{TsfLink, next_tbtt};

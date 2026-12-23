@@ -13,11 +13,11 @@ clap = { workspace = true, features = ["derive"] }
 oer-board-identity = { path = "../../board/identity" }
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
-oer-tools-repository-command-tree = { path = "../../tools/repository/command-tree" }
-oer-tools-os-clock = { path = "../../tools/os/clock" }
-oer-tools-os-durable = { path = "../../tools/os/durable" }
-oer-tools-os-process = { path = "../../tools/os/process"  }
-oer-tools-repository-checkout = { path = "../../tools/repository/checkout", features = ["clap"] }
+oer-os-command-line = { path = "../../os/command-line" }
+oer-os-clock = { path = "../../os/clock" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process"  }
+oer-build-repository-checkout = { path = "../../build/repository/checkout", features = ["clap"] }
 oer-lab-arbiter = { path = "../arbiter" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
@@ -27,9 +27,9 @@ rustix = { workspace = true, features = ["fs", "process"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
-oer-tools-os-clock = { path = "../../tools/os/clock", features = ["test-support"] }
-oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-os-clock = { path = "../../os/clock", features = ["test-support"] }
+oer-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

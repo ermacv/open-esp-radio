@@ -6,7 +6,7 @@
 //! ([`registry`]): its check fails when a pinned artifact's function no
 //! longer matches its registered fingerprint. [`diff`] compares two
 //! revisions of an archive function by function over the same identity's
-//! correspondence, by which `oer-tools-vendor-lineage` pairs functions across
+//! correspondence, by which `oer-analysis-lineage` pairs functions across
 //! revisions too.
 
 #![expect(

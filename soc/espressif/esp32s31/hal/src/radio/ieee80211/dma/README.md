@@ -56,7 +56,7 @@ the walker's registers. `publish_cold` arms and links the ring and writes
 BASE = d0, its head, in its place (`HW_RX_BASE_HEAD_20261122`): no
 descriptor is outside the rotation, so the first frame is the ring's first
 unit; `enable_walker` starts the walker.
-The ring's order is `oer-soc-espressif-family-drivers-receive-list`'s: the ring holds
+The ring's order is `oer-soc-espressif-family-radio-ieee80211-receive-list`'s: the ring holds
 its state (`ReceiveList`: the oldest descriptor not consumed and the tail) and
 lends it with its atoms for one service (`service(clock).walk()`). The walk
 reads the cursor once and offers the completed units up to that `LAST`, in
@@ -65,7 +65,7 @@ spare (`exchange`, the proof the rebind atom takes, or what blocks it); a
 chain answers whether it fits a place of `L` bytes (`fit`, whose `join`
 cannot refuse, or what refuses), or is discarded (`discard`); a unit let go
 stays, ending the walk. The order's walk is the walk the keeper
-(`oer-soc-espressif-family-drivers-receive-keeper`) serves. The walker writes the tail too, with frames
+(`oer-soc-espressif-family-radio-ieee80211-receive-keeper`) serves. The walker writes the tail too, with frames
 nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
 stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
 of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).

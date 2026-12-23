@@ -9,7 +9,7 @@
 use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc};
 
 use oer_lab_arbiter::Arbiter;
-use oer_tools_os_process::{
+use oer_os_process::{
     launch_handoff::LaunchHandoff,
     lock::{FileLock, Mode, Moved},
 };
@@ -54,7 +54,7 @@ const FAILED: i32 = 1;
 /// leases as abandoned. The exit from whatever thread reads the clock goes
 /// with the stage's task 8 (the service's end through `main`).
 fn clock() -> u64 {
-    match time_or_cause(oer_tools_os_durable::unix_millis()) {
+    match time_or_cause(oer_os_files::unix_millis()) {
         Ok(unix_millis) => unix_millis,
         Err(cause) => {
             eprintln!("{cause}");
@@ -66,7 +66,7 @@ fn clock() -> u64 {
 /// The time the service's clock answers, or the line it prints before the
 /// process ends.
 fn time_or_cause(
-    read: std::result::Result<u64, oer_tools_os_durable::ClockError>,
+    read: std::result::Result<u64, oer_os_files::ClockError>,
 ) -> std::result::Result<u64, String> {
     read.map_err(|error| format!("lab-service: {error}"))
 }
@@ -77,10 +77,10 @@ fn time_or_cause(
 /// thread starts: it takes the socket systemd handed over. It ends with
 /// the process: on a stop, or when a client of another run or protocol
 /// found it holding nothing ([`Service::retired`]), for that run to start.
-pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
+pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
     let handed = activated()?;
-    let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let arbiter = Arbiter::open(Arc::new(oer_tools_os_durable::Host))?;
+    let _signals = oer_os_process::install_signal_handlers()?;
+    let arbiter = Arbiter::open(Arc::new(oer_os_files::Host))?;
     let instance = FileLock::try_acquire(
         &arbiter.directory().join("service.lock"),
         Mode::Exclusive,
@@ -117,7 +117,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf, run: String) -
     let resources = crate::service::Drivers::resources(&*drivers)?;
     // A service whose wall clock names no time does not start: the cause
     // leaves through `main` as every other start failure does.
-    oer_tools_os_durable::unix_millis()?;
+    oer_os_files::unix_millis()?;
     // Records name the wall time; a recovery's deadline is a span of the
     // host's monotonic time.
     let service = Service::open(
@@ -126,7 +126,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf, run: String) -
         resources,
         drivers,
         Box::new(clock),
-        Arc::new(oer_tools_os_clock::HostClock::new()),
+        Arc::new(oer_os_clock::HostClock::new()),
         crate::service::AfterConfirmation::Returns,
     )?;
     eprintln!("lab-service: run {run} serving {}", socket.display());
@@ -137,7 +137,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf, run: String) -
     let watched = service.clone();
     std::thread::spawn(move || {
         loop {
-            if oer_tools_os_process::cancellation_requested() {
+            if oer_os_process::cancellation_requested() {
                 eprintln!("lab-service: stopping");
                 break;
             }
@@ -166,8 +166,7 @@ mod tests {
     #[test]
     fn the_clock_answers_its_time_or_the_line_that_ends_the_service() {
         assert_eq!(time_or_cause(Ok(1_700_000_000_000)), Ok(1_700_000_000_000));
-        let before =
-            oer_tools_os_durable::ClockError::BeforeEpoch(std::time::Duration::from_secs(2));
+        let before = oer_os_files::ClockError::BeforeEpoch(std::time::Duration::from_secs(2));
         assert_eq!(
             time_or_cause(Err(before)),
             Err("lab-service: the wall clock is set 2000 ms before the Unix epoch".to_owned())

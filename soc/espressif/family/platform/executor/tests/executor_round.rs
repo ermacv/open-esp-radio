@@ -13,7 +13,10 @@ fn an_interrupt_executor_starts_only_the_task_set_its_entry_polls() {
         "riscv32imafc-unknown-none-elf",
         &[
             ("oer-soc-espressif-family-platform-executor", Some("chip")),
-            ("oer-soc-espressif-family-platform-port", Some("esp32s31")),
+            (
+                "oer-soc-espressif-family-contracts-platform",
+                Some("esp32s31"),
+            ),
         ],
         &["soc/espressif/family/platform/executor/tests/chip-ui/executor_round.rs"],
     );

@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 /// A read of the host that failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -147,7 +147,7 @@ fn utf8(bytes: Vec<u8>) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     #[test]
     fn absence_is_an_answer_only_where_it_is_asked() {

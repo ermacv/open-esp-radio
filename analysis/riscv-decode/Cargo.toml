@@ -17,7 +17,7 @@ oer-portable-values-address-space = { path = "../../portable/values/address-spac
 # The operations' names as the analysis's reports serialize them.
 serde = { version = "=1.0.230", default-features = false, features = ["derive"] }
 oer-portable-values-bounded = { path = "../../portable/values/bounded" }
-oer-portable-values-riscv-isa = { path = "../../portable/values/riscv-isa" }
+oer-portable-machine-isa = { path = "../../portable/machine/isa" }
 
 [lints]
 workspace = true

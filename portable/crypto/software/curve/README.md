@@ -1,6 +1,6 @@
 # oer-portable-crypto-software-curve
 
-The RustCrypto P-256 arithmetic as an engine of `oer-portable-crypto-engine`'s
+The RustCrypto P-256 arithmetic as an engine of `oer-portable-crypto-contracts-engine`'s
 `curve`: `run` takes one operation and answers its completion. It is
 software, so it has no stop of its own. A composition without a curve block
 chooses it, and a protocol's tests run on it; no code answers a block's stop

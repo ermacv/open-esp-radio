@@ -71,9 +71,9 @@ use core::num::{NonZeroU8, NonZeroUsize};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, GateIs, GateNow,
     GroupNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
     InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, PLACES,
@@ -691,7 +691,7 @@ type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WI
 struct Places<
     'id,
     F: Form,
-    P: oer_protocols_ieee80211_contracts_port::PortBase<'id>,
+    P: oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
@@ -721,7 +721,7 @@ struct Places<
 impl<
     'id,
     F: Form,
-    P: oer_protocols_ieee80211_contracts_port::PortBase<'id>,
+    P: oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
@@ -994,7 +994,7 @@ pub struct Seal(());
 /// ([`Seal`]).
 pub trait Sections<
     'id,
-    P: oer_protocols_ieee80211_contracts_port::DataPlanePort<'id>,
+    P: oer_protocols_ieee80211_contracts_lower_mac::DataPlanePort<'id>,
     M,
     const PEERS: usize,
 >

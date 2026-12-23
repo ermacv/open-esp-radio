@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_protocols_ieee80211_contracts_port::ManagementTxPlan;
+use oer_protocols_ieee80211_contracts_lower_mac::ManagementTxPlan;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 /// The default dot11ShortRetryLimit, attempts including the first.

@@ -10,7 +10,7 @@ use std::{boxed::Box, vec::Vec};
 
 use embedded_io_async::ErrorType;
 use oer_portable_records_diagnostics::Note;
-use oer_soc_espressif_family_platform_interrupt_table::signal::host::Host;
+use oer_soc_espressif_family_interrupt_table::signal::host::Host;
 
 use super::{NoteError, write_note};
 use crate::{

@@ -2,12 +2,12 @@ use std::{cell::RefCell, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_mmio::hook::Hooked;
+use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Core, Fetch, Flag,
 };
 use oer_soc_espressif_esp32s31_pac::cache::cache_divide;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
 
 use super::*;
 

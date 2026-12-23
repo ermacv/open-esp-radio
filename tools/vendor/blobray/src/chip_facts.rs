@@ -6,7 +6,7 @@ use std::path::Path;
 
 use oer_analysis_riscv_model::Result;
 use oer_build_chip_facts::{Source, tracked};
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 /// The layer files below a repository root in `fs`, as they are now.
 struct Tree<'a> {
@@ -74,7 +74,7 @@ pub fn check(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     const ROOT: &str = "/checkout";
 

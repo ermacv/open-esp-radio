@@ -9,7 +9,7 @@
 
 use heapless::deque::DequeInner;
 use heapless::vec::{OwnedVecStorage, VecStorage, ViewVecStorage};
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber, Span, Way};
 
 use crate::tcp::{later, span};

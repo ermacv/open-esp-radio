@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::Path};
 
-use oer_tools_os_durable::{FileSystem as _, Memory};
+use oer_os_files::{FileSystem as _, Memory};
 
 use crate::{LayoutKind, MemoryLayout};
 
@@ -257,11 +257,11 @@ fn a_positional_review_keeps_a_field_opaque_without_claiming_its_meaning() {
         .expect("opaque field review retained");
     assert_eq!(
         review.accuracy,
-        Some(oer_build_registers_contracts::FactAccuracy::Positional)
+        Some(oer_build_registers_evidence::FactAccuracy::Positional)
     );
     assert_eq!(
         review.completeness,
-        Some(oer_build_registers_contracts::FactCompleteness::Unknown)
+        Some(oer_build_registers_evidence::FactCompleteness::Unknown)
     );
     let rust = super::render(model.layouts(), &regions()).expect("render positional review");
     assert!(rust.contains("Opaque: meaning not established."));
@@ -792,7 +792,7 @@ fn local_defaults_cover_layout_words_and_fields() {
         assert_eq!(review.sources, ["fixture"]);
         assert_eq!(
             review.naming,
-            Some(oer_build_registers_contracts::NameOrigin::Descriptive)
+            Some(oer_build_registers_evidence::NameOrigin::Descriptive)
         );
     }
     let opaque = reviews
@@ -802,7 +802,7 @@ fn local_defaults_cover_layout_words_and_fields() {
     assert_eq!(opaque.sources, ["stand"]);
     assert_eq!(
         opaque.completeness,
-        Some(oer_build_registers_contracts::FactCompleteness::Unknown)
+        Some(oer_build_registers_evidence::FactCompleteness::Unknown)
     );
 }
 
@@ -821,7 +821,7 @@ fn an_explicit_review_replaces_every_default_key() {
     assert_eq!(review.sources, ["override"]);
     assert_eq!(
         review.provenance,
-        Some(oer_build_registers_contracts::FactProvenance::Observed)
+        Some(oer_build_registers_evidence::FactProvenance::Observed)
     );
     let omitted = text.replace("sources = [\"override\"]\n", "");
     assert!(

@@ -157,13 +157,13 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | --- | --- |
 | Volatile register words and their claim | `portable/machine/mmio` |
 | Semantic PACs and the HAL | `soc/espressif/esp32s31/pac`, `soc/espressif/esp32s31/hal` |
-| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/platform/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/machine/riscv` |
+| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/machine/riscv` |
 | Memory the hardware reads or writes | `portable/memory/dma` |
-| Where a value lies and who enters it | `portable/memory/placement`, `soc/espressif/family/platform/layout` |
+| Where a value lies and who enters it | `portable/memory/placement`, `soc/espressif/family/contracts/layout` |
 | The hand-over between contexts (the queue's slots, the request slot's place) | `portable/memory/hand-over` |
-| The hot-code attribute | `portable/machine/hot` |
-| The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
-| Bootstrap and probe images | `soc/espressif/esp32s31/platform/bootstrap/`, `hil/probes/` |
+| The hot-code attribute | `portable/memory/hot` |
+| The host's operating-system bindings | `os/process`, `os/serial` |
+| Bootstrap and probe images | `soc/espressif/esp32s31/bootstrap/`, `hil/probes/` |
 | The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
@@ -190,7 +190,7 @@ encoding checked at build), a slot's address even (its alignment checked at
 build). No PHY code wakes itself through it: the PHY's procedures are plain
 functions.
 
-`oer-soc-espressif-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
+`oer-soc-espressif-family-interrupt-table` owns the Espressif interrupt matrix contract,
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
@@ -216,7 +216,7 @@ calls `vector` (the lint policy), that vector is exported as
 (generated from the facts), and the router binds the entry only on its hart.
 The crate has 7 unsafe sites, the promise's one call among them.
 
-`oer-portable-machine-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
+`oer-portable-memory-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
 writes `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`
 and `#[inline(never)]` on a bare-metal target, and nothing on the host. Its
 contract: it takes functions only, and writes section names of the one
@@ -322,7 +322,7 @@ unsafe constructors preserve the placed-storage and retention contracts.
   hand-written `unsafe impl Brand` does not (`tests/ui/arena_under_forbid.rs`);
 The HAL's receive ring (`radio::ieee80211::dma::receive`) makes three
 release proofs. The limits of the first two are decided by the ring's
-order, `oer-soc-espressif-family-drivers-receive-list`, a crate that forbids
+order, `oer-soc-espressif-family-radio-ieee80211-receive-list`, a crate that forbids
 `unsafe`: only it makes the values the atoms take (`Completed`, the unit's
 place from a cursor read of the service; `Exchangeable`, the rebind's
 limits; `Rearmable`, the re-arm's), their constructors private to it, and
@@ -662,7 +662,7 @@ staged runtime's `retained_static!` names the sections.
 with a volatile load; `write_volatile` stores a `Copy` value through an
 exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
 through an atomic pointer that interrupt handlers and the panic path read
-without a lock. `oer-soc-espressif-family-platform-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
+without a lock. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
 Safe declarations and definitions check all three; private emission arms also
@@ -715,17 +715,17 @@ invalid header.
 
 ## The host's operating-system bindings
 
-`oer-tools-os-process` holds the host's raw system calls that rustix does not
+`oer-os-process` holds the host's raw system calls that rustix does not
 make safe: `launch_handoff` for the descriptor passed across `exec` (the LAB
 service adopts the socket systemd hands it), and, behind the `linux-socket`
-feature, `linux_socket` for the link-layer address. `oer-tools-os-serial`
+feature, `linux_socket` for the link-layer address. `oer-os-serial`
 takes an open serial port's descriptor; it is its own crate so that the
-fixture helpers, which link `oer-tools-os-process`, do not link `serialport`.
+fixture helpers, which link `oer-os-process`, do not link `serialport`.
 
 ## Firmware and platform code below the boundary
 
 The platform crates (the boards and `soc/espressif/family/staged-*`), the bootstrap images
-(`soc/espressif/esp32s31/platform/bootstrap`) and the probe images (`hil/probes/*`) own the
+(`soc/espressif/esp32s31/bootstrap`) and the probe images (`hil/probes/*`) own the
 target ABI and placement, so they hold unsafe code that no crate above them
 needs:
 
@@ -812,7 +812,7 @@ into the PAC, never reconstructed with local masks in a HAL or adapter.
 
 The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
 to keep: it keeps the first RAW word in a queue of depth one and
-acknowledges the RAW sample (`soc/espressif/esp32s31/drivers/radio/ieee80211/port`). No
+acknowledges the RAW sample (`soc/espressif/esp32s31/drivers/radio/ieee80211`). No
 retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is

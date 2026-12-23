@@ -3,7 +3,7 @@ extern crate std;
 use std::collections::BTreeSet;
 use std::vec::Vec;
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_network_wire::tcp::SackBlock;
 
 use super::{Fate, Flight, FlightView, How, Range, Stands, Times};

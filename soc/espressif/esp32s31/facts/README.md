@@ -23,7 +23,7 @@ layer keeps, and why:
 
 The second-stage bootloader and the partition table are the vendor SDK's,
 not the chip's: [`soc/espressif/esp32s31/vendor/esp-idf/`](../vendor/esp-idf)
-([`oer-build-boot-chain`](../../../../build/boot-chain/README.md)).
+([`oer-build-chip-boot-chain`](../../../../build/chip/boot-chain/README.md)).
 
 The linker scripts are rendered from these facts and the family's link rows
 where each link is made ([render](../../../../build/chip/render/README.md)); the

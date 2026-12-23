@@ -1,6 +1,6 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
-use oer_portable_ports_clock::Clock;
+use oer_portable_time_contracts_clock::Clock;
 use oer_soc_espressif_family_boot::{
     BootFailure,
     drivers::{access_control, cores, entropy},
@@ -8,9 +8,9 @@ use oer_soc_espressif_family_boot::{
     mmu,
     wait::{BootBudget, BootDeadline},
 };
+use oer_soc_espressif_family_contracts_layout::Layout;
+use oer_soc_espressif_family_contracts_platform::EarlyText;
 use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
-use oer_soc_espressif_family_platform_layout::Layout;
-use oer_soc_espressif_family_platform_port::EarlyText;
 
 /// The chip's binding to the family cold-start sequence. No method chooses
 /// cross-block startup order; that order belongs to `run`.
@@ -282,7 +282,7 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
     use crate::{fail, print};
-    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     let root = B::claim();
     let previous = crate::start::<B::Port>();
     let root =

@@ -1,7 +1,7 @@
 //! Bind the placement record to the final ELF and every byte of its analysis.
 
 use crate::Result;
-use oer_tools_os_durable::{FileSystem, inputs::Inputs, sha256_file};
+use oer_os_files::{FileSystem, inputs::Inputs, sha256_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn unchanged_bytes_match_and_each_changed_or_missing_file_invalidates() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let directory = Path::new("/build");
         let paths: Vec<_> = [
             "final.elf",

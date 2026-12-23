@@ -12,7 +12,7 @@ readme = "README.md"
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
-oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 
 [lints]
 workspace = true

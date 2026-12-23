@@ -176,15 +176,15 @@ impl Session {
     /// owner that cannot be resolved fails before the build. Git and the
     /// image pipeline start under `parent`.
     pub(crate) fn open(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         scenario: &Scenario,
         selection: &Selection,
         choice: &Choice,
     ) -> Result<Self> {
-        let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")?.root;
+        let root = oer_build_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
         let source = crate::source::Source::read(parent, &root)?;
-        let stand = Stand::load(&oer_tools_os_durable::Host, &oer_lab_model::path()?)?;
+        let stand = Stand::load(&oer_os_files::Host, &oer_lab_model::path()?)?;
         let (boards, owner) = resolve(&stand, scenario, selection, || {
             Ok(oer_lab_client::owner::from_environment()?.to_string())
         })?;
@@ -308,7 +308,7 @@ impl Session {
 /// A leased board, reached through the service; its write asks Git under
 /// `parent`.
 pub(crate) struct StandBoard {
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     client: std::rc::Rc<Mutex<Client>>,
     /// The board's MAC.
     board: String,
@@ -329,7 +329,7 @@ impl StandBoard {
     fn write(&self, root: &Path, image: &str, bundle: &ImageBundle) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
         let git = |arguments: &[&str]| {
-            oer_tools_repository_checkout::git::text(self.parent, root, arguments).ok()
+            oer_build_repository_checkout::git::text(self.parent, root, arguments).ok()
         };
         let written = self.run(Operation::Flash {
             board: self.board.clone(),
@@ -360,7 +360,7 @@ impl StandBoard {
         let line = oer_lab_client::line::bridge(console).map_err(|error| error.to_string())?;
         Link::start(
             Box::new(line),
-            std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
+            std::sync::Arc::new(oer_os_clock::HostClock::new()),
         )
         .map_err(|error| error.to_string())
     }
@@ -401,7 +401,7 @@ fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
 
 /// Build `image` through the image pipeline into its bundle.
 fn build(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
@@ -409,9 +409,9 @@ fn build(
 ) -> Result<ImageBundle> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
-    let profile = oer_build_image_build::profile(&oer_tools_os_durable::Host, root, images::CHIP)?;
+    let profile = oer_build_image_build::profile(&oer_os_files::Host, root, images::CHIP)?;
     let mut spec = images::spec(
-        &oer_tools_os_durable::Host,
+        &oer_os_files::Host,
         root,
         &profile,
         image,

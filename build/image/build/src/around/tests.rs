@@ -3,7 +3,7 @@ use crate::exclusion::tests::lease;
 use crate::tests::flash_profiles;
 use oer_build_chip_facts::Boot;
 use oer_build_chip_profile::Profile;
-use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+use oer_os_files::{Errno, Fault, Memory, Operation};
 
 /// The first tracked chip with images; a catalog image of it boots through
 /// its own ESP-IDF bootloader.

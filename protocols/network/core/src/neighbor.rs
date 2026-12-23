@@ -3,7 +3,7 @@
 //! SOURCE: RFC 826 (Packet Reception); RFC 1122, 2.3.2.1 for the one request
 //! per second per destination.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 

@@ -9,7 +9,7 @@ publish = false
 description = "The HIL AES service: RFC 3394 key unwrap requests and responses, and their handler over a synchronous product AES-128 engine"
 
 [dependencies]
-oer-portable-crypto-engine = { path = "../../../portable/crypto/engine" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 heapless = { version = "0.9.3", features = ["serde"] }

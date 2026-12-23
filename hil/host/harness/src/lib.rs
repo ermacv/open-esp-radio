@@ -87,7 +87,7 @@ pub use run::{Outcome, Verdict};
 
 /// What a scenario's `main` returns: this process as the scenario's tool,
 /// or as the stub of one of its children.
-pub type Main = oer_tools_os_process::stub::Role<ExitCode>;
+pub type Main = oer_os_process::stub::Role<ExitCode>;
 
 /// One device under test of a scenario: its role, the image it runs
 /// (`oer_build_image_build::images`) and the services that image must serve
@@ -576,21 +576,19 @@ struct Arguments {
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
 /// the stand, and exit with its verdict: a scenario's `main`, which lowers
-/// the heap's limit (`oer_tools_os_process::heap`) and then routes the stub
-/// of `oer-tools-os-process`. The scenario builds and checks its images in
+/// the heap's limit (`oer_os_process::heap`) and then routes the stub
+/// of `oer-os-process`. The scenario builds and checks its images in
 /// this process; a program the stub starts runs without the limit.
 pub fn main(scenario: &Scenario, groups: &[Group]) -> Main {
-    if let Err(error) =
-        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
-    {
+    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
         eprintln!("error: the heap's limit: {error}");
-        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+        return oer_os_process::stub::Role::Tool(ExitCode::FAILURE);
     }
-    oer_tools_os_process::route(|parent| scenario_main(parent, scenario, groups))
+    oer_os_process::route(|parent| scenario_main(parent, scenario, groups))
 }
 
 fn scenario_main(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     scenario: &Scenario,
     groups: &[Group],
 ) -> ExitCode {
@@ -617,7 +615,7 @@ fn scenario_main(
             return ExitCode::from(2);
         }
     };
-    let _signals = match oer_tools_os_process::install_signal_handlers() {
+    let _signals = match oer_os_process::install_signal_handlers() {
         Ok(signals) => signals,
         Err(error) => {
             eprintln!("error: cannot install the signal handlers: {error}");

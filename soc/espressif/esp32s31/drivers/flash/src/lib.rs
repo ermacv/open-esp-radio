@@ -54,11 +54,11 @@
 extern crate std;
 
 use oer_ip_jedec_spi_nor_block::mapped;
+use oer_portable_bus_contracts_command_port::{MappedAccess, SpiMode};
 use oer_portable_machine_mmio::Placement;
-use oer_portable_ports_clock::Clock;
-use oer_portable_ports_command_port::{MappedAccess, SpiMode};
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{

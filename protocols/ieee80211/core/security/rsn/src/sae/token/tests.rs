@@ -1,6 +1,6 @@
 use std::vec::Vec;
 
-use oer_portable_crypto_engine::block::EngineStopped;
+use oer_portable_crypto_contracts_engine::block::EngineStopped;
 
 use super::super::whole::{SaePasswordToken, element_bytes, reduce_wide, sswu};
 use super::*;

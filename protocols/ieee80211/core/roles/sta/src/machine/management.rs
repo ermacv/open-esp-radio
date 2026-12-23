@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -80,7 +80,7 @@ impl ManagementProtection {
 
     /// Metadata claiming integrity never bypasses CCMP/BIP verification,
     /// which runs on `engine`; a refusal drops the frame like a MIC failure.
-    pub(super) fn receive<E: oer_portable_crypto_engine::block::Aes128Engine>(
+    pub(super) fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         engine: &mut E,
         frame: &[u8],

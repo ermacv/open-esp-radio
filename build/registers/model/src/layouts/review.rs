@@ -1,6 +1,6 @@
 //! Per-layout review templates, resolved before the existing review checks.
 
-use oer_build_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
+use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::Deserialize;
 
 use crate::review_defaults::ReviewMetadata;

@@ -10,6 +10,7 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
+use oer_portable_machine_model::AsWritten;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
 };
@@ -26,7 +27,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
-use oer_tools_test_journal::AsWritten;
 
 use super::{Devices, Pair, Start, Step};
 
@@ -109,9 +109,9 @@ fn models(case: Case) -> Devices {
 fn run_ours<'c>(
     _case: Case,
     counter: &crate::ours::Counting<'c, Devices>,
-    log: &'c oer_tools_test_journal::JournalLog<
+    log: &'c oer_portable_machine_model::JournalLog<
         Devices,
-        oer_tools_vendor_journal_run::planes::Mark,
+        oer_analysis_journal_run::planes::Mark,
     >,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<super::Made, String> {

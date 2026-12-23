@@ -8,11 +8,11 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `build/` | How does an image come of facts and code: the chips' facts, their model and renders (`chip/`), the register model (`registers/`), the linker scripts' engine (`link/`), the image's pipeline, checks and stack analysis (`image/`), the vendor's second stage and partitions an image is laid out for (`boot-chain/`), the regulatory table's render (`regulatory/`) and the pins of what comes from outside (`pins/`). It stands on `portable/`, `analysis/`, `tools/os` and `tools/repository`. A product crate's build recipe (`build.rs`, `[build-dependencies]`) names packages of `build/` alone and reaches nothing that opens a network or a vendor's file or starts a program (`pins/`, `image/esp-idf`, `tools/os/process`) |
+| `build/` | How does an image come of facts and code: the chips' facts, their model and renders (`chip/`), the register model (`registers/`), the linker scripts' engine (`link/`), the image's pipeline, checks and stack analysis (`image/`), the vendor's second stage and partitions an image is laid out for (`boot-chain/`), the regulatory table's render (`regulatory/`) and the pins of what comes from outside (`pins/`). It stands on `portable/`, `analysis/`, `os` and `build/repository`. A product crate's build recipe (`build.rs`, `[build-dependencies]`) names packages of `build/` alone and reaches nothing that opens a network or a vendor's file or starts a program (`pins/`, `image/esp-idf`, `os/process`) |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `lab/`'s, which stands on it |
 | `lab/` | Which boards does a laboratory have, who uses them and since when: the LAB service, its client and records, the stand's hub, router, fixtures and ESP-IDF peers; see [lab](../lab/README.md). It asks nothing of who has no laboratory |
-| `tools/` | Is the repository in order, and do we agree with the vendor: the programs over the other roots and the checks, by domain; see [tools](../tools/README.md). `os/` and `repository/` stand under all host code. A product package's code (`[dependencies]`) takes of it only `tools/test/journal`, the register journal's test support: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
+| `tools/` | Is the repository in order, and do we agree with the vendor: the programs over the other roots and the checks, by domain; see [tools](../tools/README.md). `os/` and `repository/` stand under all host code. A product package's code (`[dependencies]`) takes of it only `portable/machine/model`, the register journal's test support: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image, in groups that answer one question each ([below](#the-groups-of-portable)) |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
@@ -39,7 +39,7 @@ The host's roots stand on one another in one direction: `portable/`, `analysis/`
 
 Each group stands on `values/` and on itself, which the layer tests hold. A
 library that answers none of the questions lies with its reader.
-`portable/embassy/time`, the adapter of the executor's clock, stands outside the
+`portable/time/embassy`, the adapter of the executor's clock, stands outside the
 groups.
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
@@ -90,7 +90,7 @@ crate's module tree:
   the chip root, evidence and ownership policy, and `vendor/` holds artifact
   pins and generated facts.
 - `soc/espressif/family/platform/executor/` contains the executor and its `bind!` macro,
-  without a chip-specific feature or dependency. `soc/espressif/esp32s31/platform/runtime/`
+  without a chip-specific feature or dependency. `soc/espressif/esp32s31/composition/`
   declares the `Esp32s31` executor binding over the HAL's platform port,
   alongside the chip's retained fault records and its platform, console and
   SAR/PWDET bindings.
@@ -168,7 +168,7 @@ product package takes either only as a dev-dependency.
 - `protocols/ieee80211/runtime` and `protocols/network/testing/model` have a
   dev-dependency on `soc/espressif/family/radio/ieee80211/policy`.
 - A normal dependency outside its role: `soc/espressif/esp32s31/hal` depends on
-  `protocols/radio/coex`.
+  `protocols/radio/contracts/coex`.
 - HAL production files that wait or poll are listed with exact counts:
   modules of `system::boot`, `radio::ieee80211` and `radio::phy`.
 

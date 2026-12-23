@@ -6,8 +6,8 @@ use super::{
     KdeDataType, RSN_GTK_LEN, RSN_IGTK_LEN, RSN_IPN_LEN, RSN_PLAIN_KEY_DATA_CAPACITY,
     RsnFrameError, Zeroize, ZeroizeOnDrop,
 };
-use oer_portable_crypto_engine::Aes128Key;
-use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
+use oer_portable_crypto_contracts_engine::Aes128Key;
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;

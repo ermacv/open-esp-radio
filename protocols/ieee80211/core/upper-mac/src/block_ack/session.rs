@@ -1,7 +1,7 @@
 //! One bounded TX Block Ack negotiation and operational session.
 
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, encode_addba_request,
     parse_block_ack_action,

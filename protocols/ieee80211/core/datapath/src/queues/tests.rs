@@ -33,7 +33,7 @@ fn msdu(tag: u32, priority: WmmUserPriority) -> OutboundMsdu<u32> {
 }
 
 fn estimated(micros: u32) -> TxEstimate {
-    TxEstimate::Estimated(oer_portable_values_time::Duration::from_micros(u64::from(
+    TxEstimate::Estimated(oer_portable_time_values::Duration::from_micros(u64::from(
         micros,
     )))
 }
@@ -401,8 +401,8 @@ fn the_least_served_peer_goes_first_and_then_its_least_served_queue() {
 /// dearest known.
 #[test]
 fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
-    let largest = oer_portable_values_time::Duration::from_micros(u64::from(u32::MAX));
-    let past = oer_portable_values_time::Duration::from_micros(u64::from(u32::MAX) + 1);
+    let largest = oer_portable_time_values::Duration::from_micros(u64::from(u32::MAX));
+    let past = oer_portable_time_values::Duration::from_micros(u64::from(u32::MAX) + 1);
 
     let mut queues = Access::new();
     queues.charge(of(1, BE), estimated(100));

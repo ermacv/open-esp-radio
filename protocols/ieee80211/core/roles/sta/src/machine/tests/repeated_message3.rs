@@ -1,7 +1,7 @@
 use super::*;
 
 fn exchange_terminals() -> [Outcome; 5] {
-    use oer_protocols_ieee80211_contracts_port::{IndeterminateCause, WithdrawCause};
+    use oer_protocols_ieee80211_contracts_lower_mac::{IndeterminateCause, WithdrawCause};
     [
         ended(End::Delivered),
         ended(End::AckTimeout),
@@ -302,7 +302,7 @@ fn connected_deferral_has_no_station_timeout_and_waits_for_the_port_terminal() {
             assert_eq!(world.frames.len(), before);
             world.outcomes.push_back((
                 TxOutcome::Indeterminate(
-                    oer_protocols_ieee80211_contracts_port::IndeterminateCause::HardwareTimeout,
+                    oer_protocols_ieee80211_contracts_lower_mac::IndeterminateCause::HardwareTimeout,
                 ),
                 true,
             ));
@@ -379,7 +379,7 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
             let before = world.frames.len();
             world.outcomes.push_back((
                 TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_port::WithdrawCause::Disabled,
+                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
                 ),
                 true,
             ));

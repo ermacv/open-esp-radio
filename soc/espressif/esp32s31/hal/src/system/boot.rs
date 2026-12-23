@@ -1,5 +1,5 @@
 //! The ESP32-S31 bootstrap owners and memory/CPU profiles.
-//! LP-fast, brownout and TRNG profiles live in `oer-soc-espressif-esp32s31-platform-bootstrap`.
+//! LP-fast, brownout and TRNG profiles live in `oer-soc-espressif-esp32s31-bootstrap`.
 //! The remaining facts for the `oer-soc-espressif-family-boot` sequences are:
 //! the CPU clock profiles, the flash read commands and timing candidates,
 //! the named boot waits and the boot budget below
@@ -46,8 +46,8 @@ pub struct FlashParts {
     pub port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort,
 }
 
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;

@@ -58,10 +58,10 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_ports_command_port::{
+use oer_portable_bus_contracts_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, SpiMode, Transaction,
 };
+use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 

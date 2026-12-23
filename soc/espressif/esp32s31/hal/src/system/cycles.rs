@@ -2,7 +2,7 @@
 //! runtime's adoption gave.
 #![forbid(unsafe_code)]
 
-use oer_portable_ports_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_family_boot::adoption::CpuHz;
 
 /// The hertz of one cycle a microsecond.
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn a_limit_s_cycles_round_up_and_fit_at_every_rate() {
         let limit = |micros| {
-            SettleLimit::new(oer_portable_values_time::Duration::from_micros(micros))
+            SettleLimit::new(oer_portable_time_values::Duration::from_micros(micros))
                 .expect("a test limit")
         };
         let counter = |hz| CycleCounter::new(CpuHz::new(hz).expect("a test rate"));

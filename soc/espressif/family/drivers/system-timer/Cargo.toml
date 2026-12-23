@@ -9,11 +9,11 @@ publish = false
 description = "The Espressif system timer's verified counter read over a chip's typed latch, for every context and both harts"
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 
 [dev-dependencies]
-oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
+oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]
 workspace = true

@@ -15,10 +15,14 @@ use oer_ip_espressif_ecc_block::{
     split,
 };
 use oer_ip_espressif_ecc_model::{Ecc, Ending, Pace};
-use oer_portable_crypto_engine::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, Step};
+use oer_portable_crypto_contracts_engine::curve::{
+    Kind, MAP_LEN, Parity, Point, Request, Scalar, Step,
+};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_ports_clock::Clock;
-use oer_portable_values_time::Instant;
+use oer_portable_machine_model::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     CryptoClocks, CryptoClocksOn, Reference240,
 };
@@ -27,8 +31,6 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::*;
 

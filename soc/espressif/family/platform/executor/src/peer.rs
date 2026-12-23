@@ -40,9 +40,9 @@ use core::{
 };
 
 use oer_portable_memory_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
-use oer_portable_ports_clock::Timer;
-use oer_portable_values_time::Instant;
-use oer_soc_espressif_family_platform_interrupt_table::signal::{
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::Instant;
+use oer_soc_espressif_family_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,
 };
 

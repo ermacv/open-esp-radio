@@ -1,7 +1,7 @@
 # oer-protocols-network-runtime
 
 The task that owns a network core, and the sockets applications hold. It binds
-no executor: time comes from `oer-portable-values-time`, and a composition declares the
+no executor: time comes from `oer-portable-time-values`, and a composition declares the
 task that polls `Service::run` and then calls `Service::retire`.
 
 One task owns the core. A socket talks to it through queues, and blocks travel

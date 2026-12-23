@@ -69,7 +69,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   duration, a frequency, a channel, a width, a rate, a power, a
   temperature, an index of a table, a length) crosses a function as its
   type, never as a bare integer whose name says the unit. A time is
-  `oer-portable-values-time`'s instant or duration of its clock's domain; an index
+  `oer-portable-time-values`'s instant or duration of its clock's domain; an index
   and a length are `oer-portable-values-bounded`'s; a field's code is the register
   model's generated name. A bare integer is such a value only at three
   borders: a register's word, a field of an air or wire format, a record
@@ -310,11 +310,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   instructions), `portable/memory/dma` (volatile words, DMA addresses and
   custody), `portable/memory/placement` (cells and placement), the executor's level
   task's place (`soc/espressif/family/platform/executor`), the interrupt table's
-  handler place (`soc/espressif/family/platform/interrupt-table`),
+  handler place (`soc/espressif/family/interrupt-table`),
   `portable/memory/hand-over` (the slots of the queue and of the request),
-  `portable/memory/waker`, `portable/machine/hot`
+  `portable/memory/waker`, `portable/memory/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
-  `soc/espressif/family/platform/interrupt-table`, the PAC's one root claim, probe
+  `soc/espressif/family/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the PSRAM's driver (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
   each citing its stand record), narrow and with `// SAFETY:`; crates above the
@@ -425,7 +425,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Tests.** Every behavioral change gets a focused regression test beside its
   module (`#[cfg(test)]`) or in the crate's `tests/`. Tests check behavior and
   ownership, never generated register addresses, masks, shifts or layout
-  constants; time comes from `oer-tools-test-time-virtual`. A test is hermetic
+  constants; time comes from `oer-portable-time-model`. A test is hermetic
   and safe in parallel: it lives in its own memory. It creates no file,
   regular or temporary; it depends on no external program and replaces
   none; it starts nothing from outside; it touches no process-wide state,
@@ -462,7 +462,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
   (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
   every input section name the code writes but `#[hot]`'s, which is
-  `oer-portable-machine-hot`'s own. What a tool extracts from a vendor's files lies
+  `oer-portable-memory-hot`'s own. What a tool extracts from a vendor's files lies
   under `target/`, made by the tool that reads it; what it is made from is
   named in the tree once, by its pin or by the tool's README. In the tree stay
   `Cargo.lock`, the reviewed fingerprints of the vendor's functions
@@ -510,8 +510,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `build/` how an image comes of facts and code: the facts' model and its
   renders, the register model, the link's scripts, the image's pipeline and
   its checks, the pins of what comes from outside; it stands on `portable/`,
-  `analysis/` and the two domains under all host code, `tools/os` and
-  `tools/repository`,
+  `analysis/` and the two domains under all host code, `os` and
+  `build/repository`,
   `analysis/` the analyzer of binaries, which names no vendor, no chip and
   nothing of this repository but `portable/`,
   `board/` what the host does with one board plugged into it, which knows
@@ -603,7 +603,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | Subject | Contract |
 |---|---|
 | Unsafe homes and their exceptions (`ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
-| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/platform/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
+| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](build/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |

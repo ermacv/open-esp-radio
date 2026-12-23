@@ -25,7 +25,7 @@
 use oer_lab_fixture::network_client::{
     Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState,
 };
-use oer_tools_os_process::{
+use oer_os_process::{
     self as process, Parent, Program, Stream,
     deadline::{Bound, Deadline},
     ending::Ending,
@@ -583,7 +583,7 @@ mod tests {
             status,
             exited_before: true,
             grace: grace::RELEASES_ON_SIGTERM,
-            unlisted: oer_tools_os_process::ending::Unlisted::of(&std::io::Error::other(
+            unlisted: oer_os_process::ending::Unlisted::of(&std::io::Error::other(
                 "the members cannot be listed",
             )),
         })

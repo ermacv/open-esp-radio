@@ -1,8 +1,8 @@
 use super::{Management, Received, classify, observe_scan};
 use crate::scan::{ScanObservation, ScanTable};
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::{Channel, ChannelWidth, RxEvidence, RxMeta};
+use oer_protocols_ieee80211_contracts_lower_mac::{Channel, ChannelWidth, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
 use oer_protocols_ieee80211_wire::fuzz::{FULL, QUICK, inputs};
 use std::vec::Vec;

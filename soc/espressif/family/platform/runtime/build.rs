@@ -1,7 +1,7 @@
 //! Generates the runtime's vector entries, vector tables, every line's
 //! default handler and the interrupt table's CPU lines from the facts of the
 //! chip the HAL selects through the platform port, whose build publishes its
-//! id as the port's `chip` metadata (`DEP_OER_SOC_ESPRESSIF_FAMILY_PLATFORM_PORT_CHIP`)
+//! id as the port's `chip` metadata (`DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP`)
 //! (`oer_build_chip_render::vectors`):
 //! `vectors.rs`, `vector-tables.rs`, `vector-markers.rs`, `vectors.s`, the
 //! secondary harts' entries and roots (`secondary.s`, `secondary.rs`) and the linker script fragment
@@ -24,7 +24,7 @@ const USED_HARTS: &str = "OPEN_RADIO_USED_HARTS";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=DEP_OER_SOC_ESPRESSIF_FAMILY_PLATFORM_PORT_CHIP");
+    println!("cargo:rerun-if-env-changed=DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
     for (variable, cfg) in [
         ("OPEN_RADIO_ISR_STACK_GUARD", "isr_stack_guard"),
@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         guard(variable, cfg)?;
     }
-    let Some(id) = std::env::var_os("DEP_OER_SOC_ESPRESSIF_FAMILY_PLATFORM_PORT_CHIP") else {
+    let Some(id) = std::env::var_os("DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP") else {
         return Ok(());
     };
     let id = id

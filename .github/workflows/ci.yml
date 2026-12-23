@@ -57,7 +57,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
-        # This includes host tests of soc/espressif/family/platform/interrupt-table.
+        # This includes host tests of soc/espressif/family/interrupt-table.
         run: cargo test --locked
       - name: Tests in the feature sets the workspace run does not build
         run: |
@@ -133,7 +133,7 @@ jobs:
         # conformance suite, covered by the host job;
         # the platform packages (the board, the chip's bootstrap and the
         # staged runtime and bootstrap) are checked with the images.
-        # soc/espressif/family/platform/interrupt-table is included by the soc/ selection.
+        # soc/espressif/family/interrupt-table is included by the soc/ selection.
         run: |
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
             | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
