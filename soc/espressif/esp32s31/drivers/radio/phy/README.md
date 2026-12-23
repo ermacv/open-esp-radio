@@ -471,11 +471,7 @@ PHY's diagnostic record.
 The PHY's diagnostic record ([`record`](src/record.rs)) keeps the last wait
 of its hardware that ran out (a PBUS force test or an analog-bus
 transaction, with its site) and a saturating count since the registration
-began; a guard reads it as `state().record()`. It keeps too the first status
-word of the baseband's watchdog that was not zero, and when it was read: the
-registration arms that watchdog, which resets the baseband by itself. The word
-is read before each tracking pass and before a run's stop; its bits' meaning is
-not known, and nothing is decided by it. A fault is one value
+began; a guard reads it as `state().record()`. A fault is one value
 ([`fault::PhyFault`](src/fault.rs)), a wait the timer refused among them,
 and every procedure and every operation of the owner (the registration,
 the close, the wake, the tracking, a channel) answers it as it is: its

@@ -8,7 +8,7 @@ use crate::radio::{Radio, poll_apart, saturated};
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
 use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
-    BasebandWatchdog, PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
+    PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{Polled, Seen, WaitTally, Waited};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
@@ -155,13 +155,6 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
 /// The PHY record's searches as the service reports them.
 pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
     service::Searches::Read {
-        watchdog: match record.watchdog() {
-            BasebandWatchdog::Silent => service::BasebandWatchdog::Silent,
-            BasebandWatchdog::Told { first, at } => service::BasebandWatchdog::Told {
-                first: first.get(),
-                micros: at.as_micros(),
-            },
-        },
         vertices: match record.vertices() {
             Vertices::Found => service::Vertices::Found,
             Vertices::Missed { last, count } => service::Vertices::Missed {

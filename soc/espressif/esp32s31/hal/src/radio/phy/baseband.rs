@@ -145,22 +145,6 @@ pub fn configure_watchdog(registers: &mut impl SharedPhyAccess) {
     ops::configure_watchdog(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
-/// The baseband watchdog's status word (`BASEBAND_WATCHDOG_STATUS`): one read,
-/// no write. The whole word, for a diagnostic record: what its bits mean is not
-/// known. The baseband's clocks are on.
-///
-/// SOURCE: `BX12_S31_BB_WATCHDOG_API_LANES_20261027`: the rev0 ROM's
-/// `phy_bb_wdt_get_status` returns it whole, and no function of the vendor's
-/// `libphy`, `libpp` or `libnet80211` calls it (Blobray `callers`). It read 0 in
-/// the one run that provoked the watchdog without RF (`HW11_S31_BB_20261027`).
-pub fn observe_watchdog_status(registers: &impl SharedPhyAccess) -> u32 {
-    crate::phy_blocks(registers)
-        .phy_baseband_config_oracle
-        .wifi_bb
-        .read_baseband_watchdog_status()
-        .status()
-}
-
 /// Enable the four recovered automatic noise-floor controls.
 ///
 /// Basis: complete rev0 ROM `phy_noise_floor_auto_set` at `0x2f82_7d3c`,

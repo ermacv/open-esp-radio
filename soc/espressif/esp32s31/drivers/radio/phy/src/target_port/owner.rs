@@ -373,24 +373,6 @@ where
         self.place.module.clocked().into_hardware()
     }
 
-    /// Read the baseband watchdog's status into the diagnostic record
-    /// ([`BasebandWatchdog`](crate::record::BasebandWatchdog)): one read. A
-    /// tracking pass reads it itself; the owner asks before it stops what the
-    /// baseband served. The baseband's clocks are Wi-Fi's: it is on.
-    pub fn observe_watchdog(&mut self) {
-        let PhyPlace {
-            module,
-            state,
-            timer,
-            ..
-        } = &mut *self.place;
-        let word = oer_soc_espressif_esp32s31_hal::radio::phy::baseband::observe_watchdog_status(
-            &module.clocked().into_hardware(),
-        );
-        let at = oer_portable_time_contracts_clock::Clock::now(*timer);
-        state.record_mut().watchdog_read(word, at);
-    }
-
     /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the PHY's own
     /// registers. It touches no register of the MAC's but the PHY's own word in
     /// its block: a MAC that runs is quiet around it, which is its port's.
@@ -456,8 +438,7 @@ where
     /// `decided` names it: the guard's domain serializes the radio, and the
     /// tracking graph brackets its RF-sensitive regions with the
     /// grant-protect request. The pass's instant is the state's last
-    /// tracking. The baseband watchdog's status is read first
-    /// ([`Self::observe_watchdog`]).
+    /// tracking.
     ///
     /// A plain function: every child of the pass is one, and no wait leaves
     /// through the timer; the caller's level is held off for the pass's
@@ -472,9 +453,7 @@ where
         mut observer: O,
         decided: Decided,
     ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
-        let mut open = self;
-        open.observe_watchdog();
-        let Self { place, channel } = open;
+        let Self { place, channel } = self;
         place.rf = RfState::Out;
         let PhyPlace {
             module,

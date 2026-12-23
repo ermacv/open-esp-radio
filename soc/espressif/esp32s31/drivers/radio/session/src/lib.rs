@@ -220,9 +220,6 @@ impl Run {
                 if let Ok(Phase::Lent) = self.phase {
                     self.phase = Ok(Phase::Halted);
                 }
-                if let Rf::Open(mut open) = on.over().rf() {
-                    open.observe_watchdog();
-                }
                 let width = width(on.over());
                 reply.answer(on.reset_halted(halted, width));
                 Turned::Halted
