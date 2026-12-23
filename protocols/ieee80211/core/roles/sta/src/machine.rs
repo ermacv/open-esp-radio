@@ -3663,7 +3663,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             StationNotice::Leave(reason) => {
                 let reason_code = match reason {
                     LeaveReason::Stopped | LeaveReason::PortFailed => None,
-                    LeaveReason::Unservable => Some(ReasonCode::DEAUTH_LEAVING),
+                    LeaveReason::Unservable | LeaveReason::AnotherBand => {
+                        Some(ReasonCode::DEAUTH_LEAVING)
+                    }
                 };
                 match &mut *state {
                     State::Connected(connected) => leave_connected(

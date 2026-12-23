@@ -1432,9 +1432,8 @@ fn a_retuned_absence_does_not_charge_its_outbound_move_twice() {
 fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
     for before_deadline in [false, true] {
         installed(|mint| {
-            let mut policy = ArbiterPolicy::DEFAULT;
-            policy.follow.unservable = coordinator::ApUnservable::LeaveUpstream;
-            let (mut arbiter, home, place) = connected_with_policy(mint, policy);
+            let (mut arbiter, home, place) = connected_with_policy(mint, ArbiterPolicy::DEFAULT);
+            arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
             let away = absence(arbiter.request_absence(at(0), scan(6, 10), &home, place));
             arbiter.ready(away.id());
             let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(away.from()) else {
@@ -1470,7 +1469,7 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
                     .iter()
                     .filter(|event| matches!(
                         event,
-                        Seen::Station(StationNotice::Leave(LeaveReason::Unservable))
+                        Seen::Station(StationNotice::Leave(LeaveReason::AnotherBand))
                     ))
                     .count(),
                 1
@@ -1483,7 +1482,7 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
                 notices,
                 [
                     Seen::Station(StationNotice::AbsenceCancelled(reason, absence_place())),
-                    Seen::Station(StationNotice::Leave(LeaveReason::Unservable)),
+                    Seen::Station(StationNotice::Leave(LeaveReason::AnotherBand)),
                 ]
             );
             assert_eq!(arbiter.channel(), Some(channel(1)));

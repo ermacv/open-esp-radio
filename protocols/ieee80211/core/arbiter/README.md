@@ -57,6 +57,12 @@ pending retune. Polling transfers work or a deadline to the caller; silently
 discarding that result is diagnosed. Explicitly dropping an affine value
 remains possible and does not complete its protocol obligation.
 
+A link does not outlive its band. When the upstream announces a move to another band, the
+station is told to leave (`LeaveReason::AnotherBand`), and neither the port nor an access
+point beside it moves: the rates, the slot and the protection of a link were derived of the
+band it was made in. It joins anew, and that join is as any other. So a `Moved` notice stays
+inside the band.
+
 A join on another channel beside a running access point starts with the
 access point's announced move there, by the `ApFollowPolicy`; the move is
 never withdrawn, and a second such join within the policy's
