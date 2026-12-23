@@ -1,4 +1,4 @@
-//! The ECC accelerator's facts on the stand (`tasks/718`), over the probe
+//! The ECC accelerator's facts on the stand, over the probe
 //! `esp32s31-ecc-facts`. Every number the image answers is a measure of the
 //! results file.
 //!

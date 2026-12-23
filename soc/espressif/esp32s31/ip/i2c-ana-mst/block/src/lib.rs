@@ -326,8 +326,7 @@ fn read<P: Placement, W: Wait>(
     // (`phy_chip_i2c_readReg`) calls `phy_i2c_enter_critical` (a single
     // `ret`), `phy_get_i2c_read_mask_new` (a constant table) and
     // `phy_get_i2c_hostid_new` (one read-modify-write of `ANA_CONF2`, the
-    // host map below), and waits nowhere before the start (tasks/648,
-    // the analysis line's reading, notes b951949).
+    // host map below), and waits nowhere before the start.
     configure_host_map(master);
     publish_read_mask(master, route);
     publish_command(master, route.host, byte.address(), 0, ReadWrite::Read);
@@ -367,7 +366,7 @@ fn write<P: Placement, W: Wait>(
     };
     // The host map first: the wrapper (`phy_chip_i2c_writeReg`) calls
     // `phy_get_i2c_hostid_new` before its leaf, which then waits for the
-    // host (tasks/648, the analysis line's reading, notes b951949).
+    // host.
     configure_host_map(master);
     wait.until_idle(|| !is_busy(master, host)).map_err(fault)?;
     publish_command(master, host, byte.address(), value, ReadWrite::Write);

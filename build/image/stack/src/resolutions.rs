@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Fact {
     /// The functions whose type can be a static field's function pointer.
     FieldType,
-    /// The compiler's classes (`tasks/628`): a site in a function with a
+    /// The compiler's classes: a site in a function with a
     /// body of ours reaches every function whose address the program takes
     /// in a class of the indirect calls of that function's MIR closure, the
     /// classes closed over the retypings ([`crate::classes`]). It names no

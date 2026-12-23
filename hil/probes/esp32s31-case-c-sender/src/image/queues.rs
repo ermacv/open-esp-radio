@@ -1,4 +1,4 @@
-//! The MAC's transmit queues one by one (`tasks/714`): what stands behind
+//! The MAC's transmit queues one by one: what stands behind
 //! banks 4 to 7. Their words read as they lie ([`words`]), and frames sent
 //! on them alone or against another queue ([`Frames::run`]), beside queues 0
 //! to 3, which the HAL programs and starts.
@@ -43,7 +43,7 @@ const PSDU: u32 = OCTETS as u32 + 4;
 const LIFETIME_TU: u16 = 40;
 /// How long a frame's end is awaited: a frame of [`OCTETS`] takes about
 /// 0.2 ms at 6 Mb/s, and another station's traffic kept two frames of a
-/// hundred past 5 ms (`tasks/714`, the first run).
+/// hundred past 5 ms.
 const BOUND_MICROS: u64 = 25_000;
 /// How often its end is looked for: far less than a frame's time on the
 /// air, so that two ends one after the other are told apart.
@@ -134,11 +134,11 @@ impl Blocks {
     fn open() -> Self {
         #[expect(
             unsafe_code,
-            reason = "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames"
+            reason = "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames"
         )]
         #[expect(
             clippy::disallowed_methods,
-            reason = "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames"
+            reason = "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames"
         )]
         // SAFETY: the words are the HAL's own parts of the Wi-Fi MAC, open
         // and clocked while the radio is up. The probe reaches them on the

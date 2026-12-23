@@ -152,7 +152,7 @@ fn the_tx_dc_fields_are_set_then_written_back_to_the_registration_s_values_unrea
     // SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib): 0xf0 and 0x78,
     // at the end the two fields back and the SAR mode 3. The vendor reads
     // the two first to write them back; ours writes the registration's
-    // 0x64 and 0x50 and reads nothing (tasks/681). The memory reads all
+    // 0x64 and 0x50 and reads nothing. The memory reads all
     // ones: a captured value would be 0xff, unlike the known values.
     same_accesses(
         u32::MAX,

@@ -1,7 +1,7 @@
 //! The probe's second claim of the system timer: comparator 1's words for
 //! the boot hart's task, comparator 2's for hart 1, and the counter's latch
 //! for the ticks, beside the executor's time driver, which holds the
-//! root's claim of the same part (`tasks/380`, the architect's addendum).
+//! root's claim of the same part.
 //!
 //! The claim's blocks never leave this module: the probe reaches them
 //! through [`One`], [`Two`] and [`Ticks`], whose operations touch only the
@@ -43,11 +43,11 @@ pub(crate) struct Ticks(SystimerCounter);
 pub(crate) fn claim() -> (One, Two, Ticks) {
     #[expect(
         unsafe_code,
-        reason = "tasks/380: the probe's second claim of the system timer, approved by the architect"
+        reason = "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first"
     )]
     #[expect(
         clippy::disallowed_methods,
-        reason = "tasks/380: the probe's second claim of the system timer, approved by the architect"
+        reason = "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first"
     )]
     // SAFETY: the words of these three blocks are also listed by the root's
     // claim, whose owners the executor's time driver holds; the letter of

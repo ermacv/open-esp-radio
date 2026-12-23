@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "What the flash controller's reset clears and the flash driver's take after it (tasks/711, Q-C3 and B2): the flash controllers' words and MMU entries read before and after the reset, the take, and a word read through the flash's window, as the host asks over HIL"
+description = "What the flash controller's reset clears and the flash driver's take after it: the flash controllers' words and MMU entries read before and after the reset, the take, and a word read through the flash's window, as the host asks over HIL"
 build = "build.rs"
 
 [dependencies]

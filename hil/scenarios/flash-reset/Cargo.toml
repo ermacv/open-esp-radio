@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "What the flash controller's reset clears (tasks/711, Q-C3): the flash controllers' words and MMU entries before and after the reset, a word read through the flash's window, and a named verdict for an answer that does not come"
+description = "What the flash controller's reset clears: the flash controllers' words and MMU entries before and after the reset, a word read through the flash's window, and a named verdict for an answer that does not come"
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }

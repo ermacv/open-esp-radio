@@ -2,8 +2,8 @@
 
 The host program over the probe
 [`esp32s31-flash-reset`](../../probes/esp32s31-flash-reset/README.md):
-what the flash controller's reset clears (tasks/711, Q-C3), and the flash
-driver's take after it (B2). The case `flash-reset`, in this order:
+what the flash controller's reset clears, and the flash
+driver's take after it. The case `flash-reset`, in this order:
 
 1. the words, both controllers' whole records, the flash MMU's 1024 entries and the word at the start of
    the first valid entry's page, before the reset;

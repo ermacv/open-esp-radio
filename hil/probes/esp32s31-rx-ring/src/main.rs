@@ -17,7 +17,7 @@
     reason = "the probe's first change: deleted, or moved onto HIL"
 )]
 
-//! The receive ring's atoms on the stand (`tasks/277`, `281`): over the
+//! The receive ring's atoms on the stand: over the
 //! radio domain the probe holds, case C's frames from the sender served by
 //! the product's ring. See the README.
 

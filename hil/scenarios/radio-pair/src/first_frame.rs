@@ -1,9 +1,9 @@
-//! `first-frame` (`tasks/358`, `tasks/361`): one frame of `L` octets from
+//! `first-frame`: one frame of `L` octets from
 //! the sender to a fresh boot of the receiver, its ring quiet. The ring's
 //! first descriptor is the walker's BASE (`HW_RX_BASE_HEAD_20261122`): the
 //! frame is the ring's first unit, a single in d0 or a chain from d0, and
 //! the first service, the receive keeper's, gives it whole. The case is the
-//! regression case of `tasks/358`'s defect, where a first frame of 193 to
+//! regression case of a defect in which a first frame of 193 to
 //! 252 octets left a unit below the floor.
 //!
 //! The keeper serves the frame when it arrives, so its descriptors are
@@ -473,7 +473,7 @@ mod tests {
         };
         assert!(
             fixed(&ring, &standing, &sent(0, 1), 252).is_err(),
-            "tasks/358's defect"
+            "a unit left below the floor"
         );
         let foreign = service::Counts {
             patterns: 0,

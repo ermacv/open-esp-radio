@@ -1,7 +1,6 @@
 //! The functions without a body of ours, read in the toolchain's own
 //! archives (the taken sidecars' `sysroot_crates`) by their symbols: the
-//! inputs of the image's rules on the prebuilt part (`tasks/628`, rules 2
-//! and 3).
+//! inputs of the image's rules on the prebuilt part (rules 2 and 3).
 //!
 //! A jump, a call or a return is the decoder's answer
 //! (`Instruction::flow`), as for the image's sweep; a call or tail call

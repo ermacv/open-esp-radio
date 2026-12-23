@@ -176,8 +176,8 @@ impl SynthesizerFrequency {
 /// Stateless body of rev0 ROM `phy_rfpll_set_freq`, less its unread fifth
 /// byte and its offset.
 ///
-/// SOURCE: tasks/691 (4f068e5a): the vendor's offset is the board crystal's
-/// correction from the initialization data (`phy_param+0x9f`, `+0xa0`),
+/// SOURCE: libphy `phy_chip_set_chan_offset`, `phy_chip_set_chan`: the
+/// vendor's offset is the board crystal's correction from the initialization data (`phy_param+0x9f`, `+0xa0`),
 /// stored by `phy_chip_set_chan_offset` as the signed word `phy_param+0x20`
 /// that `phy_chip_set_chan` passes the synthesizer at each channel; ours
 /// has no such correction, so the offset is zero and not a parameter.

@@ -2,7 +2,7 @@
 
 `oer-hil-probes-esp32s31-rx-ring` runs the HAL's receive ring
 (`radio::ieee80211::dma::receive`) on the product's path, from the root's
-claim, over the radio domain it holds (`tasks/277`, `281`). The radio is two
+claim, over the radio domain it holds. The radio is two
 tasks: the radio's session on the application's level (`src/session.rs`), which
 owns the PHY and Wi-Fi's power and clocks, and the port on the radio's level
 (`src/image.rs`), which owns the MAC while it runs and the ring. The port asks

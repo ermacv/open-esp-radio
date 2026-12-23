@@ -1,4 +1,4 @@
-//! Cell E of `tasks/161`: case C's QoS cases (the control first in kind,
+//! Cell E: case C's QoS cases (the control first in kind,
 //! then A-MSDU of one, two short and two long subframes) protected under
 //! CCMP, to the receiving rx-chain probe, which installs the same pairwise
 //! key through the HAL and lets its MAC decrypt.

@@ -1,4 +1,4 @@
-//! `ring-full` (`tasks/444`): the receiver's ring written whole, its tail
+//! `ring-full`: the receiver's ring written whole, its tail
 //! too, before its first service. Sixteen frames nobody acknowledges do it
 //! (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`): the sender's broadcast
 //! Probe Requests of an SSID no access point has. Then ordinary service,

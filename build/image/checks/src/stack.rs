@@ -278,8 +278,8 @@ pub struct Image {
     /// none without a contract.
     pub roots: crate::roots::Checks,
     /// The calls of the compiler's facts to a callee with no body anywhere
-    /// (no instance read, not in the archives), by kind (`tasks/628`, rule
-    /// 4): counted, no code to read.
+    /// (no instance read, not in the archives), by kind (rule 4):
+    /// counted, no code to read.
     pub bodiless: BTreeMap<oer_build_image_stack::taken::BodilessKind, usize>,
     /// What the analysis used of its [`budget`].
     pub resources: Box<oer_analysis_riscv_model::AnalysisResources>,
@@ -541,7 +541,7 @@ impl Image {
             waker_vtable,
         } = image_resolutions(&facts, &analysis, &dwarf, &types, &mut control)?;
         // The compiler's classes, beside today's facts; each refusal of
-        // theirs is a hole of its own (`tasks/628`). What the pipeline
+        // theirs is a hole of its own. What the pipeline
         // declares, checked above, the census does not ask of the classes.
         let declared = roots
             .roots

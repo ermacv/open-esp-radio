@@ -1,4 +1,4 @@
-//! A category's contention for one start (`tasks/712`): its AIFSN and a
+//! A category's contention for one start: its AIFSN and a
 //! backoff drawn for the start.
 //!
 //! The hardware counts a backoff down; it does not draw one. So the

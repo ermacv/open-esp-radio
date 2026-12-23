@@ -16,7 +16,7 @@
 //! before `phy_release_grant_protect`, in both branches.
 //!
 //! SOURCE: libphy `phy_cal_param_track` (Blobray `function-records`, pin
-//! `esp32s31/libphy`; tasks/622, "the tracking's vendor failure path"): the
+//! `esp32s31/libphy`): the
 //! root reads no child's answer, so the vendor has no failure path here.
 //! Every failure is one of our bounded waits; the take-downs that follow
 //! it are ours, and none of the vendor's is skipped.

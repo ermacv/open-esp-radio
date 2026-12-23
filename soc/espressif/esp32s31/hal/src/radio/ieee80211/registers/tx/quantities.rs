@@ -290,7 +290,7 @@ impl MacTxDescriptorCount {
 ///
 /// SOURCE: every unprotected frame of the stand's runs went with entry 0
 /// and no key in it; "no key entry" (status 4/16) arises only for a
-/// protected frame (the S31 port knowledge row 41, tasks/158 runs 12-18).
+/// protected frame (HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacTxKey(MacKeyEntryIndex);
 

@@ -1,5 +1,5 @@
 //! A flash page read by loads while core 0's instruction fetch is
-//! suspended (tasks/711, Q3): what the bootstrap's timing sweep would do
+//! suspended: what the bootstrap's timing sweep would do
 //! under one suspension for all its pages.
 //!
 //! A line the cache already holds answers a load without the flash. So one

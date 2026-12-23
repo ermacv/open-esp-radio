@@ -59,7 +59,7 @@ oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-build-chip-render = { path = "../../../build/chip/render" }
 
 [features]
-# Cell E of `tasks/161`: case C's QoS cases protected under CCMP, sealed in
+# Cell E: case C's QoS cases protected under CCMP, sealed in
 # software, in place of case C's rounds.
 ccmp = []
 # The channel of 40 MHz (9 and 13), for streams at HT40 rates; the receiver

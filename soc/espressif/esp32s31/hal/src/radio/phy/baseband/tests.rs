@@ -231,7 +231,7 @@ fn the_baseband_initialization_puts_the_synthesizer_and_the_agc_mode_between_its
 fn the_power_detector_s_fields_are_written_back_to_the_registration_s_values() {
     // Whatever the fields hold, the write-back writes the registration's
     // 0x64 and 0x50, then the SAR control's two bits; it reads nothing to
-    // write back (tasks/681).
+    // write back.
     use oer_portable_machine_model::JournalLog;
 
     use crate::radio::phy::on_journal::on_journal;

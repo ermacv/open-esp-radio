@@ -1,4 +1,4 @@
-//! The transmit side as the engine sees it (`tasks/712`): its calls, with
+//! The transmit side as the engine sees it: its calls, with
 //! the engine's logical queue `Q`, its record `R` and its publications, a
 //! single's `S` and an aggregate's `A`.
 //!

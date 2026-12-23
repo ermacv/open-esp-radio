@@ -23,11 +23,8 @@ pub(crate) fn seat_word(seat: Seat) -> u32 {
 pub(crate) fn seat_of_word(word: u32) -> Seat {
     let kind = U32::<2>::field::<0>(word);
     if kind == DONE {
-        // A sixteen-bit field holds a halfword: the conversion keeps it. The
-        // refusal arm goes with the lossless narrowing of tasks/639.
-        match u16::try_from(U32::<16>::field::<2>(word).get()) {
-            Ok(length) => Seat::Done { length },
-            Err(_) => Seat::Other,
+        Seat::Done {
+            length: U32::<16>::field::<2>(word).to_u16(),
         }
     } else if kind == ARMED {
         Seat::Armed

@@ -9,7 +9,7 @@
 //! then the DC memory's clear and the AGC's enable. The vendor's root runs
 //! the same take-downs on its failure paths as on its success (SOURCE:
 //! libphy `phy_chip_set_chan`, the AGC's disable at +60 and its enable at
-//! +f0; tasks/622, "The AGC: not a level"), so the program's failure
+//! +f0), so the program's failure
 //! traces are the vendor's too: no departure. The host's tests on the
 //! device models hold both (`journal_tests::channel`).
 //!
@@ -26,8 +26,8 @@
 //! every task of the level the program runs on and every level below it:
 //! on the pair's receiver the radio's level task (P2) and the
 //! application's executor (P1), which has no deadline; the tracking's
-//! restore cut it into 8-entry atoms of about 50 µs before (tasks/622, the
-//! owner's word on the channel's timing questions). The levels above (the
+//! restore cut it into 8-entry atoms of about 50 µs before (the
+//! owner's word). The levels above (the
 //! keeper at P3, the handlers at P4) are not held off.
 
 use core::convert::Infallible;
