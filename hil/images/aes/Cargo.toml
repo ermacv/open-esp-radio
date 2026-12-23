@@ -13,7 +13,7 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-featu
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-protocol = { workspace = true }
 oer-hil-services-aes = { path = "../../services/aes" }
-static_cell.workspace = true
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 
 [dev-dependencies]
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }

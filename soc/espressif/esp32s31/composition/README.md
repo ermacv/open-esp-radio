@@ -3,7 +3,7 @@
 `Esp32s31` binds the family executor and staged adoption to the S31 HAL port.
 Images choose their interrupt table, task set, credentials and terminal policy.
 
-`platform::Entropy` is the entropy owner an application's entry draws its
+`platform::Entropy` is the entropy owner a program's start draws its
 seeds from.
 
 `start` is how a program begins. `entry!(main)` places the entry's symbol and the two

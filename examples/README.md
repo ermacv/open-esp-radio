@@ -1,7 +1,8 @@
 # Examples
 
-Applications on the application entry `oer`: each names the capabilities it
-uses as features of `oer` and no chip. The image pipeline selects the
+Applications on [`oer`](../oer/README.md): each names the capabilities it
+uses as features of `oer`, and its chip in one module, its start (`start.rs`). The image
+pipeline selects the
 board's chip, builds the image for it and links it with the chip's staged
 boot (ROM → ESP-IDF bootloader → flash bootstrap → stage two in PSRAM on the
 ESP32-S31).

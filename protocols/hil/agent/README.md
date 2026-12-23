@@ -3,7 +3,7 @@
 `oer-protocols-hil-agent` holds the HIL target logic that does not
 depend on the chip: the request intake (`base`), the console and the
 image's handlers it calls (`console`, `serve`). The
-[HIL agent on the application entry](../../../hil/agent/README.md)
+[chip's HIL agent](../../../hil/agent/README.md)
 composes these modules with the library's executor and console. Host tests exercise the same compiled code the
 firmware links.
 

@@ -5,12 +5,12 @@ use core::future::Future;
 use core::pin::Pin;
 
 use embassy_futures::select::select3;
-use oer::channel::End;
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::{CountsReader, Diagnosis, Said, Stage};
 use oer_hil_services_ethernet::{Cycles, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
+use crate::channel::End;
 use crate::place::{Tcp, Udp};
 
 /// Run the three beside one another until the network ends, which the first echo

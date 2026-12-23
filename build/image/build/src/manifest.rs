@@ -57,7 +57,7 @@ fn feature_table<'a>(
 /// The features a build of `package` enables: `features`, with its
 /// `default` when `default_features`, and every feature they name through
 /// the package's own feature table, each once (a dependency's feature, such
-/// as `oer/group`, is named and not followed).
+/// as `oer/console`, is named and not followed).
 ///
 /// # Errors
 ///

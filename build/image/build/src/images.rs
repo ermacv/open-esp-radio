@@ -22,7 +22,7 @@ pub const CHIP: &str = "esp32s31";
 pub const DIRECTORIES: [(&str, &str); 3] =
     [("examples", ""), ("hil/images", "hil-"), ("hil/probes", "")];
 
-/// The application entry: an image that depends on it gets the chip's
+/// What an application names: an image that depends on it gets the chip's
 /// feature from the build, never from its own manifest.
 const ENTRY: &str = "oer";
 
@@ -106,7 +106,7 @@ fn manifest(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<Manifest> {
 }
 
 /// The features the build gives `image`: the chip's feature of the
-/// application entry when the image depends on it.
+/// feature of `oer` when the image depends on it.
 fn chip_features(manifest: &Manifest, chip: &str) -> Vec<String> {
     if manifest.dependencies.contains_key(ENTRY)
         || manifest

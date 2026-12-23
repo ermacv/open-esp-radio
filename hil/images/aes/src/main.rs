@@ -1,12 +1,12 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![forbid(unsafe_code)]
 
-//! The HIL image of the radio-free scenarios: the `oer` AES
-//! service with the library's defaults, the HIL base module and the AES
-//! service over the USB Serial/JTAG console, without Wi-Fi.
+//! The HIL image of the radio-free scenarios: the HIL base module and the AES
+//! service over the USB Serial/JTAG console, without Wi-Fi. Its start (`start.rs`),
+//! which alone names the chip, makes the engine that answers.
 
 #[cfg(target_arch = "riscv32")]
-include!("entry.rs");
+mod start;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}
 

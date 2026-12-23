@@ -1283,13 +1283,17 @@ name = "oer"
 version = "0.1.0"
 dependencies = [
  "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
+ "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-entry",
- "oer-soc-espressif-family-entry",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-platform-executor",
 ]
 
 [[package]]
@@ -1955,10 +1959,10 @@ dependencies = [
  "oer",
  "oer-hil-agent",
  "oer-hil-services-aes",
+ "oer-portable-memory-placement",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
- "static_cell",
 ]
 
 [[package]]
@@ -1973,13 +1977,12 @@ dependencies = [
  "oer-hil-services-ethernet",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
- "oer-portable-time-embassy",
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
- "static_cell",
 ]
 
 [[package]]
@@ -3617,24 +3620,12 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-entry"
 version = "0.1.0"
 dependencies = [
- "embassy-time",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-riscv",
- "oer-portable-memory-placement",
- "oer-portable-memory-waker",
- "oer-portable-records-diagnostics",
- "oer-portable-records-trace",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-embassy",
- "oer-portable-time-values",
- "oer-protocols-network-core",
  "oer-protocols-network-runtime",
  "oer-soc-espressif-esp32s31-composition",
- "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-boot",
- "oer-soc-espressif-family-entry",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -4008,16 +3999,6 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-soc-espressif-family-interrupt-table",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-entry"
-version = "0.1.0"
-dependencies = [
- "oer-portable-memory-hand-over",
- "oer-portable-memory-placement",
- "oer-portable-memory-waker",
- "static_cell",
 ]
 
 [[package]]

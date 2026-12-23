@@ -32,7 +32,7 @@
 use core::{marker::PhantomData, pin::pin, task::Context};
 
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_records_diagnostics::{Name, Note};
+use oer_portable_records_diagnostics::{Name, Note, name};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -64,7 +64,7 @@ pub use oer_soc_espressif_family_platform_runtime::{
     trap::{PreviousException, TrapFrame},
 };
 
-use crate::{Esp32s31, exception, secondary::Hart1Failure};
+use crate::{Esp32s31, console, exception, secondary::Hart1Failure};
 
 /// The program's first right to a place of its own.
 pub type First = oer_soc_espressif_esp32s31_hal::system::root::ProgramRight;
@@ -293,6 +293,13 @@ impl StartFault {
 impl From<Name<32>> for StartFault {
     fn from(reason: Name<32>) -> Self {
         Self::Named(reason)
+    }
+}
+
+impl<I> From<console::NotOpened<I>> for StartFault {
+    /// The token ends with the start, which nothing binds after.
+    fn from(_: console::NotOpened<I>) -> Self {
+        Self::Named(name!("console-retire"; 32))
     }
 }
 

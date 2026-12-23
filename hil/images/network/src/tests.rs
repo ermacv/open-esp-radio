@@ -7,7 +7,6 @@ use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
 use std::string::String;
 
-use oer::channel::{Channel, End};
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::{Reading, ReadingClock, Said};
 use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream};
@@ -20,6 +19,7 @@ use oer_portable_memory_placement::{Rights, Test};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
+use crate::channel::{Channel, Notify};
 use crate::echo;
 use crate::place::{Ends, Made, Places, network};
 use crate::port::{DEPTH, HostPort};
@@ -37,8 +37,6 @@ impl ReadingClock for Ticking {
         Reading::new(self.0)
     }
 }
-
-type Notify = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The image's tasks beside its console's, polled by the test.
 struct InMemory<'a> {
@@ -119,11 +117,13 @@ fn in_memory_with<R>(
     streams: impl AsyncFnOnce(Tcp),
     test: impl FnOnce(&mut InMemory<'_>) -> R,
 ) -> R {
-    let wire: &'static Channel<Frame, Frame, DEPTH> = Box::leak(Box::new(Channel::new()));
-    let counted: &'static Channel<Work, Worked, 1> = Box::leak(Box::new(Channel::new()));
+    let wire: &'static mut Channel<Frame, Frame, DEPTH> = Box::leak(Box::new(Channel::new()));
+    let counted: &'static mut Channel<Work, Worked, 1> = Box::leak(Box::new(Channel::new()));
+    let (host, port) = wire.split();
+    let (asks, asked) = counted.split();
     let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
-    let carrier = Carrier::new(Host(wire.take_application().unwrap()));
-    let asks = Asks(counted.take_application().unwrap());
+    let carrier = Carrier::new(Host(host));
+    let asks = Asks(asks);
 
     // The boot's zeroes, as the image has them.
     let place: &'static mut Places<
@@ -133,10 +133,9 @@ fn in_memory_with<R>(
     > = Box::leak(Box::new(zeroed()));
     let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
     let right = NetworkClaim::of(right);
-    let port = HostPort::new(wire.take_second().unwrap());
+    let port = HostPort::new(port);
     let Made { service, ends } = network(right, place, port, Ticking(0), 7).unwrap();
     let Ends { udp, tcp, counts } = ends;
-    let asked: End<Worked, Work, 1, Notify, Notify> = counted.take_second().unwrap();
     let serve = pin!(async move {
         let _cause = service.run(clock, &mut ()).await;
     });

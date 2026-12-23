@@ -65,8 +65,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // Each exception has a direction and a reason in the audit. Counting uses
     // also catches another raw field added to a previously reviewed file.
     let expected = [
-        ("soc/espressif/esp32s31/entry/src/lib.rs", 2),
-        ("soc/espressif/family/entry/src/channel.rs", 3),
+        ("hil/images/network/src/channel.rs", 2),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (

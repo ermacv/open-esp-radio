@@ -2,7 +2,7 @@
 //! of the keys of the AES service and of the base module.
 
 oer_protocols_hil_agent::image_keys! {
-    /// The SDK RPC image: the base module and the AES service.
+    /// The image: the base module and the AES service.
     pub(crate) KEYS = [oer_hil_services_aes::Request]
 }
 
