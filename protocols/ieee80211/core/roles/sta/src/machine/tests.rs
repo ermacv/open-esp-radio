@@ -50,7 +50,7 @@ struct Caps;
 impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: Band::Ghz2_4.set(),
+        bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
@@ -2163,6 +2163,62 @@ const NULL_POWER_SAVE: u16 = 0x1048;
 fn connected_world<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
     let world = World::new(mint, 3);
     connect_open_world(world)
+}
+
+/// `channel` as the station's port has it.
+fn permitted(channel: Channel) -> SupportedChannel<Caps> {
+    let channel = oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(channel);
+    let domain = oer_protocols_radio_regulatory::TEST_DOMAIN;
+    SupportedChannel::new(domain.permit(channel).unwrap()).unwrap()
+}
+
+/// The access point moves its network from channel 6. To channel 11 the link goes with it. To
+/// channel 36 it does not: the station leaves on channel 6, the port moves nowhere for it,
+/// and it connects anew.
+#[test]
+fn a_link_moves_inside_its_band_and_ends_with_it() {
+    let announce = |world: &mut World<'_>, target: Channel| {
+        world.arbiter.upstream(
+            at(40),
+            UpstreamFact::SwitchAnnounced {
+                target: permitted(target),
+                mode: oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode::Continue,
+                at: at(50),
+            },
+        );
+        world.run(at(50));
+        world.take()
+    };
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        let eleven = Channel::ghz2_4(11, ChannelWidth::Mhz20).unwrap();
+        let seen = announce(&mut world, eleven);
+        assert!(seen.contains(&Seen::Retune(11)), "{seen:?}");
+        assert!(world.station.is_connected());
+    });
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        let in_5ghz = Channel::ghz5(36, ChannelWidth::Mhz20).unwrap();
+        let seen = announce(&mut world, in_5ghz);
+        assert!(
+            !seen.iter().any(|seen| matches!(seen, Seen::Retune(_))),
+            "{seen:?}"
+        );
+        let deauthentication = Seen::Transmit {
+            subtype: 0x00c0,
+            on: 6,
+        };
+        assert!(seen.contains(&deauthentication), "{seen:?}");
+        let left = StaDisconnectReason::Arbiter(LeaveReason::AnotherBand);
+        assert!(
+            seen.iter().any(|seen| matches!(
+                seen,
+                Seen::Notify(StaNotice::Disconnected(reason)) if *reason == left
+            )),
+            "{seen:?}"
+        );
+        assert!(!world.station.is_connected());
+    });
 }
 
 /// An open network has no keys to exchange: an EAPOL frame of its access
