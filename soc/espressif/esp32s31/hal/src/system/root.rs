@@ -24,7 +24,8 @@
 use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_machine_mmio::At;
-use oer_portable_memory_placement::Occupied;
+
+use oer_portable_memory_placement::{Next, Occupied, Place, Program, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -82,14 +83,24 @@ type PendingPlace = (
     ),
 );
 
-static PENDING: static_cell::StaticCell<PendingPlace> = static_cell::StaticCell::new();
+static PENDING: Place<PendingRight, MaybeUninit<PendingPlace>> = Place::new(MaybeUninit::uninit());
+
+/// The program's first right, which the root spends on the pending bytes' place.
+type PendingRight = Program;
+
+/// The first right the root leaves to its program.
+pub type ProgramRight = Next<PendingRight>;
+/// The rights the root leaves to its program.
+pub type ProgramRights = Rights<ProgramRight>;
 
 /// The chip's reset root: every claimed part, once.
 #[must_use = "dropping the root permanently loses every register authority"]
 pub struct Root {
     partitions: Partitions,
     /// The place of the pending bytes, claimed with the root.
-    pending: &'static mut core::mem::MaybeUninit<PendingPlace>,
+    pending: &'static mut MaybeUninit<PendingPlace>,
+    /// The program's rights to its own places.
+    rights: ProgramRights,
 }
 
 mod adoption;
@@ -99,13 +110,15 @@ pub use adoption::{
 
 impl Root {
     /// The root, the first time it is called in an image; `None` after.
-    /// The pending bytes' static place is claimed with it: the root's one
-    /// take holds both, so neither is asked for again.
+    /// The pending bytes' static place comes with it, by the first of the
+    /// program's rights.
     pub fn take() -> Option<Self> {
-        let pending = PENDING.try_uninit()?;
-        oer_soc_espressif_esp32s31_pac::take().map(|partitions| Self {
+        let (partitions, rights) = oer_soc_espressif_esp32s31_pac::take()?;
+        let (pending, rights) = rights.next();
+        Some(Self {
             partitions,
-            pending,
+            pending: PENDING.take(pending),
+            rights,
         })
     }
 
@@ -344,6 +357,7 @@ impl Root {
                 ),
             },
             resources: RuntimeResources {
+                rights: self.rights,
                 aes: crate::peripherals::aes::AesParts::new(aes),
                 crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
                     crypto_clock.crypto_clock,

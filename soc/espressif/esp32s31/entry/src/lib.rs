@@ -77,7 +77,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, R
 #[cfg(feature = "network")]
 mod network;
 #[cfg(feature = "network")]
-pub use network::{Cycles, Networks, TheImage};
+pub use network::{Cycles, ProgramRight, ProgramRights};
 
 #[cfg(feature = "console")]
 mod console;
@@ -273,12 +273,13 @@ where
     }
 }
 
-/// What the group owns: the rights to its networks, and with `group` hart 1's
+/// What the group owns: the program's rights, and with `group` hart 1's
 /// counters.
 pub struct GroupPeripherals {
-    /// The rights to the brands of the image's networks.
+    /// The program's rights: each claims the brand of one network
+    /// (`NetworkClaim::of`).
     #[cfg(feature = "network")]
-    pub networks: Networks,
+    pub rights: ProgramRights,
     /// The clock of what the networks count.
     #[cfg(feature = "network")]
     pub cycles: Cycles,
@@ -605,8 +606,6 @@ pub fn start<S: Started, H: GroupStarted>(
     let Some(root) = Root::take() else {
         fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
-    #[cfg(feature = "network")]
-    let networks = Networks::of(TheImage::of(&root));
     let (hardware, _psram, adopted) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         Esp32s31,
         _,
@@ -630,6 +629,8 @@ pub fn start<S: Started, H: GroupStarted>(
                 );
             }
             Owned {
+                #[cfg(feature = "network")]
+                rights: hardware.rights,
                 reset_cause: causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                 entropy: hardware.entropy,
                 aes: AesPeripheral(hardware.aes),
@@ -687,7 +688,7 @@ pub fn start<S: Started, H: GroupStarted>(
     let (net, second) = hart1(
         GroupPeripherals {
             #[cfg(feature = "network")]
-            networks,
+            rights: hardware.rights,
             #[cfg(feature = "network")]
             cycles: Cycles::new(),
         },
@@ -752,7 +753,7 @@ pub fn start<S: Started, H: GroupStarted>(
                 wake: interrupts.hart1_wake,
                 alarm: interrupts.hart1_alarm,
                 #[cfg(feature = "network")]
-                networks,
+                rights: hardware.rights,
             },
         )
     };
@@ -821,6 +822,8 @@ impl Starts {
 
 /// The parts the boot keeps from the runtime's hardware.
 struct Owned {
+    #[cfg(feature = "network")]
+    rights: ProgramRights,
     reset_cause: ResetCause,
     entropy: EntropyRegisters,
     aes: AesPeripheral,

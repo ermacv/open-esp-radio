@@ -40,6 +40,7 @@ const SHARED: &[(&str, &str, &str)] = &[
         "Sync",
         "RetainedStorage",
     ),
+    ("portable/memory/placement/src/right.rs", "Sync", "Place"),
     (
         "portable/memory/placement/src/zeroed.rs",
         "Sync",

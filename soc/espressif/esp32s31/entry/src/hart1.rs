@@ -99,7 +99,7 @@ pub struct Hart1Parts {
     wake: Hart1WakeToken,
     alarm: AlarmGrant<Esp32s31, 1, Hart1AlarmToken>,
     #[cfg(feature = "network")]
-    networks: super::Networks,
+    rights: super::ProgramRights,
 }
 
 /// What hart 0 launches hart 1 with.
@@ -111,7 +111,7 @@ pub(crate) struct Launch {
     pub(crate) wake: Hart1WakeToken,
     pub(crate) alarm: Hart1AlarmToken,
     #[cfg(feature = "network")]
-    pub(crate) networks: super::Networks,
+    pub(crate) rights: super::ProgramRights,
 }
 
 /// Grant hart 1's executor comparator 2, launch hart 1 through `mailbox`
@@ -143,7 +143,7 @@ pub(crate) fn launch(
             wake: launch.wake,
             alarm,
             #[cfg(feature = "network")]
-            networks: launch.networks,
+            rights: launch.rights,
         },
     )
     .unwrap_or_else(|failure| failure.reset());
@@ -172,7 +172,7 @@ pub fn hart1_main<H: GroupStarted>(
         wake,
         alarm,
         #[cfg(feature = "network")]
-        networks,
+        rights,
     } = parts;
     let group = GroupBoot::new();
     let mut adopted = handoff
@@ -188,7 +188,7 @@ pub fn hart1_main<H: GroupStarted>(
     let peripherals = GroupPeripherals {
         cpu: super::cpu::Cpu1::new(),
         #[cfg(feature = "network")]
-        networks,
+        rights,
         #[cfg(feature = "network")]
         cycles: super::Cycles::new(),
     };

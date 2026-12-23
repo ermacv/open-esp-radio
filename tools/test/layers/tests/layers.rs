@@ -7597,6 +7597,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
+            "oer-portable-memory-placement",
         ],
     ),
     (
@@ -10823,8 +10824,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/pac/src/lib.rs",
         "unsafe_code",
-        1,
-        "the PAC root takes its one claim",
+        2,
+        "the PAC root takes its one claim / the program's rights begin with its chip",
     ),
     (
         "soc/espressif/esp32s31/platform/board/src/lib.rs",
@@ -11515,6 +11516,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "reading retained memory as a value needs the any-bits promise",
+    ),
+    (
+        "portable/memory/placement/src/right.rs",
+        "clippy::mut_from_ref",
+        1,
+        "the right is used up here, and there is one",
+    ),
+    (
+        "portable/memory/placement/src/right.rs",
+        "unsafe_code",
+        3,
+        "a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
     ),
     (
         "portable/machine/mmio/src/volatile.rs",

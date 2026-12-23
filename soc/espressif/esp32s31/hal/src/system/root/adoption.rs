@@ -50,6 +50,7 @@ pub struct Watchdogs {
 
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
+    pub(super) rights: super::ProgramRights,
     pub(super) aes: crate::peripherals::aes::AesParts,
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
     pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
@@ -91,6 +92,8 @@ pub struct PlatformParts {
 
 /// Hardware consumed by tasks or a verifier session after driver adoption.
 pub struct Hardware {
+    /// The program's rights to its places.
+    pub rights: super::ProgramRights,
     /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
     /// The gates, the resets and the source of the crypto blocks.
@@ -165,6 +168,7 @@ impl Port for RuntimePort {
         cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {
+            rights,
             aes,
             crypto_clocks,
             reference_240,
@@ -190,6 +194,7 @@ impl Port for RuntimePort {
         PlatformParts {
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
+                rights,
                 aes,
                 crypto_clocks,
                 reference_240,

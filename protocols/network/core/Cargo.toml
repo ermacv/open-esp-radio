@@ -9,6 +9,7 @@ description = "A sans-IO network core: interfaces, neighbors, IPv4, UDP and TCP"
 readme = "README.md"
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 heapless = "0.9.3"

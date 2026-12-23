@@ -21,8 +21,8 @@ has no Wi-Fi role in the built tree ([oer](../oer/README.md)), and the radio's
 two sides of a port (`NetDevice`, `OwnedTransmit`) are implemented by the host
 tests alone. What a composition gives an instance is what its types ask for:
 
-- the blocks (`BlockPlace`) and the right to their brand: a number in the type
-  that the network's statics name (`ImageNetwork`), whose right the image has once;
+- the blocks (`BlockPlace`) and the right to their brand: a right of the program's own,
+  which the network's statics name (`ImageNetwork`) and which the program has once;
 - the lanes of each socket (`SocketLanes`, `LendingLanes`) and of each TCP
   seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and
   the numbers of blocks of each (`Plan`), the lane that

@@ -122,7 +122,7 @@ and headers), and its group what a network needs of the image:
 
 | `GroupPeripherals` | What |
 | --- | --- |
-| `networks` | The image's one right to name its networks: `networks.next()` gives the right to the first, of brand `ImageNetwork<TheImage>`, and the rights after it. The library makes it from the chip's root, which is taken once |
+| `rights` | The program's rights: `rights.next()` gives the first, `ProgramRight`, and those after it. Each claims one network, of brand `ImageNetwork<ProgramRight>` for the first (`NetworkClaim::of`). They come with the chip's root, which is taken once |
 | `cycles` | The hart's cycle counter, as the clock of what a network counts (`Counters::split`) |
 
 The group's setup makes the network's service in a static the boot zeroes and
