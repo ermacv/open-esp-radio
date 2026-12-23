@@ -19,7 +19,8 @@ fn alarm_startup_requires_the_initialized_time_driver_authority_and_grants_move_
             ),
         ],
         &[
-            "soc/espressif/family/platform/executor/tests/chip-ui/time_driver_ready.rs",
+            "soc/espressif/family/platform/executor/tests/chip-ui/time.rs",
+            "soc/espressif/family/platform/executor/tests/chip-ui/time_lends_its_timer.rs",
             "soc/espressif/family/platform/executor/tests/chip-ui/alarm_grant.rs",
         ],
     );

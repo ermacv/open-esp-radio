@@ -1,6 +1,6 @@
 //! Hart 1's launch during boot, before the executors start: a boot deadline
 //! of its own on the time driver's clock, which [`launch_hart1`] requires
-//! installed (its `TimeDriverReady` authority), the launch waits below and
+//! installed (its `Time` authority), the launch waits below and
 //! the staged runtime's launch ([`oer_soc_espressif_family_platform_runtime::launch`]),
 //! which hands hart 1 its interrupt grant and the image's parts through the
 //! image's mailbox (`secondary_entry!`). The parts may carry a timer grant
@@ -96,7 +96,7 @@ pub fn launch_hart1<T: Send>(
     cores: &mut Cores,
     permit: LaunchPermit,
     causes: ResetCauses,
-    _timers: &oer_soc_espressif_family_platform_executor::TimeDriverReady<crate::Esp32s31>,
+    _timers: &oer_soc_espressif_family_platform_executor::Time<crate::Esp32s31>,
     mailbox: &'static Mailbox<oer_soc_espressif_esp32s31_hal::system::platform::Hart1Grant, T>,
     parts: T,
 ) -> Result<Running<Port, 1>, Hart1Failure> {

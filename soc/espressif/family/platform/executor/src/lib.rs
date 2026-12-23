@@ -104,6 +104,8 @@ pub mod __level {
 #[cfg(feature = "chip")]
 mod time_driver;
 #[cfg(any(feature = "chip", test))]
+mod timer;
+#[cfg(any(feature = "chip", test))]
 mod timer_queue;
 
 #[cfg(feature = "chip")]
@@ -115,7 +117,9 @@ pub use executor::{
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, TimeDriverReady, alarm_interrupt, bind, grant, init};
+pub use time_driver::{AlarmGrant, Time, alarm_interrupt, bind, grant, init};
+#[cfg(any(feature = "chip", test))]
+pub use timer::{SystemClock, Timer};
 
 /// What the expansion of [`bind!`] names in this crate.
 #[cfg(feature = "chip")]

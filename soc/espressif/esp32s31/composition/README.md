@@ -28,7 +28,7 @@ the task stack's watchpoint.
 
 `secondary::launch_hart1` starts hart 1 during boot under its own deadline
 on the time driver's clock: it takes the installed time driver's
-`TimeDriverReady` as the proof that the counter latch is checked and
+`Time` as the proof that the counter latch is checked and
 published, so an image initializes its timers, and may grant hart 1's
 executor its comparator (`oer_soc_espressif_family_platform_executor::grant`), before the
 launch hands hart 1 its parts. The image's composition places hardware on

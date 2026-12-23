@@ -9,7 +9,7 @@ use core::{
 
 use oer_portable_time_values::{Duration, Instant};
 
-use super::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer};
+use super::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer, counted_at, image_instant};
 
 /// A clock that stands still until the test moves it; a wait completes once
 /// the clock has reached its deadline.
@@ -96,4 +96,14 @@ fn the_crate_depends_on_the_values_alone() {
     for table in ["build-dependencies", "target", "features"] {
         assert!(manifest.get(table).is_none(), "`[{table}]`");
     }
+}
+
+#[test]
+fn a_counter_s_zero_is_the_epoch_offset_and_an_instant_gives_back_what_was_counted() {
+    let offset = CLOCK_EPOCH_OFFSET.as_micros();
+    let at = |micros| image_instant(Duration::from_micros(micros));
+    assert_eq!(at(0), Instant::from_micros(offset));
+    assert_eq!(at(u64::MAX), Instant::from_micros(u64::MAX), "it saturates");
+    assert_eq!(counted_at(at(7)), Some(Duration::from_micros(7)));
+    assert_eq!(counted_at(Instant::from_micros(offset - 1)), None);
 }

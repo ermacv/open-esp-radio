@@ -23,7 +23,7 @@
 //!
 //! - An executor on another hart than the writer's gets its comparator
 //!   through an [`AlarmGrant`]: [`grant`] borrows the writer's
-//!   [`TimeDriverReady`] on the writer's hart, publishes the assignment and
+//!   [`Time`] on the writer's hart, publishes the assignment and
 //!   binds the comparator in the writer's bank (its mode, enable and
 //!   interrupt enable, the shared words); the affine grant then moves to the
 //!   executor's hart, whose own router routes the alarm there
@@ -56,6 +56,7 @@ use core::{marker::PhantomData, task::Waker};
 
 use crate::{Fault, SoftwareInterrupt};
 use oer_portable_memory_placement::OnceValue;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof};
 
 use embassy_time_driver::Driver;
@@ -69,6 +70,7 @@ use crate::{
     executor::{NO_EXECUTOR, pend, ready, running},
     systimer::{AlarmPart, Comparator, ComparatorWriter, SystemTimer},
     task::TaskId,
+    timer::{SystemClock, Timer, Waits, schedule},
     timer_queue::WakeQueue,
 };
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
@@ -199,15 +201,67 @@ const fn comparator_of_source<P: ExecutorPlatform>(source: SourceNumber) -> Opti
     }
 }
 
-/// Affine startup authority for binding more alarms after successful init.
-/// Its private constructor runs only after counter publication and the writer's
-/// first alarm binding succeed. It remains on the initialization hart, the
-/// writer's: an alarm of another hart leaves it as an [`AlarmGrant`].
-#[must_use = "retain the startup authority while binding additional alarms"]
-pub struct TimeDriverReady<B: Binding> {
+/// The time, started: the system timer's counter runs and the writer's alarm is
+/// bound. It lends the program's timers ([`Time::timer`]), gives its clock
+/// ([`Time::clock`]) and is the authority to bind more alarms.
+///
+/// It remains on the hart that started it, the writer's: an alarm of another hart
+/// leaves it as an [`AlarmGrant`].
+#[must_use = "no task waits without the time"]
+pub struct Time<B: Binding> {
     writer: SoftwareInterrupt,
     _binding: PhantomData<fn() -> B>,
     _local: PhantomData<*mut ()>,
+}
+
+impl<B: Binding> Time<B> {
+    /// A timer for this hart's tasks, lent for as long as the time is borrowed. It is
+    /// `Copy`, and never leaves the hart's executors.
+    pub const fn timer(&self) -> Timer<'_, B> {
+        Timer::of(self.clock())
+    }
+
+    /// The clock, for whoever only reads: a level's task, a handler, another hart.
+    pub const fn clock(&self) -> SystemClock<B> {
+        SystemClock::started()
+    }
+}
+
+impl<B: Binding> Waits for B {
+    fn counted() -> Duration {
+        Duration::from_micros(now::<B>())
+    }
+    fn register(at: Duration, task: TaskId) -> bool {
+        register::<B, _>(at.as_micros(), task, &oer_portable_records_trace::Noop)
+    }
+}
+
+/// Register `task`'s deadline `at` in its executor's queue, in that executor's
+/// context alone: `false` elsewhere, where the task is to ask again from its own.
+fn register<B: Binding, O: oer_portable_records_trace::Observer>(
+    at: u64,
+    task: TaskId,
+    observer: &O,
+) -> bool {
+    let _ = observer;
+    let swi = task.executor();
+    let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
+        Fault::MissingComparator {
+            executor: swi as u8,
+            comparator: NO_COMPARATOR,
+        }
+        .reset::<PortOf<B>>();
+    };
+    with_slot::<B, _>(swi, |slot| {
+        timer_observe!(observer, swi, Registration, now::<B>(), at);
+        if let Some(now) = slot
+            .queue
+            .schedule_wake(at, task.index(), now::<B>, mark(swi))
+        {
+            rearm::<B, _>(swi, assignment, slot, now, false, observer);
+        }
+    })
+    .is_some()
 }
 
 /// Install the time driver over the SoC's system timer: `systimer` is
@@ -225,7 +279,7 @@ pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8, IT>(
     router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<TimeDriverReady<B>, Fault>
+) -> Result<Time<B>, Fault>
 where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
@@ -255,7 +309,7 @@ where
     let mut part = part;
     assign::<B, WRITER_SWI, A>(identity, &mut part);
     crate::hart_binding::unasked(router.bind(alarm, part));
-    Ok(TimeDriverReady {
+    Ok(Time {
         writer: identity,
         _binding: PhantomData,
         _local: PhantomData,
@@ -268,7 +322,7 @@ where
 /// Borrow the authority returned by [`init`], before interrupts are enabled.
 /// Duplicate assignment or an unavailable timer bank records a fault and resets.
 pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
-    ready: &mut TimeDriverReady<B>,
+    ready: &mut Time<B>,
     router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
@@ -306,7 +360,7 @@ pub struct AlarmGrant<B: Binding, const SWI: u8, A: Entry> {
 /// Duplicate assignment or an unavailable timer bank records a fault and
 /// resets.
 pub fn grant<B: Binding, const SWI: u8, A>(
-    ready: &mut TimeDriverReady<B>,
+    ready: &mut Time<B>,
     alarm: A,
     mut part: A::Part,
 ) -> AlarmGrant<B, SWI, A>
@@ -581,35 +635,10 @@ impl<B: Binding, O: oer_portable_records_trace::Observer + Send + Sync + 'static
     }
 
     fn schedule_wake(&self, at: u64, waker: &Waker) {
-        let Some(task) = TaskId::of::<B>(waker) else {
-            waker.wake_by_ref();
-            return;
-        };
-        let swi = task.executor();
-        let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
-            Fault::MissingComparator {
-                executor: swi as u8,
-                comparator: NO_COMPARATOR,
-            }
-            .reset::<PortOf<B>>();
-        };
-        let registered = with_slot::<B, _>(swi, |slot| {
-            timer_observe!(self.observer, swi, Registration, now::<B>(), at);
-            if let Some(now) = slot
-                .queue
-                .schedule_wake(at, task.index(), now::<B>, mark(swi))
-            {
-                #[cfg(oer_trace)]
-                let observer = &self.observer;
-                #[cfg(not(oer_trace))]
-                let observer = &oer_portable_records_trace::Noop;
-                rearm::<B, _>(swi, assignment, slot, now, false, observer);
-            }
-        });
-        if registered.is_none() {
-            // A foreign context or enclosing slot borrow refused registration.
-            // The task polls again after that access ends and registers there.
-            waker.wake_by_ref();
-        }
+        #[cfg(oer_trace)]
+        let observer = &self.observer;
+        #[cfg(not(oer_trace))]
+        let observer = &oer_portable_records_trace::Noop;
+        schedule::<B>(waker, |task| register::<B, _>(at, task, observer));
     }
 }
