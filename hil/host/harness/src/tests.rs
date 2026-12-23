@@ -984,9 +984,10 @@ impl oer_analysis_profile::Code for ByThousand {
 
 /// A device that serves the sampler beside its service: the ticks are taken
 /// before each of the case's two requests is waited for, and the session's
-/// last ones in two answers, the first without its end.
-fn serve_sampled(mut device: Device, started: sampler::Started) {
-    use sampler::{Account, End, Session, Start, Stop, Stopping, Take, Taken, Tick};
+/// last ones in two answers, the first without its end and the second with
+/// what the device says of the session at `last`.
+fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::Session) {
+    use sampler::{Session, Start, Stop, Stopping, Take, Taken, Tick};
     device.send(0, hello());
     let taken = |pcs: &[u32], session| Taken {
         ticks: pcs
@@ -999,13 +1000,8 @@ fn serve_sampled(mut device: Device, started: sampler::Started) {
             .collect(),
         session,
     };
-    let account = Account {
-        ticks: 100,
-        missed: 1,
-        end: End::Stopped,
-    };
     let mut answers = vec![
-        taken(&[1], Session::Ended(account)),
+        taken(&[1], last),
         taken(&[1001, 1002], Session::Runs),
         taken(&[2001], Session::Runs),
         taken(&[1, 2, 3], Session::Runs),
@@ -1035,11 +1031,21 @@ fn serve_sampled(mut device: Device, started: sampler::Started) {
     }
 }
 
-/// Run two requests profiled on a device whose sampler answers `started`: the
-/// verdicts, and what was printed.
-fn run_profiled(started: sampler::Started) -> (Vec<(Option<&'static str>, u8)>, String) {
+/// A session of a hundred ticks that ended as it was asked.
+const ENDED: sampler::Session = sampler::Session::Ended(sampler::Account {
+    ticks: 100,
+    missed: 1,
+    end: sampler::End::Stopped,
+});
+
+/// Run two requests profiled on a device whose sampler answers `started`, and
+/// `last` once it is stopped: the verdicts, and what was printed.
+fn run_profiled(
+    started: sampler::Started,
+    last: sampler::Session,
+) -> (Vec<(Option<&'static str>, u8)>, String) {
     let (device, link) = Device::new(60);
-    let server = thread::spawn(move || serve_sampled(device, started));
+    let server = thread::spawn(move || serve_sampled(device, started, last));
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let profile = crate::profile::Profile::new(250, &ByThousand).pausing(|_| {});
     let mut dut = [
@@ -1062,7 +1068,7 @@ fn run_profiled(started: sampler::Started) -> (Vec<(Option<&'static str>, u8)>, 
 
 #[test]
 fn a_profile_is_taken_with_the_case_s_requests_and_to_its_account() {
-    let (verdicts, out) = run_profiled(sampler::Started::Started);
+    let (verdicts, out) = run_profiled(sampler::Started::Started, ENDED);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
     // Seven samples in four answers: four of `f0`, two of `f1`, one of `f2`.
     for line in [
@@ -1079,12 +1085,22 @@ fn a_profile_is_taken_with_the_case_s_requests_and_to_its_account() {
 
 #[test]
 fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
-    let (verdicts, out) = run_profiled(sampler::Started::PeriodRefused);
+    let (verdicts, out) = run_profiled(sampler::Started::PeriodRefused, ENDED);
     assert_eq!(verdicts, [(Some("asks"), 0)]);
     assert!(
         out.contains("no table: the sampler takes no period of 250 us"),
         "{out}"
     );
+}
+
+/// A device that has no session where the case's own should end lost its
+/// account: that is no table of nothing.
+#[test]
+fn a_session_that_is_gone_at_its_end_is_said_and_gives_no_table() {
+    let (verdicts, out) = run_profiled(sampler::Started::Started, sampler::Session::None);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert!(out.contains("no table: the session did not end"), "{out}");
+    assert!(!out.contains(" samples"), "{out}");
 }
 
 /// A device whose profile is taken: it counts how often, and tells its fake

@@ -2051,6 +2051,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-ecc-facts",
+ "oer-hil-services-profile",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-machine-riscv",
  "oer-portable-records-diagnostics",

@@ -37,6 +37,7 @@ The software curve is the `p256` crate itself (`src/software.rs` says why not
 | `ecc-facts/chain` | a root modulo p by the accelerator's multiplications |
 | `ecc-facts/compute` | the same operations by `p256` |
 | `ecc-facts/encrypt` | AES blocks, one after another |
+| `profile/sampler/*` | [the sampler](../../services/profile/README.md), for `--profile` |
 
 Run it with `cargo hil run ecc-facts --board <board>` under a lease.
 
