@@ -78,6 +78,13 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
         &mut self,
         settle: impl FnOnce(),
     ) -> PoweredTemperature<'_, P> {
+        // REDUNDANT: the register bank's enable, and with it the readout's and
+        // the conversion's below: three bits of LP_TSENS.CLK_CONF, which the
+        // power-on's reset of the sensor clears. The word read 0 after six of
+        // six registrations of ours and two of two of the vendor's, whose order
+        // is this one, and the sensor was read in each
+        // (HW_S31_TSENS_CLK_CONF_LOST_20261218). Not known: whether the reset
+        // needs one of them set before it; they stay until a stand run.
         ops::enable_register_bank(&mut self.sensor);
         ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Enabled);
         ops::enable_phy_readout(&mut self.sensor);
