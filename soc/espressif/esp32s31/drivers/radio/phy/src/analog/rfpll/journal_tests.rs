@@ -327,7 +327,7 @@ fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            set_frequency::<_>(log.time(), hardware, REQUEST, &mut record, SITE)
+            set_frequency::<_>(&log, hardware, REQUEST, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
     };
@@ -628,7 +628,7 @@ fn table(
 ) -> (Result<(), PhyFault>, PhyRecord, u32, Vec<Access>) {
     let mut log = JournalLog::new(ready_as(idle(), ready));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
+    let counter = &log;
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(&log, memories, |hardware| {
         set_table_frequency::<_>(
@@ -640,7 +640,7 @@ fn table(
         )
     })
     .expect("each memory holds its block's window");
-    (result, record, counter.now(), log.accesses())
+    (result, record, counter.time().now(), log.accesses())
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     };
     let mut log = JournalLog::new(ready_as(idle(), FrequencyReadiness::After(0)));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
+    let counter = &log;
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(&log, memories, |hardware| {
         initialize_nrx_baseband(hardware);
@@ -749,7 +749,7 @@ macro_rules! done_with {
     (@whole $($run:tt)*) => {{
         let mut log = JournalLog::new(ready_as(Synthesizer::SHORT.models(AT_ONCE), FrequencyReadiness::After(0)));
         let memories = RadioMemories::new(&mut log, 0);
-        let counter = log.time();
+        let counter = &log;
         let mut record = PhyRecord::CLEAN;
         let done = with_sensed_hardware(&log, memories, |hardware| {
             done_with!(@run counter, hardware, &mut record, $($run)*)
@@ -818,7 +818,7 @@ type MarkedHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner::
     oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
         'a,
         Devices<S>,
-        crate::journal_runs::Mark,
+        oer_portable_machine_model::Unmarked,
     >,
 >;
 
@@ -846,7 +846,7 @@ const OBSERVATION: u64 = 20;
 /// candidate's low byte and ninth bit, 5 µs, its status; the final code,
 /// 5 µs).
 fn vendor_direct<S: AnalogSpace>(
-    counter: &crate::journal_runs::Marking<'_, Devices<S>>,
+    counter: &crate::journal_runs::RunCounter<'_, Devices<S>>,
     hardware: &mut MarkedHardware<'_, '_, S>,
 ) {
     vendor_direct_frequency(counter, hardware, [0x31, 0x3b, 0xbb, 0x05]);
@@ -859,7 +859,7 @@ pub(crate) type MarkedOver<'h, 'a, A> =
         oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
             'a,
             A,
-            crate::journal_runs::Mark,
+            oer_portable_machine_model::Unmarked,
         >,
     >;
 
@@ -867,7 +867,7 @@ pub(crate) type MarkedOver<'h, 'a, A> =
 /// (its most significant, upper and lower middle bytes and its low
 /// field), over the analog bytes of [`Synthesizer::SHORT`].
 pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
-    counter: &crate::journal_runs::Marking<'_, A>,
+    counter: &crate::journal_runs::RunCounter<'_, A>,
     hardware: &mut MarkedOver<'_, '_, A>,
     sdm: [u8; 4],
 ) {
@@ -966,16 +966,16 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
 
 #[test]
 fn the_direct_frequency_s_order_is_the_vendor_s() {
-    use crate::journal_runs::{Mark, Marking};
+    use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
     fn marked<S: AnalogSpace>(
-        log: &mut JournalLog<Devices<S>, Mark>,
-        body: impl FnOnce(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
+        log: &mut JournalLog<Devices<S>>,
+        body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
     ) {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
-        let counter = Marking::new(log);
+        let counter = RunCounter::new(log);
         with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
             .expect("each memory holds its block's window");
     }
@@ -1001,7 +1001,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
 /// enable, each candidate's low byte and ninth bit, 5 µs, its status; the
 /// final code, and no settle after it.
 fn vendor_track<A: oer_portable_machine_model::Answers>(
-    counter: &crate::journal_runs::Marking<'_, A>,
+    counter: &crate::journal_runs::RunCounter<'_, A>,
     hardware: &mut MarkedOver<'_, '_, A>,
 ) {
     use crate::journal_runs::{poll, settle};
@@ -1069,11 +1069,11 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
 /// final code.
 #[test]
 fn the_tracking_search_s_order_is_the_vendor_s() {
-    use crate::journal_runs::{Mark, Marking};
+    use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
     type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
-    type Log = JournalLog<Short, Mark>;
+    type Log = JournalLog<Short>;
     fn short(address: Address, earlier: u32) -> Option<u8> {
         Synthesizer::SHORT.byte(address, earlier)
     }
@@ -1090,7 +1090,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
         |log: &mut Log| {
             let memories = RadioMemories::new(log, 0);
             let log = &*log;
-            let counter = Marking::new(log);
+            let counter = RunCounter::new(log);
             let mut record = PhyRecord::CLEAN;
             let search = with_sensed_hardware(log, memories, |hardware| {
                 track_cap::<_>(&counter, hardware, &mut record, SITE)
@@ -1101,7 +1101,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
         |log: &mut Log| {
             let memories = RadioMemories::new(log, 0);
             let log = &*log;
-            let counter = Marking::new(log);
+            let counter = RunCounter::new(log);
             with_sensed_hardware(log, memories, |hardware| vendor_track(&counter, hardware))
                 .expect("each memory holds its block's window");
         },
@@ -1137,7 +1137,7 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
     let search = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            track_cap::<_>(log.time(), hardware, &mut record, SITE)
+            track_cap::<_>(&log, hardware, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
     }
@@ -1164,7 +1164,7 @@ fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
     let search = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            track_cap::<_>(log.time(), hardware, &mut record, WaitSite::TrackingRfpll)
+            track_cap::<_>(&log, hardware, &mut record, WaitSite::TrackingRfpll)
         })
         .expect("each memory holds its block's window")
     };

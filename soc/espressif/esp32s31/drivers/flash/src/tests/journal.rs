@@ -431,7 +431,7 @@ impl Board {
     /// The word at `offset` of `memory` as a read finds it now, unrecorded.
     fn word(&self, memory: JournalBlock, offset: usize) -> u32 {
         let offset = Offset::of_usize(offset).expect("a block's offset");
-        self.log.sample(memory, offset, Width::Word)
+        self.log.sample_at(memory, offset, Width::Word)
     }
 
     fn spi0_view(&self) -> Spi0Flash<Placed<'_>> {

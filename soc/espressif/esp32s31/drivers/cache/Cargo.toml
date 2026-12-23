@@ -19,8 +19,6 @@ oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
-oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
-oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

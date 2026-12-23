@@ -21,7 +21,6 @@ use oer_portable_crypto_contracts_engine::curve::{
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     CryptoClocks, CryptoClocksOn, Reference240,
@@ -184,7 +183,7 @@ fn until(ready: impl Fn() -> bool) -> impl Future<Output = ()> {
 
 impl Clock for Lent<'_, '_> {
     fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.log.time().now()))
+        self.0.log.now()
     }
 }
 
@@ -210,7 +209,7 @@ impl Waits for Lent<'_, '_> {
     }
 }
 
-type Curve<'h, 's, 'a> = EccCurve<'h, 's, Hooks<'a>, Lent<'h, 'a>, &'h VirtualCounter>;
+type Curve<'h, 's, 'a> = EccCurve<'h, 's, Hooks<'a>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
 
 /// The crypto clocks' source of a test.
 #[derive(Clone, Copy, Debug)]

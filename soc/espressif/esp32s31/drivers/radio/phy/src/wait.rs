@@ -366,6 +366,10 @@ impl<T: Timer + ?Sized, K, W> Timer for PhyTimer<'_, T, K, W> {
 }
 
 impl<T: ?Sized, K: SettleCounter, W> SettleCounter for PhyTimer<'_, T, K, W> {
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.counter.begin(ask)
+    }
+
     fn cycles(&self, limit: SettleLimit) -> u32 {
         self.counter.cycles(limit)
     }

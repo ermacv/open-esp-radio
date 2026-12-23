@@ -104,7 +104,7 @@ const COVER_A: Cover = [(0, 0), (3, -2), (6, -4)];
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_iq_est_enable`,
 /// `phy_iq_est_disable`).
 fn vendor_estimate<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
     ready: crate::wait::Seen,
@@ -125,7 +125,7 @@ fn vendor_estimate<A: Answers>(
 ///
 /// SOURCE: ROM `phy_rxiq_get_mis`.
 fn vendor_mismatch<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
     ready: crate::wait::Seen,
@@ -140,7 +140,7 @@ fn vendor_mismatch<A: Answers>(
 ///
 /// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`.
 fn vendor_total_power<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     ready: crate::wait::Seen,
 ) -> bool {
@@ -155,7 +155,7 @@ fn vendor_total_power<A: Answers>(
 ///
 /// SOURCE: ROM `phy_rxiq_cover_mg_mp`.
 fn vendor_cover<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
     [first, second, (gain, phase)]: Cover,
@@ -180,7 +180,7 @@ fn vendor_cover<A: Answers>(
 ///
 /// SOURCE: ROM `phy_rfcal_rxiq`.
 fn vendor_rf_calibration<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     attenuation: u8,
     cover: Cover,
@@ -198,7 +198,7 @@ fn vendor_rf_calibration<A: Answers>(
 ///
 /// SOURCE: libphy `phy_get_rfcal_rxiq_data`.
 fn vendor_data<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     attenuation: u8,
     covers: &[Cover],
@@ -222,7 +222,7 @@ fn vendor_data<A: Answers>(
 ///
 /// SOURCE: ROM_REV0_PHY_RX_DCO_CAL.
 fn vendor_dc_offset<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     [i, q]: [u16; 2],
     rounds: &[[u16; 2]],
@@ -339,7 +339,7 @@ const LOOPBACK: u16 = 0x0a35;
 ///
 /// SOURCE: libphy `phy_set_rx_gain_cal_iq_new`, `phy_set_lb_txiq_new`.
 fn vendor_search<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     search: Search,
     ready: crate::wait::Seen,
@@ -429,7 +429,7 @@ const TX_OFF: [(Selector, PbusPath, u16); 5] = [
 ///
 /// SOURCE: libphy `phy_rxiq_cal_init`.
 fn vendor_root<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     capacitance: u8,
     search: Search,
@@ -1053,7 +1053,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.
-    let mut log = oer_portable_machine_model::JournalLog::marked(clean());
+    let mut log = oer_portable_machine_model::JournalLog::new(clean());
     let (result, _) = runs::marked(&mut log, |counter, hardware, record| {
         rx_iq_init::<_, _>(counter, hardware, &root_parameters(), record)
     });
@@ -1062,7 +1062,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         log.answers().fe.pbus.commands(),
         log.answers().analog.commands(),
     );
-    let mut log = oer_portable_machine_model::JournalLog::marked(clean());
+    let mut log = oer_portable_machine_model::JournalLog::new(clean());
     let _frequency = runs::marked(&mut log, |counter, hardware, record| {
         crate::analog::rfpll::set_table_frequency::<_>(
             counter,

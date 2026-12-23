@@ -53,7 +53,7 @@ fn flat(base: u16) -> Vec<u16> {
 /// The vendor's force tests of `forces` in order, ending at the first that
 /// runs out: whether all ended.
 fn forced<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> bool {
@@ -64,7 +64,7 @@ fn forced<A: Answers>(
 
 /// The vendor's four DCO force tests of `word`.
 fn forced_word<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     [a_first, b_first, a_second, b_second]: [u16; 4],
 ) -> bool {
@@ -86,7 +86,7 @@ fn forced_word<A: Answers>(
 /// component's codes over `initial`, the second's over the first's
 /// `found`, then the found word forced. Whether it ended.
 fn measured_search<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     initial: [u16; 4],
     codes: &[Vec<u16>; 2],
@@ -304,7 +304,7 @@ struct Row {
 ///
 /// SOURCE: rev0 ROM `phy_txdc_cal_pwdet_init`.
 fn vendor_tx_dc_pwdet<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     mode: PhyTxDcPwdetMode,
     rows: &[Row; 3],
@@ -552,10 +552,13 @@ struct Spanned<'l, A: Answers> {
 
 impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Spanned<'_, A> {
     fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        self.log.time().cycles(limit)
+        self.log.cycles(limit)
+    }
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.log.begin(ask)
     }
     fn sample(&self) -> u32 {
-        self.log.time().sample()
+        self.log.sample()
     }
 }
 

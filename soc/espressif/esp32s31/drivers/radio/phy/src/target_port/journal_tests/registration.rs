@@ -129,7 +129,7 @@ fn registered_accesses(
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         super::run(crate::target_port::register_state::<_, _>(
@@ -172,7 +172,7 @@ fn force_down() -> Vec<Place> {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
         force_txrx::<_>(&timer, hardware, ForceTxRx::Release);
@@ -318,7 +318,7 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let start = log.time().now();
     let mut record = crate::record::PhyRecord::CLEAN;
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {

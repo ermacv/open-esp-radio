@@ -277,7 +277,7 @@ mod power_attenuation {
 ///
 /// SOURCE: libphy `phy_tx_cap_init`.
 fn vendor_search<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     step: u8,
     cleared: crate::tx::sar::ToneArm,
@@ -426,7 +426,7 @@ mod tx_cap {
     ///
     /// SOURCE: libphy `phy_tx_cap_init`.
     fn vendor_tx_cap<A: Answers>(
-        counter: &runs::Marking<'_, A>,
+        counter: &runs::RunCounter<'_, A>,
         hardware: &mut Marked<'_, '_, A>,
         clear: crate::tx::sar::ToneArm,
         best: [u8; 2],
@@ -586,7 +586,7 @@ mod tx_cap {
 #[test]
 fn a_table_frequency_switches_to_its_own_index() {
     for (code, index) in [(1, 12), (6, 37), (11, 62)] {
-        let mut log = JournalLog::marked(devices(Conversion::After(0), IDLE));
+        let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
         let (result, _) = marked(&mut log, |counter, hardware, record| {
             crate::analog::rfpll::set_table_frequency::<_>(
                 counter,

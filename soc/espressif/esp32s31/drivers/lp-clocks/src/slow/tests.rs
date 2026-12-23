@@ -8,8 +8,7 @@ use std::vec::Vec;
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
     HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,

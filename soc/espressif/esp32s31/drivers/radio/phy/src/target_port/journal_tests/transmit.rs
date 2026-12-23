@@ -108,7 +108,7 @@ type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_tone_start`, which
 /// spins on the ready field).
 fn vendor_conversion<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
@@ -156,7 +156,7 @@ fn vendor_conversion<A: Answers>(
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_get_tone_sar_dout_`).
 fn vendor_average<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     count: u32,
     poll: crate::tx::sar::ReadyPoll,
@@ -176,7 +176,7 @@ fn vendor_average<A: Answers>(
 ///
 /// SOURCE: rev0 ROM `phy_txcal_debuge_mode_` (0x2f82_44fe).
 fn vendor_entry<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     environment: PhyTxCalibrationParameters,
 ) -> bool {
@@ -201,7 +201,7 @@ fn vendor_entry<A: Answers>(
 /// others did, then PBUS back in its work mode.
 ///
 /// SOURCE: rev0 ROM `phy_txcal_work_mode`.
-fn vendor_exit<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+fn vendor_exit<A: Answers>(counter: &runs::RunCounter<'_, A>, hardware: &mut Marked<'_, '_, A>) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
     };
@@ -262,7 +262,7 @@ fn work_forces() -> [(Selector, PbusPath, u16); 7] {
 /// The vendor's write of an analog field `value`, its bus waits 20 µs
 /// each, ours: whether it ended.
 fn vendor_field<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     value: crate::analog::i2c::FieldValue,
 ) -> bool {
@@ -277,7 +277,7 @@ fn vendor_field<A: Answers>(
 /// The vendor's write of the TX capacitance's byte `value`, whole, its
 /// bus waits 20 µs each, ours: whether it ended.
 pub(super) fn vendor_byte<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     value: u8,
 ) -> bool {
@@ -299,7 +299,7 @@ pub(super) fn vendor_byte<A: Answers>(
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_ref_code`.
 fn vendor_reference_codes<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
@@ -326,7 +326,7 @@ fn vendor_reference_codes<A: Answers>(
 ///
 /// SOURCE: rev0 ROM `phy_rfcal_pwrctrl`.
 fn vendor_point<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     selector: u16,
     tones: &[u8],
@@ -384,60 +384,29 @@ fn sample_of(power: i16) -> u16 {
 /// its limit.
 pub(super) mod bounds {
     use super::*;
-    use core::cell::Cell;
-
-    /// A counter over a run's time, a microsecond a sample, that counts the
-    /// settles it is
-    /// asked for: each settle, hold and poll asks its limit once and takes
-    /// at most one sample past it, so its run less that count is at most
-    /// the sum of their limits.
-    pub(in crate::target_port::journal_tests) struct Counting<'t> {
-        time: &'t oer_portable_time_model::VirtualCounter,
-        settles: Cell<u64>,
-    }
-
-    impl oer_portable_time_contracts_settle::SettleCounter for Counting<'_> {
-        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-            self.settles.set(self.settles.get() + 1);
-            limit.micros()
-        }
-        fn sample(&self) -> u32 {
-            self.time.sample()
-        }
-    }
-
-    impl crate::wait::WaitTally for Counting<'_> {
-        const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::wait::Polled,
-            _reads: u32,
-            _ready: crate::wait::Seen,
-            _taken: u64,
-        ) {
-        }
-    }
+    use oer_portable_machine_model::{Asked, Entry};
 
     /// `run` over the chip's blocks answering `answers`: its result and
     /// its spun microseconds, each settle's sample past its limit taken
     /// off.
     pub(in crate::target_port::journal_tests) fn spun<A: Answers, T>(
         answers: A,
-        run: impl FnOnce(&Counting<'_>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+        run: impl FnOnce(&JournalLog<A>, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
     ) -> (T, u64) {
         let mut log = JournalLog::new(answers);
         let memories = RadioMemories::new(&mut log, 0);
-        let counter = Counting {
-            time: log.time(),
-            settles: Cell::new(0),
-        };
         let mut record = PhyRecord::CLEAN;
-        let result = with_sensed_hardware(&log, memories, |hardware| {
-            run(&counter, hardware, &mut record)
-        })
-        .expect("each memory holds its block's window");
-        let micros = u64::from(counter.time.now()) - counter.settles.get();
+        let result =
+            with_sensed_hardware(&log, memories, |hardware| run(&log, hardware, &mut record))
+                .expect("each memory holds its block's window");
+        // Each hold and poll takes at most one sample past its limit, so the
+        // run less their count is at most the sum of their limits.
+        let settles = log
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Asked(Asked::Hold(_) | Asked::Poll(_))))
+            .count() as u64;
+        let micros = u64::from(log.time().now()) - settles;
         (result, micros)
     }
 

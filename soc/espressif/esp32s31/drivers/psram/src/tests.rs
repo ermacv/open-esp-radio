@@ -13,7 +13,7 @@ use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};

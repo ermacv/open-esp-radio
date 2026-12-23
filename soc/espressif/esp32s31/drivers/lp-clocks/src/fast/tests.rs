@@ -5,8 +5,7 @@ use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write, offset};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf};
 use oer_soc_espressif_esp32s31_testing_models::regions;

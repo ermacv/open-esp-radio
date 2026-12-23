@@ -19,7 +19,7 @@ use super::*;
 use crate::{
     analog::i2c::analog_i2c,
     fault::PhyFault,
-    journal_runs::{Mark, Marking, poll},
+    journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
 };
@@ -83,15 +83,15 @@ fn devices(idle: HostIdle) -> Devices {
 
 /// `body` over the chip's blocks on `log`, its settles and waits marked.
 fn marked(
-    log: &mut JournalLog<Devices, Mark>,
+    log: &mut JournalLog<Devices>,
     body: impl FnOnce(
-        &Marking<'_, Devices>,
-        &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        &RunCounter<'_, Devices>,
+        &mut SensedHardware<'_, JournalPlacement<'_, Devices, oer_portable_machine_model::Unmarked>>,
     ),
 ) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window");
 }
@@ -101,7 +101,7 @@ fn marked(
 fn run(state: &mut PhyState, idle: HostIdle) -> (Result<bool, PhyFault>, JournalLog<Devices>) {
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
-    let counter = log.time();
+    let counter = &log;
     let result = with_sensed_hardware(&log, memories, |hardware| track(counter, hardware, state))
         .expect("each memory holds its block's window");
     (result, log)

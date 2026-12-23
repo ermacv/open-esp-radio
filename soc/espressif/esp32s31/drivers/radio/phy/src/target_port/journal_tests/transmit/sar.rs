@@ -70,7 +70,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
         }
     }
     let mut seen = Seen(std::vec::Vec::new());
-    let mut log = JournalLog::marked(devices(Conversion::After(0), IDLE));
+    let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
     let (result, _) = marked(&mut log, |counter, hardware, record| {
         convert::<_, _>(
             counter,

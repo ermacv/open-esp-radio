@@ -24,11 +24,10 @@ fn the_take_down_leaves_the_module_s_clock_released() {
         AsWritten,
     ));
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = super::Stepping(log.time());
     let (held, record) = with_phy_module(&log, memories, |mut module, _sensor| {
         let _clocked = module.clocked();
         let held = modem_bus_clock(&log);
-        let record = crate::target_port::owner::take_down_hardware::<_>(&timer, &mut module);
+        let record = crate::target_port::owner::take_down_hardware::<_>(&log, &mut module);
         (held, record)
     })
     .expect("each memory holds its block's window");

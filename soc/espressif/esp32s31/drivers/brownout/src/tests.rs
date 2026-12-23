@@ -5,8 +5,7 @@
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Direction, Entry, JournalLog, Unmarked};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{

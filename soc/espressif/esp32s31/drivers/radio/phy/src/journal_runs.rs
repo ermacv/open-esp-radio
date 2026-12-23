@@ -1,41 +1,33 @@
-//! What the PHY's tests on the journal of register accesses share: the
-//! marks a run makes beside its accesses, and the counter that makes them.
-//! A procedure and its expectation each run on a journal of their own over
-//! the same device models, and the two records are compared, the marks
-//! taking part. The vendor's steps that several leaves share are written
+//! What the PHY's tests on the journal of register accesses share. A
+//! procedure and its expectation each run on a journal of their own over the
+//! same device models, and the two records are compared: the accesses and what
+//! each side asks of the run's time. The vendor's steps that several leaves share are written
 //! here once.
 
 use oer_portable_machine_model::{
-    Answers, Entry, EntryIndex, JournalLog, compare_runs, compare_runs_by,
+    Answers, Entry, EntryIndex, JournalLog, Unmarked, compare_runs, compare_runs_by,
 };
+use oer_portable_time_contracts_clock::{Clock, Timer};
+use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
+use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     RadioMemories, with_sensed_hardware,
 };
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use crate::record::PhyRecord;
+use crate::wait::{Polled, Seen, WaitTally, Waited};
 
-/// A mark a run makes beside its accesses.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Mark {
-    /// A settle of these microseconds: a hold, or a poll's bound.
-    Settle(u32),
-    /// A timer's wait of these microseconds.
-    Wait(u64),
-}
-
-/// The run's counter: it owns no time of its own, but samples and
-/// advances the journal's ([`JournalLog::time`]), and marks each settle and
-/// each wait it is asked for at its place in the journal. A vendor's run
-/// counts on it the waits of its own that ran out.
-pub(crate) struct Marking<'a, A: Answers> {
-    log: &'a JournalLog<A, Mark>,
+/// A run's counter: the journal, which is the run's time, and beside it the
+/// waits of a vendor's steps that ran out, which such a run counts.
+pub(crate) struct RunCounter<'a, A: Answers> {
+    log: &'a JournalLog<A>,
     ran_out: core::cell::Cell<u16>,
 }
 
-impl<'a, A: Answers> Marking<'a, A> {
-    /// The counter of `log`'s time, marking on `log`.
-    pub(crate) const fn new(log: &'a JournalLog<A, Mark>) -> Self {
+impl<'a, A: Answers> RunCounter<'a, A> {
+    /// The counter of `log`'s run.
+    pub(crate) const fn new(log: &'a JournalLog<A>) -> Self {
         Self {
             log,
             ran_out: core::cell::Cell::new(0),
@@ -58,52 +50,47 @@ impl<'a, A: Answers> Marking<'a, A> {
     }
 }
 
-impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Marking<'_, A> {
-    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        self.log.mark(Mark::Settle(limit.micros()));
-        limit.micros()
+impl<A: Answers> SettleCounter for RunCounter<'_, A> {
+    fn begin(&self, ask: Ask) -> u32 {
+        self.log.begin(ask)
     }
-
+    fn cycles(&self, limit: SettleLimit) -> u32 {
+        self.log.cycles(limit)
+    }
     fn sample(&self) -> u32 {
-        self.log.time().sample()
+        self.log.sample()
     }
 }
 
-impl<A: Answers> oer_portable_time_contracts_clock::Clock for Marking<'_, A> {
-    fn now(&self) -> oer_portable_time_values::Instant {
-        oer_portable_time_values::Instant::from_micros(u64::from(self.log.time().now()))
+impl<A: Answers> Clock for RunCounter<'_, A> {
+    fn now(&self) -> Instant {
+        self.log.now()
     }
 }
 
-impl<A: Answers> oer_portable_time_contracts_clock::Timer for Marking<'_, A> {
-    /// Marks the wait's length at its place and ends it at once.
-    fn wait_until(&self, at: oer_portable_time_values::Instant) -> impl Future<Output = ()> {
-        let now = u64::from(self.log.time().now());
-        let length = at.as_micros().saturating_sub(now);
-        self.log.mark(Mark::Wait(length));
-        self.log
-            .time()
-            .advance(u32::try_from(length).expect("a test's wait fits the counter"));
-        core::future::ready(())
+impl<A: Answers> Timer for RunCounter<'_, A> {
+    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
+        self.log.wait_until(at)
     }
 }
 
-impl<A: Answers> crate::wait::WaitTally for Marking<'_, A> {
+impl<A: Answers> WaitTally for RunCounter<'_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: u64,
-    ) {
-    }
+    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
+}
+
+/// The journal alone counts no wait's kind: what is asked of time is in its
+/// record.
+impl<A: Answers, M: Copy> WaitTally for JournalLog<A, M> {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
 }
 
 /// A settle of `micros` on `counter`, as an expectation writes the
 /// vendor's delay.
-pub(crate) fn settle<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
+pub(crate) fn settle<K: SettleCounter>(counter: &K, micros: u64) {
     let limit = oer_portable_time_contracts_settle::SettleLimit::new(
         oer_portable_time_values::Duration::from_micros(micros),
     )
@@ -115,10 +102,10 @@ pub(crate) fn settle<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
 
 /// A poll of up to `micros` on `counter`, as an expectation writes the
 /// vendor's wait for a device.
-pub(crate) fn poll<'c, 'l, A: Answers>(
-    counter: &'c Marking<'l, A>,
+pub(crate) fn poll<K: SettleCounter>(
+    counter: &K,
     micros: u64,
-) -> oer_portable_time_contracts_settle::Settle<'c, Marking<'l, A>> {
+) -> oer_portable_time_contracts_settle::Settle<'_, K> {
     let limit = oer_portable_time_contracts_settle::SettleLimit::new(
         oer_portable_time_values::Duration::from_micros(micros),
     )
@@ -128,8 +115,7 @@ pub(crate) fn poll<'c, 'l, A: Answers>(
 
 /// A timer's wait of `micros` on `counter`, as an expectation writes the
 /// vendor's delay that a timer takes.
-pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
-    use oer_portable_time_contracts_clock::{Clock, Timer};
+pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
     let at = counter
         .now()
         .checked_add(oer_portable_time_values::Duration::from_micros(micros))
@@ -139,21 +125,25 @@ pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
     assert!(wait.as_mut().poll(&mut context).is_ready());
 }
 
-/// The chip's blocks over the models `A`, marked.
+/// The chip's blocks over the models `A`.
 pub(crate) type Marked<'h, 'a, A> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
     'h,
-    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<'a, A, Mark>,
+    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+        'a,
+        A,
+        Unmarked,
+    >,
 >;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
-/// under it, on a marking counter: its result and the record it left.
+/// under it, on the run's counter: its result and the record it left.
 pub(crate) fn marked<A: Answers, T>(
-    log: &mut JournalLog<A, Mark>,
-    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    log: &mut JournalLog<A>,
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(log, memories, |hardware| {
         run(&counter, hardware, &mut record)
@@ -163,12 +153,12 @@ pub(crate) fn marked<A: Answers, T>(
 }
 
 /// The procedure `run` and the vendor's order `vendor`, each on a journal
-/// of its own over the models `make` makes, make the same accesses and
-/// marks in the same order: the procedure's result and its record.
+/// of its own over the models `make` makes, make the same accesses
+/// and ask the same of time in the same order: the procedure's result and its record.
 pub(crate) fn same<A: Answers, T>(
     make: impl Fn() -> A,
-    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>),
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>),
 ) -> (T, PhyRecord) {
     let mut ran = None;
     let difference = compare_runs(
@@ -188,9 +178,9 @@ pub(crate) fn same<A: Answers, T>(
 /// procedure departs from the vendor's order in what the view leaves out.
 pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
     make: impl Fn() -> A,
-    view: impl Fn(&[Entry<Mark>]) -> std::vec::Vec<(EntryIndex, Entry<V>)>,
-    run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>),
+    view: impl Fn(&[Entry<Unmarked>]) -> std::vec::Vec<(EntryIndex, Entry<V>)>,
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>),
 ) -> (T, PhyRecord) {
     let mut ran = None;
     let difference = compare_runs_by(
@@ -212,7 +202,7 @@ pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
 pub(crate) fn vendor_force<A: Answers>(
-    counter: &Marking<'_, A>,
+    counter: &RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     selector: Selector,
     path: PbusPath,
@@ -229,7 +219,7 @@ pub(crate) fn vendor_force<A: Answers>(
 /// PBUS's work mode, with its pulse when the mode's write asks for it.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_work_mode`).
-pub(crate) fn work_mode<A: Answers>(counter: &Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+pub(crate) fn work_mode<A: Answers>(counter: &RunCounter<'_, A>, hardware: &mut Marked<'_, '_, A>) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, pbus};
     if oer_soc_espressif_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(hardware)) {
         settle(counter, 1);

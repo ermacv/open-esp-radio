@@ -71,7 +71,11 @@ fn ready() -> PhyDevices<AsWritten> {
 /// state: its answer, and the state after it.
 fn over<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+    run: impl AsyncFnOnce(
+        &oer_portable_machine_model::JournalLog<A>,
+        &mut Hardware<'_, '_, A>,
+        &mut PhyState,
+    ) -> T,
 ) -> (T, PhyState) {
     over_on(PhyConfig::production(), log, run)
 }
@@ -80,11 +84,15 @@ fn over<A: Answers, T>(
 fn over_on<A: Answers, T>(
     config: PhyConfig,
     log: &mut JournalLog<A>,
-    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+    run: impl AsyncFnOnce(
+        &oer_portable_machine_model::JournalLog<A>,
+        &mut Hardware<'_, '_, A>,
+        &mut PhyState,
+    ) -> T,
 ) -> (T, PhyState) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let mut state = PhyState::new(config);
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
@@ -119,7 +127,7 @@ fn program_of<A: Answers>(
 /// One of the TX capacitance's two transactions, `byte` written when it
 /// is some, read when none.
 fn tx_cap<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     byte: Option<u8>,
@@ -157,7 +165,7 @@ fn tx_cap<A: Answers>(
 /// answered, the BBPLL calibration's disable, the pair's release, the DC
 /// memory's clear and the AGC's enable.
 async fn vendor_order<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     depth: ForceTxRxDepth,
@@ -663,7 +671,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let counter = super::Stepping(log.time());
+        let counter = log;
         let started = oer_portable_time_contracts_clock::Clock::now(&counter).as_micros();
         let answer = channel::<_, _, _>(
             &counter,

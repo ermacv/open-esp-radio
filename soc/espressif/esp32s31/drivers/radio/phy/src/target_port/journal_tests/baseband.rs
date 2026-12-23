@@ -98,7 +98,7 @@ fn program_recorded<A: Answers>(
 fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Result<(), PhyFault> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         crate::target_port::baseband::baseband::<_, _, _>(
             &timer,
@@ -117,7 +117,7 @@ fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Resu
 /// enable, the channel, the idle mode, the I2C TX rate and the TX power
 /// tracking (SOURCE: libphy `phy_bb_init`).
 fn vendor_order<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), PhyFault> {
@@ -150,11 +150,15 @@ fn vendor_order<A: Answers>(
 /// state.
 fn over<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+    run: impl AsyncFnOnce(
+        &oer_portable_machine_model::JournalLog<A>,
+        &mut Hardware<'_, '_, A>,
+        &mut PhyState,
+    ) -> T,
 ) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
@@ -187,11 +191,12 @@ type Place = (
 /// The places of `writes`' accesses on a journal of its own.
 fn places_of<A: Answers>(
     make: impl FnOnce() -> A,
-    writes: impl FnOnce(&mut Hardware<'_, '_, A>),
+    writes: impl FnOnce(&JournalLog<A>, &mut Hardware<'_, '_, A>),
 ) -> std::vec::Vec<Place> {
     let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
-    with_sensed_hardware(&log, memories, writes).expect("each memory holds its block's window");
+    with_sensed_hardware(&log, memories, |hardware| writes(&log, hardware))
+        .expect("each memory holds its block's window");
     log.accesses()
         .iter()
         .map(|access| {
@@ -206,7 +211,7 @@ fn places_of<A: Answers>(
 
 /// The forced gain's take-down's places.
 fn gain_disable() -> std::vec::Vec<Place> {
-    places_of(models, |hardware| {
+    places_of(models, |_, hardware| {
         oer_soc_espressif_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             hardware,
             oer_soc_espressif_esp32s31_hal::types::PhyForcedDigitalGain::Disabled,
@@ -218,7 +223,7 @@ fn gain_disable() -> std::vec::Vec<Place> {
 
 /// The calibration mode's take-down's places.
 fn idle() -> std::vec::Vec<Place> {
-    places_of(models, |hardware| {
+    places_of(models, |_, hardware| {
         oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             hardware,
             oer_soc_espressif_esp32s31_hal::types::BasebandMode::Idle,
@@ -228,7 +233,9 @@ fn idle() -> std::vec::Vec<Place> {
 
 /// The AGC's enable's places.
 fn agc_enable() -> std::vec::Vec<Place> {
-    places_of(models, |hardware| crate::hardware::enable_phy_agc(hardware))
+    places_of(models, |_, hardware| {
+        crate::hardware::enable_phy_agc(hardware)
+    })
 }
 
 /// The program over `make`'s models: its answer and the places of its
@@ -386,7 +393,7 @@ fn the_core_s_take_down_follows_the_program_s() {
     let make = stuck_in_the_channel;
     let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
-    let timer = super::Stepping(log.time());
+    let timer = &log;
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let answer = crate::target_port::baseband::baseband::<_, _, _>(
@@ -413,11 +420,8 @@ fn the_core_s_take_down_follows_the_program_s() {
             )
         })
         .collect();
-    let take_down = places_of(make, |hardware| {
-        crate::target_port::owner::take_down_phy_registers::<_>(
-            &super::Stepping(&oer_portable_time_model::VirtualCounter::new(0, 1)),
-            hardware,
-        );
+    let take_down = places_of(make, |log, hardware| {
+        crate::target_port::owner::take_down_phy_registers::<_>(log, hardware);
     });
     let tail = [idle(), take_down].concat();
     assert!(ends_with(&places, &tail));
@@ -682,7 +686,7 @@ fn bluetooth_gain_last(
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     let _answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         crate::target_port::bluetooth::bluetooth_tx_gain_init::<_, _>(

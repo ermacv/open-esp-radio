@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use std::vec::Vec;
 
-use super::{Devices, Stepping, registration::models_of, run};
+use super::{Devices, registration::models_of, run};
 use crate::channel::{ChannelRequest, REGISTRATION_CHANNEL};
 use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
@@ -34,16 +34,16 @@ type Guard<'p, 'a, 'l> = Phy<'p, 'a, Timer<'l>, Placement<'l>>;
 type Open<'g, 'a, 'l> = RfOpen<'g, 'a, Timer<'l>, Placement<'l>>;
 type Closed<'g, 'a, 'l> = RfClosed<'g, 'a, Timer<'l>, Placement<'l>>;
 
-/// [`Stepping`], whose waits on the timer end at once or, stalled, never:
+/// The journal's timer, whose waits end at once or, stalled, never:
 /// what an operation let go in the middle waits on.
 struct Timer<'l> {
-    stepping: Stepping<'l>,
+    log: &'l JournalLog<Devices>,
     stalled: Cell<bool>,
 }
 
 impl oer_portable_time_contracts_clock::Clock for Timer<'_> {
     fn now(&self) -> Instant {
-        self.stepping.now()
+        self.log.now()
     }
 }
 
@@ -52,16 +52,19 @@ impl oer_portable_time_contracts_clock::Timer for Timer<'_> {
         if self.stalled.get() {
             core::future::pending::<()>().await;
         }
-        self.stepping.wait_until(at).await;
+        self.log.wait_until(at).await;
     }
 }
 
 impl oer_portable_time_contracts_settle::SettleCounter for Timer<'_> {
+    fn begin(&self, ask: oer_portable_time_contracts_settle::Ask) -> u32 {
+        self.log.begin(ask)
+    }
     fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
-        self.stepping.cycles(limit)
+        self.log.cycles(limit)
     }
     fn sample(&self) -> u32 {
-        self.stepping.sample()
+        self.log.sample()
     }
 }
 
@@ -88,7 +91,7 @@ fn over<R>(
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     let timer = Timer {
-        stepping: Stepping(log.time()),
+        log,
         stalled: Cell::new(false),
     };
     with_phy_module(log, memories, |module, mut sensor| {

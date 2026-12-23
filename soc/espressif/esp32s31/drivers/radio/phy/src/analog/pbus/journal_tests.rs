@@ -4,8 +4,7 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
-use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs};
-use oer_portable_time_model::VirtualCounter;
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx;
@@ -29,7 +28,7 @@ use super::{
 };
 use crate::{
     fault::PhyFault,
-    journal_runs::{Mark, Marking, poll, settle},
+    journal_runs::{RunCounter, poll, settle},
     record::{PhyRecord, Transaction, WaitSite},
 };
 
@@ -64,28 +63,30 @@ fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
 /// sample: what it returned and the microseconds the counter moved.
 fn timed<T>(
     log: &mut JournalLog<Devices>,
-    body: impl FnOnce(&VirtualCounter, &mut Hardware<'_, '_, oer_portable_machine_model::Unmarked>) -> T,
+    body: impl FnOnce(
+        &JournalLog<Devices>,
+        &mut Hardware<'_, '_, oer_portable_machine_model::Unmarked>,
+    ) -> T,
 ) -> (T, u32) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = log.time();
-    let result = with_sensed_hardware(log, memories, |hardware| body(counter, hardware))
+    let result = with_sensed_hardware(log, memories, |hardware| body(log, hardware))
         .expect("each memory holds its block's window");
-    (result, counter.now())
+    (result, log.time().now())
 }
 
 /// `body` over the chip's blocks on `log`, its settles marked.
 fn marked<T>(
-    log: &mut JournalLog<Devices, Mark>,
+    log: &mut JournalLog<Devices>,
     body: impl FnOnce(
-        &Marking<'_, Devices>,
-        &JournalLog<Devices, Mark>,
-        &mut Hardware<'_, '_, Mark>,
+        &RunCounter<'_, Devices>,
+        &JournalLog<Devices>,
+        &mut Hardware<'_, '_, Unmarked>,
     ) -> T,
 ) -> T {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let counter = Marking::new(log);
+    let counter = RunCounter::new(log);
     with_sensed_hardware(log, memories, |hardware| body(&counter, log, hardware))
         .expect("each memory holds its block's window")
 }
@@ -156,9 +157,9 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
 /// tests each in its 20 µs observation, the work mode, and with the Wi-Fi
 /// baseband enabled the pulse between its 1 µs and 2 µs delays.
 fn the_rom_s_clear(
-    counter: &Marking<'_, Devices>,
-    log: &JournalLog<Devices, Mark>,
-    hardware: &mut Hardware<'_, '_, Mark>,
+    counter: &RunCounter<'_, Devices>,
+    log: &JournalLog<Devices>,
+    hardware: &mut Hardware<'_, '_, Unmarked>,
     baseband: WifiBaseband,
 ) {
     use PbusPath::{First, Second};
@@ -562,7 +563,7 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
     // stores whole, without a read, the six words cold `phy_set_pbus_mem`
     // packed: group 2k in word k's low half, 2k + 1 in its high half, each
     // its first then its last entry. The policy's images are those words.
-    let mut log = JournalLog::marked(devices(
+    let mut log = JournalLog::new(devices(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
     ));

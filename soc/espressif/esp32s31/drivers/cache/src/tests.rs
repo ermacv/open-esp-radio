@@ -5,8 +5,6 @@ use std::{
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };

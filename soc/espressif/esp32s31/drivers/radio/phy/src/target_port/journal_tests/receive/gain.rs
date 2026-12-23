@@ -209,7 +209,7 @@ type Run = Result<(), ()>;
 /// The vendor's force tests of `forces` in order, ending at the first
 /// that runs out.
 fn forced<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> Run {
@@ -222,7 +222,7 @@ fn forced<A: Answers>(
 /// The vendor's force tests of `forces` in order, each made whatever the
 /// others did, as a take-down makes them: whether all ended.
 fn forced_each<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> Run {
@@ -236,7 +236,7 @@ fn forced_each<A: Answers>(
 /// The shared calibration's enable written `value`, its bus waits 20 µs
 /// each, ours; one that runs out is counted.
 fn shared_field<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     value: u8,
 ) -> Run {
@@ -260,7 +260,10 @@ fn shared_field<A: Answers>(
 /// three accumulators when ready, the disable.
 ///
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_dc_iq_est`).
-fn estimate<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) -> Run {
+fn estimate<A: Answers>(
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Marked<'_, '_, A>,
+) -> Run {
     use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator;
     vendor_enable(counter, hardware, 0x800);
     let mut ready = false;
@@ -287,7 +290,7 @@ fn estimate<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_
 ///
 /// SOURCE: ROM_REV0_PHY_RX_DCO (`phy_rxdc_est_min` over `phy_dc_iq_est`).
 fn minimum<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     estimates: u32,
 ) -> Run {
@@ -306,7 +309,7 @@ fn minimum<A: Answers>(
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE
 /// (`phy_pbus_rx_dco_cal_1step_new`).
 fn search<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     path: PbusPath,
     levels: &[Option<u16>],
@@ -346,7 +349,7 @@ fn search<A: Answers>(
 /// A gain's set-up: the codes unset at the first paths, the baseband's
 /// second paths, the gain's three force tests.
 fn gain<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     value: u16,
 ) -> Run {
@@ -370,7 +373,7 @@ fn gain<A: Answers>(
 /// microsecond between, the count ours), the debug mode, the paths on,
 /// both clocks on; ending at its first fault.
 fn bank_set_up<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::{
@@ -412,7 +415,7 @@ fn bank_set_up<A: Answers>(
 /// A bank's calibration take-down, `phy_rxdc_cal_clear`'s: both clocks
 /// off, the paths off (each), the work mode, the registers back.
 fn bank_take_down<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::{
@@ -432,7 +435,7 @@ fn bank_take_down<A: Answers>(
 /// set, its enable off around its eleven gains (each with its mixer and
 /// its baseband search), on again whatever they did.
 fn shared_bank<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
@@ -463,7 +466,7 @@ fn shared_bank<A: Answers>(
 /// The Wi-Fi bank's calibration: its first gain, the five fine searches,
 /// its seven other gains.
 fn wifi_bank<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
@@ -502,7 +505,7 @@ const LEVELS: [Option<u16>; 2] = [Some(0), Some(0x20)];
 /// Both banks' calibrations, the shared bank first, each inside its set-up
 /// and take-down, ending at the first fault.
 fn calibrate<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
@@ -529,7 +532,7 @@ fn calibrate<A: Answers>(
 /// mode, the paths on, both clocks on, every entry (`dc` and `index_dc`
 /// its DC pairs), both clocks off, the paths on again, the work mode.
 fn publish<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     entries: impl Iterator<Item = (u8, u16, u32, u8)>,
     dc: [u16; 2],
@@ -569,7 +572,7 @@ fn publish<A: Answers>(
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
 fn vendor<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     receiver: Receiver,
     tables: [[u16; 2]; 2],
@@ -597,7 +600,7 @@ fn vendor<A: Answers>(
 /// The procedure over `tables` with `parameters`: its result, the tables it
 /// left and its record.
 fn procedure<A: Answers>(
-    counter: &runs::Marking<'_, A>,
+    counter: &runs::RunCounter<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     record: &mut PhyRecord,
     parameters: PhyRxGainInitParameters,
@@ -855,7 +858,7 @@ fn alone(
     PhyRecord,
     std::vec::Vec<Published>,
 ) {
-    let mut log = JournalLog::marked(devices);
+    let mut log = JournalLog::new(devices);
     let ((result, left), record) = marked(&mut log, |counter, hardware, record| {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });
@@ -1132,7 +1135,7 @@ fn the_rx_gain_spins_within_its_bound() {
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
         oer_portable_time_values::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
     )));
-    let mut log = JournalLog::marked(devices);
+    let mut log = JournalLog::new(devices);
     let ((result, _), _) = marked(&mut log, |counter, hardware, record| {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });

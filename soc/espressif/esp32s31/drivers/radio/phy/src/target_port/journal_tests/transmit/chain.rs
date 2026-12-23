@@ -28,14 +28,14 @@ use crate::tx::{
 fn on<A: Answers, R>(
     log: &mut JournalLog<A>,
     run: impl FnOnce(
-        &crate::target_port::journal_tests::Stepping<'_>,
+        &oer_portable_machine_model::JournalLog<A>,
         &mut Hardware<'_, '_, A>,
         &mut PhyRecord,
     ) -> R,
 ) -> (R, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = crate::target_port::journal_tests::Stepping(log.time());
+    let timer = log;
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(log, memories, |hardware| run(&timer, hardware, &mut record))
         .expect("each memory holds its block's window");
@@ -46,7 +46,7 @@ fn on<A: Answers, R>(
 /// `results`, what each found handed to the next by hand; the first fault
 /// ends the run with the step it names.
 fn one_by_one<A: Answers>(
-    timer: &crate::target_port::journal_tests::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     results: &mut TxResults,
     record: &mut PhyRecord,

@@ -129,11 +129,15 @@ fn models(sar2: Sar2) -> Devices {
 /// cold acquisition takes it), from a new state, which it is lent; the state after it with its answer.
 fn over<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl AsyncFnOnce(&super::Stepping<'_>, &mut Hardware<'_, '_, A>, &mut PhyState) -> T,
+    run: impl AsyncFnOnce(
+        &oer_portable_machine_model::JournalLog<A>,
+        &mut Hardware<'_, '_, A>,
+        &mut PhyState,
+    ) -> T,
 ) -> (T, PhyState) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
-    let timer = super::Stepping(log.time());
+    let timer = log;
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
@@ -154,7 +158,7 @@ fn procedure<A: Answers>(log: &mut JournalLog<A>) -> (Result<(), PhyFault>, PhyS
 /// clocks and power, the BBPLL calibration, the bias registers, the analog
 /// supply, 10 µs, the clear. The clear's answer.
 async fn vendor_until_clear<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
@@ -178,7 +182,7 @@ async fn vendor_until_clear<A: Answers>(
 /// end's update, the crystal duty, the channel frequency. The results the
 /// vendor keeps: the parameters and the three duties.
 async fn vendor_from_clear<A: Answers>(
-    timer: &super::Stepping<'_>,
+    timer: &oer_portable_machine_model::JournalLog<A>,
     hardware: &mut Hardware<'_, '_, A>,
     record: &mut PhyRecord,
 ) -> Result<ColdResults, PhyFault> {
