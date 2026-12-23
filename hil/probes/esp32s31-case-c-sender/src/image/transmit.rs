@@ -796,6 +796,88 @@ impl<'id> Sender<'_, 'id> {
         sent
     }
 
+    /// `request`'s sealed frames (a trial's), one after another, the key in
+    /// entry zero: to the peer, or to the broadcast address as an access
+    /// point's group frames under key ID 1.
+    pub(super) async fn sealed(
+        &mut self,
+        access: &mut RadioAccess,
+        timer: &(impl Timer + SettleCounter),
+        (peer, station): ([u8; 6], [u8; 6]),
+        request: service::Sealed,
+        sequence: &mut u16,
+    ) -> Result<service::KindEnds, Failure> {
+        install_key(access, peer)?;
+        let (addresses, response) = match request.kind {
+            service::KeyKind::Pairwise => (
+                Addresses {
+                    receiver: peer,
+                    transmitter: station,
+                    bssid: peer,
+                },
+                TxResponse::Ack,
+            ),
+            service::KeyKind::Group => (
+                Addresses {
+                    receiver: [0xff; 6],
+                    transmitter: station,
+                    bssid: station,
+                },
+                TxResponse::None,
+            ),
+        };
+        let mut ends = service::KindEnds::default();
+        let mut failed = None;
+        for frame in 0..request.frames {
+            let data = Data {
+                addresses,
+                length: request.length.into(),
+                sequence: super::next(sequence),
+                rate: Rate::Ofdm6M,
+            };
+            let mut header = data_header(&data, Cipher::Ccmp128);
+            let mut ccmp = ccmp_header(u64::from(frame).saturating_add(1));
+            if let service::KeyKind::Group = request.kind {
+                // From DS; the key ID's bits (12.5.3.2).
+                header[1] |= 0x02;
+                ccmp[3] |= 0x40;
+            }
+            let ended = self
+                .send(
+                    access,
+                    timer,
+                    Frame {
+                        number: 0,
+                        length: data.length.saturating_add(CCMP_HEADER),
+                        cipher: Cipher::Ccmp128,
+                        plan: Plan {
+                            rate: data.rate,
+                            response,
+                        },
+                        keep: Keep::Never,
+                        bytes: Compared::No,
+                    },
+                    |offset| match offset.checked_sub(header.len()) {
+                        None => header.get(offset).copied().unwrap_or(0),
+                        Some(at) => ccmp
+                            .get(at)
+                            .copied()
+                            .unwrap_or(offset.wrapping_sub(CCMP_HEADER) as u8),
+                    },
+                )
+                .await;
+            match ended {
+                Ok(ended) => count(&mut ends, ended),
+                Err(failure) => {
+                    failed = Some(failure);
+                    break;
+                }
+            }
+        }
+        remove_key(access);
+        failed.map_or(Ok(ends), Err)
+    }
+
     /// The keyed check's frames, the key installed.
     async fn keyed_frames(
         &mut self,

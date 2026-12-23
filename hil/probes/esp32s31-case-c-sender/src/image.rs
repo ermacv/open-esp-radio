@@ -441,11 +441,25 @@ pub(crate) enum Answer {
     Streamed(service::Streamed),
     QueueBank(service::QueueBank),
     QueueRan(service::QueueRan),
+    SealedSent(service::SealedSent),
+    BeaconRan(service::BeaconRan),
 }
 
 impl From<service::QueueBank> for Answer {
     fn from(answer: service::QueueBank) -> Self {
         Self::QueueBank(answer)
+    }
+}
+
+impl From<service::SealedSent> for Answer {
+    fn from(answer: service::SealedSent) -> Self {
+        Self::SealedSent(answer)
+    }
+}
+
+impl From<service::BeaconRan> for Answer {
+    fn from(answer: service::BeaconRan) -> Self {
+        Self::BeaconRan(answer)
     }
 }
 
@@ -553,6 +567,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueBank(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
+            Self::SealedSent(answer) => frame.write(answer),
+            Self::BeaconRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -845,6 +861,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         }),
         SenderCommand::QueueWords(_) => answer(identity, || service::QueueBank::Refused(refusal)),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
+        SenderCommand::Sealed(_) => answer(identity, || service::SealedSent::Refused(refusal)),
+        SenderCommand::BeaconRun(_) => answer(identity, || service::BeaconRan::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
         }
@@ -1135,6 +1153,45 @@ async fn serving<'e, 'id>(
                         Err(_) => service::QueueBank::Refused(Refusal::NoSuchQueue),
                     }
                 })
+            }
+            SenderCommand::Sealed(request) => {
+                let Some(peer) = receiver else {
+                    inbox = answer(id, || service::SealedSent::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                let sent = apart!(sender.sealed(
+                    run.access(),
+                    timer,
+                    (peer, station),
+                    request,
+                    &mut sequence,
+                ));
+                inbox = answer(id, || match sent {
+                    Ok(ends) => service::SealedSent::Sent(ends),
+                    Err((phase, index)) => {
+                        service::SealedSent::Failed(service::Failure { phase, index })
+                    }
+                });
+            }
+            SenderCommand::BeaconRun(request) => {
+                let Ok(queue) = oer_portable_values_bounded::Index::new(usize::from(request.queue))
+                else {
+                    inbox = answer(id, || service::BeaconRan::Refused(Refusal::NoSuchQueue));
+                    continue;
+                };
+                let ran = apart!(frames.beacons(
+                    run.access(),
+                    timer,
+                    sender.powers(),
+                    (ap, &request, queue),
+                ));
+                inbox = answer(id, || match &ran {
+                    Ok(ran) => ran.clone(),
+                    Err((phase, index)) => service::BeaconRan::Failed(service::Failure {
+                        phase: *phase,
+                        index: *index,
+                    }),
+                });
             }
             SenderCommand::QueueRun(request) => {
                 let lanes = match crate::lanes::lanes(&request) {

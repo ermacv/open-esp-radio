@@ -411,7 +411,7 @@ pub(crate) fn micros_between(
 /// The station's receive policy under which a frame addressed to the
 /// station is taken and acknowledged whatever its BSSID: the HAL's scan
 /// transition with the broadcast BSSID.
-fn station_policy(access: &mut RadioAccess) {
+pub(crate) fn station_policy(access: &mut RadioAccess) {
     let broadcast = [0xff; 6];
     access
         .wifi_mac_hal()

@@ -452,6 +452,7 @@ impl Blocks {
         at: Index<4>,
         head: DmaRef<WifiTxDmaDescriptor>,
         powers: &MacTxPowerTable,
+        interface: MacInterface,
     ) {
         let power = powers.at(RATE.power_entry());
         let high = &mut self.high;
@@ -524,8 +525,10 @@ impl Blocks {
         high.modify_tx_queues_7_4_config(at, |w| {
             w.set_aifsn(U32::field::<0>(u32::from(lane.aifsn.get())))
                 .set_contention_window(U32::field::<0>(u32::from(lane.backoff.get())))
-                // The station's.
-                .set_interface(U32::constant::<0>());
+                .set_interface(match interface {
+                    MacInterface::AccessPoint => U32::constant::<1>(),
+                    _ => U32::constant::<0>(),
+                });
         });
         high.modify_tx_queues_7_4_protection(at, |w| {
             w.clear_software_cts().clear_software_rts();
@@ -549,6 +552,7 @@ fn program(
     lane: &Lane,
     psdu: oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPsdu<OCTETS>,
     powers: &MacTxPowerTable,
+    interface: MacInterface,
 ) -> MacTxProgram {
     let power = powers.at(RATE.power_entry());
     MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
@@ -569,10 +573,46 @@ fn program(
             priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
             aifsn: MacAifsn::slots(lane.aifsn),
             backoff: MacBackoff::slots(lane.backoff),
-            interface: MacInterface::Station,
+            interface,
             key: MacTxKey::entry(MacKeyEntryIndex::ZERO),
         },
     }))
+}
+
+/// A trial's beacon of `bssid` marked `mark` (IEEE Std 802.11-2020, 9.3.3.2):
+/// the caller's value in its Timestamp, an interval of 100 TU, the probes'
+/// SSID, 6 Mb/s, and a Vendor Specific element of the mark repeated.
+fn beacon(bssid: [u8; 6], mark: u16) -> [u8; OCTETS] {
+    let ssid = service::PROBE_SSID;
+    let mark_octets = mark.to_le_bytes();
+    let [low, high] = mark.wrapping_shl(4).to_le_bytes();
+    let rates = 38 + ssid.len();
+    core::array::from_fn(|at| match at {
+        0 => 0x80,
+        4..=9 => 0xff,
+        10..=15 => bssid.get(at.wrapping_sub(10)).copied().unwrap_or(0),
+        16..=21 => bssid.get(at.wrapping_sub(16)).copied().unwrap_or(0),
+        22 => low,
+        23 => high,
+        24..=31 => service::caller_stamp(mark)
+            .to_le_bytes()
+            .get(at.wrapping_sub(24))
+            .copied()
+            .unwrap_or(0),
+        32 => 100,
+        34 => 1,
+        37 => u8::try_from(ssid.len()).unwrap_or(0),
+        _ if at >= 38 && at < rates => ssid.get(at.wrapping_sub(38)).copied().unwrap_or(0),
+        _ if at == rates || at == rates + 1 => 1,
+        _ if at == rates + 2 => 0x8c,
+        _ if at == rates + 3 => 221,
+        _ if at == rates + 4 => u8::try_from(OCTETS.wrapping_sub(rates + 5)).unwrap_or(0),
+        _ if at >= service::BEACON_MARK_AT => mark_octets
+            .get(at.wrapping_sub(service::BEACON_MARK_AT) % 2)
+            .copied()
+            .unwrap_or(0),
+        _ => 0,
+    })
 }
 
 /// The words of `queue` and the shared ones, read as they lie.
@@ -618,13 +658,14 @@ impl Frames {
         blocks: &mut Blocks,
         access: &mut RadioAccess,
         running: &Running,
-        frame: &ProbeRequest,
+        frame: impl Fn(usize) -> u8,
         powers: &MacTxPowerTable,
+        interface: MacInterface,
     ) {
         let buffer = running.buffer;
         let psdu = self.installation.lay(buffer, TxMic::None, |mpdu| {
             for (offset, cell) in mpdu.iter_mut().enumerate() {
-                *cell = frame.octet(offset);
+                *cell = frame(offset);
             }
             Length::constant::<OCTETS>()
         });
@@ -635,10 +676,107 @@ impl Frames {
             Bank::Low(queue, _) => access.wifi_mac_hal().start_chain_tx(
                 queue,
                 head,
-                program(&running.lane, psdu, powers),
+                program(&running.lane, psdu, powers, interface),
             ),
-            Bank::High(at) => blocks.start_high(&running.lane, at, head, powers),
+            Bank::High(at) => blocks.start_high(&running.lane, at, head, powers, interface),
         }
+    }
+
+    /// The beacons `request` asks (a trial's): each published with the
+    /// caller's value in its Timestamp, its end awaited, its times read of
+    /// interface one's TSF.
+    pub(super) async fn beacons(
+        &mut self,
+        access: &mut RadioAccess,
+        timer: &(impl Timer + SettleCounter),
+        powers: &MacTxPowerTable,
+        (bssid, request, queue): ([u8; 6], &service::BeaconRun, Index<8>),
+    ) -> Result<service::BeaconRan, Failure> {
+        let mut blocks = Blocks::open();
+        let running = Running {
+            lane: Lane {
+                queue,
+                aifsn: oer_portable_values_bounded::bits::U8::constant::<2>(),
+                backoff: U16::constant::<0>(),
+            },
+            buffer: Index::constant::<0>(),
+            ends: LaneEnds::default(),
+            ended: None,
+        };
+        access.wifi_mac_hal().reset_and_start_access_point_tsf();
+        let mut sent = heapless::Vec::new();
+        for repeat in 0..request.repeats {
+            let mark = request.mark.wrapping_add(repeat.into());
+            let frame = beacon(bssid, mark);
+            let tsf = |access: &mut RadioAccess| access.wifi_mac_hal().access_point_tsf() as u32;
+            let _stale = blocks.interrupt();
+            if let service::Medium::Busy(_) = request.medium {
+                blocks.channel(Channel::Held);
+            }
+            let before = tsf(access);
+            self.publish(
+                &mut blocks,
+                access,
+                &running,
+                |at| frame.get(at).copied().unwrap_or(0),
+                powers,
+                MacInterface::AccessPoint,
+            );
+            let published = tsf(access);
+            if let service::Medium::Busy(micros) = request.medium {
+                wait_micros(timer, micros.into()).await;
+                blocks.channel(Channel::Released);
+            }
+            let released = tsf(access);
+            let bound = timer
+                .now()
+                .checked_add(Duration::from_micros(BOUND_MICROS))
+                .ok_or((PHASE, 7))?;
+            let end = loop {
+                match blocks.risen(queue) {
+                    Risen::Completion => {
+                        blocks.disable(queue);
+                        blocks.acknowledge(queue);
+                        break 1;
+                    }
+                    Risen::Collision => {
+                        let _stopped = blocks.stop(queue, timer);
+                        break 2;
+                    }
+                    Risen::Timeout => {
+                        let _stopped = blocks.stop(queue, timer);
+                        break 3;
+                    }
+                    Risen::Nothing if timer.now() >= bound => {
+                        let _stopped = blocks.stop(queue, timer);
+                        break 4;
+                    }
+                    Risen::Nothing => wait_micros(timer, POLL_MICROS).await,
+                }
+            };
+            let ended = tsf(access);
+            let kept = self
+                .installation
+                .bytes(running.buffer)
+                .mpdu
+                .iter()
+                .skip(24)
+                .zip(service::caller_stamp(mark).to_le_bytes())
+                .filter(|(is, was)| **is == *was)
+                .count();
+            let _full = sent.push(service::BeaconSent {
+                before,
+                published,
+                released,
+                ended,
+                end,
+                kept: u8::try_from(kept).unwrap_or(u8::MAX),
+            });
+            // Apart, and at no fixed phase of the receiver's.
+            wait_micros(timer, 3_300).await;
+        }
+        access.wifi_mac_hal().stop_access_point_tsf();
+        Ok(service::BeaconRan::Ran(sent))
     }
 
     /// The run `request` asks, its lanes `lanes`: each repeat's frames
@@ -678,7 +816,17 @@ impl Frames {
             };
             let lane_first = repeat % 2 == 0;
             match &against {
-                None => self.publish(&mut blocks, access, &lane, &frame(&lane), powers),
+                None => {
+                    let frame = frame(&lane);
+                    self.publish(
+                        &mut blocks,
+                        access,
+                        &lane,
+                        |at| frame.octet(at),
+                        powers,
+                        MacInterface::Station,
+                    );
+                }
                 Some(against) => {
                     blocks.channel(Channel::Held);
                     let (one, other) = if lane_first {
@@ -686,8 +834,17 @@ impl Frames {
                     } else {
                         (against, &lane)
                     };
-                    self.publish(&mut blocks, access, one, &frame(one), powers);
-                    self.publish(&mut blocks, access, other, &frame(other), powers);
+                    for running in [one, other] {
+                        let frame = frame(running);
+                        self.publish(
+                            &mut blocks,
+                            access,
+                            running,
+                            |at| frame.octet(at),
+                            powers,
+                            MacInterface::Station,
+                        );
+                    }
                     blocks.channel(Channel::Released);
                 }
             }
