@@ -354,7 +354,7 @@ fn an_arm_orders_the_start_before_the_enable() {
                     }
                     _ => None,
                 })
-                .last()
+                .next_back()
         })
         .collect();
     // The disarm, the start, the enable, and nothing after the last fence.
