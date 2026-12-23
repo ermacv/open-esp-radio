@@ -139,6 +139,14 @@ there; each stays on its hart.
 
 The counts run on: a reader takes a window's two ends and their difference.
 
+## What an image depends on
+
+An example and a HIL image are built on it alike: a HIL image takes the same entry and
+drivers, and adds the features it needs, explicit settings and its services' handlers. An
+image on the entry depends on nothing the entry places (the composition, the platform, the
+interrupt table) beside it, which the layer tests check. A probe selects its entries,
+levels and tasks through the composition itself.
+
 ## Limits
 
 The application runs on hart 0. The AES engine runs the accelerator in

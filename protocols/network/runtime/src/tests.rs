@@ -624,6 +624,31 @@ fn run_tasks<T, U>(
     panic!("{POLLS} passes without an end: a task spins");
 }
 
+/// Turns of a service driven by hand, for one thing the test waits for: past
+/// [`Self::MANY`] the test fails, and says what did not come.
+struct Awaited {
+    what: &'static str,
+    turns: usize,
+}
+
+impl Awaited {
+    const MANY: usize = 1000;
+
+    const fn new(what: &'static str) -> Self {
+        Self { what, turns: 0 }
+    }
+
+    fn turn(&mut self) {
+        self.turns += 1;
+        assert!(
+            self.turns <= Self::MANY,
+            "no {} in {} turns",
+            self.what,
+            Self::MANY
+        );
+    }
+}
+
 /// A service's task: drive it, then hand every owner on.
 async fn serve<'n, B: 'n>(
     mut service: TestService<'n, B>,
@@ -1447,10 +1472,12 @@ fn blocks_by_hand<'n, B: 'n, R: Future>(
     let mut blocks = Vec::new();
     for _ in 0..count {
         let mut reserve = pin!(socket.reserve());
+        let mut awaited = Awaited::new("block");
         blocks.push(loop {
             if let Poll::Ready(block) = reserve.as_mut().poll(cx) {
                 break block.unwrap();
             }
+            awaited.turn();
             assert!(run.as_mut().poll(cx).is_pending());
         });
     }
@@ -2578,10 +2605,12 @@ fn a_cancelled_run_closes_no_lane() {
             let mut run = pin!(service.run(clock, &mut events));
             let mut reserve = pin!(other.reserve());
             let cx = &mut Context::from_waker(Waker::noop());
+            let mut awaited = Awaited::new("block");
             loop {
                 if let Poll::Ready(block) = reserve.as_mut().poll(cx) {
                     break block.unwrap();
                 }
+                awaited.turn();
                 assert!(run.as_mut().poll(cx).is_pending());
             }
         };
@@ -2689,7 +2718,9 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
             let mut block = blocks_by_hand(&mut second, &mut run, 1).pop().unwrap();
             block.fill(b"resolved").unwrap();
             let mut resolved = second.send(peer(), block).ok().unwrap();
+            let mut awaited = Awaited::new("end of the first datagram");
             while pin!(resolved.finished()).poll(cx).is_pending() {
+                awaited.turn();
                 assert!(run.as_mut().poll(cx).is_pending());
             }
             assert_eq!(resolved.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
@@ -2710,7 +2741,9 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
             wire.0.borrow_mut().rejections = 1;
             let mut ends = Vec::new();
             for mut observer in observers {
+                let mut awaited = Awaited::new("end of a datagram");
                 while pin!(observer.finished()).poll(cx).is_pending() {
+                    awaited.turn();
                     assert!(run.as_mut().poll(cx).is_pending());
                 }
                 ends.push(observer.take().ok().unwrap());
@@ -3076,7 +3109,9 @@ fn a_cancelled_run_keeps_what_the_port_took() {
             let mut run = pin!(service.run(clock, &mut events));
             let mut blocks = blocks_by_hand(&mut socket, &mut run, 1);
             let mut observer = socket.send(peer(), blocks.pop().unwrap()).ok().unwrap();
+            let mut awaited = Awaited::new("end of the datagram");
             while pin!(observer.finished()).poll(cx).is_pending() {
+                awaited.turn();
                 assert!(run.as_mut().poll(cx).is_pending());
             }
             assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Accepted)));

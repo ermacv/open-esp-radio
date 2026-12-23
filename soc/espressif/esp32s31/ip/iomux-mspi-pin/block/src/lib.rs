@@ -18,6 +18,9 @@ use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, iomux_mspi_pin::IomuxMspiPsramPins};
 
+/// The pads' place in the chip: its instance's base.
+pub type Placed = At<instances::IomuxMspiPin>;
+
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +33,7 @@ const PAD_DRIVE: U32<3> = U32::constant::<2>();
 
 /// The PSRAM's MSPI pads.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramPads<P: Placement = At<instances::IomuxMspiPin>> {
+pub struct PsramPads<P: Placement = Placed> {
     words: IomuxMspiPsramPins<P>,
 }
 

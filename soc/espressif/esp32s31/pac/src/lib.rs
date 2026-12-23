@@ -147,8 +147,9 @@ pub fn take() -> Option<ownership::Partitions> {
     // SAFETY: `TAKEN` lets this run once per boot, so no other claim of
     // these blocks exists; the generated per-hart `disjoint_blocks` checks
     // prove no two blocks of one hart's context list one word, and no other
-    // code of an image accesses a claimed word (the PAC is the only
-    // constructor of a block). A hart-local word is listed once per hart:
+    // code of a product image accesses a claimed word (a second block comes
+    // only of another `assume_owned`, which is `unsafe`: a probe that makes one
+    // answers at its site for each word both reach). A hart-local word is listed once per hart:
     // element `h` of a hart-local part is accessed only on hart `h`, which
     // the HAL's per-hart grant enforces.
     let claims = unsafe { oer_portable_machine_mmio::assume_owned::<ownership::Claims>() };

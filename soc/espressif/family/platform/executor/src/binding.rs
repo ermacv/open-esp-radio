@@ -6,8 +6,6 @@
 //! statics once, with [`bind!`](crate::bind): the storage, the one waker
 //! vtable. The image declares the Embassy time driver and its symbols.
 
-use core::task::RawWakerVTable;
-
 use oer_portable_memory_placement::OnceValue;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
 use oer_soc_espressif_family_interrupt_table::HandlerCell;
@@ -27,7 +25,7 @@ pub trait Binding: Sized + 'static {
     /// The binding's one storage of the port's owned blocks.
     fn storage() -> &'static Storage<Self::Port>;
     /// The binding's one waker vtable.
-    fn waker_vtable() -> &'static RawWakerVTable;
+    fn waker_vtable() -> &'static crate::task::WakerVtable<Self>;
     /// The pend of a level task's line on hart 0, as the chip's controller
     /// gives it.
     type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
@@ -126,14 +124,14 @@ macro_rules! bind {
                 &STORAGE
             }
             #[inline(always)]
-            fn waker_vtable() -> &'static ::core::task::RawWakerVTable {
+            fn waker_vtable() -> &'static $crate::task::WakerVtable<Self> {
                 &WAKER_VTABLE
             }
         }
 
         /// The executor's one waker vtable.
-        static WAKER_VTABLE: ::core::task::RawWakerVTable =
-            $crate::task::waker_vtable::<$binding>();
+        static WAKER_VTABLE: $crate::task::WakerVtable<$binding> =
+            $crate::task::WakerVtable::new();
     };
 }
 

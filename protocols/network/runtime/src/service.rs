@@ -1541,7 +1541,8 @@ impl<
     /// in turn within a group, each block starting after the last one served.
     /// Each block is chosen anew, so how many a socket asked for gives it no
     /// place ahead of another. This comes after all commands, so a socket's
-    /// release gives it no place ahead of another either.
+    /// release gives it no place ahead of another either. It goes on by the
+    /// blocks given, so it ends whatever the pool's counts promise.
     fn give_blocks(&mut self) {
         while self.owner.pool().free() != 0 {
             // Each block from the cursor the last grant moved: sockets of
@@ -1567,7 +1568,9 @@ impl<
             let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
                 break;
             };
-            bound.reserve(self.owner.pool());
+            let Granted::Block = bound.reserve(self.owner.pool()) else {
+                break;
+            };
             self.next_block = index.wrapping_add(1);
         }
     }
@@ -1813,6 +1816,12 @@ impl<
     }
 }
 
+/// Whether a socket got a block it is owed.
+enum Granted {
+    Block,
+    Nothing,
+}
+
 impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const CREDITS: usize, H>
     Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>
 {
@@ -1829,15 +1838,16 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// Grant the open socket one block it is owed, if one is free: only now
     /// does the block count toward the group.
-    fn reserve<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
+    fn reserve<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> Granted {
         let Some(open) = self.open.as_mut().filter(|open| open.reserving != 0) else {
-            return;
+            return Granted::Nothing;
         };
         let Ok(block) = pool.take_as(self.group) else {
-            return;
+            return Granted::Nothing;
         };
         open.reserving = open.reserving.saturating_sub(1);
         self.answer(Answer::Reserved(block));
+        Granted::Block
     }
 
     /// The socket's close ended.

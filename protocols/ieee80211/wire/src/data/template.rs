@@ -5,7 +5,7 @@ use super::{
     MsduHeader, PeerQos, RFC1042_LLC_SNAP_PREFIX,
 };
 use crate::address::{Bssid, OwnAddress};
-use crate::ccmp::CCMP_HEADER_LEN;
+use crate::ccmp::{CCMP_HEADER_LEN, CcmpHeader};
 use crate::frame::{DataDirection, MacHeader, QosAckPolicy, QosControl};
 use crate::qos::WmmUserPriority;
 use crate::security::LinkProtection;
@@ -212,6 +212,22 @@ impl DataHeaderTemplate {
         }
         header
     }
+
+    /// Write `ccmp` over the CCMP header of `mpdu`, which this template began:
+    /// the MPDU goes under another key and keeps the rest, its Sequence Number
+    /// among it. An MPDU of an open link has no CCMP header and stays.
+    pub fn renumber(&self, mpdu: &mut [u8], ccmp: CcmpHeader) {
+        if self.protection == LinkProtection::Open {
+            return;
+        }
+        // The CCMP header lies between the MAC header and LLC/SNAP.
+        let at = self
+            .prefix_len()
+            .saturating_sub(CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN);
+        for (place, octet) in mpdu.iter_mut().skip(at).zip(ccmp.encode()) {
+            *place = octet;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -279,6 +295,35 @@ mod tests {
         (PeerQos::NonQos, LinkProtection::Ccmp),
         (PeerQos::Qos, LinkProtection::Ccmp),
     ];
+
+    /// An MPDU put under another key differs in its CCMP header alone; an open
+    /// link's differs in nothing.
+    #[test]
+    fn a_renumbered_mpdu_differs_in_its_ccmp_header_alone() {
+        use crate::ccmp::{CcmpKeyId, CcmpPacketNumber};
+        let ccmp = CcmpHeader::new(
+            CcmpPacketNumber::new(0x0605_0403_0201).unwrap(),
+            CcmpKeyId::PAIRWISE,
+        );
+        for (peer_qos, protection) in MODES {
+            let template =
+                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+            let before = [0xee; 64];
+            let mut mpdu = before;
+            template.renumber(&mut mpdu, ccmp);
+            let at = match (peer_qos, protection) {
+                (_, LinkProtection::Open) => {
+                    assert_eq!(mpdu, before);
+                    continue;
+                }
+                (PeerQos::NonQos, LinkProtection::Ccmp) => 24,
+                (PeerQos::Qos, LinkProtection::Ccmp) => 26,
+            };
+            assert_eq!(mpdu[at..at + 8], ccmp.encode());
+            assert_eq!(mpdu[..at], before[..at]);
+            assert_eq!(mpdu[at + 8..], before[at + 8..]);
+        }
+    }
 
     #[test]
     fn a_template_names_its_bssid_and_its_source() {

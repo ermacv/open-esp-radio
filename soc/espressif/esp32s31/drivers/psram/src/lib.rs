@@ -21,8 +21,9 @@
 //!    density read and compared with the profile's size;
 //! 6. the cache's octal DDR access;
 //! 7. the size mapped from the PSRAM's first page into the MMU's window
-//!    ([`mmu::map`](oer_soc_espressif_family_boot::mmu::map)), the window's data
-//!    cache lines dropped;
+//!    ([`mmu::map`](oer_soc_espressif_family_boot::mmu::map)), its memory
+//!    given to the data cache's engine, which drops its lines and gives it
+//!    back;
 //! 8. the MMU's owner retired and the mapped bytes lent.
 //!
 //! Every step before 7 keeps the MMU's owner: a failure gives it back
@@ -132,8 +133,6 @@ pub const TRANSACTION_WAIT: BootWait = const {
 pub struct PsramProfile {
     /// The PSRAM's size: the board's, which MR2's density must name.
     size: Size,
-    /// The size's lines in the window, where the mapping shows it.
-    window: Lines,
     /// The memory PLL's analog setting, written before it is powered.
     memory_pll_analog: FieldValue<Request>,
 }
@@ -155,16 +154,15 @@ impl PsramProfile {
     ///
     /// # Errors
     ///
-    /// No byte: the window's lines a mapping would drop from the data
-    /// cache are none.
+    /// No byte, or more than the data cache drops by one command: a board's
+    /// profile is a constant, so such a size does not build.
     pub const fn octal(
         size: Size,
         memory_pll_analog: FieldValue<Request>,
     ) -> Result<Self, LinesRefused> {
         match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
-            Ok(window) => Ok(Self {
+            Ok(_) => Ok(Self {
                 size,
-                window,
                 memory_pll_analog,
             }),
             Err(refused) => Err(refused),
@@ -188,8 +186,17 @@ pub struct PsramWaits {
 }
 
 /// The devices the bring-up writes, lent by the bootstrap.
-pub struct PsramDevices<'a, A, B, C, D, E, F, G, N>
-where
+pub struct PsramDevices<
+    'a,
+    A = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Placed,
+    B = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
+    C = oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::Placed,
+    D = oer_soc_espressif_esp32s31_ip_pmu_block::Placed,
+    E = memspi2::Placed,
+    F = oer_soc_espressif_esp32s31_ip_memspi3_block::Placed,
+    G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
+    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
+> where
     A: Placement,
     B: Placement,
     C: Placement,
@@ -232,6 +239,8 @@ pub enum PsramStartFailure {
     DensityMismatch { found: u32 },
     /// The mapping failed.
     Mapping(BootFailure),
+    /// The data cache's engine does not take the mapped memory's lines.
+    NotDropped(LinesRefused),
 }
 
 impl From<WaitFailure> for PsramStartFailure {

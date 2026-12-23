@@ -407,9 +407,18 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
 /// that constant, so the stack analysis sees where the bootstrap's stack
 /// ends; the header's own entry must equal it or the bootstrap halts with an
 /// error instead of jumping.
+///
+/// # Safety
+///
+/// The bytes of `published` are a stage-two image linked for this chip and
+/// for the address it lies at, and `ENTRY` is its reset entry, which installs
+/// its own stack. The publication that made `published` has put these bytes
+/// before instruction fetch. The caller runs on hart 0 with interrupts
+/// disabled, and nothing of it is used after the jump but what the handoff
+/// contract gives the image.
 #[cfg(target_arch = "riscv32")]
 #[expect(unsafe_code, reason = "enters the stage-two image")]
-pub fn hand_off<C: EarlyText, const ENTRY: usize>(
+pub(crate) unsafe fn hand_off<C: EarlyText, const ENTRY: usize>(
     published: Published<'_>,
     finish_boot: impl FnOnce(),
 ) -> ! {
@@ -424,7 +433,8 @@ pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     print::<C>("OER_BOOT bootstrap=PASS handoff=stage2\r\n");
     finish_boot();
     // SAFETY: the entry equals the build's constant and lies in the checked
-    // executable range of the published image; its entry installs its own stack.
+    // executable range of the published image, which this function's caller
+    // promises is this chip's; its entry installs its own stack.
     unsafe { oer_portable_machine_riscv::jump_to_entry::<ENTRY>() }
 }
 

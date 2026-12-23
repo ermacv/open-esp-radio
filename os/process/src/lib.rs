@@ -29,11 +29,6 @@ pub mod foreground;
 pub mod grace;
 mod group;
 pub mod heap;
-#[expect(
-    unsafe_code,
-    reason = "adopts the socket descriptor systemd passes and clears its variables"
-)]
-pub mod launch_handoff;
 #[cfg(all(target_os = "linux", feature = "linux-socket"))]
 pub mod linux_socket;
 #[cfg(unix)]
@@ -42,6 +37,8 @@ pub mod owned;
 #[cfg(unix)]
 pub mod proc;
 pub mod program;
+#[expect(unsafe_code, reason = "adopts the socket descriptor systemd passes")]
+pub mod socket_activation;
 pub mod stub;
 pub use program::{Program, Stream};
 pub use stub::{Parent, route};

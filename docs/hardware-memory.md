@@ -315,12 +315,13 @@ carries no frames.
   hardware writes back (`NEXT`, `LAST`) is outside input and stays checked,
   against the arena rather than the window. Host tests keep the `HostDma`
   space with the same types.
-- **The unsafe boundary.** Volatile word access lives in `portable/machine/mmio`;
-  generated layout accessors use its safe API. The HAL holds the one
-  placement constructor (justified by the linker assertion and a single
-  `take`) and the protocol core, where a CPU view of a buffer is created
-  after the completion proof and where a buffer is handed back to the
-  hardware. Crates above the HAL carry `#![forbid(unsafe_code)]`.
+- **The unsafe boundary.** Volatile access to a register lives in
+  `portable/machine/mmio`, to a word of shared memory in `portable/memory/dma`,
+  whose cell the generated layouts are made of; there too the CPU's view of a
+  buffer is made, from the buffer's one handle. The HAL holds the one placement
+  constructor (justified by the linker assertion and a single `take`) and makes
+  the release proofs that give a handle back. Which packages hold `unsafe` is
+  listed in [unsafe](unsafe.md#the-boundary).
 
 ## Model access
 

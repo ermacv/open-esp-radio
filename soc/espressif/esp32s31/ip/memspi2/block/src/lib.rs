@@ -39,6 +39,9 @@ use oer_soc_espressif_esp32s31_pac::{
     spi_mem_s::{MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content},
 };
 
+/// The cache's controller's place in the chip: its instance's base.
+pub type Placed = At<instances::Memspi2>;
+
 #[cfg(test)]
 mod tests;
 
@@ -85,7 +88,7 @@ impl ClockDivider {
 
 /// The PSRAM's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramController<P: Placement = At<instances::Memspi2>> {
+pub struct PsramController<P: Placement = Placed> {
     words: Memspi2Psram<P>,
 }
 
@@ -252,7 +255,7 @@ pub enum Entry {
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:59-76`; plaintext
 /// PSRAM: esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:24-33`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramMmu<P: Placement = At<instances::Memspi2>> {
+pub struct PsramMmu<P: Placement = Placed> {
     words: Memspi2PsramMmu<P>,
 }
 

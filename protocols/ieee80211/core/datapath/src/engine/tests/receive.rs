@@ -764,7 +764,7 @@ pub(super) fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
 
 /// A station whose access point's ADDBA Request for TID 0 from `starting`
 /// was taken: the agreement added by its place's write, its reply sent.
-fn agreed<'id>(
+pub(super) fn agreed<'id>(
     engine: &mut StationEngine<'id, 8>,
     around: &mut Around<'id, StationModel>,
     starting: u16,
@@ -803,7 +803,7 @@ fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
 
 /// The station's agreement writes the port took, in order: a slot and
 /// whether it runs.
-fn agreement_writes(around: &Around<'_, StationModel>) -> Vec<(u8, bool)> {
+pub(super) fn agreement_writes(around: &Around<'_, StationModel>) -> Vec<(u8, bool)> {
     writes_of(around.port.record(), VifRole::Station)
 }
 
@@ -1333,6 +1333,19 @@ fn delba(
     )
 }
 
+/// The frame of [`delba`], in the open.
+pub(super) fn delba_frame(
+    initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator,
+) -> Vec<u8> {
+    let mut frame = std::vec![0xd0, 0x00, 0, 0];
+    for address in [STATION, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS] {
+        frame.extend_from_slice(&address);
+    }
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&delba(initiator));
+    frame
+}
+
 /// The station's engine with its access point linked anew, an association
 /// that protects its management frames.
 fn protecting<'e, 'id>(
@@ -1508,7 +1521,7 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
 // The receive checks (tasks/725, point 1).
 
 /// The station's engine, its link protected and its key installed.
-fn on_protected(
+pub(super) fn on_protected(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {

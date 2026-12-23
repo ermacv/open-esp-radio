@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
 [dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["must_cast"] }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }

@@ -26,8 +26,6 @@ fn entry(parent: oer_os_process::Parent) -> ExitCode {
 /// (`stand-tool/current/stand serve`): the run is the name of the
 /// directory the executable lies in, its files beside it in `tree`. By
 /// hand, `serve --root REPOSITORY` serves a checkout as run `unpublished`.
-/// Call it first: it takes the socket systemd handed over before any
-/// thread starts.
 fn serve(parent: oer_os_process::Parent, arguments: &[OsString]) -> ExitCode {
     let place = match arguments {
         [] => published(),

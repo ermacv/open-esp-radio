@@ -11,9 +11,12 @@ extern crate std;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{hp_alive_sys::HpAliveSysPllClock, instances};
 
+/// The block's place in the chip: its instance's base.
+pub type Placed = At<instances::HpAliveSys>;
+
 /// The PLLs' clock gates (`HP_CLK_CTRL`).
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PllGates<P: Placement = At<instances::HpAliveSys>> {
+pub struct PllGates<P: Placement = Placed> {
     part: HpAliveSysPllClock<P>,
 }
 

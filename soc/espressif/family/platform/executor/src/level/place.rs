@@ -15,7 +15,7 @@
 //!
 //! - [`LevelPlace::bind`] (`unsafe`): once an image, before any other use of
 //!   the place. Its caller's token proves it.
-//! - [`LevelOwner::start`] (safe): it takes [`LevelIdle`], which exists
+//! - [`LevelOwner::start`] (safe): it takes [`Resting`], which exists
 //!   only while the task's line is disabled, so no entry runs while it
 //!   writes.
 //! - [`LevelPlace::enter`] (`unsafe`): only the line's entry, which runs only
@@ -29,13 +29,14 @@
 //!   [`wake_data`](LevelPlace::wake_data), the word of a level waker.
 
 use core::cell::{Cell, UnsafeCell};
-use core::future::Future;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::Poll;
 
+use super::LevelHost;
 use crate::Given;
+use crate::task::Wakes;
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
 /// What a level task's place holds now. `Started`: the start's slot holds a
@@ -53,14 +54,20 @@ enum Stage {
 /// A level task's static place: its stage, its start's slot, its future's storage, the pend of
 /// its line (a level waker's data is the slot's address) and the one-slot
 /// hand-over of its end, which carries the output.
-pub struct LevelPlace<S, F, O: 'static, P> {
+///
+/// Its type is its host's, so no other host has it: what a proof or an entry
+/// of one host says is about this place alone.
+pub struct LevelPlace<H: LevelHost> {
     stage: Cell<Stage>,
-    start: UnsafeCell<MaybeUninit<S>>,
-    future: UnsafeCell<MaybeUninit<F>>,
-    pend: UnsafeCell<MaybeUninit<P>>,
-    end: UnsafeCell<WakingSpscQueue<O, 1>>,
-    sender: UnsafeCell<MaybeUninit<WakingSpscSender<'static, O, 1>>>,
+    start: UnsafeCell<MaybeUninit<H::Start>>,
+    future: UnsafeCell<MaybeUninit<H::Future<'static>>>,
+    pend: UnsafeCell<MaybeUninit<PendOf<H>>>,
+    end: UnsafeCell<WakingSpscQueue<H::Output, 1>>,
+    sender: UnsafeCell<MaybeUninit<WakingSpscSender<'static, H::Output, 1>>>,
 }
+
+/// The pend of host `H`'s line.
+type PendOf<H> = <<H as LevelHost>::Binding as Wakes>::LevelPend;
 
 // SAFETY: the parts are entered only through the operations of this module,
 // each under its contract (module docs): the stage, the start and the future by the
@@ -68,11 +75,12 @@ pub struct LevelPlace<S, F, O: 'static, P> {
 // disabled, never both; the pend's slot written by the bind once, before any
 // other use, and only read after it, from any context (`P: Sync`); the end
 // split once by the bind, its sender the entry's, its receiver the owner's.
-// `S` and `O` cross between the entry and the owner (`Send`); `F` is made,
-// polled and dropped by the entry alone.
-unsafe impl<S: Send, F, O: Send + 'static, P: Sync> Sync for LevelPlace<S, F, O, P> {}
+// The start and the output cross between the entry and the owner (`Send`, by
+// `LevelHost`), the pend is shared (`Sync`, by `TaskLinePend`); the future is
+// made, polled and dropped by the entry alone.
+unsafe impl<H: LevelHost> Sync for LevelPlace<H> {}
 
-impl<S, F, O: 'static, P> Default for LevelPlace<S, F, O, P> {
+impl<H: LevelHost> Default for LevelPlace<H> {
     fn default() -> Self {
         Self::new()
     }
@@ -80,38 +88,35 @@ impl<S, F, O: 'static, P> Default for LevelPlace<S, F, O, P> {
 
 /// The owner's handle of a level task's place: its end's receiver. It stays
 /// in its owner's place; neither `Copy` nor `Clone`.
-pub struct LevelOwner<S: 'static, F: 'static, O: 'static, P: 'static> {
-    place: &'static LevelPlace<S, F, O, P>,
-    end: WakingSpscReceiver<'static, O, 1>,
+pub struct LevelOwner<H: LevelHost> {
+    place: &'static LevelPlace<H>,
+    end: WakingSpscReceiver<'static, H::Output, 1>,
 }
 
 /// What a bind gives: the owner's handle and the proof of its rest.
-type Bound<S, F, O, P> = (LevelOwner<S, F, O, P>, LevelIdle<S, F, O, P>);
+type Bound<H> = (LevelOwner<H>, Resting<H>);
 
-/// The place a proof names, by type.
-type PlaceBrand<S, F, O, P> = fn() -> *const LevelPlace<S, F, O, P>;
-
-/// The proof that a level task's place is at rest: its stage empty and its
-/// line disabled. Made by the bind and by [`LevelOwner::rest`]; a start
-/// takes it. Zero-sized; neither `Copy` nor `Clone`.
+/// The proof that level task `H`'s place is at rest: its stage empty, its
+/// line disabled and its pending byte cleared. Made by the bind and by a
+/// retirement; a start takes it. Zero-sized; neither `Copy` nor `Clone`.
 #[must_use = "a task is started only with the proof of its rest"]
-pub struct LevelIdle<S, F, O: 'static, P> {
-    _place: PhantomData<PlaceBrand<S, F, O, P>>,
+pub struct Resting<H> {
+    _host: PhantomData<fn() -> H>,
 }
 
-/// The proof that a level task's future returned and its output was taken:
-/// made only by [`LevelOwner::ended`]. Zero-sized; neither `Copy` nor
-/// `Clone`.
+/// The proof that level task `H`'s future returned and its output was
+/// taken: made only by [`LevelLine::ended`](super::LevelLine::ended).
+/// Zero-sized; neither `Copy` nor `Clone`.
 #[must_use = "a task returns to rest only with the proof of its end"]
-pub struct LevelEnded<S, F, O: 'static, P> {
-    _place: PhantomData<PlaceBrand<S, F, O, P>>,
+pub struct Ended<H> {
+    _host: PhantomData<fn() -> H>,
 }
 
-impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
+impl<H: LevelHost> LevelPlace<H> {
     /// The empty place.
     pub const fn new() -> Self {
         const {
-            if align_of::<MaybeUninit<P>>() < 2 {
+            if align_of::<MaybeUninit<PendOf<H>>>() < 2 {
                 panic!("a pend's slot is aligned to two: a level waker's word is even")
             }
         };
@@ -131,7 +136,7 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     /// # Safety
     ///
     /// Called once an image, before any other operation on the place.
-    pub unsafe fn bind(&'static self, pend: P) -> Bound<S, F, O, P> {
+    pub(super) unsafe fn bind(&'static self, pend: PendOf<H>) -> Bound<H> {
         // SAFETY: the caller's contract: no other access to the place exists
         // or has existed, so this is the only reference to the pend's slot.
         let pend_slot = unsafe { &mut *self.pend.get() };
@@ -144,15 +149,13 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
         sender_slot.write(sender);
         (
             LevelOwner { place: self, end },
-            LevelIdle {
-                _place: PhantomData,
-            },
+            Resting { _host: PhantomData },
         )
     }
 
     /// The word of a level waker of this place: the pend slot's address,
     /// even by the slot's alignment.
-    pub const fn wake_data(&'static self) -> *const () {
+    pub(super) const fn wake_data(&'static self) -> *const () {
         self.pend.get().cast_const().cast::<()>()
     }
 
@@ -165,14 +168,12 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     ///
     /// Called only by the task's line's entry, after the place's bind. The
     /// start's handle does not outlive the future `make` gives: `make` is
-    /// [`LevelHost::make`](super::LevelHost::make), generic over its lifetime.
-    pub unsafe fn enter(
+    /// [`LevelHost::make`], generic over its lifetime.
+    pub(super) unsafe fn enter(
         &'static self,
-        make: impl FnOnce(Given<'static, S>) -> F,
-        poll: impl FnOnce(Pin<&mut F>) -> Poll<O>,
-    ) where
-        F: Future<Output = O>,
-    {
+        make: impl FnOnce(Given<'static, H::Start>) -> H::Future<'static>,
+        poll: impl FnOnce(Pin<&mut H::Future<'static>>) -> Poll<H::Output>,
+    ) {
         match self.stage.get() {
             Stage::Started => {
                 self.stage.set(Stage::Running);
@@ -215,7 +216,11 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     /// inlined: a future the compiler assembles in this frame before it is
     /// written stays out of the entry's.
     #[inline(never)]
-    fn make_in_place(&self, start: Given<'static, S>, make: impl FnOnce(Given<'static, S>) -> F) {
+    fn make_in_place(
+        &self,
+        start: Given<'static, H::Start>,
+        make: impl FnOnce(Given<'static, H::Start>) -> H::Future<'static>,
+    ) {
         // SAFETY: the entry's call (`enter`), which holds no reference to the
         // storage now; the write drops nothing, the last future being dropped
         // at its end.
@@ -235,10 +240,10 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     }
 }
 
-impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
+impl<H: LevelHost> LevelOwner<H> {
     /// Write `start` into the place, taking the proof of its rest. The
     /// task's line is enabled by its holder after this.
-    pub fn start(&mut self, _idle: LevelIdle<S, F, O, P>, start: S) {
+    pub fn start(&mut self, _resting: Resting<H>, start: H::Start) {
         // SAFETY: the proof of rest exists only while the line is disabled
         // (the bind leaves it so, `rest`'s contract leaves it so), so no
         // entry runs while the owner writes the slot; the last future is
@@ -251,15 +256,10 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
     ///
     /// It belongs between a start and its retirement: at rest no future runs
     /// and nothing ends it.
-    pub async fn ended(&mut self) -> (LevelEnded<S, F, O, P>, O) {
+    pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
         loop {
             if let Some(output) = self.end.try_receive() {
-                return (
-                    LevelEnded {
-                        _place: PhantomData,
-                    },
-                    output,
-                );
+                return (Ended { _host: PhantomData }, output);
             }
             self.end.ready().await;
         }
@@ -272,13 +272,11 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
     ///
     /// The task's line is disabled now, by its holder's store before the
     /// call.
-    pub unsafe fn rest(&mut self, _ended: LevelEnded<S, F, O, P>) -> LevelIdle<S, F, O, P> {
+    pub unsafe fn rest(&mut self, _ended: Ended<H>) -> Resting<H> {
         // No entry runs (the caller's contract); the proof says the entry left
         // the stage `Ended`.
         self.place.stage.set(Stage::Empty);
-        LevelIdle {
-            _place: PhantomData,
-        }
+        Resting { _host: PhantomData }
     }
 }
 

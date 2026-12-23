@@ -46,14 +46,22 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
 // The export is sound: the reset entry calls this symbol after stack/BSS
 // initialization and its PMA program, with that program's outcome in its
 // four argument registers, and no other definition has its name.
-#[unsafe(no_mangle)]
-extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
-    startup::run::<profile::S31, RUNTIME_ENTRY, RUNTIME_HARTS>(startup::Resources {
-        layout: &LAYOUT,
-        payload: &RUNTIME_PAYLOAD,
-        tuning_reference: &FLASH_TUNING_REFERENCE,
-        flash_capacity: FLASH_CAPACITY_BYTES,
-        flash_image: FLASH_IMAGE,
-        pma: startup::pma_outcome(pma, index, written, read),
-    })
-}
+// Inside a constant's block it has no name here: only the entry reaches it.
+const _: () = {
+    #[unsafe(no_mangle)]
+    extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
+        let resources = startup::Resources {
+            layout: &LAYOUT,
+            payload: &RUNTIME_PAYLOAD,
+            tuning_reference: &FLASH_TUNING_REFERENCE,
+            flash_capacity: FLASH_CAPACITY_BYTES,
+            flash_image: FLASH_IMAGE,
+            pma: startup::pma_outcome(pma, index, written, read),
+        };
+        // SAFETY: the payload is the runtime image the pipeline linked for
+        // this chip and layout and packed into this build; its entry and
+        // harts above are read from the same bytes. `S31` binds the chip's
+        // own devices, and the reset entry calls this once, on hart 0.
+        unsafe { startup::run::<profile::S31, RUNTIME_ENTRY, RUNTIME_HARTS>(resources) }
+    }
+};

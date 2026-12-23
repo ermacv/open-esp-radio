@@ -72,12 +72,10 @@ pub struct Chain<Q> {
     count: ChainLength,
 }
 
-/// What a settlement answers: the free view, the chain's value `C` the
-/// device was given at the send, and the chain as it went, `W`
+/// What a settlement answers, its hardware queue free from then on: the chain's
+/// value `C` the device was given at the send, and the chain as it went, `W`
 /// ([`SentBy`]).
-pub struct Settled<F, C, W> {
-    /// The hardware queue's free view.
-    pub free: F,
+pub struct Settled<C, W> {
     /// The chain's value, given back.
     pub chain: C,
     /// The publication the chain was linked with, given back, and how it
@@ -99,7 +97,7 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     where
         Self: 'd;
     /// An ended chain.
-    type Ended<'d>: Ended<C, Free = Self::Free<'d>, Sent = SentBy<Self, S, A>>
+    type Ended<'d>: Ended<C, Sent = SentBy<Self, S, A>>
     where
         Self: 'd;
 
@@ -128,19 +126,20 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
         link: &Self::Link<I>,
         write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
     ) -> Self::Laid;
+
+    /// Lend the MPDU of a frame laid in `buffer`, which no chain holds, to
+    /// `write`: its bytes, as long as `laid`, the lay's answer, says, and no
+    /// more. The air of every hardware queue is as it is: a buffer that no chain
+    /// holds the hardware does not read.
+    fn rewrite(&mut self, frame: (Index<N>, Self::Laid), write: impl FnOnce(&mut [u8]));
 }
 
-/// A hardware queue's free view: it alone writes a waiting frame and
-/// links a chain.
+/// A hardware queue's free view: it alone links a chain.
 pub trait Free<const N: usize, C, S, A>: Sized {
     /// The chain linked and not yet started.
     type Linked: Linked<C>;
     /// What a lay answered of its frame.
     type Laid;
-
-    /// Lend the MPDU of the frame in `buffer`, which the hardware sent and
-    /// no chain holds, to `write`: its bytes, for another send.
-    fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8]));
 
     /// Link the frame `first`, its buffer and what its lay answered, alone,
     /// as a single MPDU sent as `plan` says.
@@ -173,8 +172,6 @@ pub trait Linked<C>: Sized {
 
 /// An ended chain.
 pub trait Ended<C>: Sized {
-    /// The free view.
-    type Free;
     /// The chain as it went.
     type Sent;
     /// The chain detached under the hardware's proof, its value and its
@@ -184,7 +181,7 @@ pub trait Ended<C>: Sized {
     /// not do: the device raised the port's indication, and its hardware
     /// queue gives nothing until the stop, so no later [`Device::ended`]
     /// gives this chain before it.
-    fn settle(self) -> Option<Settled<Self::Free, C, Self::Sent>>;
+    fn settle(self) -> Option<Settled<C, Self::Sent>>;
 }
 
 /// A buffer as a list keeps it: an octet, since an engine has a list a peer
@@ -429,7 +426,6 @@ where
     ) -> Option<T> {
         let book = &mut *self.book;
         let Settled {
-            mut free,
             chain: Chain { queue, count },
             sent,
         } = 'settled: {
@@ -457,7 +453,9 @@ where
                     book.free.push(&mut book.links, at);
                 }
                 Delivery::Kept => {
-                    free.rewrite(at, |mpdu| settlement.retry(record, mpdu));
+                    let frame = (at, at.read(&book.laid));
+                    self.device
+                        .rewrite(frame, |mpdu| settlement.retry(record, mpdu));
                     before = Some(at);
                 }
             }
@@ -508,5 +506,16 @@ where
         list.unlink(&mut book.links, before, at);
         book.free.push(&mut book.links, at);
         Some(at.read(&book.records))
+    }
+
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) {
+        let now = TxPort::<Q, R, S, A, BYTES, N>::queue(self, queue);
+        let book = &*self.book;
+        // The chain's frames, which the hardware reads, are the first: those
+        // that wait are after them.
+        for (at, record) in book.frames(queue.place()).skip(now.out.get()) {
+            let frame = (at, at.read(&book.laid));
+            self.device.rewrite(frame, |mpdu| write(record, mpdu));
+        }
     }
 }

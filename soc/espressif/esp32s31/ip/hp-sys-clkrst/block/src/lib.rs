@@ -40,6 +40,9 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
 };
 
+/// The clock and reset block's place in the chip: its instance's base.
+pub type Placed = At<instances::HpSysClkrst>;
+
 mod calibration;
 mod crypto;
 #[cfg(test)]
@@ -188,7 +191,7 @@ pub struct ResetLine {
 
 /// The boot clock words of `HP_SYS_CLKRST`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BootClocks<P: Placement = At<instances::HpSysClkrst>> {
+pub struct BootClocks<P: Placement = Placed> {
     part: HpSysClkrstBootClock<P>,
 }
 

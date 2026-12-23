@@ -163,6 +163,43 @@ impl TxWindow {
     }
 }
 
+/// The frames of a queue did not take their numbers of the new key: it has none
+/// left.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct NotRenumbered;
+
+/// Withdraw every frame of `queue` that waits, each left behind: what went.
+pub(crate) fn withdraw_queue<
+    'id,
+    P,
+    E,
+    const PEERS: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+>(
+    queue: QueueId<PEERS>,
+    port: &mut P,
+    events: &mut E,
+) -> Withdrawn
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    E: EventSink<DataEvent>,
+{
+    let mut unsent = None;
+    let mut transmitted = false;
+    withdraw_waiting(port, queue, events, |record| {
+        if record.reached_air() {
+            transmitted = true;
+        } else {
+            unsent = Some(Withdrawn::widen(unsent, record.sequence));
+        }
+    });
+    Withdrawn {
+        unsent,
+        transmitted,
+    }
+}
+
 /// What a TID's frames that went home unpublished were: the numbers of
 /// those never transmitted, and whether one that was transmitted went too.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -808,21 +845,45 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         E: EventSink<DataEvent>,
     {
         // `ALL` is in `select`'s order: the array is each TID's.
-        WmmUserPriority::ALL.map(|tid| {
-            let mut unsent = None;
-            let mut transmitted = false;
-            withdraw_waiting(port, QueueId::new(peer, tid), events, |record| {
-                if record.reached_air() {
-                    transmitted = true;
-                } else {
-                    unsent = Some(Withdrawn::widen(unsent, record.sequence));
-                }
-            });
-            Withdrawn {
-                unsent,
-                transmitted,
-            }
-        })
+        WmmUserPriority::ALL.map(|tid| withdraw_queue(QueueId::new(peer, tid), port, events))
+    }
+
+    /// The frames that wait in `queue`, written under the key its link had, go
+    /// on under the one whose `numbers` these are: each takes the next of them,
+    /// in the order it goes, and keeps its Sequence Number, its Retry bit and
+    /// its attempts. An open link's have no packet number and stay as they are.
+    /// Its caller waited for every chain written under the key to end, so no
+    /// aggregate has frames of both.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3 (a packet number is used once with
+    /// one temporal key) and 9.7.3 (the MPDUs of an A-MPDU have one Key ID,
+    /// which two pairwise keys share).
+    ///
+    /// # Errors
+    ///
+    /// [`NotRenumbered`]: some may still have a number of the old key, and none
+    /// of the queue may go.
+    pub(crate) fn renumber<'id, P, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        numbers: &mut CcmpTxPacketNumber,
+    ) -> Result<(), NotRenumbered>
+    where
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    {
+        // Without a link nothing of the peer waits.
+        let Some(link) = self.link_of(queue.peer()) else {
+            return Ok(());
+        };
+        let mut spent = Ok(());
+        port.rewrite(queue, |_record, mpdu| match numbers.allocate() {
+            Ok(number) => link
+                .header
+                .renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE)),
+            Err(_) => spent = Err(NotRenumbered),
+        });
+        spent
     }
 
     /// The number `back` makes of `queue`'s next one is its next: the numbers

@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn repeated_exception_skips_capture_and_keeps_the_first_minimum() {
         let election = crate::retained_fault::Election::new();
-        crate::retained_static! {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
             static NUMBERS: u32;
         }
         let mut minimum = Record::EMPTY;

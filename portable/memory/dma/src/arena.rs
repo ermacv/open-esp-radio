@@ -455,8 +455,10 @@ impl<'q, B: Brand> Quiet<'q, B> {
     ///
     /// # Safety
     ///
-    /// The hardware neither reads nor writes `index`'s buffer from the call
-    /// until the returned value is dropped, and `span` lies inside what it
+    /// The buffer `index` names is lent, and no [`Handle`] and no
+    /// [`Released`] of it exists until the returned value is dropped: what
+    /// [`Arena::inspect`] lends is then its one handle. Until then the
+    /// hardware neither reads nor writes the buffer, and `span` lies inside what it
     /// wrote. The HAL atom that observed this calls it, citing its stand
     /// record, as for [`Released::assume`].
     #[expect(unsafe_code, reason = "the borrowed release proof's one constructor")]

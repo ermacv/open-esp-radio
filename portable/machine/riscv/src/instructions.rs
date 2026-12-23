@@ -98,8 +98,13 @@ pub fn interrupt_free<R>(body: impl FnOnce() -> R) -> R {
 }
 
 /// Set only this hart's `mstatus.MIE`. This provides no cross-hart exclusion.
+///
+/// # Safety
+///
+/// No critical section of this hart is held, or this call ends the one that
+/// is: the section's memory is excluded by the mask alone.
 #[inline(always)]
-pub fn enable_interrupts() {
+pub unsafe fn enable_interrupts() {
     // SAFETY: changing this hart's interrupt admission accesses no memory.
     unsafe {
         asm!("csrsi mstatus, {mie}", mie = const crate::machine::status::MIE, options(nomem, nostack))
@@ -128,14 +133,15 @@ pub fn take_interrupts() -> bool {
     previous & crate::machine::status::MIE != 0
 }
 
-/// Exchange the current hart's raw CLIC threshold, returning its low byte.
+/// Raise the current hart's CLIC threshold to its maximum, which admits no
+/// level, returning the low byte of the one before.
 #[inline(always)]
-pub fn swap_interrupt_threshold(threshold: u8) -> u8 {
+pub fn mask_interrupt_threshold() -> u8 {
     let previous: usize;
     // SAFETY: the threshold changes only local interrupt admission, not memory.
     unsafe {
         asm!("csrrw {previous}, {csr}, {threshold}", previous = out(reg) previous,
-            threshold = in(reg) usize::from(threshold), csr = const crate::clic::MINTTHRESH,
+            threshold = in(reg) usize::from(u8::MAX), csr = const crate::clic::MINTTHRESH,
             options(nomem, nostack))
     };
     oer_portable_values_bounded::bits::U8::<8>::field_usize::<0>(previous).get()
@@ -144,8 +150,13 @@ pub fn swap_interrupt_threshold(threshold: u8) -> u8 {
 /// Restore a raw CLIC threshold and give pending interrupts three instructions
 /// to enter before the caller continues. Compiler barriers remain the caller's.
 /// SOURCE: esp-hal 1f646c5 `esp-sync/src/raw.rs` (`SingleCoreInterruptLock`).
+///
+/// # Safety
+///
+/// As for [`enable_interrupts`]: no critical section of this hart is held, or
+/// this call ends the one that is.
 #[inline(always)]
-pub fn restore_interrupt_threshold(threshold: u8) {
+pub unsafe fn restore_interrupt_threshold(threshold: u8) {
     // SAFETY: writing the local threshold and three nops access no memory.
     unsafe {
         asm!("csrw {csr}, {threshold}", "nop", "nop", "nop",

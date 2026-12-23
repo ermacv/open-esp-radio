@@ -299,32 +299,36 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   and records its cause, never the chip. The policy and its limits (debugger,
   retained diagnostics, repeated boot failure) are in [Fatal decisions and
   reset](docs/architecture.md#fatal-decisions-and-reset).
-- **Unsafe.** A change introduces no new `unsafe` code outside the homes
-  below; inside a home, new `unsafe` needs its benefit shown in the PR (what
-  it replaces and what it costs) and the architect's approval. Unsafe
-  contracts cover memory safety; operation order and lifecycle are enforced by
-  `&mut` ownership and typestate. `unsafe` stays in `portable/machine/mmio` (volatile
-  access; generated register code has none), `portable/machine/riscv` (architectural
-  instructions), `portable/memory/dma` (volatile words, DMA addresses and
-  custody), `portable/memory/placement` (cells and placement), the executor's level
-  task's place (`soc/espressif/family/platform/executor`), the interrupt table's
-  handler place (`soc/espressif/family/interrupt-table`),
-  `portable/memory/hand-over` (the slots of the queue and of the request),
-  `portable/memory/waker`, `portable/memory/hot`
-  (the hot-code attribute's section), Espressif interrupt bindings in
-  `soc/espressif/family/interrupt-table`, the PAC's one root claim, probe
-  images, the placement constructor, the PSRAM's driver (slice creation)
-  and the HAL's DMA release proofs (one constructor a kind of observation,
-  each citing its stand record), narrow and with `// SAFETY:`; crates above the
-  HAL forbid it. Moving an existing site raises its new home's count only by
-  the moved sites, and the touched crates' total does not grow. The home of
-  a module with one reader is that reader's crate: a site is never written
-  beside its reader to keep the reader's count low. Each site retains its
-  narrow contract and `// SAFETY:` proof. The permitted exceptions are listed in
-  [docs/unsafe.md](docs/unsafe.md). Only `oer-portable-machine-riscv` contains `asm!`
-  for architectural operations. Entry/trap ABI assembly uses `global_asm!` or
-  `naked_asm!` only in staged entry/trap code, bootstrap and probes; host
-  compiler fixtures are test inputs.
+- **Unsafe.** The argument of an `unsafe` block relies on what a value's
+  private fields hold, so who can write those fields is who must be read: the
+  block lies in that value's package, and the package where its code knows
+  (**Where code goes**). [docs/unsafe.md](docs/unsafe.md) lists the packages
+  that hold `unsafe` and says what each argues from; the library and the
+  programs of every other package forbid it, a change brings none into its
+  tests, and the owner alone adds a package to the list.
+  - A mechanism is written once: a second one that rests on a first one's
+    argument is debt.
+  - Code outside a home cannot break its blocks. A function or a trait it can
+    reach whose misuse would break one is `unsafe` or sealed; a macro takes
+    nothing that could: the section of a static is a name of a closed set,
+    never its caller's expression; what only an entry's or a trap's assembly
+    calls has no name and no pointer for it. A lint or a sentence alone holds
+    none of this. That is the measure of a home, not the number of its sites.
+  - New `unsafe` needs its benefit shown in the PR (what it replaces and what
+    it costs) and the architect's approval. A move raises a package's count by
+    the moved sites alone and does not raise the total of the packages it
+    touches, and a site is never put outside its value's package to keep a
+    count low.
+  - A site is narrow, holds one operation and says why it is sound, of memory
+    safety alone: `// SAFETY:` at a block or an implementation, `# Safety` at
+    a function or a trait, a comment at an attribute. The order of operations
+    and lifecycle are enforced by `&mut` ownership and typestate.
+  - Only `oer-portable-machine-riscv` contains `asm!`, for architectural
+    operations. Entry/trap ABI assembly uses `global_asm!` or `naked_asm!`
+    only in staged entry/trap code, bootstrap and probes; host compiler
+    fixtures are test inputs.
+  A block that lies elsewhere and a way for safe code to break one are debt to
+  remove, never a precedent to repeat.
 - **Execution.** The critical section is hart-local. An interrupt handler
   never shares a lock with a task. A task waker stays on its executor's
   hart; no waker crosses harts. Between the interrupt handlers and the
@@ -507,78 +511,55 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   existing mark of the comparison in product code and a kind of
   admission in the whole run are debt to remove, never a precedent to
   repeat.
-- **Where code goes**
-  ([docs/repository-layout.md](docs/repository-layout.md)): a folder is what
-  its code knows, and a package lies with the most specific thing it knows;
-  what joins two things that do not know each other lies above both. What
-  knows less is used by what knows more, never the reverse, and no two
-  folders of one level use each other in a circle. In doubt: what in the
-  world must change for this code to change? An interface that two sides
-  agree on, so that neither knows the other, is a package under its
-  subject's `contracts/` and is called by no other word; a form that crosses
-  between two programs (a frame, a file, a record) is its subject's format
-  and no contract. What makes a value that proves something lies in that
-  value's package.
-  On the chip: `portable/` knows nothing outside (how a value is said,
-  memory lent, a processor spoken to), `ip/` one piece of hardware whatever
-  carries it, `protocols/` a standard or an agreement of two sides, `soc/` a
-  chip or what a vendor's family shares, `oer/` what an application may ask,
-  `examples/` one application. On the developer's computer: `os/` its
-  system, `analysis/` binaries (it names no vendor and no chip), `build/`
-  how an image is made, `board/` one plugged board, `lab/` a laboratory,
-  `tools/` several of these at once. On both: `hil/` what is checked on
-  hardware, its image and its host program side by side.
-  The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
-  `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`: a
-  package uses its own root and those before it, so no code of a chip uses
-  the computer's; `os/` and `analysis/` stand on `portable/` alone. Its tests
-  keep the order too: a test that joins two packages lies with the one that
-  knows more. A package's role follows from its path and is written nowhere. Data lies
-  with the thing it tells of: a chip's facts in `soc/`, a block's in `ip/`.
-  A group of `portable/` is a subject and answers one question (`values`,
-  `time`, `machine`, `memory`, `bus`, `crypto`, `records`); it stands on
-  `values` and on itself, and holds all of its subject, the interfaces
-  (`contracts/`) and what stands in for it in a test (`model`, which a
-  product takes for tests alone). A module read by one crate lives in that
-  crate, unless a rule names its home (a hand-over between contexts is
-  `portable/memory/hand-over`'s, whoever reads it); it enters `portable/`
-  with two readers in the build, each using it for its own purpose, named in
-  the pull request. `portable/` holds no mechanism of the platform: nothing
-  whose contract names an entry, a level, a line or an executor
-  (`core::task::Waker` is the language's).
-  A unit of `ip/` (`ip/<vendor>/<unit>`) is a block inside a SoC, whose
-  instances the chip makes, binds and gives their owners, or a part carried
-  beside the SoC, whose operations are sans-IO over a transport's interface
-  of `portable/` and whose driver is the chip's. It holds `facts/` (its
-  registers and commands, how a word is accessed, how its words divide among
-  owners, what it asks of what carries it), `block/` (its devices and
-  operations, whose recipe renders the facts; on `portable/` alone) and
-  `model/` (its host model). It is named after its type, never after an
-  instance, under who defines its registers or commands. A block becomes a
-  unit when it has facts and a render of its own; until then it lies in
-  `soc/<vendor>/<soc>/ip`.
-  A crate's code and its build recipe are two things. The recipe
-  (`build.rs`, `[build-dependencies]`) runs on the computer, is a thin line
-  that calls a package of `build/`, names no other root, and reaches nothing
-  that opens a network or a vendor's file or starts a program; no recipe
-  compiles a crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/`. A
-  value derived from the facts is computed once, by the tool, and rendered
-  as a constant the code reads; where the code must compute it too, a check
-  at compile time compares the two.
-  A probe differs from a scenario only in what it is allowed to use: a probe
-  may use an API of any level, `unsafe` and any other means it needs, a
-  scenario only the public API; the host and the chip speak through the HIL
-  protocol and the agent. Executables lie only in `examples/`, `hil/`,
-  `tools/`, `build/`, `analysis/`, `lab/` and a chip's `bootstrap`.
-  Only the image pipeline builds images: `cargo fw`, and the HIL harness for
-  a scenario's image; an image is named by its directory (a HIL image as
-  `hil-<directory>`). An example or HIL image names no chip: it depends on
-  `oer` with the capabilities it needs, and the pipeline selects the board's
-  chip. Every package builds, and its name is `oer-` plus its whole path
-  (the entry is `oer`). A crate never sits inside another; a new crate needs
-  a reason (dependency direction, license, target, independent consumer).
-  What departs from this rule is debt to remove, never a precedent to
-  repeat.
+- **Where code goes.** A folder is what its code knows, and a package lies
+  with the most specific thing it knows; what joins two things that do not
+  know each other lies above both. What knows less is used by what knows more,
+  never the reverse, and no two folders of one level use each other in a
+  circle. In doubt: what in the world must change for this code to change?
+  [docs/repository-layout.md](docs/repository-layout.md) is the other half of
+  this rule: what each root, group and word means, units and recipes, and the
+  known deviations with what ends each. This half:
+  - The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
+    `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
+    package uses its own root and those before it, in its tests too (but for
+    the runner of compile-fail cases, `tools/test/ui-cases`), and no code of a
+    chip, that of `hil/` among it, uses the computer's.
+  - An interface that two sides agree on, so that neither knows the other, is
+    a package under its subject's `contracts/` and is called by no other word,
+    but that its trait may be called a port, what one side fulfils. A form
+    that crosses between two programs (a frame, a file, a record) is its
+    subject's format and no contract.
+  - A module read by one crate lives in that crate, unless a rule names its
+    home (a hand-over between contexts is `portable/memory/hand-over`'s,
+    whoever reads it). It enters `portable/` where it answers the question of
+    a group and has two readers in the build, each using it for its own
+    purpose (a crate that only passes on another's types is not a reader),
+    named in the pull request. `portable/` knows nothing outside and holds no
+    mechanism of the platform: nothing whose contract names an entry, a level,
+    a line or an executor.
+  - The recipe of a package built for the chip (`build.rs`,
+    `[build-dependencies]`) is a thin line that calls a package of `build/`;
+    it names no other root and reaches nothing that opens a network or a
+    vendor's file or starts a program. No recipe compiles a crate of `soc/`,
+    `protocols/`, `oer/`, `hil/` or `examples/`, and no product crate holds
+    the computer's code behind a feature but for what its tests take. A value
+    derived from the facts is computed once, by the tool, and rendered as a
+    constant; where the code must compute it too, a check at compile time
+    compares the two.
+  - A probe differs from a scenario only in what it is allowed to use: a probe
+    may use an API of any level, `unsafe` and any other means it needs, a
+    scenario only the public API. The work between the device and the host
+    goes through the HIL protocol and the agent.
+  - Only the image pipeline builds images: `cargo fw`, and the HIL harness for
+    a scenario's image. An example or a HIL image names no chip: it depends on
+    `oer` with the capabilities it needs, and the pipeline selects the board's
+    chip and links the image for it.
+  - Every package builds and is named `oer-` plus its whole path (the entry is
+    `oer`). A crate never sits inside another; a new crate needs a reason
+    (dependency direction, license, target, independent consumer). Executables
+    lie only in `examples/`, `hil/`, `tools/`, `build/`, `analysis/`, `lab/`
+    and a chip's `bootstrap`.
+  What departs from this rule is debt to remove, never a precedent to repeat.
 - **Names** of standard mechanisms follow the standard that defines them
   ([Names of standard mechanisms](docs/architecture.md#names-of-standard-mechanisms)).
 - **HIL.** The HIL core (`protocols/hil`, `hil/host/link`) only carries
@@ -597,7 +578,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 
 | Subject | Contract |
 |---|---|
-| Unsafe homes and their exceptions (`ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
+| The packages that hold `unsafe` and what each argues from, lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
 | Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](build/registers/model/README.md) |

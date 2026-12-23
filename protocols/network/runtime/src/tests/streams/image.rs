@@ -43,6 +43,7 @@ struct Ends<B: 'static> {
 fn open<B: Brand + 'static>(
     right: NetworkClaim<B>,
     place: &'static mut MaybeUninit<Places<B>>,
+    memory: MemoryPolicy,
     address: [u8; 4],
     wire: &WirePort,
 ) -> (&'static mut Net<'static, B>, Ends<B>) {
@@ -75,7 +76,7 @@ fn open<B: Brand + 'static>(
             interface: interface.unwrap(),
             port: wire.clone(),
             tcp: table,
-            memory: MemoryPolicy::KEEP,
+            memory,
             stop: stopping,
             producer: (),
             diagnostics: (),
@@ -172,8 +173,8 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
     for wire in [&one, &other] {
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     }
-    let (first, ends) = open(station, STATION.take(), OUR_IP, &one);
-    let (second, others) = open(access, ACCESS.take(), OUR_IP, &other);
+    let (first, ends) = open(station, STATION.take(), MemoryPolicy::KEEP, OUR_IP, &one);
+    let (second, others) = open(access, ACCESS.take(), MemoryPolicy::KEEP, OUR_IP, &other);
     let mut peer = Peer::on(one.clone());
     let app = task(echo(ends));
     let meets = async {
@@ -198,4 +199,53 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
         task(async move { second.run(clock, &mut ()).await }),
         task(echo_for_good(others)),
     ));
+}
+
+/// A service made in its place keeps the memory policy it was opened with: under
+/// pressure the oldest queued datagram of the heavier group goes.
+#[test]
+fn a_placed_service_evicts_as_its_policy_says() {
+    let (right, _rights) = ImageNetworks::of_a_test().next();
+    let wire = WirePort::default();
+    wire.0.borrow_mut().switches.on(WireSwitch::Answers);
+    let policy = MemoryPolicy {
+        evict_after: Some(Duration::from_millis(50)),
+    };
+    let place = Box::leak(Box::new_uninit());
+    let (service, ends) = open(right, place, policy, OUR_IP, &wire);
+    let Ends { mut udp, stop, .. } = ends;
+    let light = service.group(DATAGRAMS).unwrap();
+    let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
+    let mut other = service
+        .bind(5001, Dscp::default(), light, lanes)
+        .ok()
+        .unwrap();
+    let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+    let app = async {
+        open_port(&wire, Room::Full);
+        let (mut sent, mut held) = (Vec::new(), Vec::new());
+        for number in 0..DATAGRAMS {
+            let mut block = udp.reserve().await.unwrap();
+            block.fill(b"queued").unwrap();
+            if number < CREDITS {
+                udp.credit().await.unwrap();
+                sent.push(udp.send(peer(), block).ok().unwrap());
+            } else {
+                held.push(block);
+            }
+        }
+        let block = other.reserve().await.unwrap();
+        other.release(block).ok().unwrap();
+        let evicted = result_of(sent.remove(0)).await;
+        assert_eq!(
+            evicted,
+            Sent::Ended(Outcome::Evicted(Eviction::MemoryPressure))
+        );
+        for block in held {
+            udp.release(block).ok().unwrap();
+        }
+        stop.try_send(()).ok().unwrap();
+    };
+    let (cause, ()) = run_tasks(clock, service.run(clock, &mut ()), app);
+    assert_eq!(cause, EndCause::Stopped);
 }

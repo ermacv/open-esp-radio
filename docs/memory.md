@@ -60,11 +60,11 @@ generate --chip <chip> --print <dir>` writes them to read.
 - `placed_static!` selects SRAM sections `.critical.data`, `.isr.rodata`
   and `.dma.data`: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs).
 - `retained_static!` places reset-retained RTC records with a claim in
-  zeroed SRAM: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs)
+  zeroed SRAM: [the layout's statics](../soc/espressif/family/contracts/layout/src/statics.rs)
   and [retained storage](../portable/memory/placement/src/retained.rs).
-- `zeroed_static!` provides an all-zero initializer for statics in regions
-  the boot clears: [zeroed storage rustdoc](../portable/memory/placement/src/zeroed.rs)
-  in [`oer-portable-memory-placement`](../portable/memory/placement/src/lib.rs).
+- `zeroed_static!` puts a static of an all-zero initializer in the critical BSS,
+  which every boot clears: [the layout's statics](../soc/espressif/family/contracts/layout/src/statics.rs)
+  over [zeroed storage](../portable/memory/placement/src/zeroed.rs).
 - Executor running-context storage has one slot for each facts-defined hart.
   Executor identities remain global software-source identities; each has one
   word that names the hart that claimed it. The runtime's
@@ -159,8 +159,7 @@ contracts: [Hardware memory](hardware-memory.md).
 - Stack roots, storage, the margin, the guards and the analysis
   placeholders are policy inputs:
   [S31 policy](../soc/espressif/esp32s31/facts/stack.toml).
-- Static bounds and their assumptions are described in [execution in the
-  architecture](architecture.md#execution) and the
+- Static bounds and their assumptions: the
   [RV32 stack analyzer](../build/image/stack/README.md).
 
 ## Panic

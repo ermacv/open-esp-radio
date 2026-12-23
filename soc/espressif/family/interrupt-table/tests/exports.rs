@@ -123,65 +123,77 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
         String::from_utf8_lossy(&pass.stderr)
     );
 
-    fs::write(
-        &case,
-        format!("{source}\npub fn forge() {{ let _ = oer_soc_espressif_family_interrupt_table::__private::Unique::new(); }}\n"),
-    )
-    .unwrap();
-    let reject = run("direct", &["clippy"]);
-    assert_eq!(reject.status.code(), Some(101));
-    let diagnostics = String::from_utf8_lossy(&reject.stderr);
-    assert!(
-        diagnostics.contains("use of a disallowed method"),
-        "{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("interrupt entry tokens come from"),
-        "{diagnostics}"
-    );
+    // A token, an entry's proof, its part and the witness of its vector's call
+    // are the table's to make: the makers are unsafe to call.
+    for (name, forged) in [
+        (
+            "direct",
+            "TimerToken(oer_soc_espressif_family_interrupt_table::__private::Unique::new())",
+        ),
+        (
+            "direct-proof",
+            "{ static CELL: oer_soc_espressif_family_interrupt_table::HandlerCell<TimerIrq> = oer_soc_espressif_family_interrupt_table::HandlerCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
+        ),
+        (
+            "direct-vector",
+            "oer_soc_espressif_family_interrupt_table::__private::vector::<TimerToken>(|_part, _here| {})",
+        ),
+        (
+            "direct-task-vector",
+            "{ fn witness<E: oer_soc_espressif_family_interrupt_table::TaskEntry, H: oer_soc_espressif_family_interrupt_table::TaskHost<E>>() { oer_soc_espressif_family_interrupt_table::__private::task_vector::<E, H>() } }",
+        ),
+    ] {
+        fs::write(
+            &case,
+            format!("{source}\npub fn forge() {{ let _ = {forged}; }}\n"),
+        )
+        .unwrap();
+        let reject = run(name, &["rustc"]);
+        let stderr = String::from_utf8_lossy(&reject.stderr);
+        assert_eq!(reject.status.code(), Some(101), "{name}: {stderr}");
+        assert!(stderr.contains("error[E0133]"), "{name}: {stderr}");
+    }
 
-    fs::write(&case, format!("{source}\npub fn proof() {{ static CELL: oer_soc_espressif_family_interrupt_table::HandlerCell<TimerIrq> = oer_soc_espressif_family_interrupt_table::HandlerCell::new(); let _ = oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(TimerToken::PROOF.handler(), &CELL); }}\nuse oer_soc_espressif_family_interrupt_table::Entry;" )).unwrap();
-    let reject = run("direct-proof", &["clippy"]);
-    assert_eq!(reject.status.code(), Some(101));
-    assert!(
-        String::from_utf8_lossy(&reject.stderr)
-            .contains("implementations and handler/cell proofs come from")
-    );
-
-    // Only the entry's vector lends its part and the witness of the call.
-    fs::write(
-        &case,
-        format!("{source}\npub fn forge() {{ oer_soc_espressif_family_interrupt_table::__private::vector::<TimerToken>(|_part, _here| {{}}); }}\n"),
-    )
-    .unwrap();
-    let reject = run("direct-vector", &["clippy"]);
-    assert_eq!(reject.status.code(), Some(101));
-    assert!(
-        String::from_utf8_lossy(&reject.stderr)
-            .contains("an entry's part and its witness are lent by its vector alone"),
-        "{}",
-        String::from_utf8_lossy(&reject.stderr)
-    );
+    // A vector has no name, and its address in the table no operation.
+    for (name, called, expected) in [
+        ("vector-by-name", "TimerToken::__handler()", "error[E0599]"),
+        (
+            "vector-by-table",
+            "INTERRUPT_TABLE[0].handler.unwrap()()",
+            "error[E0618]",
+        ),
+        (
+            "vector-by-proof",
+            "<TimerToken as oer_soc_espressif_family_interrupt_table::Entry>::PROOF.vector()()",
+            "error[E0618]",
+        ),
+    ] {
+        fs::write(&case, format!("{source}\npub fn call() {{ {called}; }}\n")).unwrap();
+        let reject = run(name, &["rustc"]);
+        let stderr = String::from_utf8_lossy(&reject.stderr);
+        assert_eq!(reject.status.code(), Some(101), "{name}: {stderr}");
+        assert!(stderr.contains(expected), "{name}: {stderr}");
+    }
 
     for (name, body, expected) in [
         (
             "wrong-signature",
-            "fn wrong() -> u8 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { define oer_soc_espressif_family_interrupt_table::__FakeClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => unsafe extern "C" fn bad() -> u8 { 0 } }"#,
             "mismatched types",
         ),
         (
             "wrong-kind",
-            r#"fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { @static oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
+            r#"unsafe extern "C" fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { @static oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: unsafe extern "C" fn() -> u64 = clock; }"#,
             "a function slot cannot define a static",
         ),
         (
             "wrong-name",
-            "fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { define oer_soc_espressif_family_interrupt_table::__FakeClockSlot => fn memcpy() -> u64 = clock; }",
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "memcpy" => unsafe extern "C" fn bad() -> u64 { 0 } }"#,
             "definition names another slot",
         ),
         (
             "wrong-abi",
-            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => unsafe extern "Rust" fn bad() -> u64 { 0 } }"#,
             "mismatched types",
         ),
         (

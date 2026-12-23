@@ -116,7 +116,7 @@ pub fn peek(cell: &RetainedCell<Record>) -> Option<RetainedGuard<'_, Record>> {
 crate::placed_static! {
     static ELECTION: Election = Election::new(), in critical_data "terminal_election";
 }
-crate::retained_static! {
+oer_soc_espressif_family_contracts_layout::retained_static! {
     /// The last terminal's number; any value after a loss of power.
     static TERMINALS: u32;
 }
@@ -141,7 +141,7 @@ mod tests {
     }
     #[test]
     fn reentry_is_visible_and_dropping_claim_does_not_release_it() {
-        crate::retained_static! {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
             static NUMBERS: u32;
         }
         let boot = Election::new();
@@ -154,13 +154,13 @@ mod tests {
     }
     #[test]
     fn every_boot_s_terminal_has_the_next_nonzero_number() {
-        crate::retained_static! {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
             static NUMBERS: u32;
         }
-        crate::retained_static! {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
             static WRAPPING: u32;
         }
-        crate::retained_static! {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
             static HELD: u32;
         }
         let numbers = |cell: &RetainedCell<u32>| {

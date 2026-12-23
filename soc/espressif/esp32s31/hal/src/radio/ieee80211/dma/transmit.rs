@@ -115,7 +115,7 @@ pub struct TxPlace<const N: usize, const BYTES: usize> {
 /// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
 /// most [`Self::MAX`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxPsdu<const BYTES: usize>(usize);
+pub struct TxPsdu<const BYTES: usize>(Length<BYTES>, TxMic);
 
 impl<const BYTES: usize> TxPsdu<BYTES> {
     /// The longest PSDU of the buffer: its MPDU room and the tail.
@@ -123,20 +123,18 @@ impl<const BYTES: usize> TxPsdu<BYTES> {
 
     /// The PSDU of an MPDU of `mpdu` octets with `mic`.
     pub const fn of(mpdu: Length<BYTES>, mic: TxMic) -> Self {
-        // At most the room and the tail: `Self::MAX`.
-        Self(
-            mpdu.get()
-                .saturating_add(TX_FCS_BYTES)
-                .saturating_add(match mic {
-                    TxMic::None => 0,
-                    TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
-                }),
-        )
+        Self(mpdu, mic)
     }
 
     /// The octets.
     pub const fn octets(self) -> usize {
-        self.0
+        // At most the room and the tail: `Self::MAX`.
+        let Self(mpdu, mic) = self;
+        let mic = match mic {
+            TxMic::None => 0,
+            TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
+        };
+        mpdu.get().saturating_add(TX_FCS_BYTES).saturating_add(mic)
     }
 }
 
@@ -310,9 +308,11 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     }
 
     /// The MPDU of the frame in `buffer`, which no chain holds, for its
-    /// writer to change.
-    pub fn mpdu(&mut self, buffer: Index<N>) -> &mut [u8; BYTES] {
-        &mut buffer.slot(&mut self.buffers.at).mpdu
+    /// writer to change: as long as it was laid, by its lay's answer `psdu`.
+    /// The room after it is the MIC's and the FCS's.
+    pub fn mpdu(&mut self, buffer: Index<N>, psdu: TxPsdu<BYTES>) -> &mut [u8] {
+        let TxPsdu(length, _) = psdu;
+        length.prefix_mut(&mut buffer.slot(&mut self.buffers.at).mpdu)
     }
 
     /// Write `publication`'s fields into the entry of the frame in

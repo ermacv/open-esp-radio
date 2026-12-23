@@ -364,6 +364,17 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         Some(self.finish_into(distance, contiguous, RxReorderRelease::empty()))
     }
 
+    /// Wait for nothing any more: release every buffered MPDU in sequence
+    /// order, the window after the last of them. `None`: none is buffered, and
+    /// the window stays.
+    pub fn give_up_holes(&mut self) -> Option<RxReorderRelease<WINDOW_CAPACITY>> {
+        let last = (0..self.window().get())
+            .rev()
+            .map(|distance| self.next_sequence.wrapping_add(distance))
+            .find(|sequence| self.has_sequence(*sequence))?;
+        self.move_window_to(last.wrapping_add(1))
+    }
+
     /// End the agreement: release every buffered MPDU in sequence order.
     pub fn stop(&mut self) -> RxReorderRelease<WINDOW_CAPACITY> {
         let mut release = RxReorderRelease {

@@ -10,10 +10,6 @@ The [chip overview](../../../README.md) links protocol and coexistence scopes.
 The [tracking contract](src/tracking/README.md) is the
 canonical reference for demand, admission, cancellation and restoration.
 
-The opt-in `lifecycle-fault-injection` feature exposes destructive one-shot
-checkpoints in real maintenance. It owns no timer, reset mechanism or transport;
-the caller must provide independent termination. Default builds omit its code.
-
 ## Terminology and phases
 
 | Term | Meaning in this module |
@@ -310,10 +306,10 @@ Nothing calibrates before the owner's `register`, which runs the
 registration's procedure ([`registration`](src/target_port/registration.rs),
 `register_chipv7_phy` as one text inside its three levels) over the state
 it lent; every registration calibrates in full. A wake after RF close restores the
-retained registration without calibration. `EmbassyClock` uses the
-executor's SYSTIMER timer service: Alarm0 at P3 acknowledges and pends P2,
-which dispatches timers and polls tasks. The power detector's conversions
-run in the same task, on the same timer.
+retained registration without calibration. `EmbassyClock` uses the timer
+service of the executor that runs the session: its alarm, on the application's
+level, acknowledges and pends, and the executor dispatches its timers. The power
+detector's conversions run in the same task, on the same timer.
 
 The parameter-tracking graph selects individual operations internally; no
 protocol selects them as independent maintenance transactions. Active-traffic

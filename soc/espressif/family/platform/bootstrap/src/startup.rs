@@ -277,8 +277,18 @@ pub struct Resources<'a, Pages: 'static> {
 /// `HARTS` is the runtime payload's used-hart mask
 /// ([`runtime_harts`](crate::runtime_harts)): after the code is published the
 /// bootstrap opens each used secondary hart's instruction bus.
+///
+/// # Safety
+///
+/// `resources.payload` is a stage-two image linked for this chip and for
+/// `resources.layout`'s PSRAM, `ENTRY` its reset entry
+/// ([`runtime_entry`](crate::runtime_entry)). `B` binds the chip's own
+/// devices: its `publish` puts the bytes it is given before instruction
+/// fetch. The reset entry calls this once, on hart 0, with interrupts
+/// disabled.
 #[cfg(target_arch = "riscv32")]
-pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
+#[expect(unsafe_code, reason = "enters the stage-two image")]
+pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, B::TuningPages>,
 ) -> ! {
     use crate::{fail, print};
@@ -411,7 +421,9 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
             B::publish(&mut caches, start as u32, bytes as u32, &deadline)
         }));
     checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, &deadline));
-    crate::hand_off::<B::Port, ENTRY>(image, || B::hand_off_watchdogs(watchdogs))
+    // SAFETY: this function's caller promises the image, its entry, the
+    // publication by `B` above, the hart and its disabled interrupts.
+    unsafe { crate::hand_off::<B::Port, ENTRY>(image, || B::hand_off_watchdogs(watchdogs)) }
 }
 
 #[cfg(target_arch = "riscv32")]

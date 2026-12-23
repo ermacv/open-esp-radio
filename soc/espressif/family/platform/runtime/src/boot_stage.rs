@@ -10,10 +10,8 @@
 
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
-crate::__memory::__retained_static! {
-    static WORD: u32,
-    in oer_soc_espressif_family_contracts_layout::section!(".retained.boot_stage"),
-    held in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "boot_stage");
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    static WORD: boot stage;
 }
 
 /// Record that the runtime has entered. [`entry!`](crate::entry) calls it

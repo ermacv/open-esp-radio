@@ -123,7 +123,7 @@ static ABANDONED: AtomicU32 = AtomicU32::new(0);
 // (low, high word), the beats completed since the post, the requests hart 1
 // served, and a check word over the first five. The stand writes `ARMED`
 // into the first word over JTAG to arm one injection.
-oer_soc_espressif_family_platform_runtime::retained_static! { static PROBE: [u32; 6]; }
+oer_soc_espressif_family_contracts_layout::retained_static! { static PROBE: [u32; 6]; }
 
 /// The stand armed one injection.
 const ARMED: u32 = 0x4152_4d44;

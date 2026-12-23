@@ -572,6 +572,18 @@ where
             psdu: self.installation.lay(buffer, link.mic, write),
         }
     }
+
+    fn rewrite(
+        &mut self,
+        (buffer, laid): (Index<N>, TxLaid<BYTES>),
+        write: impl FnOnce(&mut [u8]),
+    ) {
+        // The descriptor's control word and the entry stay as the lay wrote
+        // them: the MAC leaves them unchanged through a completion
+        // (tasks/701, the singles' run of 2026-12-21: 0 of 320 completed
+        // frames changed).
+        write(self.installation.mpdu(buffer, laid.psdu));
+    }
 }
 
 /// The MAC's interface of a role: the station's context and the access
@@ -595,14 +607,6 @@ where
 {
     type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>;
     type Laid = TxLaid<BYTES>;
-
-    fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
-        // The descriptor's control word and the entry stay as the lay wrote
-        // them: the MAC leaves them unchanged through a completion
-        // (tasks/701, the singles' run of 2026-12-21: 0 of 320 completed
-        // frames changed).
-        write(self.0.device.installation.mpdu(buffer));
-    }
 
     fn link_single(
         self,
@@ -898,10 +902,9 @@ where
     R: TxIndication,
     C: Copy,
 {
-    type Free = TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>;
     type Sent = TxSent<'id, Caps>;
 
-    fn settle(self) -> Option<Settled<Self::Free, C, TxSent<'id, Caps>>> {
+    fn settle(self) -> Option<Settled<C, TxSent<'id, Caps>>> {
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
         match (view.queue.entry(&view.device.air.queues), by) {
@@ -954,11 +957,7 @@ where
                     return None;
                 }
                 view.becomes(Air::Free);
-                Some(Settled {
-                    free: TxFree(view),
-                    chain,
-                    sent,
-                })
+                Some(Settled { chain, sent })
             }
             (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::TimedOut(timed_out))) => {
                 let device = &mut *view.device;
@@ -974,18 +973,13 @@ where
                 }
                 view.becomes(Air::Free);
                 Some(Settled {
-                    free: TxFree(view),
                     chain,
                     sent: kept_by_contention(ppdu),
                 })
             }
             (&Air::Ended { chain, sent }, EndedBy::Reset) => {
                 view.becomes(Air::Free);
-                Some(Settled {
-                    free: TxFree(view),
-                    chain,
-                    sent,
-                })
+                Some(Settled { chain, sent })
             }
             // The view is made of these alone.
             _ => None,

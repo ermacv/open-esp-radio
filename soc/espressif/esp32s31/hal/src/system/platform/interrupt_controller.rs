@@ -864,7 +864,18 @@ pub struct TaskControl<const H: u8> {
     index: Index<{ clic::ip::COUNT }>,
 }
 
-impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H> for TaskControl<H> {
+#[expect(unsafe_code, reason = "a task line's stores are its trait's contract")]
+// SAFETY: `disable` stores zero in the line's own enable byte, and the CLIC
+// enters no line whose byte is zero; the byte's other writer is the bind, which
+// ran before this control was given. The store is a device access of the hart
+// that takes the line's entries, in order with the pending byte's `clear` after
+// it. How soon the CLIC follows the store is not measured: a pending byte's
+// store entered its line later than the next instruction.
+// SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no
+// other; the delay).
+unsafe impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H>
+    for TaskControl<H>
+{
     #[inline(always)]
     fn enable(&mut self, hart: &OnHart<H>) {
         self.enables.enable_line(self.index, hart);
@@ -879,7 +890,11 @@ impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H> f
     }
 }
 
-impl<B: RouteBank, const H: u8, C: Placement>
+#[expect(unsafe_code, reason = "a task line's stores are its trait's contract")]
+// SAFETY: `write_line` of a task's line stores the enable byte zero where it
+// was one and never the enabled image, and the control is that line's index's.
+// The router gives each line to one entry, so no other binding writes it.
+unsafe impl<B: RouteBank, const H: u8, C: Placement>
     oer_soc_espressif_family_interrupt_table::TaskController<H>
     for InterruptController<B, H, C, HartLines<H>>
 where
