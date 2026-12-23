@@ -63,10 +63,8 @@ impl PhyConfig {
 // The values a registration seeds its results with, before its
 // calibrations replace them.
 //
-// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of `phy_param` at
-// the offset each line names, the same in the 22 vendor calibration blobs of
-// tasks/601 except where the line says otherwise
-// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+// SOURCE: BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223, at the offset each line
+// names, except where the line says otherwise.
 
 /// SOURCE: `phy_param[0x123]`, the byte `phy_wifi_get_tx_tab_new` reads
 /// as the gain base and `phy_txpwr_cal_track_new` writes (Blobray

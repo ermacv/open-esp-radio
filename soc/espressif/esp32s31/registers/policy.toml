@@ -428,7 +428,7 @@ registers = ["COMMON_CONTROL", "BANK_CONTROL%s"]
 name = "WifiMacAuxTsfControl"
 instance = "MODEM_PWR"
 registers = ["SOFTAP_CONTROL", "SOFTAP_TBTT_INTERVAL", "NAN_CONTROL", "NAN_TBTT_INTERVAL", "BTWT_CONTROL", "BTWT_TBTT_INTERVAL"]
-description = "Auxiliary TSF controls and their adjacent per-domain TBTT intervals. SOURCE: BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027; oer-notes/research/bx-irq-122.md. Shared snapshot/load staging remains with WifiMacTsfLoad."
+description = "Auxiliary TSF controls and their adjacent per-domain TBTT intervals. SOURCE: BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027. Shared snapshot/load staging remains with WifiMacTsfLoad."
 sources = ["BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027"]
 
 [[partitions.parts]]
@@ -1404,7 +1404,7 @@ description = "The analog-I2C master and its command memory: the one writer of t
 name = "I2cAnaMst"
 instance = "I2C_ANA_MST"
 registers = ["I2C0_CTRL", "I2C1_CTRL", "I2C0_CONF", "I2C1_CONF", "I2C_BURST_CONF", "I2C_BURST_STATUS", "ANA_CONF0", "ANA_CONF1", "ANA_CONF2", "I2C0_CTRL1", "I2C1_CTRL1", "HW_I2C_CTRL"]
-description = "Analog-I2C host commands, host configuration/status and burst control/status under their existing transport owner. SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H; oer-notes/research/bx-irq-123-131.md. Status observations establish no interrupt-source binding."
+description = "Analog-I2C host commands, host configuration/status and burst control/status under their existing transport owner. SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H. Status observations establish no interrupt-source binding."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_I2C_ANA_MST_REG_H"]
 
 [[partitions.parts]]

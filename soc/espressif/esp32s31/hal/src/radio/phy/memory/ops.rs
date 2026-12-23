@@ -23,8 +23,7 @@ pub const fn pbus_memory_parameter_002_data(parameter: u8) -> u32 {
 /// to bit 12, into the fixed image without narrowing it first. The fixed
 /// image is `0x0048_01ff` (`lui a4, 1152; addi a4, a4, 511` at
 /// `0x2f82488c`), which the vendor run's journal writes as `0x0048_11ff`
-/// with parameter 1 (oer-notes/research/671-the-22-blocks-2026-12-13.md,
-/// block 13).
+/// with parameter 1.
 pub const fn pbus_memory_parameter_014_data(parameter: u8) -> u32 {
     0x0048_01ff | ((parameter as u32) << 12)
 }

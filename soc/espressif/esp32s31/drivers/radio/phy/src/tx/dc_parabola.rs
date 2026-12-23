@@ -10,14 +10,14 @@
 //! A departure from the vendor of the kind "same result": the vendor scans
 //! code by code (`crate::tx::dc_power_detector`'s former scan, pinned
 //! esp-phy-lib `phy_txdc_cal_pwdet_new`); this search fits a parabola.
-//! SOURCE: the stand record of tasks/653 (oer-notes
-//! `research/653-dense-scan-2026-12-12.md`, s31-a, channel 13, 20 MHz):
-//! within ±12 codes of the least the detector's reading is a parabola
-//! (floor about 1 646, 0.182 a code squared, one reading's noise about 2);
-//! the leakage left by the vendor's code and by the parabola's is the same
-//! within the noise (1 645.9 against 1 646.4, sd 1.7). The choice of three
-//! points twelve codes apart, and of six fits, is the page of tasks/657
-//! (`research/657-parabola-search-page-2026-12-12.md`).
+//! SOURCE: HW_S31_TX_DC_DENSE_SCAN_20261212: within ±12 codes of the least
+//! the detector's reading is a parabola (floor about 1 646, 0.182 a code
+//! squared, one reading's noise about 2); the leakage left by the vendor's
+//! code and by the parabola's is the same within the noise (1 645.9 against
+//! 1 646.4, sd 1.7). The choice of three points twelve codes apart, and of
+//! six fits, follows from it: a spacing under the window the curve is a
+//! parabola in, and a start at most nine codes from the least
+//! (HW_S31_TX_DC_SEARCH_STARTS_20261212).
 
 use core::num::NonZeroU32;
 

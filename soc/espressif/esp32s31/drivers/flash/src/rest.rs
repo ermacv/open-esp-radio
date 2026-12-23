@@ -77,9 +77,9 @@ impl<P: Placement, Q: Placement, K: Placement> AtRest<'_, P, Q, K> {
     /// `SPI_init` @0x2f80eb0e (the close at 0x2f80eb22, the poll after it,
     /// the resets released at 0x2f80eb6e and 0x2f80eb74, the open at
     /// 0x2f80ec2c, `spi_cache_mode_switch` called after it); stand run
-    /// `research/711-spi0-reset-run-2026-12-21.md` §10 (both resets
-    /// asserted, then released; the words read inside the same masked
-    /// stretch equal those read after it).
+    /// HW_S31_FLASH_RESET_WORDS_20261221 (both resets asserted, then
+    /// released; the words read inside the same masked stretch equal those
+    /// read after it).
     pub(crate) fn set_up(&mut self) {
         self.keeper.reset_flash_controller(Reset::Asserted);
         self.keeper.reset_flash_controller(Reset::Released);

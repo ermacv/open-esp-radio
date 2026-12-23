@@ -349,13 +349,11 @@ where
     // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
     // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
     // (the registration) and `phy_wakeup_init` (the wake) each call
-    // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-    // `cargo vendor-run registration` and `wake`). A build with
-    // neither this write nor the wake's (tasks/717, s31-a, 2026-12-23, one
-    // cold run between eight of the build with both; oer-notes
-    // research/717-marks-session-2026-12-23.md) held the bit after the
-    // registration and after five wakes, and received as the others. Not
-    // known: other boards; it stays until the owner's word.
+    // `phy_wifi_enable_set(1)` (BLOB_S31_WIFI_BB_CFG_WRITERS_20261214;
+    // `cargo vendor-run registration` and `wake`). A build with neither
+    // this write nor the wake's (HW_S31_PHY_MARKS_20261223) held the bit
+    // after the registration and after five wakes, and received as the
+    // others. Not known: other boards; it stays until the owner's word.
     oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
     *rf = RfState::Open(channel);
     Ok(phy)
@@ -524,13 +522,11 @@ where
             // ESP-IDF's adapter does before `esp_phy_disable`
             // (`esp_phy_disable_wrapper`: `phy_wifi_enable_set(0)`). The close
             // writes it 0 again inside `phy_xpd_rf_new` (the RF baseband
-            // control's clear; oer-notes research/685, the addendum). A
-            // build without it (tasks/717, s31-a, 2026-12-23, one cold run
-            // between eight of the build with it; oer-notes
-            // research/717-marks-session-2026-12-23.md) closed and woke RF five
-            // times with the same temperature DAC, words and traffic. Not known:
-            // other boards, and a frame in the air at the close's start; it stays
-            // until the owner's word.
+            // control's clear; BLOB_S31_WIFI_BB_CFG_WRITERS_20261214). A build
+            // without it (HW_S31_PHY_MARKS_20261223) closed and woke RF five
+            // times with the same temperature DAC, words and traffic. Not
+            // known: other boards, and a frame in the air at the close's start;
+            // it stays until the owner's word.
             oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
@@ -586,15 +582,16 @@ where
             .await;
             drop(calibrating);
             woken?;
-            // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
-            // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
-            // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
-            // (the registration) and `phy_wakeup_init` (the wake) each call
-            // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-            // `cargo vendor-run registration` and `wake`). The build with
-            // neither this write nor the registration's (tasks/717) held the bit
-            // after five wakes (`register`'s mark). Not known: other boards; it
-            // stays until the owner's word.
+            // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as
+            // ESP-IDF's adapter does after `esp_phy_enable`
+            // (`esp_phy_enable_wrapper`: `phy_wifi_enable_set(1)`). The open
+            // has set it already: `phy_bb_init` (the registration) and
+            // `phy_wakeup_init` (the wake) each call `phy_wifi_enable_set(1)`
+            // (BLOB_S31_WIFI_BB_CFG_WRITERS_20261214; `cargo vendor-run
+            // registration` and `wake`). The build with neither this write nor
+            // the registration's (HW_S31_PHY_MARKS_20261223) held the bit
+            // after five wakes (`register`'s mark). Not known: other boards;
+            // it stays until the owner's word.
             oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(
                 &mut clocked.hardware(),
             );

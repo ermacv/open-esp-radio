@@ -351,10 +351,8 @@ fn a_start_refused_gives_the_idle_view_back() {
 
 /// The words the controller's reset gives the port's set-up.
 ///
-/// SOURCE(esp32s31): stand run
-/// `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c, after
-/// the flash controller's reset): `CTRL` 0x002ca00c, `CLOCK` 0x00030103,
-/// `RD_STATUS` not among the words that changed.
+/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: `CTRL` 0x002ca00c,
+/// `CLOCK` 0x00030103, `RD_STATUS` not among the words that changed.
 fn reset() -> Vec<u32> {
     let mut words = memory(0);
     words[oer_soc_espressif_esp32s31_pac::spi1_mem_c::ctrl::OFFSET / 4] = 0x002c_a00c;

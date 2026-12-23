@@ -103,7 +103,7 @@ pub fn write_reference(registers: &mut impl SharedPhyAccess, value: u16) {
 /// `SAR_TRIGGER` at +0x28/+0x34 through fresh reads and requests a 2 µs
 /// post-trigger wait at +0x38. Its caller `phy_get_tone_sar_dout_` invokes
 /// tone-start once per sample; the wait remains in the Rust caller.
-/// SOURCE: ermacv/oer-notes research/opaque-blobray-phy.md, SAR/PWDET.
+/// SOURCE: ROM_REV0_PHY_SAR_LANE_CONSUMERS.
 pub fn trigger_sar(registers: &mut impl SharedPhyAccess) {
     ops::trigger_power_detector_sar(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }

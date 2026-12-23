@@ -5,15 +5,13 @@
 //! bundled bootloader's and stay as found.
 //!
 //! SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/mod.rs:22-141`
-//! (`riscv_preinit`: the TRNG enable), `esp-hal/src/soc/esp32s31/cpu_control.rs:6-96`
-//! (hart 1 stalled and held), `esp-hal/src/soc/mod.rs:81-565` (`init`: the
-//! APM filters), `esp-hal/src/soc/esp32s31/trng.rs` (`rng_ll_enable`) and
-//! ESP-IDF 4d80c1b2
+//! (`riscv_preinit`: the TRNG enable),
+//! `esp-hal/src/soc/esp32s31/cpu_control.rs:6-96` (hart 1 stalled and held),
+//! `esp-hal/src/soc/mod.rs:81-565` (`init`: the APM filters),
+//! `esp-hal/src/soc/esp32s31/trng.rs` (`rng_ll_enable`) and ESP-IDF 4d80c1b2
 //! `components/soc/esp32s31/register/soc/{lp_apm,hp_apm,hp_mem_apm}_reg.h`
 //! (`FUNC_CTRL`: the masters' filter enables) and
-//! `components/hal/esp32s31/include/hal/rng_ll.h:163-178`. The research
-//! record of what the bootstrap must do and what the bootloader left is
-//! `oer-notes/research/s31-soc-init.md`.
+//! `components/hal/esp32s31/include/hal/rng_ll.h:163-178`.
 
 use crate::system::platform::{Hart, SecondaryHart, core_control::CoreControlRegisters};
 use oer_portable_machine_mmio::{At, Placement};

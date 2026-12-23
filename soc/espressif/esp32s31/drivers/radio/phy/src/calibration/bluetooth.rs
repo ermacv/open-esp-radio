@@ -55,15 +55,12 @@ const BLUETOOTH_TX_GAIN_TABLE_HIGH: [i16; 18] = [
 
 /// The attenuation the Bluetooth gain table subtracts from its base.
 ///
-/// SOURCE: `phy_param[8]`, 0 in the pinned `phy_init.o`'s
-/// `.data.phy_param`; its one access in libphy and the rev0 ROM is the
-/// load in `phy_bt_get_tx_tab_new` (+86), the subtrahend of
-/// `phy_param[0x124] - phy_param[8]`, and nothing writes it (Blobray
-/// `field-accesses --offset 8 --width 1`, pins `esp32s31/libphy` and
-/// `esp32s31/rom`, `--abi riscv-integer --call-summaries`;
-/// oer-notes/research/671-registration-path-table-2026-12-13.md,
-/// section 3). The analysis leaves 2 544 accesses with an unknown address,
-/// so a write it cannot place is not excluded.
+/// SOURCE: `phy_param[8]`, 0 in the initial data
+/// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223); its one access is the load in
+/// `phy_bt_get_tx_tab_new`, the subtrahend of `phy_param[0x124] -
+/// phy_param[8]`, and no writer of it was found
+/// (BLOB_LIBPHY_PHY_PARAM_READERS_20261213, with what that reading leaves
+/// open).
 const TX_GAIN_ATTENUATION: u8 = 0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

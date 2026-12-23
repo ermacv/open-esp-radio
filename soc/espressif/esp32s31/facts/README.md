@@ -83,7 +83,7 @@ boot wait (`secondary-entered` 10 ms, `secondary-ready` 50 ms) under a 100
 ms launch deadline; any failure after the release records its stage and
 observations and resets.
 SOURCE: `hal/src/system/cores/launch.rs`, `platform-runtime/src/secondary.rs` and
-`entry.rs`, HW E1 of 2026-10-31 (oer-notes research/hw-hart1-entry-e1.md)
+`entry.rs`, `HW_S31_HART1_ENTRY_20261031`
 for the ROM entry state, and the image checks' cores and stack gates.
 
 The local CLIC is context-relative; indexed matrix/boot-word families do not

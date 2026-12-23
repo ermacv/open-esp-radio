@@ -129,6 +129,7 @@ fails it, and so does a stale entry.
 | Generated files | The build scripts' outputs, made at every build | build |
 | | What a change does to the PAC and the linker scripts: CI prints them for a pull request and for its base (`cargo registers generate --print`) and reports the difference | report |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
+| | `links.rs`: code, facts and pages cite a run by its record's `id` and never a note outside the checkout | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |
 | | That a vendor's order kept though it looks arbitrary and costs our form carries its `VENDOR_ORDER:` mark with its evidence and what is not known, and that a mark changes nothing | review |

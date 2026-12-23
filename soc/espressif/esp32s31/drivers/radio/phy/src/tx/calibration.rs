@@ -23,11 +23,10 @@ pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
 
 /// The power detector's offset, added to every TX power reading.
 ///
-/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
-/// `phy_param[14..15]` (u16) = 360, read by `phy_tx_pwctrl_init_cal_new`
-/// (+0xba, passed to ROM `phy_rfcal_pwrctrl`) and `phy_tx_cap_init`; no
-/// libphy store writes it, and the 22 vendor calibration blobs of tasks/601
-/// hold 360 (oer-notes/research/620-step2-2026-12-07.md, section 1).
+/// SOURCE: `phy_param[14..15]` (u16) = 360,
+/// BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223, read by
+/// `phy_tx_pwctrl_init_cal_new` (+0xba, passed to ROM `phy_rfcal_pwrctrl`)
+/// and `phy_tx_cap_init`; no libphy store writes it.
 pub(crate) const POWER_OFFSET: i16 = 360;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,8 +202,9 @@ pub struct PhyTxCapParameters {
 
 /// The attenuation the capacitance's first channel starts its search from.
 ///
-/// SOURCE: `phy_param[24]`, 0x50 in the initial data, read by
-/// `phy_tx_cap_init`'s attenuation (oer-notes/research/620-step2-2026-12-07.md).
+/// SOURCE: `phy_param[24]`, 0x50 in the initial data
+/// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223), read by `phy_tx_cap_init`'s
+/// attenuation.
 pub(crate) const INITIAL_ATTENUATION: u8 = 0x50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -561,8 +561,8 @@ const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
 /// control point's.
 ///
 /// SOURCE: `phy_param[0x1aa]`, the tone's clear after ready: 0 in the
-/// initial data and written 0 after each TX power calibration
-/// (oer-notes/research/622-step1-2026-12-07.md).
+/// initial data (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223) and written 0
+/// after each TX power calibration.
 pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Kept;
 
 /// The longest [`power_attenuation`] spins: its iterations, each the

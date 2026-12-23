@@ -169,12 +169,11 @@ const PHY_PARAM_9: Argument = Argument::Byte {
 /// first), zero. Ours is told the calibration's two branches run.
 const FORCED_DEBUG: [u8; 2] = [2, 0];
 
-/// The vendor's thresholds, as the policy our side is decided by: the
-/// RFPLL at 15 (`phy_rfpll_cap_track_new`'s default), the TX power at 10
+/// The vendor's thresholds, as the policy our side is decided by: the RFPLL
+/// at 15 (`phy_rfpll_cap_track_new`'s default), the TX power at 10
 /// (`phy_txpwr_cal_track_new`'s relaxed threshold, `phy_param[0x1ab]` = 1;
-/// oer-notes `research/671-registration-path-table-2026-12-13.md` §3), the
-/// calibration at 30 (`phy_cal_param_track`'s default), each a shift of at
-/// least that.
+/// BLOB_LIBPHY_PHY_PARAM_READERS_20261213), the calibration at 30
+/// (`phy_cal_param_track`'s default), each a shift of at least that.
 const VENDOR_RFPLL: u16 = 15;
 const VENDOR_TX_POWER: u16 = 10;
 const VENDOR_CALIBRATION: u16 = 30;

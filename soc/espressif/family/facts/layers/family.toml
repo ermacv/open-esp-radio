@@ -94,10 +94,9 @@ control-bits = 3
 # SOURCE: the same S31 header, `NLBITS` 3: HAL writes MNLBITS explicitly,
 # without assuming the ROM left reset configuration (SOURCE:
 # HW1_S31_CLIC_20261026 in esp32s31/registers/evidence/hw-interrupts.toml).
-# SOURCE: hw1-20261026-boot-07 (research/hw-interrupt-facts.md):
-# S31 rev0 ROM leaves MNLBITS = 1; this is not its reset value.
-# Levels derive as 1 << level-bits;
-# all implemented control bits are levels, leaving no priority bits.
+# SOURCE: HW1_S31_CLIC_20261026: S31 rev0 ROM leaves MNLBITS = 1; this is
+# not its reset value. Levels derive as 1 << level-bits; all implemented
+# control bits are levels, leaving no priority bits.
 level-bits = 3
 # SOURCE: RISC-V CLIC specification 3f8ee744, "Specifying Interrupt Priority":
 # highest level, then priority, then highest interrupt ID. With no priority
@@ -979,8 +978,8 @@ words = [
 # `PMA_W` BIT(3), `PMA_R` BIT(4), `PMA_SHIFT` 2, `PMA_TOR 0x40000000`,
 # `PMA_NAPOT 0xC0000000`, `PMA_NONCACHEABLE` BIT(27), `PMA_L` BIT(29)); the
 # entry count is the sixteen `pmacfg0..15`/`pmaaddr0..15` the S31 rev0 hart 1
-# reads (HW E1 of 2026-10-31, oer-notes research/hw-hart1-entry-e1.md), whose
-# disabled entries read `0x08000000` (NONCACHEABLE alone).
+# reads (HW_S31_HART1_ENTRY_20261031), whose disabled entries read
+# `0x08000000` (NONCACHEABLE alone).
 [pma]
 cfg-csr = 0xbc0
 addr-csr = 0xbd0

@@ -47,13 +47,11 @@ const REQUEST_TRIES: u8 = 5;
 /// An INIT-REBOOT's REQUEST repeats on the DISCOVER's schedule, from
 /// [`DISCOVER_FIRST`] doubling to [`DISCOVER_MOST`], each wait jittered down
 /// by up to a quarter, until an ACK, a NAK or the lease's end: a rejoin meets
-/// the same race as a first join, its first message reaching the access
-/// point before the pairwise key and AUTHORIZED (oer-notes
-/// design/network-slice.md, findings at 9d0b0f7d4). RFC 2131, 3.7 lets a
-/// client use an unexpired lease while no server answers; asking for the
-/// whole remaining time is this client's policy. A repeat never extends the
-/// lease.
-/// RFC 2131, 4.4.5: the shortest wait between renewal or rebinding REQUESTs.
+/// the same race as a first join, its first message reaching the access point
+/// before the pairwise key and AUTHORIZED. RFC 2131, 3.7 lets a client use an
+/// unexpired lease while no server answers; asking for the whole remaining
+/// time is this client's policy. A repeat never extends the lease. RFC 2131,
+/// 4.4.5: the shortest wait between renewal or rebinding REQUESTs.
 const RENEW_LEAST: Duration = Duration::from_secs(60);
 /// RFC 2132, 9.8: the subnet mask, router and domain name servers.
 const PARAMETERS: [u8; 3] = [

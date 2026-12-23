@@ -29,18 +29,17 @@
 //!
 //! SOURCE(esp32s31): pinned rev0 ROM (esp-rom-elfs 20260528, SHA-256
 //! a52ad751...ab87), Blobray function records of
-//! `esp_rom_spiflash_config_readmode` @0x2f80ed6e (`CTRL`'s line bits of
-//! both controllers cleared, the mode's set) and `spi_cache_mode_switch`
-//! @0x2f80e99e (`USER`'s dummy flag, `USER1`'s dummy and address lengths,
-//! `USER2`'s command by the mode, `RD_STATUS`'s mode bits cleared) and
-//! `SPI_init` @0x2f80eb0e (`CACHE_FCTRL`'s bit 31 set, the store at
-//! 0x2f80eb22, and bit 31 of `SPI_SMEM_AXI_ADDR_CTRL` polled until it is
-//! set, before the controller's reset);
-//! ESP-IDF 9a97f6c5
+//! `esp_rom_spiflash_config_readmode` @0x2f80ed6e (`CTRL`'s line bits of both
+//! controllers cleared, the mode's set) and `spi_cache_mode_switch` @0x2f80e99e
+//! (`USER`'s dummy flag, `USER1`'s dummy and address lengths, `USER2`'s command
+//! by the mode, `RD_STATUS`'s mode bits cleared) and `SPI_init` @0x2f80eb0e
+//! (`CACHE_FCTRL`'s bit 31 set, the store at 0x2f80eb22, and bit 31 of
+//! `SPI_SMEM_AXI_ADDR_CTRL` polled until it is set, before the controller's
+//! reset); ESP-IDF 9a97f6c5
 //! `components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:40-45`
-//! (`bootloader_flash_cs_timing_config`: both chip-select phases on, each
-//! time 0); stand read `research/711-spi0-reset-run-2026-12-21.md` §10
-//! (the words the loader leaves and those the controller's reset gives).
+//! (`bootloader_flash_cs_timing_config`: both chip-select phases on, each time
+//! 0); HW_S31_FLASH_RESET_WORDS_20261221 (the words the loader leaves and those
+//! the controller's reset gives).
 
 #[cfg(test)]
 extern crate std;
@@ -353,11 +352,10 @@ impl<P: Placement> Drained<'_, P> {
     /// SOURCE(esp32s31): `DATA_IE_ALWAYS_ON`: the ROM's `SPI_init`
     /// @0x2f80eb0e stores the control word whole (Blobray: the store at
     /// 0x2f80ebf4, a word of the ROM's own with `WP` set), which the reset
-    /// value's bit does not survive; stand read
-    /// `research/711-spi0-reset-run-2026-12-21.md` §10: 0 as the loader
-    /// leaves it, 1 after the controller's reset. `AXI_REQ_EN` and
-    /// `CACHE_FLASH_USR_CMD`: the same function's stores at 0x2f80ec24
-    /// and 0x2f80ec38. The MMU's page: ESP-IDF 4d80c1b2
+    /// value's bit does not survive; HW_S31_FLASH_RESET_WORDS_20261221: 0
+    /// as the loader leaves it, 1 after the controller's reset.
+    /// `AXI_REQ_EN` and `CACHE_FLASH_USR_CMD`: the same function's stores
+    /// at 0x2f80ec24 and 0x2f80ec38. The MMU's page: ESP-IDF 4d80c1b2
     /// `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:155-174`
     /// (`mmu_ll_set_page_size`).
     ///

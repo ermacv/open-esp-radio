@@ -103,8 +103,7 @@ pub(crate) fn set_wifi_baseband_40mhz_state<P: Placement>(
 
 // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION (`phy_bb_reg_init` ORs
 // 0x800), ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update` ORs 0x3800); each one
-// fresh-read RMW that keeps the bits it does not set
-// (oer-notes/research/671-the-22-blocks-2026-12-13.md, blocks 21, 22).
+// fresh-read RMW that keeps the bits it does not set.
 pub(crate) fn set_wifi_baseband_agc_update_mode<P: Placement>(
     registers: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,
     value: super::WifiBasebandAgcUpdate,

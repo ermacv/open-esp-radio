@@ -182,8 +182,7 @@ pub trait LaunchRegisters: RuntimeRegisters {
 /// `ets_set_appcpu_boot_addr`) and
 /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h:40-76` (stall code
 /// 0xFF and a stall-status wait; CPU clock, CLIC clock, then global reset
-/// release); HW E1 of 2026-10-31 (oer-notes research/hw-hart1-entry-e1.md)
-/// ran this order on S31 rev0.
+/// release); HW_S31_HART1_ENTRY_20261031 ran this order on S31 rev0.
 ///
 /// # Errors
 ///

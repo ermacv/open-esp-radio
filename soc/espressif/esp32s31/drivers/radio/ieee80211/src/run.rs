@@ -32,8 +32,7 @@
 //! The receive beacon's priority and time and the iTWT's words have their
 //! operations in the HAL and no caller: no run writes them.
 //!
-//! SOURCE: the pinned `libpp.a` and `libnet80211.a` read with Blobray
-//! (oer-notes `research/717-pr2-note-before-code-2026-12-22.md`):
+//! SOURCE: the pinned `libpp.a` and `libnet80211.a` read with Blobray:
 //! `wifi_hw_stop`, `hal_deinit`, `pm_stop`, `wifi_station_stop`,
 //! `wifi_softap_stop` and the leaves they call.
 

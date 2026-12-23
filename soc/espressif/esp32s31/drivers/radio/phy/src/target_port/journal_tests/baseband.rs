@@ -583,10 +583,9 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
 /// Before its saturation check the receive side sets bit 26 of the
 /// saturation control, as the vendor's `phy_bb_init` does between
 /// `phy_rx_table_init` and `phy_rfrx_sat_rst(0)` (SOURCE: Blobray
-/// `function-records`, pin `esp32s31/libphy`, `phy_bb_init` +0xf6..+0x104;
-/// oer-notes/research/671-the-22-blocks-2026-12-13.md, blocks 16, 17, 19,
-/// 20). The word's last write before the disabling branch's marker is the
-/// bit's atom over the word it found.
+/// `function-records`, pin `esp32s31/libphy`, `phy_bb_init` +0xf6..+0x104).
+/// The word's last write before the disabling branch's marker is the bit's
+/// atom over the word it found.
 #[test]
 fn the_saturation_control_s_bit_26_is_set_before_the_check() {
     use oer_soc_espressif_esp32s31_hal::radio::phy::agc;

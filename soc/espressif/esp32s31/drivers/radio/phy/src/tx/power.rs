@@ -41,11 +41,10 @@ pub struct PhyTxTargetPowerPair {
 /// option on (`phy_param[38]`), a switch to channel 14 calls
 /// `phy_set_most_tpw(phy_param[36])`, and `phy_param[36]` is 0x30 in the
 /// library's `.data`, written by nobody; any other channel calls
-/// `phy_set_most_tpw(phy_param[6])`. `phy_set_most_tpw` stores its
-/// argument into `phy_param[6]`, which the ROM's `phy_get_chan_target_power`
-/// reads as every rate's maximum (`phy_wifi_get_target_power`,
-/// `phy_get_most_tpw`; oer-notes
-/// `research/633-channel-14-branch-cells-2026-12-12.md`).
+/// `phy_set_most_tpw(phy_param[6])`. `phy_set_most_tpw` stores its argument
+/// into `phy_param[6]`, which the ROM's `phy_get_chan_target_power` reads as
+/// every rate's maximum (`phy_wifi_get_target_power`, `phy_get_most_tpw`;
+/// BLOB_LIBPHY_CHANNEL_14_BRANCH_20261212).
 ///
 /// **What the vendor does otherwise, and ours does not.** The vendor keeps
 /// the cap in the application's own cell: after one switch to channel 14
@@ -95,10 +94,10 @@ impl PhyTxTargetPowerProfile {
     /// The profile the product transmits with: the vendor init data's
     /// per-rate targets in quarter dBm, and their calibrated maximum.
     ///
-    /// SOURCE: the maximum is `phy_param[6]` = 0x54 of the pinned libphy
-    /// `phy_init.o`, read by `phy_chan14_mic_cfg_new` and stored by
-    /// `phy_set_most_tpw` (oer-notes/research/620-step2-2026-12-07.md,
-    /// section 1); the targets are the profile the vendor init selects.
+    /// SOURCE: the maximum is `phy_param[6]` = 0x54
+    /// (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223), read by
+    /// `phy_chan14_mic_cfg_new` and stored by `phy_set_most_tpw`; the
+    /// targets are the profile the vendor init selects.
     pub const PRODUCTION: Self = Self {
         maximum: 0x54,
         target: [
@@ -422,10 +421,8 @@ impl TxPowerWritten<'_> {
 /// The adjustment of the TX power's target: the point's target is 56
 /// minus it.
 ///
-/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
-/// `phy_param[43]` = 0, the same in the 22 vendor calibration blobs of
-/// tasks/601, read by `phy_tx_pwctrl_init_cal_new` (+0x24)
-/// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+/// SOURCE: `phy_param[43]` = 0 (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223),
+/// read by `phy_tx_pwctrl_init_cal_new` (+0x24).
 const TARGET_ADJUSTMENT: u8 = 0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -773,12 +770,11 @@ fn calibrate<
                 // `phy_set_channel_rfpll_freq_new` and `phy_set_txcap_reg`,
                 // then `phy_pwdet_ref_code`, then `phy_tx_pwctrl_init_cal_new`,
                 // which calls them again before its first point
-                // (`phy_rfcal_pwrctrl`): the channel switched again, its
-                // enable pulse (`phy_freq_chan_en_sw`) a strobe of the
-                // frequency control, and the capacitance written again
-                // (oer-notes/research/671-five-blocks-read-2026-12-13.md,
-                // D). Repeated as the vendor's: that the strobe after the
-                // reference tone changes nothing is not shown.
+                // (`phy_rfcal_pwrctrl`): the channel switched again, its enable
+                // pulse (`phy_freq_chan_en_sw`) a strobe of the frequency
+                // control, and the capacitance written again. Repeated as the
+                // vendor's: that the strobe after the reference tone changes
+                // nothing is not shown.
                 crate::analog::rfpll::set_table_frequency::<K>(
                     counter,
                     registers,

@@ -44,9 +44,7 @@ pub const DATA_WORDS: usize = 16;
 /// The words the controller's reset gives that are not zero, by their
 /// byte offset.
 ///
-/// SOURCE(esp32s31): stand run
-/// `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c, the
-/// words read after the flash controller's reset: `CTRL` 0x002ca00c,
+/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221 (`CTRL` 0x002ca00c,
 /// `CLOCK` 0x00030103, `USER` 0x80000000, `USER1` 0x5c000007, `USER2`
 /// 0x70000000, `TIMING_CALI` 0).
 const RESET: [(usize, u32); 5] = [

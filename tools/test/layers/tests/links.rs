@@ -1,6 +1,7 @@
 //! A page's relative link leads to a file or a folder of the checkout, and its
 //! anchor to a heading of that page. A move changes places, and no compiler
-//! reads Markdown.
+//! reads Markdown. A note outside the checkout is cited by a record of the
+//! evidence alone.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -203,5 +204,101 @@ fn a_link_is_dead_where_its_file_or_its_heading_is_gone() {
             "c/README.md: ../a/README.md#twice-2",
             "c/README.md: ../b/gone.md",
         ]
+    );
+}
+
+/// The files of code, facts and prose below `directory`, without what a build
+/// or a tool makes.
+fn texts(fs: &dyn FileSystem, directory: &Path, found: &mut Vec<PathBuf>) {
+    for name in fs.read_dir(directory).expect("the tree is readable") {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if !["target", ".git", ".claude"].contains(&name.to_string_lossy().as_ref()) {
+                texts(fs, &path, found);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|extension| ["md", "rs", "toml"].iter().any(|text| extension == *text))
+        {
+            found.push(path);
+        } else {
+            // Neither code, nor facts, nor prose.
+        }
+    }
+}
+
+/// Whether `path` holds the records of runs and readings, which may say where
+/// the note of one lies.
+fn holds_records(path: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.ends_with("registers/evidence"))
+        || path.ends_with("facts/sources.toml")
+}
+
+/// The notes a line cites: their repository by its name, or a page of its
+/// `research/`.
+fn cites_a_note(line: &str) -> bool {
+    line.contains(concat!("oer-", "notes"))
+        || line
+            .split(concat!("resear", "ch/"))
+            .skip(1)
+            .any(|after| after.starts_with(|first: char| first.is_ascii_alphanumeric()))
+}
+
+/// The lines that cite a note, by file, outside the records.
+fn cited_notes(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    texts(fs, root, &mut files);
+    files.sort();
+    let mut cited = Vec::new();
+    for path in files.iter().filter(|path| !holds_records(path)) {
+        let text = read_to_string(fs, path).expect("a text of the tree is UTF-8");
+        for (number, line) in (1..).zip(text.lines()) {
+            if cites_a_note(line) {
+                let path = path.strip_prefix(root).expect("below the root");
+                cited.push(format!("{}:{number}: {}", path.display(), line.trim()));
+            }
+        }
+    }
+    cited
+}
+
+/// Code, facts and pages cite a run or a reading by the `id` of its record
+/// (`registers/evidence`, a unit's `facts/sources.toml`): the notes are not in
+/// the checkout, so nobody else can read what they are cited for.
+#[test]
+fn a_note_outside_the_checkout_is_cited_by_a_record_alone() {
+    let root = lexical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+    let cited = cited_notes(&Host, &root);
+    assert!(cited.is_empty(), "{}", cited.join("\n"));
+}
+
+#[test]
+fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
+    let note = concat!("(oer-", "notes `tasks/1`)");
+    let page = concat!("resear", "ch/1-a-page.md");
+    let fs = Memory::new();
+    let root = Path::new("/r");
+    for (path, text) in [
+        ("a/src/lib.rs", format!("//! Ours.\n//! {note}\n")),
+        ("b/facts/chip.toml", format!("# {page}\n")),
+        ("c/README.md", format!("A note, `{page}`.\n")),
+        ("d/registers/evidence/runs.toml", format!("# {note}\n")),
+        ("ip/e/facts/sources.toml", format!("# {note}\n")),
+        ("target/made.md", format!("{note}\n")),
+        (
+            "f/README.md",
+            "Its research/ and nothing of it.\n".to_owned(),
+        ),
+    ] {
+        fs.put(&root.join(path), text.as_bytes()).expect("a text");
+    }
+    let found: Vec<_> = cited_notes(&fs, root)
+        .iter()
+        .map(|line| line.split_once(": ").expect("a place").0.to_owned())
+        .collect();
+    assert_eq!(
+        found,
+        ["a/src/lib.rs:2", "b/facts/chip.toml:1", "c/README.md:1"]
     );
 }

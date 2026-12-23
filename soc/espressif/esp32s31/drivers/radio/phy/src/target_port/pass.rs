@@ -3,8 +3,7 @@
 //! vendor's order, each run as the pass's decision names it, each child's
 //! answer its part of the pass's outcome. The vendor's last child, the
 //! temperature, is the measurement the decision was made on, made before
-//! the pass (`crate::measure_temperature`; the owner's word, 2026-12-14,
-//! oer-notes `tasks/682`).
+//! the pass (`crate::measure_temperature`; the owner's word, 2026-12-14).
 //!
 //! SOURCE: libphy `phy_param_track_tot`. Its critical section, entered
 //! before the children and left after them, is the guard's domain here:

@@ -186,8 +186,8 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///    pair `tsens-temp-read`).
 ///
 /// Where ours powers the sensor (before a registration, the owner's word,
-/// 2026-12-14, oer-notes `tasks/681`) the pair does not hold: the image's
-/// composition does, and a stand run shows it.
+/// 2026-12-14) the pair does not hold: the image's composition does, and a
+/// stand run shows it.
 fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
     let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
     let leaf = vendor

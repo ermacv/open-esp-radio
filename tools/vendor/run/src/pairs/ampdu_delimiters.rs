@@ -391,7 +391,7 @@ const fn subframe(psdu: u16) -> u32 {
 ///    and `+0x9c`, calls `ht_get_min_subframe_len`, whose answers include
 ///    73, 146, 150 and 300. SOURCE: Blobray `function-records` of both on
 ///    `pin:esp32s31/libpp`, `BLOB_LIBPP_TRC_AMPDU_PARAM`; the owner's word,
-///    2026-12-22 (oer-notes `tasks/712`).
+///    2026-12-22.
 /// 2. **The count is rounded up.** Rounded down, a minimum that is no
 ///    multiple of four starts the next MPDU up to three octets early; the
 ///    vendor's own minimums in this branch are multiples of four, where the
