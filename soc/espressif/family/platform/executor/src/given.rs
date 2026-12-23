@@ -83,15 +83,16 @@ pub(crate) enum Turned {
 
 /// One turn of a future that lives in a static slot: made there around its
 /// start's handle by `make` when the slot holds a start alone, polled there,
-/// and dropped there when it finishes; then `end` gets its output, where the
-/// poll left it.
+/// and dropped there when it finishes. What it held is given back by that
+/// drop before `end` gets its output and its owner hears of the end.
 ///
 /// # Safety
 ///
 /// At [`Slot::Started`] `start` holds a start no handle took; at
 /// [`Slot::Live`] `future` holds the future an earlier turn made. The caller
 /// has the only access to both until this returns, and the start's handle does
-/// not outlive the future `make` gives: `make` is generic over its lifetime.
+/// not outlive the future `make` gives: `make` is generic over its lifetime. So
+/// `start` is written again only after that future's drop.
 #[inline(always)]
 pub(crate) unsafe fn turn<S, F: Future>(
     start: &'static UnsafeCell<MaybeUninit<S>>,
@@ -105,7 +106,8 @@ pub(crate) unsafe fn turn<S, F: Future>(
     let storage = unsafe { &mut *future.get() };
     if slot == Slot::Started {
         // SAFETY: the caller's contract: the slot holds the start, and nothing
-        // else reaches it; it is written once, so no later start is.
+        // else reaches it. The handle ends with the future made around it, and
+        // a slot is written again, if ever, only after that future's drop.
         make_in_place(storage, unsafe { Given::of(start) }, make);
     }
     // SAFETY: the storage holds the future, made above or at an earlier turn.
