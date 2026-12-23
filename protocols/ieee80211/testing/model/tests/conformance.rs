@@ -212,7 +212,7 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
         self.port
-            .lay::<I>(category, &ModelLink { protected: false }, 0, |buffer| {
+            .lay::<I>(category, &ModelLink { key: None }, 0, |buffer| {
                 buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
                 Length::new(suite::QOS_DATA.len()).unwrap()
             })
@@ -639,7 +639,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         &mut self.port
     }
     fn link(&self) -> ModelLink {
-        ModelLink { protected: false }
+        ModelLink { key: None }
     }
     fn single(&self) -> Self::Single {
         single(&self.port)
@@ -871,7 +871,7 @@ fn the_transmit_fact_follows_the_air() {
             "nothing is on the air"
         );
         model.port.set_air(Ac::Voice, Air::Hold);
-        send_one(model, Ac::Voice, ModelLink { protected: false });
+        send_one(model, Ac::Voice, ModelLink { key: None });
         assert_eq!(
             model.port.poll_facts(&mut cx).tx,
             None,
@@ -896,48 +896,44 @@ fn the_transmit_fact_follows_the_air() {
     });
 }
 
-/// A pairwise key of the station written while a chain under the
-/// station's protected link is on the air is counted, its installation and
-/// its removal each; a key written once the chain ended is not.
+/// A pairwise key written while a chain under it is on the air is counted,
+/// its installation and its removal each; another place's key, and a key
+/// written once the chain ended, are not.
 #[test]
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
     use WmmAccessCategory as Ac;
-    use oer_protocols_ieee80211_contracts_lower_mac::{KeyNow, KeyPlace};
+    use oer_protocols_ieee80211_contracts_lower_mac::{KeyPlace, KeyWritten, NewPairwise};
     transmitting(|model, station| {
-        model.port.set_air(Ac::Voice, Air::Hold);
-        send_one(model, Ac::Voice, ModelLink { protected: true });
         let [pairwise] = station.pairwise;
-        let mut key = KeyPlace::new(pairwise);
-        let peer =
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2]))
-                .unwrap();
-        let spp = oer_protocols_ieee80211_wire::security::Spp::NotNegotiated;
-        let secret = oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]);
-        let KeyNow::Empty(empty) = key.now() else {
-            panic!("the key's place is empty");
+        let mut key = KeyPlace::new(pairwise, ());
+        let new = || NewPairwise {
+            peer: oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([
+                2, 0, 0, 0, 0, 2,
+            ]))
+            .unwrap(),
+            key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]),
+            spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
+            live: (),
         };
-        let live = empty.install(&mut model.port, peer, &secret, spp, ());
-        assert_eq!(
-            model.port.counts().keys_under_air,
-            1,
-            "the installation is counted"
-        );
-        let _ = live.remove(&mut model.port, |()| {});
-        assert_eq!(
-            model.port.counts().keys_under_air,
-            2,
-            "the removal is counted"
-        );
+        // Each of its two writes in turn: what it did, and what was counted.
+        macro_rules! write {
+            () => {{
+                let written = key.write(&mut model.port, |()| Some(new()), |()| Some(()));
+                (written, model.port.counts().keys_under_air)
+            }};
+        }
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { key: Some(1) });
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 0));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 0));
         model.port.set_air(Ac::Voice, Air::Ack);
         assert_eq!(settle_one(model), Some(Ac::Voice));
-        let KeyNow::Empty(empty) = key.now() else {
-            panic!("the key's place is empty");
-        };
-        let _ = empty.install(&mut model.port, peer, &secret, spp, ());
-        assert_eq!(
-            model.port.counts().keys_under_air,
-            2,
-            "a key written with nothing on the air is not counted"
-        );
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { key: Some(0) });
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 1));
+        assert_eq!(write!(), (Some(KeyWritten::Removed), 2));
+        model.port.set_air(Ac::Voice, Air::Ack);
+        assert_eq!(settle_one(model), Some(Ac::Voice));
+        assert_eq!(write!(), (Some(KeyWritten::Installed), 2));
     });
 }

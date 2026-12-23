@@ -1,7 +1,7 @@
 #![no_std]
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    KeyNow, KeyPlace, LinkCommands, PairwiseSlot, Station, data::Sealed,
+    KeyPlace, LinkCommands, NewPairwise, PairwiseSlot, Station, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -16,8 +16,12 @@ pub fn install<'id, P: LinkCommands<'id>>(
 ) {
     #[cfg(ui_reject)]
     port.install_pairwise(Sealed(()), &slot, peer, &key, spp); // ui-error: E0423
-    let mut place = KeyPlace::<'id, Station>::new(slot);
-    if let KeyNow::Empty(empty) = place.now() {
-        let _ = empty.install(port, peer, &key, spp, ());
-    }
+    let mut place = KeyPlace::<'id, Station>::new(slot, ());
+    let new = NewPairwise {
+        peer,
+        key,
+        spp,
+        live: (),
+    };
+    let _ = place.write(port, |()| Some(new), |()| None);
 }

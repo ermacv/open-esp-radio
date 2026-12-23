@@ -5,6 +5,8 @@
 use super::*;
 use crate::AggregateRetry;
 use crate::model::{FixedDraws, Queues, Running, running};
+use crate::numbers::TxNumbers;
+use crate::plane::PeerLink;
 use crate::plane::{AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
@@ -16,9 +18,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, RadioPort, TxPort, VifRole};
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{
-    CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
-};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelLink, ModelPort, Went,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
@@ -37,6 +37,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
+mod client_keys;
 mod clients;
 mod lists;
 mod receive;
@@ -76,13 +77,6 @@ pub(super) const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 /// (`WINDOW < STAGING`).
 pub(super) const MODEL_WINDOW: usize = MODEL_PLACES - 1;
 
-/// Key material of a test key, which software alone owns.
-pub(super) struct TestKey;
-
-impl SoftwareCcmpKey for TestKey {}
-
-pub(super) type Key = InstalledCcmpTxKey<TestKey>;
-
 /// A station's engine over the model port, with a pool of `POOL`.
 pub(super) type StationEngine<'id, const POOL: usize> =
     StationEngineOn<'id, POOL, MODEL_PLACES, MODEL_WINDOW>;
@@ -92,8 +86,7 @@ pub(super) type StationEngine<'id, const POOL: usize> =
 pub(super) type StationEngineOn<'id, const POOL: usize, const P: usize, const W: usize> = Engine<
     'id,
     ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
-    Aggregating,
-    Key,
+    StationRole,
     1,
     POOL,
     MODEL_GROUPS,
@@ -108,8 +101,7 @@ pub(super) type StationEngineOn<'id, const POOL: usize, const P: usize, const W:
 pub(super) type ApEngine<'id, const PEERS: usize, const POOL: usize> = Engine<
     'id,
     ModelPort<'id, AccessPointModel<PEERS>, MODEL_PLACES, Frame, QueueId<PEERS>>,
-    Singles,
-    Key,
+    AccessPointRole,
     PEERS,
     POOL,
     MODEL_GROUPS,
@@ -415,7 +407,9 @@ pub(super) struct Controller {
     pub tbtts: Vec<TbttEvent>,
     /// The times the gate's closing was told ended.
     pub gates: u32,
-    pub keys: Vec<KeyEnd>,
+    pub keys: Vec<KeyWritten>,
+    /// The peers whose keys they are.
+    pub key_peers: Vec<u8>,
     /// The units the port's places held as each key's end was told.
     pub held_at_key: Vec<usize>,
     /// The port's places, watched.
@@ -442,6 +436,10 @@ pub(super) enum Heard {
 }
 
 /// The tests' access point.
+pub(super) fn station_address() -> IndividualAddress {
+    IndividualAddress::new(Eui48::new(STATION)).unwrap()
+}
+
 pub(super) fn access_point_address() -> IndividualAddress {
     IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()
 }
@@ -455,7 +453,8 @@ impl<'id> Told<'id> for Controller {
         self.gates += 1;
     }
 
-    fn key_ended(&mut self, end: KeyEnd) {
+    fn key_ended<const PEERS: usize>(&mut self, peer: Peer<PEERS>, end: KeyWritten) {
+        self.key_peers.push(peer.to_u8());
         self.keys.push(end);
         self.held_at_key.push(self.places.get());
     }
@@ -531,12 +530,12 @@ fn ht_limits() -> HtLimits {
 /// miss and a lifetime of `lifetime` into its places.
 pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelCaps, ModelLink> {
     StationLink {
-        data: DataLink {
-            bss: BssData {
-                edca: lives(lifetime),
-                ..BssData::unknown()
-            },
-            peer: PeerLink {
+        bss: BssData {
+            edca: lives(lifetime),
+            ..BssData::unknown()
+        },
+        link: NewLink {
+            data: PeerLink {
                 header: DataHeaderTemplate::to_access_point(
                     OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
                     Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap())
@@ -549,11 +548,11 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
                 windows: [None; 8],
                 management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
             },
+            // Protected: the model counts a key written while its chain is on
+            // the air.
+            port: ModelLink { key: Some(0) },
+            numbers: fresh_numbers(),
         },
-        // Protected: the model counts a key written while its chain is on
-        // the air.
-        port: ModelLink { protected: true },
-        numbers: fresh_numbers(),
     }
 }
 
@@ -582,8 +581,8 @@ fn fresh_numbers() -> TxNumbers {
 }
 
 /// An access point's open link to `client`.
-pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
-    ClientLink {
+pub(super) fn client_link(client: [u8; 6]) -> NewLink<ModelLink> {
+    NewLink {
         data: PeerLink {
             header: DataHeaderTemplate::to_client(
                 IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -596,7 +595,7 @@ pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
             windows: [None; 8],
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
         },
-        port: ModelLink { protected: false },
+        port: ModelLink { key: None },
         numbers: fresh_numbers(),
     }
 }
@@ -640,6 +639,7 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
                 tbtts: Vec::new(),
                 gates: 0,
                 keys: Vec::new(),
+                key_peers: Vec::new(),
                 held_at_key: Vec::new(),
                 places,
                 named: Vec::new(),
@@ -790,11 +790,19 @@ pub(super) fn station_over<
         right,
     } = run;
     let mut around = Around::new(port, live, Net::new());
-    let engine = StationEngineOn::place(slot, budget, POLICY, rights, gate, fragments);
+    let engine = StationEngineOn::place(
+        slot,
+        budget,
+        POLICY,
+        BssData::unknown(),
+        rights,
+        gate,
+        fragments,
+    );
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(station_address());
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
         panic!("the peer is free");
@@ -813,12 +821,12 @@ const HOUR: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
 
 /// The access point's pairwise key of material `byte`, with its transmit
 /// key of packet numbers from one.
-fn new_key(byte: u8) -> NewKey<Key> {
+fn new_key(byte: u8) -> NewKey {
     NewKey {
         peer: IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
         spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
-        transmit: InstalledCcmpTxKey::install(TestKey, CcmpPacketNumberStep::ONE),
+        step: CcmpPacketNumberStep::ONE,
     }
 }
 
@@ -857,10 +865,7 @@ fn remove_key<'id, const POOL: usize>(
 /// no write waits.
 fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
     match &engine.data {
-        Data::Flowing(()) => {
-            engine.places.keys.place.is() == KeyIs::Installed
-                && engine.places.keys.write_is(ACCESS_POINT) == KeyWriteIs::Quiet
-        }
+        Data::Flowing(_) => engine.places.keys[0].is() == KeyIs::Installed,
         Data::Stopped | Data::Rested => false,
     }
 }
@@ -897,7 +902,7 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(engine.queued(), 0);
         assert!(transmit_key(engine), "the key is the link's");
@@ -927,7 +932,10 @@ fn nothing_laid_goes_while_a_keys_write_waits_for_another_categorys_chain() {
         assert_eq!(around.port.published().len(), 2, "3 stays");
         around.port.set_air(WmmAccessCategory::Video, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Removed]
+        );
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
@@ -976,7 +984,11 @@ fn a_removal_waits_while_a_protected_chain_is_on_the_air_and_a_key_follows_it() 
         assert_eq!(key_writes(&around), [true, false, true]);
         assert_eq!(
             around.told.keys,
-            [KeyEnd::Installed, KeyEnd::Removed, KeyEnd::Installed]
+            [
+                KeyWritten::Installed,
+                KeyWritten::Removed,
+                KeyWritten::Installed
+            ]
         );
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
@@ -1010,7 +1022,7 @@ fn a_key_change_waits_for_the_air_and_the_intake_goes_on_under_the_new_key() {
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // 1 delivered, the key written, 2 withdrawn as written under the old
         // key, 3 goes under the new one with the number 2 gave back.
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
         assert_eq!(around.net.home(), [1, 2, 3], "{}", shown(&around));
         assert_eq!(around.port.published().len(), 2);
@@ -1049,7 +1061,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // Both missed and were kept for a retry; the key's end sent them
         // home.
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(around.net.home(), [1, 2]);
         let mut owed = None;
         linked(&mut *engine, |peer| {
@@ -1087,7 +1099,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
         let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(
             around.seen.0[1..],
             [
@@ -1424,13 +1436,13 @@ fn a_link_without_qos_names_no_tid() {
             let _ = peer.unlink(&mut around.turn());
         }
         let mut link = station_link(2, HOUR);
-        link.data.peer.header = DataHeaderTemplate::to_access_point(
+        link.link.data.header = DataHeaderTemplate::to_access_point(
             OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
             Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
             PeerQos::NonQos,
             LinkProtection::Open,
         );
-        link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
+        link.link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
         {
             let mut data = station_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
@@ -1507,11 +1519,14 @@ fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
         let _ = remove_key(&mut *engine, &mut around);
         assert!(key_waits(&mut *engine), "the removal waits for the air");
         assert_eq!(key_writes(&around), [true]);
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(key_writes(&around), [true, false], "the key is removed");
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Removed]
+        );
         assert!(!transmit_key(engine), "no transmit key after the removal");
     });
 }
@@ -1581,7 +1596,7 @@ fn a_link_that_ends_drops_the_key_that_waited_for_it() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(key_writes(&around), [] as [bool; 0]);
-        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [KeyWritten::Removed]);
         assert!(!transmit_key(engine));
         assert!(!key_waits(&mut *engine));
     });
@@ -1603,10 +1618,10 @@ fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
         let _ = remove_key(&mut *engine, &mut around);
         station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(key_writes(&around), [true]);
     });
 }
@@ -1626,7 +1641,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
         station_flowing(&mut *engine).stop(&mut around.turn());
         // The change was the stopped link's: it is not installed, and
         // nothing is told.
-        assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
+        assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
         assert_eq!(
             engine.places.gate.is(),
             GateIs::Open,
@@ -1640,7 +1655,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
                 };
                 data.rest(stopped, port, seen);
             });
-        assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
+        assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert_eq!(engine.places.gate.is(), GateIs::Shut);
         assert_eq!(around.told.gates, 0, "a rest is no closing's end");
@@ -1716,12 +1731,20 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
             ..
         } = run;
         let mut slot = MaybeUninit::uninit();
-        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights, gate, &mut []);
+        let engine = StationEngine::<'_, 8>::place(
+            &mut slot,
+            4,
+            POLICY,
+            BssData::unknown(),
+            rights,
+            gate,
+            &mut [],
+        );
         let mut around = Around::new(port, live, Net::new());
         let DataPlace::Rested(data) = engine.data() else {
             panic!("stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(station_address());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home(), [1]);
@@ -1973,7 +1996,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         };
         // The second run is as the first: the same places, the gate opened
         // again, a new link, and a frame that goes and comes home.
-        let mut flowing = data.flows();
+        let mut flowing = data.flows(station_address());
         let _ = open_gate!(flowing, around);
         let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
             panic!("the peer rests free");
@@ -2019,7 +2042,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, 
     let DataPlace::Rested(data) = engine.data() else {
         panic!("the data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(station_address());
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
         panic!("the peer rests free");
@@ -2045,11 +2068,11 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true]);
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         halt(&mut *engine, &mut around, running, &mut right);
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(
-            engine.places.keys.place.is(),
+            engine.places.keys[0].is(),
             KeyIs::Empty,
             "the place rests empty"
         );
@@ -2063,7 +2086,10 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true], "installed, no removal");
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Installed]
+        );
     });
 }
 
@@ -2105,7 +2131,10 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
         slot,
         budget,
         POLICY,
-        lives(AP_LIFETIME),
+        BssData {
+            edca: lives(AP_LIFETIME),
+            ..BssData::unknown()
+        },
         rights,
         gate,
         contexts::<2>(),
@@ -2647,9 +2676,8 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     use core::mem::size_of;
     type Station = super::Places<
         'static,
-        Aggregating,
+        StationRole,
         ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
-        Key,
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -2657,25 +2685,23 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     >;
     type Ap = super::Places<
         'static,
-        Singles,
+        AccessPointRole,
         ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, QueueId<2>>,
-        Key,
         2,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
         MODEL_WINDOW,
     >;
     std::println!(
-        "copies: DataLink {}, StationLink {}, ClientLink {}; places: \
+        "copies: StationLink {}, NewLink {}; places: \
          DataPlane {}, station {}, access point {}",
-        size_of::<DataLink<ModelCaps>>(),
         size_of::<StationLink<ModelCaps, ModelLink>>(),
-        size_of::<ClientLink<ModelLink>>(),
-        size_of::<DataPlane<ModelCaps, 1>>(),
+        size_of::<NewLink<ModelLink>>(),
+        size_of::<DataPlane<ModelCaps, ModelLink, Kept, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(size_of::<DataPlane<ModelCaps, 1>>() <= size_of::<Station>());
+    assert!(size_of::<DataPlane<ModelCaps, ModelLink, Kept, 1>>() <= size_of::<Station>());
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the

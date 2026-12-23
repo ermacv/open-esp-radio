@@ -7,7 +7,7 @@ its own: every instant and every arena is its caller's. It holds today:
 - `engine`: one interface's engine over the port, the network's end
   (`Network`), the rate policy (`Rates`) and the controller's end
   (`Told`): its transmit half and its receive half (below). It is written
-  once where it lives (each form's `Engine::place`, of its layout's
+  once where it lives (`Engine::place`, of its interface's
   rights and the installation's gate) and holds every place for the installation's life: the
   data plane, the gate's place, the key places, the
   group places, the agreements' places and the rule's. The frames lie in
@@ -15,7 +15,7 @@ its own: every instant and every arena is its caller's. It holds today:
   Its state is a sum: the data is `Stopped` or flowing, and a peer is free
   or linked with its link. A
   controller acts through views of these places (`DataPlace`, `PeerPlace`,
-  and on a station's linked peer `KeyPlace`), whose handles
+  and on a linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits. The gate's view is the
   contract's (`GateNow`): `FlowingData::gate` lends it with the port to what
   the controller does under it (an opening, the closing's begin, a retune's
@@ -32,19 +32,20 @@ its own: every instant and every arena is its caller's. It holds today:
   unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
   (`DataLoss::LeftBehind`); the gate rests shut. The gate is the contract's
   place (`TransmitGate`: shut, open, closing), its closing the one
-  operation that is polled; every write of a slot answers at once. The
-  key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key
-  is the contract's `KeyPlace`, which holds the link's transmit key and the
-  key's receive frontiers while the port's key is installed, with the engine's own wait for the air
-  (`KeyWriteIs::{Quiet, Waits}`): a key is written only while nothing
-  written under the installed key is on the air, and a write that waits
-  stops the intake. A key goes into an empty place alone
-  (`EmptyKey::install`), and an installed one is removed
-  (`InstalledKey::remove`, a leave's), which ends the link's receive
+  operation that is polled; every write of a slot answers at once. One
+  code serves both roles: where they differ, in whom an MSDU goes to and whose
+  frames are heard, it asks the interface's role
+  (`InterfaceRole::ROLE`). Every peer has a pairwise key's place (`keys`),
+  the contract's `KeyPlace`: an empty one keeps the key that waits to be
+  installed, an installed one the key's transmit numbers and receive frontiers
+  and whether it leaves. **A peer's key is written while no chain laid for that
+  peer is on the air**; a write that waits holds that peer's data and nobody
+  else's. A key goes into an empty place alone (`EmptyKey::install`), and an
+  installed one is removed (`InstalledKey::remove`) or gives its place to
+  another (`InstalledKey::renew`: the removal, the reading of what the ring
+  held of it, and the installation, told once). Either ends the peer's receive
   agreements and gives back what they retain; each write ends in
-  `Told::key_ended`. An access point's places are `ApKeys`, a pairwise
-  place a client held idle (its clients' keys are its controller's until
-  step 16 installs them through the engine); the interface's receive
+  `Told::key_ended`. The interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
   rule until step 16 sets it through the engine. A station's group keys lie
   in their slots' places with their receive frontiers
@@ -55,14 +56,14 @@ its own: every instant and every arena is its caller's. It holds today:
   point's group slots are held idle;
 - `plane`: an interface's data transmission over the port's transmit book,
   a station's to its access point and an access point's to its clients by the
-  same code (`DataPlane<K, PEERS>`);
+  same code (`DataPlane`). It has the one table of the interface's peers: all
+  that a link is, and what the engine keeps of it;
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
-  non-QoS data share; the pairwise key's transmit half with its CCMP packet
-  numbers, `TxKey`, is held beside them), which the plane draws a data
-  MPDU's from and the link's
-  holder a station frame's (`oer-protocols-ieee80211-core-roles-sta`'s
-  `link::number`);
+  non-QoS data share; the pairwise key's packet numbers, `CcmpTxPacketNumber`, lie in
+  the key's place), which the plane holds with the link and draws a data
+  MPDU's from, and a frame's of the controller (`DataPlane::number`,
+  written by `oer-protocols-ieee80211-core-roles-sta`'s `link::number`);
 - `queues`: the MAC's transmit queues (`TxQueues`), one per radio peer and
   TID over one bounded pool of the network's MSDUs;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
@@ -192,7 +193,7 @@ never to the network.
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its
 unit goes back at the round's close. The contexts are the composition's memory
-(`FragmentContext`, given to each form's `place`; none, and no MSDU in
+(`FragmentContext`, given to `Engine::place`; none, and no MSDU in
 fragments is taken; the standard asks for three, `LEAST_CONTEXTS`, and fewer
 is a departure of the composition) and their rules `upper-mac`'s `fragmentation`: one
 transmitter and TID, one Sequence Number, parts in order, all protected or
@@ -229,8 +230,9 @@ aggregated frame behind itself (IEEE Std 802.11-2020, 10.25.6.3). Each of a
 stranger's frames costs its peer at most the frames that were lost on the air
 before the one that brings the window back, and none is delivered twice.
 
-The protected frames of an access point's clients are refused, `NoKey`,
-until the engine installs their keys. These checks are the only ones: the
+An access point's clients are checked so each under its own key, and a
+protected frame of one without a key is refused, `NoKey`. These checks are the
+only ones: the
 station's machine (`oer-protocols-ieee80211-core-roles-sta`) keeps none of its
 own, and asks for a group key's installation and removal by its key ID, as the
 engine offers them (`GroupKeyPlace`). It hands its link over at the association, held
@@ -253,8 +255,8 @@ management frames. On one that does (`PeerLink::management`, which the
 station's handover says) every Action goes to the controller, which verifies
 it and hands it back (`LinkedPeer::verified_action`): an open one there
 proves nothing, and a protected one is not parsed, since its body begins with
-its CCMP header. An access point's links protect nothing here until the
-engine installs their keys, so an open Action of any client is taken. An
+its CCMP header. It is so for a client as
+for an access point. An
 ADDBA Response and a recipient's DELBA are of a transmit agreement and are
 the controller's on every link.
 

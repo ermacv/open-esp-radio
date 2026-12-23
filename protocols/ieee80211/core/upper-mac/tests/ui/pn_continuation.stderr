@@ -3,3 +3,9 @@ error[E0599]: no associated function or constant named `continuing_after` found 
   |
 6 |     let _rewound = CcmpTxPacketNumber::continuing_after(CcmpPacketNumberStep::ONE, CcmpPacketNumber::ZERO); // ui-error: E0599
   |                                        ^^^^^^^^^^^^^^^^ associated function or constant not found in `CcmpTxPacketNumber`
+  |
+note: if you're trying to build a new `CcmpTxPacketNumber`, consider using `CcmpTxPacketNumber::of_new_key` which returns `CcmpTxPacketNumber`
+ --> src/ccmp.rs
+  |
+  |     pub const fn of_new_key(step: CcmpPacketNumberStep) -> Self {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

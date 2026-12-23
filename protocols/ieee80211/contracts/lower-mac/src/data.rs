@@ -271,9 +271,9 @@ pub use layout::{
 mod slots;
 pub use slots::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, ClosingGate,
-    EmptyGroup, EmptyKey, FreeAgreement, GateIs, GateNow, GroupIs, GroupNow, GroupPlace, KeyIs,
-    KeyNow, KeyPlace, LiveAgreement, LiveGroup, LiveKey, OpenGate, RuleIs, RuleNow, RuleOff,
-    RulePlace, RuleSet, ShutGate, TransmitGate,
+    EmptyGroup, FreeAgreement, GateIs, GateNow, GroupIs, GroupNow, GroupPlace, KeyIs, KeyNow,
+    KeyPlace, KeyWritten, LiveAgreement, LiveGroup, NewPairwise, OpenGate, RuleIs, RuleNow,
+    RuleOff, RulePlace, RuleSet, ShutGate, TransmitGate,
 };
 /// A single's publication: the one transmission's rate, protection and
 /// solicited response.

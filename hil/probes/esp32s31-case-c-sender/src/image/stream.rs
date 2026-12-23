@@ -24,17 +24,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
-use oer_protocols_ieee80211_core_datapath::numbers::{PacketNumbersSpent, TxKey, TxNumbers};
+use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, DataPlane, HtLimits, Intake, Offered, PeerLink, PlanRates,
-    PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataLink, DataPlane, HtLimits, Intake, NewLink, Offered, PeerLink,
+    PlanRates, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -222,13 +222,11 @@ impl<'id, K: SettleCounter>
 /// What a stream's MSDUs are laid with: the plane that takes them, the
 /// link they go on and its numbers.
 struct Laying<'f> {
-    plane: DataPlane<Caps, 1>,
+    plane: DataPlane<Caps, TxLink<Station>, (), 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
     queue: QueueId<1>,
-    link: &'static TxLink<Station>,
-    numbers: TxNumbers,
-    key: Option<PacketNumbers>,
+    key: Option<CcmpTxPacketNumber>,
     cycles: &'f mut service::CycleSpans,
 }
 
@@ -249,16 +247,6 @@ impl<'id> PlanRates<'id, Caps, 1> for Rates<'id> {
 
     fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, Caps>> {
         self.aggregate.map(|rate| AggregateRates { rate })
-    }
-}
-
-/// The pairwise key's packet numbers.
-struct PacketNumbers(u64);
-
-impl TxKey for PacketNumbers {
-    fn draw(&mut self) -> Result<CcmpPacketNumber, PacketNumbersSpent> {
-        self.0 = self.0.wrapping_add(1);
-        CcmpPacketNumber::new(self.0).ok_or(PacketNumbersSpent)
     }
 }
 
@@ -512,8 +500,11 @@ impl<'id> Sender<'_, 'id> {
             .get(..ETHERNET.saturating_add(usize::from(request.length)))
             .ok_or((tx_phase::STREAM, 1))?;
         let (tx_link, key) = match request.cipher {
-            StreamCipher::Open => (&TxLink::<Station>::OPEN, None),
-            StreamCipher::Ccmp128 => (&TxLink::<Station>::CCMP128, Some(PacketNumbers(0))),
+            StreamCipher::Open => (TxLink::<Station>::OPEN, None),
+            StreamCipher::Ccmp128 => (
+                TxLink::<Station>::CCMP128,
+                Some(CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE)),
+            ),
         };
         let counter = SequenceCounter::new(start);
         let Streamed {
@@ -532,14 +523,17 @@ impl<'id> Sender<'_, 'id> {
             plane: DataPlane::new(link.bss),
             frame,
             queue,
-            link: tx_link,
-            numbers: TxNumbers::new(counter, Some([counter; 8])),
             key,
             cycles: intake,
         };
+        let made = NewLink {
+            data: link.peer,
+            port: tx_link,
+            numbers: TxNumbers::new(counter, Some([counter; 8])),
+        };
         laying
             .plane
-            .link(queue.peer(), link.peer, ampdu(MOST_SUBFRAMES));
+            .link(queue.peer(), made, ampdu(MOST_SUBFRAMES), ());
         laying.plane.agreement(queue, window);
         // Whether the disturbed stream's withdrawal is still to come.
         let mut disturb = request.disturb;
@@ -662,12 +656,10 @@ impl<'id> Sender<'_, 'id> {
                     priority: laying.queue.tid(),
                     now,
                 };
-                let took = laying.plane.intake::<Station, _, _, _, _>(
+                let took = laying.plane.intake::<Station, _, _, _>(
                     tx,
                     |_| true,
-                    laying.link,
                     offered,
-                    &mut laying.numbers,
                     laying.key.as_mut(),
                 );
                 (took, timer.sample().wrapping_sub(began))

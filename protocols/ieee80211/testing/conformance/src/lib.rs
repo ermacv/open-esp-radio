@@ -36,10 +36,10 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
     GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
-    KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, LiveRunning, PortBase, PortSink,
-    PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow, RulePlace, StartPoll,
-    Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent,
-    TransmitGate, TxFacts, ValueCommand,
+    KeyIs, KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
+    PairwiseSlot, PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs,
+    RuleNow, RulePlace, StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll,
+    StopRight, Stopped, TbttEvent, TransmitGate, TxFacts, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -275,11 +275,14 @@ fn install_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     peer: IndividualAddress,
     byte: u8,
 ) {
-    let KeyNow::Empty(empty) = place.now() else {
-        panic!("the key's place is empty");
+    let new = NewPairwise {
+        peer,
+        key: key_of(byte),
+        spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
+        live: (),
     };
-    let spp = oer_protocols_ieee80211_wire::security::Spp::NotNegotiated;
-    let _ = empty.install(port, peer, &key_of(byte), spp, ());
+    let written = place.write(port, |()| Some(new), |()| None);
+    assert_eq!(written, Some(KeyWritten::Installed), "the place was empty");
 }
 
 /// Remove the pairwise key `place` holds.
@@ -287,10 +290,16 @@ fn remove_key<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut KeyPlace<'id, I>,
 ) {
-    let KeyNow::Installed(live) = place.now() else {
-        panic!("the key is installed");
-    };
-    let _ = live.remove(port, |()| {});
+    let written = place.write(port, |()| None, |()| Some(()));
+    assert_eq!(written, Some(KeyWritten::Removed), "the key was installed");
+}
+
+/// The slot of the empty `place`.
+fn home_slot<I: InterfaceRole>(place: KeyPlace<'_, I>) -> PairwiseSlot<'_, I> {
+    match place.into_slot() {
+        Ok((slot, ())) => slot,
+        Err(_) => panic!("the key's place is empty"),
+    }
 }
 
 /// Install a group key of `byte` in the empty `place`.
@@ -391,7 +400,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
         receive,
     } = rights.data.take().expect("the data's rights are home");
     let peer = IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap();
-    let mut key = KeyPlace::new(pairwise);
+    let mut key = KeyPlace::new(pairwise, ());
     install_key(harness.port(), &mut key, peer, 1);
     assert_eq!(
         key.is(),
@@ -399,7 +408,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
         "the place holds the installed key"
     );
     remove_key(harness.port(), &mut key);
-    let pairwise = key.into_slot().expect("the key's place is empty");
+    let pairwise = home_slot(key);
     // A group key's install and removal give its slot back.
     let mut groups = Vec::from(groups);
     let mut group = GroupPlace::new(groups.remove(0));
@@ -566,8 +575,8 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
     let (running, _live) = run(harness, &mut rights);
     let access_point = rights.data.take().expect("the rights are home");
     let mut slots: Vec<_> = access_point.pairwise.into_iter().collect();
-    let mut second = KeyPlace::new(slots.remove(1));
-    let mut first = KeyPlace::new(slots.remove(0));
+    let mut second = KeyPlace::new(slots.remove(1), ());
+    let mut first = KeyPlace::new(slots.remove(0), ());
     let empty = harness.state();
     install_key(harness.port(), &mut first, client(1), 1);
     let first_alone = harness.state();
@@ -598,8 +607,8 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
     );
     remove_key(harness.port(), &mut second);
     assert_eq!(harness.state(), empty);
-    slots.insert(0, first.into_slot().expect("the first place is empty"));
-    slots.insert(1, second.into_slot().expect("the second place is empty"));
+    slots.insert(0, home_slot(first));
+    slots.insert(1, home_slot(second));
     rights.data = Some(InterfaceRights {
         pairwise: home(slots, "every pairwise place is back"),
         ..access_point
@@ -733,7 +742,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     let mut groups: Vec<_> = groups.into_iter().collect();
     let mut agreements: Vec<_> = agreements.into_iter().collect();
     let mut places = StationPlaces {
-        pairwise: KeyPlace::new(pairwise),
+        pairwise: KeyPlace::new(pairwise, ()),
         group: GroupPlace::new(groups.remove(0)),
         agreement: AgreementPlace::new(agreements.remove(0), ()),
         receive: RulePlace::new(receive),
@@ -743,7 +752,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     // with the client, its rule.
     let mut ap_slots: Vec<_> = access_point.pairwise.into_iter().collect();
     let mut ap_agreements: Vec<_> = access_point.agreements.into_iter().collect();
-    let mut ap_key = KeyPlace::new(ap_slots.remove(0));
+    let mut ap_key = KeyPlace::new(ap_slots.remove(0), ());
     let mut ap_agreement = AgreementPlace::new(ap_agreements.remove(0), ());
     let mut ap_rule = RulePlace::new(access_point.receive);
     install_key(harness.port(), &mut ap_key, settings.client, 2);
@@ -795,7 +804,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     remove_key(harness.port(), &mut ap_key);
     disagree(harness.port(), &mut ap_agreement);
     end_rule(harness.port(), &mut ap_rule);
-    ap_slots.insert(0, ap_key.into_slot().expect("the client's place is empty"));
+    ap_slots.insert(0, home_slot(ap_key));
     let (ap_agreement, ()) = ap_agreement.into_slot(harness.port(), |()| ());
     ap_agreements.insert(0, ap_agreement);
     groups.insert(
@@ -810,10 +819,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     close_gate(harness, &mut rights.gate);
     rights.data = Some((
         InterfaceRights {
-            pairwise: [places
-                .pairwise
-                .into_slot()
-                .expect("the key's place is empty")],
+            pairwise: [home_slot(places.pairwise)],
             groups: home(groups, "every group slot of the station's is back"),
             agreements: home(
                 agreements,
@@ -1053,7 +1059,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         } = rights.data.take().expect("the data's rights are home");
         let mut groups = Vec::from(groups);
         let mut agreements = Vec::from(agreements);
-        let mut key = KeyPlace::new(pairwise);
+        let mut key = KeyPlace::new(pairwise, ());
         let mut group = GroupPlace::new(groups.remove(0));
         let mut agreement = AgreementPlace::new(agreements.remove(0), ());
         let mut receiving = RulePlace::new(receive);
@@ -1070,7 +1076,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         }
         stop(harness, &mut rights, running);
         let stopped = rights.stopped.as_ref().expect("the radio is stopped");
-        key.rest(stopped, |()| {});
+        key.rest(stopped, ());
         group.rest(stopped, |()| {});
         agreement.rest(stopped, |()| ());
         receiving.rest(stopped);
@@ -1093,7 +1099,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         let (agreement, ()) = agreement.into_slot(harness.port(), |()| ());
         agreements.insert(0, agreement);
         rights.data = Some(StationRights {
-            pairwise: [key.into_slot().expect("the key's place is at rest")],
+            pairwise: [home_slot(key)],
             groups: home(groups, "every group slot is back"),
             agreements: home(agreements, "every agreement's slot is back"),
             receive: receiving.into_off().expect("the rule's place is at rest"),

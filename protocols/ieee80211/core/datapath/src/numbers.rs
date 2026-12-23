@@ -1,11 +1,9 @@
 //! The link's transmit numbers: its sequence spaces. The data plane draws a
 //! data MPDU's from them, and the link's holder a station frame's. The
-//! pairwise key whose packet numbers a protected MPDU draws ([`TxKey`]) is
-//! held beside them, by whoever holds the port's key.
+//! packet numbers a protected MPDU draws are the pairwise key's, and lie in its
+//! place.
 
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpTxPacketNumberError, InstalledCcmpTxKey};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -17,29 +15,6 @@ pub enum LinkSpace {
     Station,
     /// A TID's space of a QoS BSS, which the data of that TID shares.
     Tid(WmmUserPriority),
-}
-
-/// A pairwise key's packet numbers are spent: no MPDU is protected under it
-/// again, and the key must be replaced.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PacketNumbersSpent;
-
-/// A pairwise key whose transmit packet numbers the link draws from: what
-/// the data plane asks of it, a protected MPDU's packet number.
-pub trait TxKey {
-    /// Draw the next packet number.
-    ///
-    /// # Errors
-    ///
-    /// The key's numbers are spent; nothing was drawn.
-    fn draw(&mut self) -> Result<CcmpPacketNumber, PacketNumbersSpent>;
-}
-
-impl<K> TxKey for InstalledCcmpTxKey<K> {
-    fn draw(&mut self) -> Result<CcmpPacketNumber, PacketNumbersSpent> {
-        self.allocate()
-            .map_err(|CcmpTxPacketNumberError::Exhausted| PacketNumbersSpent)
-    }
 }
 
 /// The link's transmit numbers: the station's own sequence space and each

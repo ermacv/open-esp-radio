@@ -1,19 +1,18 @@
 #![no_std]
+use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, Station};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, Aggregating, DataPlace, Engine, Singles,
+    ACCESS_POINT, DataPlace, Engine,
 };
-use oer_protocols_ieee80211_core_datapath::numbers::TxKey;
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, AccessPointModel, ModelPort, StationModel};
 
-pub type Station<'id, T> =
-    Engine<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, QueueId<1>>, Aggregating, T, 1, 8, MODEL_GROUPS, MODEL_AGREEMENTS, u32, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
-pub type AccessPoint<'id, T> = Engine<
+pub type StationEngine<'id> =
+    Engine<'id, ModelPort<'id, StationModel, MODEL_PLACES, Frame, QueueId<1>>, Station, 1, 8, MODEL_GROUPS, MODEL_AGREEMENTS, u32, MODEL_TX_BYTES, MODEL_TX_BUFFERS, 7>;
+pub type AccessPointEngine<'id> = Engine<
     'id,
     ModelPort<'id, AccessPointModel<2>, MODEL_PLACES, Frame, QueueId<2>>,
-    Singles,
-    T,
+    AccessPoint,
     2,
     8,
     MODEL_GROUPS,
@@ -25,7 +24,7 @@ pub type AccessPoint<'id, T> = Engine<
 >;
 
 // A stopped engine's data offers no peer: a request needs the flowing data.
-pub fn stopped<T: TxKey>(engine: &mut Station<'_, T>) {
+pub fn stopped(engine: &mut StationEngine<'_>) {
     if let DataPlace::Stopped(data) = engine.data() {
         let _ = &data;
         #[cfg(ui_reject)]
