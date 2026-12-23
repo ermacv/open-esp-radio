@@ -212,10 +212,10 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             root.into_runtime(),
             InterruptTable,
             board::BootstrapPsram,
-            |hardware| {
+            |(hardware, table)| {
                 let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
                 (
-hardware.table, hardware.cores,                     hardware.system_timer,
+table, hardware.cores,                     hardware.system_timer,
                     hardware.software_interrupts,
                     hardware.watchdogs,
                     reset_causes,
@@ -275,12 +275,12 @@ hardware.table, hardware.cores,                     hardware.system_timer,
         };
         text(result);
         let (mut router, hart) = adopted.enable_interrupts();
-        match executor
+        executor
             .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err() {
                     fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
-            }) {}
+            })
     }
     let mut cores = cores;
     let hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
@@ -302,7 +302,7 @@ hardware.table, hardware.cores,                     hardware.system_timer,
     put_hex(&mut line, 34, u32::from(hart1.hart()));
     text(&line);
     let (mut router, hart) = adopted.enable_interrupts();
-    match executor
+    executor
         .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
             if Tasks::rtc_watchdog(spawner, watchdog).is_err()
                 || Tasks::supervise(spawner, supervisor).is_err()
@@ -310,7 +310,7 @@ hardware.table, hardware.cores,                     hardware.system_timer,
             {
                 fail(oer_portable_records_diagnostics::name!("task-start"; 32));
             }
-        }) {}
+        })
 }
 
 /// The boot after an injection: the retained runtime fault must be the

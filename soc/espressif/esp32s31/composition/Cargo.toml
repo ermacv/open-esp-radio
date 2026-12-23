@@ -17,7 +17,6 @@ oer-soc-espressif-esp32s31-drivers-aes = { path = "../drivers/aes" }
 oer-soc-espressif-esp32s31-drivers-ecc = { path = "../drivers/ecc" }
 embassy-futures = "0.1.2"
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
-oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
@@ -31,7 +30,6 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 embedded-io-async = "0.7.0"
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
-oer-portable-time-embassy = { path = "../../../../portable/time/embassy" }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }

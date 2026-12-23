@@ -29,6 +29,23 @@ use oer_portable_time_values::{Duration, Instant};
 /// its own source.
 pub const CLOCK_EPOCH_OFFSET: Duration = Duration::from_micros(1 << 31);
 
+/// The image's instant `counted` after its counter's zero. The sum reaches the
+/// end of the axis only after some 584 000 years; it saturates there, so that time
+/// never decreases.
+pub const fn image_instant(counted: Duration) -> Instant {
+    Instant::EPOCH
+        .saturating_add(CLOCK_EPOCH_OFFSET)
+        .saturating_add(counted)
+}
+
+/// What an image's counter has counted at `instant`; `None` before its zero: such
+/// an instant has already passed.
+pub fn counted_at(instant: Instant) -> Option<Duration> {
+    instant
+        .checked_duration_since(Instant::EPOCH)?
+        .checked_sub(CLOCK_EPOCH_OFFSET)
+}
+
 /// A deadline lies past the representable range of monotonic time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TimeOverflow;

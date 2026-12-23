@@ -6,8 +6,35 @@ Images choose their interrupt table, task set, credentials and terminal policy.
 `platform::Entropy` is the entropy owner an application's entry draws its
 seeds from.
 
-`exception::capture` is the exception hook every S31 image passes to
-`entry!`. The runtime has already retained the trap frame before it stopped
+`start` is how a program begins. `entry!(main)` places the entry's symbol and the two
+fault handlers and decides nothing; `main` is a `fn(Chip) -> !` that calls the
+program's own `start`, whose steps are written out in it:
+
+| Step | Takes | Gives |
+|---|---|---|
+| `chip.previous()` | the chip, lent | how the last boot ended |
+| `chip.adopt(table, board)` | the chip | the devices, the table's tokens, `Hart0` |
+| `hart.start_timer(counter, comparators, token, alarm)` | each by value | `Time` |
+| `hart.router()` | hart 0, lent | the router, for a driver's entry |
+| `hart.run(&time, watchdog, line, wake, irq, roots)` | hart 0, and the time lent | nothing: it runs for good |
+
+A step takes what the one before gave, so none comes too early or twice: a chip is
+adopted once, no executor runs without a time or with an unfed watchdog, and no entry
+is bound after `run`. A step refuses, with a `StartFault`, only for what no build can
+know: the clock the bootstrap left, a counter that does not latch, the generator's
+health, hart 1's start. Until the executor runs nothing could handle that, so it ends
+in `main`: the reason is recorded, the chip is reset, and the next boot prints it.
+
+A task is a root of the executor and borrows its state from `start`'s frame. It waits
+by a timer lent by the time (`time.timer()`); a level's task and whoever only reads
+take `time.clock()`. `Chip<O>` names in its type what the program observes at its own
+end beside the runtime's record: `Nothing` by default, or `Controller`, the interrupt
+controller's words after an exception, which needs more of the interrupt stack. A
+program's own places are opened by the rights the chip comes with (`chip.rights`, the
+first of which is `start::First`).
+
+`exception::capture` is the exception hook of a program that observes the controller
+(`start::Controller`). The runtime has already retained the trap frame before it stopped
 the other hart; the hook adds only what it reads afterwards: the trapping
 hart's pending sources, `mtvec` and `mtvt`, and, for an interrupt of a line
 without a handler, the routes to that line and its state, which it reads
@@ -27,9 +54,7 @@ without clearing, for an image that serves it. `report_stack_guard` prints
 the task stack's watchpoint.
 
 `secondary::launch_hart1` starts hart 1 during boot under its own deadline
-on the time driver's clock: it takes the installed time driver's
-`TimeDriverReady` as the proof that the counter latch is checked and
-published, so an image initializes its timers, and may grant hart 1's
+on the time's clock: it borrows the `Time`, so an image starts its timer, and may grant hart 1's
 executor its comparator (`oer_soc_espressif_family_platform_executor::grant`), before the
 launch hands hart 1 its parts. The image's composition places hardware on
 hart 1 by moving it into those parts: boot-smoke moves `AesParts` and builds

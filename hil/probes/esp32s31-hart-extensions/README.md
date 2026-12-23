@@ -23,7 +23,8 @@ request slot (`oer_portable_memory_hand_over::RequestSlot`) in a loop, without a
 executor and with `mstatus.MIE` clear. The boot hart's owner posts the
 case and waits for the record by its executor's timer, 1 ms at a time, up
 to 100 ms; a case hart 1 does not answer in that bound is refused as
-`Unanswered`, and so is every later one.
+`Unanswered`, and so is a later one while hart 1 is held in it. An answer that
+comes late is let go, and the next case runs.
 
 A case runs between `ext_mask` (`MIE` cleared) and `ext_unmask`. It saves
 its registers, installs the probe's trap handler (`mtvec`, and `mtvt` with

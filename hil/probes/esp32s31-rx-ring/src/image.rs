@@ -368,12 +368,12 @@ fn main(
         root.into_runtime(),
         InterruptTable,
         board::BootstrapPsram,
-        |hardware| {
+        |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             crate::diagnostic::report_previous();
             (
-                hardware.table,
+                table,
                 reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                 hardware.efuse,
                 hardware.radio,
@@ -588,7 +588,7 @@ fn main(
         },
     };
     let (mut router, hart) = adopted.enable_interrupts();
-    match Executor::<Esp32s31, 0>::new(software.line0).run(
+    Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,
         interrupts.wake,
@@ -602,7 +602,7 @@ fn main(
                 fail(name!("task"; 32));
             }
         },
-    ) {}
+    )
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
@@ -1816,7 +1816,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     match oer_hil_agent::serve::<_, ReceiverRequest, _, _, _>(
         host.console,
         host.boot,
-        host.records,
+        &host.records,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

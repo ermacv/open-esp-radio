@@ -3,27 +3,29 @@
 //! parts at rest and of the clock tree's keeper, which the adoption hands
 //! the runtime. Each request runs on the boot hart.
 
+use core::{convert::Infallible, pin::pin};
 use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
-use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_time_embassy::EmbassyClock;
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
+
+use oer_portable_memory_placement::Place;
+use oer_portable_records_diagnostics::name;
+use oer_soc_espressif_esp32s31_composition::{
+    Esp32s31, reset_causes,
+    start::{self, Chip, Hart0Tasks, StartFault},
+};
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
-use oer_soc_espressif_esp32s31_drivers_watchdog::{
-    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
-};
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-use oer_soc_espressif_esp32s31_hal::system::root::{FlashParts, Root};
+use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
+use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_family_platform_executor::Executor;
+use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::usb;
 
@@ -33,125 +35,54 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
 }
 
-oer_soc_espressif_family_platform_executor::tasks! {
-    AppTasks: Executor<Esp32s31, 0> {
-        watchdog: ArmedRtcWatchdog = feed_watchdog;
-        host: Host = host_task;
-    }
-}
-oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
-oer_soc_espressif_family_platform_runtime::entry!(main, Port);
+oer_soc_espressif_esp32s31_composition::entry!(main);
 
-fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! {
-    let Some(root) = Root::take() else {
-        fail(name!("root"; 32));
-    };
-    let (
-        (table, timer, software, watchdogs, reset_causes, cycles, entropy, clocks, flash, cache),
-        _psram,
-        mut adopted,
-    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
-        handoff,
-        root.into_runtime(),
-        InterruptTable,
-        board::BootstrapPsram,
-        |hardware| {
-            let reset_causes =
-                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
-            (
-                hardware.table,
-                hardware.system_timer,
-                hardware.software_interrupts,
-                hardware.watchdogs,
-                reset_causes,
-                hardware.cycles,
-                hardware.entropy,
-                hardware.clocks,
-                hardware.flash,
-                hardware.cache,
-            )
-        },
-    ) {
-        Ok(adopted) => adopted.into_parts(),
-        Err(error) => fail(error.name()),
-    };
-    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
-    let _timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
-        oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
-            comparators: timer.comparators,
-            counter: timer.counter,
-        },
-        adopted.router(),
-        interrupts.alarm,
-        timer.alarm0,
-    )
-    .unwrap_or_else(|fault| {
-        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
-    });
-    let mut rng =
-        oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
-    let boot = match (rng.random(), rng.random()) {
-        (Ok(high), Ok(low)) => (u64::from(high) << 32) | u64::from(low),
-        _ => fail(name!("entropy"; 32)),
-    };
-    let records = oer_hil_agent::Records {
-        reset_cause: reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
-        previous_panic: None,
-        previous_exception: None,
-    };
-    let (console, pads) = match usb::open(adopted.router(), interrupts.console_usb) {
-        Ok(value) => value,
-        Err(error) => fail(error.reason()),
-    };
-    // The pads stay held by `main`, which never returns.
-    let _pads = pads;
-    let Some(writer) = WRITER.try_take() else {
-        fail(name!("writer"; 32));
-    };
-    let host = Host {
+fn main(chip: Chip) -> ! {
+    let Err(fault) = start(chip);
+    fault.record_and_reset()
+}
+
+/// Bring the probe up and run it for good.
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
+    let previous = chip.previous();
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let causes = reset_causes::read(chip.reset_cause);
+    let timer = chip.system_timer;
+    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
+    let boot = start::identity(chip.entropy, chip.cycles)?;
+    // The pads stay held by this frame, which lives as long as the program.
+    let (console, _pads) =
+        usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
+    let (writer, _rights) = chip.rights.next();
+    let mut host = Host {
         console,
         boot,
-        records,
-        writer,
+        records: oer_hil_agent::Records {
+            reset_cause: causes.of(BOOT_HART),
+            previous_panic: previous.panic,
+            previous_exception: previous.exception,
+        },
+        writer: WRITER.take(writer),
         owner: Owner {
-            flash: Controllers::AtRest(flash),
-            clocks,
-            cache,
+            flash: Controllers::AtRest(chip.flash),
+            clocks: chip.clocks,
+            cache: chip.cache,
+            record: crate::shut::kept().ok_or(name!("record"; 32))?,
         },
     };
-    let (mut router, hart) = adopted.enable_interrupts();
-    match Executor::<Esp32s31, 0>::new(software.line0).run(
-        &hart,
-        &mut router,
-        interrupts.wake,
-        software.irq0,
-        (),
-        move |spawner| {
-            if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
-                || AppTasks::host(spawner, host).is_err()
-            {
-                fail(name!("task"; 32));
-            }
-        },
-    ) {}
-}
-
-fn fail<const B: usize>(reason: Name<B>) -> ! {
-    oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
-        let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
-        );
-    })
-}
-
-async fn feed_watchdog(
-    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
-) {
-    let watchdog = start.take();
-    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
+    let host = pin!(serve(&mut host));
+    let lines = chip.software_interrupts;
+    hart.run(
+        &time,
+        chip.watchdogs.rtc,
+        lines.line0,
+        irq.wake,
+        lines.irq0,
+        Root::new(host),
+    )
 }
 
 oer_protocols_hil_agent::image_keys! {
@@ -162,8 +93,8 @@ oer_protocols_hil_agent::image_keys! {
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
 /// The console's state: only the console's task touches it.
-static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
-    static_cell::ConstStaticCell::new(oer_hil_agent::Writer::new());
+static WRITER: Place<start::First, oer_hil_agent::Writer> =
+    Place::new(oer_hil_agent::Writer::new());
 
 /// What the console answers at once: nothing; every request is a command.
 struct Observing;
@@ -176,6 +107,8 @@ struct Owner {
     flash: Controllers,
     clocks: BootClocks,
     cache: L1Cache,
+    /// What the shut reads write as they go.
+    record: crate::shut::Kept,
 }
 
 /// Who holds the flash controllers' parts.
@@ -252,17 +185,17 @@ impl service::Commander for Owner {
         let Controllers::Blocks(blocks) = &mut self.flash else {
             return ShutRead::Driven;
         };
-        crate::shut::read(blocks, &mut self.cache, &place, request)
+        crate::shut::read(blocks, &mut self.cache, &mut self.record, &place, request)
     }
 
     async fn read_shut_record(&mut self, _: service::ReadShutRecord) -> ShutRecordRead {
-        crate::shut::record()
+        crate::shut::record(&self.record)
     }
 
     async fn read_page(&mut self, request: service::ReadPage) -> PageRead {
         PageRead {
             read: request.read,
-            words: crate::shut::page(request.read),
+            words: crate::shut::page(&self.record, request.read),
         }
     }
 
@@ -304,33 +237,25 @@ struct Host {
     owner: Owner,
 }
 
-/// How the console's serving ends: its transport broke.
-enum Ended {
-    Console,
-}
-
 /// The application level's task: the HIL console, which runs each request
 /// through the owner.
-async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
-    // Kept whole where it lies between the waits: taken apart here, it would
-    // cross this poll's frame.
-    let mut host = start.take();
-    let mut observing = Observing;
-    match oer_hil_agent::serve::<_, Request, _, _, _>(
-        host.console,
+async fn serve(host: &mut Host) {
+    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+        &mut host.console,
         host.boot,
-        host.records,
+        &host.records,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,
-            observer: &mut observing,
+            observer: &mut Observing,
             commander: &mut host.owner,
         },
-        Ended::Console,
+        Broken,
     )
-    .await
-    {
-        Err(Ended::Console) => fail(name!("console"; 32)),
-        Ok(never) => match never {},
-    }
+    .await;
+    // Without its console the probe serves nobody: the next boot says why.
+    StartFault::from(name!("console"; 32)).record_and_reset()
 }
+
+/// The console's transport broke its contract.
+struct Broken;

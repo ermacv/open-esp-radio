@@ -69,7 +69,7 @@ pub struct Records {
 pub async fn serve<C: embedded_io_async::Read + embedded_io_async::Write, R, O, D, E>(
     console: C,
     boot: u64,
-    records: Records,
+    records: &Records,
     image: Image,
     mount: Mount<'_, O, D>,
     console_fault: E,
@@ -100,9 +100,9 @@ where
 }
 
 /// The boot evidence the base module serves, as the image read it.
-struct Platform(Records);
+struct Platform<'a>(&'a Records);
 
-impl oer_protocols_hil_agent::base::Platform for Platform {
+impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
     fn boot_evidence(&self) -> BootEvidence {
         let cause = self.0.reset_cause;
         BootEvidence {

@@ -181,10 +181,6 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// starts the first tasks; every root is ready for the first round
     /// ([`Roots`](crate::task::Roots), `()` for none). It never returns. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
-    #[expect(
-        clippy::infinite_loop,
-        reason = "the executor runs for good; `Infallible` says so to a caller, as `!` is a terminal path's"
-    )]
     pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
@@ -193,7 +189,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         part: W::Part,
         mut roots: R,
         init: impl FnOnce(&Spawner<T>),
-    ) -> core::convert::Infallible
+    ) -> !
     where
         Self: SignalExecutor,
         T: Tasks<Binding = B, Mode = Thread>,

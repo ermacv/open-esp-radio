@@ -1,5 +1,4 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
-#![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
 //! SYSTIMER facts on the stand: targets loaded into
 //! comparators 1 and 2 of unit 0, whose enables were written once at boot,

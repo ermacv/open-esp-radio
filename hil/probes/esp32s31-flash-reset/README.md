@@ -51,7 +51,7 @@ a take whose wait ran out answers `Failed`.
 The shut reads (Q3) ask whether a load reads the flash while core 0's
 instruction bus to the cache is shut, by the caches'
 driver's own suspension (`oer-soc-espressif-esp32s31-drivers-cache`) and its end. The entry maps one flash page and then
-another and stays mapped, so that the next request takes another entry, and the lines are dropped before the loads, so that a line the
+another, and is taken down after the reads; the lines are dropped before the loads, so that a line the
 cache kept answers with other words. The function that suspends is
 `#[hot(1)]`: the runtime's code is fetched over the bus it shuts. Before it
 opens the bus it writes what it read to a record in the retained memory

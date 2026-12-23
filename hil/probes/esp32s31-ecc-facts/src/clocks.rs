@@ -76,7 +76,7 @@ impl Group {
     /// views of the clocks that are on then.
     pub(crate) fn select(&mut self, source: Source) -> CryptoViews<'_> {
         let Some(held) = self.0.take() else {
-            crate::image::fail(name!("clocks"; 32))
+            crate::image::ends(name!("clocks"; 32))
         };
         let (group, was) = held.clocks.take_down();
         let reference = match was {
@@ -88,7 +88,7 @@ impl Group {
             (Source::Reference240, Some(reference)) => {
                 (CryptoSource::Reference240(reference), None)
             }
-            (Source::Reference240, None) => crate::image::fail(name!("reference"; 32)),
+            (Source::Reference240, None) => crate::image::ends(name!("reference"; 32)),
         };
         self.0
             .insert(Held {
@@ -103,7 +103,7 @@ impl Group {
     pub(crate) fn views(&mut self) -> CryptoViews<'_> {
         match &mut self.0 {
             Some(held) => held.clocks.lend(),
-            None => crate::image::fail(name!("clocks"; 32)),
+            None => crate::image::ends(name!("clocks"; 32)),
         }
     }
 }

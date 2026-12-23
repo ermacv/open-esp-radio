@@ -57,7 +57,7 @@ comparators and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once
 with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of the
 port's published lines, counter latch and comparator writer, the one
-`static` waker vtable. The image declares its time driver with `time_driver!`,
+`static` waker vtable. An image whose tasks still wait through `embassy-time` declares its time driver with `time_driver!`,
 which exports the Embassy time driver's `_embassy_time_now` and
 `_embassy_time_schedule_wake` symbols. The signal lists and memory contexts
 (`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an
@@ -237,8 +237,13 @@ hart's between any two accesses) prevent verification. The binding
 requires the family driver's latch atoms on the platform port's counter owner;
 HAL performs no retry. S31 selects 16 ticks per microsecond. Alarm
 interrupts never borrow the comparator writer or a task's timer queue.
-Successful `init` returns the affine, hart-local `TimeDriverReady<B>` authority;
+Successful `init` returns the affine, hart-local `Time<B>`;
 each additional `bind` borrows it. A timer binding cannot precede initialization.
+`Time::timer` lends the hart's tasks a `Timer<'_, B>` (`Copy`, not `Send`), which
+waits in the queue of the task that polls it, and `Time::clock` gives a
+`SystemClock<B>` (`Copy`, `Send`, `'static`), which only reads. A wait polled with a
+waker that is not the executor's own, a join's for each of its children, is woken at
+once: it is polled in every round until its deadline and ends when it is due.
 An executor on another hart gets its comparator through `grant`, which
 borrows the same authority on the writer's hart, publishes the assignment
 and binds the comparator in the writer's bank, and returns an affine,
@@ -269,7 +274,7 @@ claims hardware.
 `Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
 records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
 refuses nothing, so `bind`, `AlarmGrant::bind` and `InterruptExecutor::start` do not, and
-`Executor::run` never returns (`Infallible`).
+`Executor::run` never returns.
 
 Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or
 line owner is released on their terminal path. Four diagnostic words and the

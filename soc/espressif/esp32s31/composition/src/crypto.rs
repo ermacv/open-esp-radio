@@ -5,7 +5,6 @@
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
 use oer_portable_time_contracts_clock::{Clock, Timer};
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_drivers_ecc::{Places, Waits};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
@@ -35,8 +34,8 @@ pub const fn aes_engine<'a>(
 
 /// The curve's engine: the ECC accelerator, on. An operation on it is one of
 /// `oer_portable_crypto_contracts_engine::curve`'s.
-pub type EccEngine<'h, 's, E> =
-    oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<'h, 's, OnChip, EccWaits<E>, CycleCounter>;
+pub type EccEngine<'h, 's, E, T> =
+    oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<'h, 's, OnChip, EccWaits<E, T>, CycleCounter>;
 
 /// What stopped the engine last, its driver's record ([`EccEngine`]'s
 /// `last_stop`).
@@ -51,17 +50,18 @@ impl Places for OnChip {
     type Power = EccMemoriesPlacement;
 }
 
-/// What the curve's engine waits with on the executor `E`: the image's time,
-/// the signal its handler raises ([`ecc_interrupt`]) and the executor's other
-/// tasks.
-pub struct EccWaits<E: SignalExecutor> {
+/// What the curve's engine waits with on the executor `E`: a timer lent to its
+/// task, the signal its handler raises ([`ecc_interrupt`]) and the executor's
+/// other tasks.
+pub struct EccWaits<E: SignalExecutor, T> {
     signal: &'static IrqSignal<E>,
+    timer: T,
 }
 
-impl<E: SignalExecutor> EccWaits<E> {
+impl<E: SignalExecutor, T: Timer> EccWaits<E, T> {
     /// Over `signal`, which [`ecc_interrupt`] alone raises.
-    pub const fn new(signal: &'static IrqSignal<E>) -> Self {
-        Self { signal }
+    pub const fn new(signal: &'static IrqSignal<E>, timer: T) -> Self {
+        Self { signal, timer }
     }
 }
 
@@ -78,21 +78,21 @@ pub fn ecc_interrupt<E: SignalExecutor>(
 /// The one fact of the engine's signal.
 const ENDED: u32 = 1;
 
-impl<E: SignalExecutor> Clock for EccWaits<E> {
+impl<E: SignalExecutor, T: Timer> Clock for EccWaits<E, T> {
     fn now(&self) -> Instant {
-        EmbassyClock.now()
+        self.timer.now()
     }
 }
 
-impl<E: SignalExecutor> Timer for EccWaits<E> {
+impl<E: SignalExecutor, T: Timer> Timer for EccWaits<E, T> {
     fn wait_until(&self, deadline: Instant) -> impl Future<Output = ()> {
-        EmbassyClock.wait_until(deadline)
+        self.timer.wait_until(deadline)
     }
 }
 
 /// Outside its executor's tasks a signal tells nothing, and the engine's limit
 /// ends its wait.
-impl<E: SignalExecutor> Waits for EccWaits<E> {
+impl<E: SignalExecutor, T: Timer> Waits for EccWaits<E, T> {
     fn forget(&self) {
         // An end that was told is let go; a caller outside the executor has
         // none to forget.

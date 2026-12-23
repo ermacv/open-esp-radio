@@ -558,6 +558,9 @@ fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_a_page() {
     assert_eq!(controller.read_entry(index), None, "nothing is mapped");
     controller.write_entry(index, Page::constant::<7>());
     assert_eq!(controller.read_entry(index).map(Page::get), Some(7));
+    controller.clear_entry(index);
+    assert_eq!(controller.read_entry(index), None, "the mapping is down");
+    controller.write_entry(index, Page::constant::<7>());
     drop(controller);
     {
         let view = Spi0Flash::host(&mut words).expect("host memory holds it");

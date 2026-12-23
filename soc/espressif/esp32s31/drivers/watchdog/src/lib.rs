@@ -199,8 +199,8 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
 
 /// Feed `watchdog` now and then every `period` on `timer`, for good: the
 /// body of the executor task that keeps the image alive. A task that is not
-/// polled stops feeding and the watchdog resets the chip. A deadline past
-/// the clock's range ends the feeding, never the wait.
+/// polled stops feeding and the watchdog resets the chip. Nothing else ends it: a
+/// deadline past the end of the axis is its end.
 pub async fn feed_every<P: Placement>(
     mut watchdog: ArmedRtcWatchdog<P>,
     timer: &impl oer_portable_time_contracts_clock::Timer,
@@ -208,9 +208,6 @@ pub async fn feed_every<P: Placement>(
 ) -> ! {
     loop {
         watchdog.feed();
-        match timer.deadline_after(period) {
-            Ok(deadline) => timer.wait_until(deadline).await,
-            Err(oer_portable_time_contracts_clock::TimeOverflow) => core::future::pending().await,
-        }
+        timer.wait_until(timer.now().saturating_add(period)).await;
     }
 }
