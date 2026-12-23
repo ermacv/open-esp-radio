@@ -157,14 +157,12 @@ impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
     fn single<const PEERS: usize>(
         &mut self,
         _plan: PpduPlan<PEERS>,
-    ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
-        Some(RetryPlan::new(
-            oer_protocols_ieee80211_contracts_lower_mac::RetryStage {
-                rate: self.0,
-                transmissions: core::num::NonZeroU8::MIN,
-                protection: oer_protocols_ieee80211_contracts_lower_mac::Protection::None,
-            },
-        ))
+    ) -> RetryPlan<PortRate<'m, ModelCaps>> {
+        RetryPlan::new(oer_protocols_ieee80211_contracts_lower_mac::RetryStage {
+            rate: self.0,
+            transmissions: core::num::NonZeroU8::MIN,
+            protection: oer_protocols_ieee80211_contracts_lower_mac::Protection::None,
+        })
     }
     fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
         &mut self,

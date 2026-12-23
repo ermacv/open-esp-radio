@@ -28,6 +28,13 @@ impl NegotiatedLegacyRates {
         Self::of_set(set)
     }
 
+    /// Those of them that are `carried`: sent by the port on its channel. `None` when none
+    /// is, and there is no link at all.
+    pub fn carried(self, carried: impl Fn(LegacyRate) -> bool) -> Option<Self> {
+        let carried = self.set.members().filter(|rate| carried(rate.rate()));
+        Self::of_set(Set::of_each(carried))
+    }
+
     /// The rates of a nonempty `set`.
     fn of_set(set: Set<SupportedRate>) -> Option<Self> {
         let first = set.members().next()?.rate();
@@ -129,6 +136,23 @@ mod tests {
         assert_eq!(basic_dsss.slowest(), LegacyRate::Dsss1M);
         let from_two = NegotiatedLegacyRates::from_rate_elements(&[0x84, 0x0c], &[]).unwrap();
         assert_eq!(from_two.slowest(), LegacyRate::Dsss2M(DsssPreamble::Long));
+    }
+
+    /// What the channel does not carry is no rate of the link: its floor is the slowest that
+    /// is left, and with none left there is no link.
+    #[test]
+    fn only_what_the_channel_carries_is_a_links_rate() {
+        let rates = NegotiatedLegacyRates::from_rate_elements(&[0x82, 0x84, 0x98], &[]).unwrap();
+        let ofdm = rates.carried(LegacyRate::is_ofdm).unwrap();
+        assert!(ofdm.rates().eq([LegacyRate::Ofdm12M]));
+        assert_eq!(ofdm.slowest(), LegacyRate::Ofdm12M);
+        assert_eq!(
+            ofdm.constrain(LegacyRate::Dsss2M(DsssPreamble::Long)),
+            LegacyRate::Ofdm12M
+        );
+        assert_eq!(rates.carried(|_| true), Some(rates));
+        let dsss = NegotiatedLegacyRates::from_rate_elements(&[0x82, 0x84], &[]).unwrap();
+        assert_eq!(dsss.carried(LegacyRate::is_ofdm), None);
     }
 
     #[test]

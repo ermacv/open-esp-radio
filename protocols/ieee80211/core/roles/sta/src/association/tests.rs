@@ -11,6 +11,22 @@ mod associated_peer {
     };
 
     use super::super::{StaAssociatedPeer, StaAssociatedPeerError};
+    use oer_protocols_ieee80211_contracts_lower_mac::{
+        Channel, ChannelWidth, RegulatedChannel, SupportedChannel,
+    };
+    use oer_protocols_ieee80211_testing_model::ModelCaps;
+
+    /// `channel`, as the port of two bands sends on it.
+    fn on(channel: Channel) -> SupportedChannel<ModelCaps> {
+        let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+            .permit(RegulatedChannel::from(channel))
+            .unwrap();
+        SupportedChannel::new(permitted).unwrap()
+    }
+
+    fn channel_6() -> SupportedChannel<ModelCaps> {
+        on(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap())
+    }
 
     const HE20_MCS9_CAPABILITY: [u8; 24] = [
         255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
@@ -65,8 +81,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
-        )
+            oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(), channel_6())
         .unwrap();
         assert_eq!(
             peer.phy,
@@ -88,9 +103,41 @@ mod associated_peer {
                 width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
+            channel_6(),
         )
         .unwrap();
         assert!(ht.he_capabilities.is_some() && ht.he_peer_state.is_none());
+    }
+
+    /// An access point is associated with only by a rate both sides have on the channel, and the
+    /// link has no other.
+    #[test]
+    fn an_association_has_a_rate_that_the_channel_carries() {
+        let derive = |access_point: &ScanRecord, channel| {
+            StaAssociatedPeer::derive(
+                access_point,
+                ErpProtection::NONE,
+                &response(0),
+                ht_mode(),
+                channel,
+            )
+        };
+        let in_5ghz = on(Channel::ghz5(36, ChannelWidth::Mhz20).unwrap());
+        let mut access_point = he_access_point();
+        assert_eq!(
+            derive(&access_point, in_5ghz),
+            Err(StaAssociatedPeerError::NoCommonRate),
+            "it names DSSS and CCK alone"
+        );
+        access_point
+            .set_extended_supported_rates(&[0x18, 0x30])
+            .unwrap();
+        let floor = |channel| {
+            let peer = derive(&access_point, channel).unwrap();
+            peer.legacy_rates.slowest().kbps()
+        };
+        assert_eq!(floor(in_5ghz), 12_000);
+        assert_eq!(floor(channel_6()), 1_000);
     }
 
     /// The HE Capabilities element with Nominal Packet Padding code 3, the
@@ -114,7 +161,13 @@ mod associated_peer {
             &HE20_OPERATION,
         )
         .unwrap();
-        StaAssociatedPeer::derive(&access_point, ErpProtection::NONE, &response, phy)
+        StaAssociatedPeer::derive(
+            &access_point,
+            ErpProtection::NONE,
+            &response,
+            phy,
+            channel_6(),
+        )
     }
 
     fn he_mode() -> oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode {
@@ -153,8 +206,7 @@ mod associated_peer {
                 &he_access_point(),
                 oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
                 &response(17),
-                oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
-            ),
+                oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(), channel_6()),
             Err(StaAssociatedPeerError::Rejected(oer_protocols_ieee80211_wire::status::StatusCode::DENIED_NO_MORE_STAS))
         );
     }
@@ -190,6 +242,7 @@ mod associated_peer {
                 width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
+            channel_6(),
         )
         .unwrap();
         let rate_peer = peer.rate_peer();
