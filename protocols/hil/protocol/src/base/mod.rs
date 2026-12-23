@@ -23,8 +23,6 @@ crate::messages! {
     topic Rejected = "base/rejected";
     endpoint GetBootStatus = "base/boot/get" => BootEvidence;
     topic BootEvidence = "base/boot";
-    endpoint GetPostMortemCheckpoints = "base/post-mortem/get" => PostMortemCheckpoints;
-    topic PostMortemCheckpoints = "base/post-mortem";
     endpoint GetLinkHealth = "base/link-health/get" => LinkHealth;
     topic LinkHealth = "base/link-health";
 }
@@ -59,12 +57,6 @@ pub enum RejectReason {
 /// Query the current boot without changing any radio state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct GetBootStatus;
-
-/// Page through the previous boot's post-mortem checkpoints from `first`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct GetPostMortemCheckpoints {
-    pub first: u8,
-}
 
 /// Return boot-lifetime transport and serialized-text health counters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

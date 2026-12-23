@@ -303,6 +303,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.reset()
     }
 
+    /// [`DeviceCx::power_cycle`] on the device.
+    pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
+        self.only_mut()?.power_cycle()
+    }
+
     /// [`DeviceCx::follow_restart`] on the device.
     pub fn follow_restart(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.follow_restart()
@@ -453,6 +458,15 @@ impl<'a> DeviceCx<'a> {
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         let boot = self.dut.reset().map_err(Failure::Incomplete)?;
+        self.boot = boot;
+        self.unconfirmed = None;
+        Ok(&self.boot)
+    }
+
+    /// Cycle the power of the board's hub port and continue on the new boot of the
+    /// built image: a power-on start. The earlier boot's requests end.
+    pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
+        let boot = self.dut.power_cycle().map_err(Failure::Incomplete)?;
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)

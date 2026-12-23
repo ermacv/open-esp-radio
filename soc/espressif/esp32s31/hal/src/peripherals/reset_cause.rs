@@ -73,11 +73,15 @@ pub struct ResetCauses {
 impl ResetCauses {
     /// Read both cores' causes; the owner is not needed again.
     pub fn read<P: Placement>(registers: ResetCauseRegisters<P>) -> Self {
+        Self::held(&registers.0)
+    }
+
+    /// Both cores' causes as `words` hold them.
+    pub(crate) fn held<P: Placement>(words: &LpAonResetCause<P>) -> Self {
         Self {
             causes: Hart::ALL.map(|hart| {
                 ResetCause::of_code(
-                    registers
-                        .0
+                    words
                         .read_hpcore_reset_cause(hart.index())
                         .hpcore_reset_cause(),
                 )

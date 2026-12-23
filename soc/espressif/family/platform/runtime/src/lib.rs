@@ -73,6 +73,7 @@ mod entry;
 #[cfg(chip_vectors)]
 mod hart;
 pub mod interrupts;
+pub mod last;
 #[cfg(chip_vectors)]
 pub use hart::{Hart, PreAdmission};
 /// The boot hart, as the parameter of its [`Hart`] token: the port's
@@ -90,6 +91,7 @@ pub mod layout;
 pub mod panic;
 pub mod placement;
 pub mod secondary;
+pub mod starts;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub use secondary::launch;
 pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};

@@ -365,7 +365,7 @@ fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
         u32::from_le_bytes(bytes.try_into().unwrap())
     }
     let mut note = Vec::new();
-    crate::emit_note(&Note::fatal_terminal(1, 42), |bytes: &[u8]| {
+    crate::emit_note(&Note::fatal_start(1, 42), |bytes: &[u8]| {
         note.extend_from_slice(bytes);
         Ok::<(), ()>(())
     })

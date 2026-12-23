@@ -333,15 +333,15 @@ topics! {
     RuntimeFail = 12, runtime_fail, "OPEN_RADIO_HIL runtime=FAIL"
         ("reason" reason: name);
     /// The trap vector registers an exception hook read after the trap of
-    /// `terminal` (its `fatal_terminal`), whose `mepc` it repeats; the
+    /// `start` (its `fatal_start`), whose `mepc` it repeats; the
     /// hook's other observations follow it.
     FatalTrapVectors = 80, fatal_trap_vectors, "fatal trap_vectors"
-        ("terminal" terminal: dec, "mepc" mepc: hex8, "mtvec" mtvec: hex8,
+        ("start" start: dec, "mepc" mepc: hex8, "mtvec" mtvec: hex8,
          "mtvt" mtvt: hex8);
-    /// The terminal number of the previous boot's fatal exception, which
-    /// the image's own notes of that trap repeat: notes of an earlier trap
-    /// with the same registers carry an earlier number.
-    FatalTerminal = 81, fatal_terminal, "fatal terminal"
+    /// The number of the start that ended by the fault just printed, which
+    /// the image's own notes of a trap repeat: a fault of an older start, or
+    /// notes of an earlier trap with the same registers, carry an earlier number.
+    FatalStart = 81, fatal_start, "fatal start"
         ("hart" hart: dec, "number" number: dec);
 }
 

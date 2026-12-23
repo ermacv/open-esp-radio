@@ -386,10 +386,16 @@ reset. The policy:
 - A debugger changes nothing of this. Stopping after a record is an explicitly selected
   probe's mode with a checked watchdog policy.
 - Retained diagnostics are best effort, in memory a reset may keep, beside each hart's
-  raw reset cause; there is no guarantee after a loss of power, and an old record need
-  not explain the latest reset.
+  raw reset cause; there is no guarantee after a loss of power. A record names its start,
+  so an old one does not explain the latest reset.
 - A boot that fails again records and resets explicitly, with the watchdog preserved. A
   watchdog's expiry is not this mechanism.
+- The starts are counted in retained memory, and a program is told how the last one ended
+  and how many came in a row since one that was well. What it does then, and when it is
+  well, is the program's policy: no library says either for it.
+- A running program restarts the chip by its own word, or ends by a fault of its own. Both
+  take the owner of the cores, so no library can. The restart is no failure; the fault is
+  counted.
 
 What the mechanisms guarantee today, which is less than the policy asks, says
 [the runtime](../soc/espressif/family/platform/runtime/README.md#what-the-terminal-path-guarantees).

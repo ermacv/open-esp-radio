@@ -261,6 +261,8 @@ pub struct StagedLayout {
     pub retained: Region,
     pub retained_reserved_tail: u32,
     pub boot_stage_word: u32,
+    /// The count of the starts, right below it.
+    pub start_words: u32,
     pub analysis_stack_bytes: u32,
     pub stacks: Region,
     pub analysis_isr_stack_bytes: u32,
@@ -331,6 +333,7 @@ impl StagedLayout {
             retained,
             retained_reserved_tail: kept.retained_reserved_tail,
             boot_stage_word: second_stage::boot_stage_word(memory, stage)?,
+            start_words: second_stage::start_words(memory, stage)?,
             analysis_stack_bytes,
             stacks,
             analysis_isr_stack_bytes,

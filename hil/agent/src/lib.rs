@@ -6,9 +6,8 @@
 //! A probe differs from a scenario only in what it is allowed to use; the
 //! work between the device and the host is done through this agent. The
 //! agent stands over the chip's console and
-//! records: an image hands [`serve`] its boot identity, what it read before
-//! its boot ([`Records`]). It
-//! holds:
+//! records: an image hands [`serve`] its boot identity and how the last start
+//! ended. It holds:
 //!
 //! - [`Writer`]: the console's state, which the image places once and only
 //!   the console's task touches;
@@ -22,8 +21,8 @@
 //!   written, so that a scenario checks the exception path from the trap to
 //!   the next boot's evidence.
 //!
-//! The boot evidence carries the previous boot's exception, when the
-//! image read one, as its post-mortem (`Fault::Exception`): the trap's
+//! The boot evidence says how the last start ended, as one value, and how many
+//! came in a row. Of an exception it has the trap's
 //! registers apart from what the exception hook read after the stop.
 
 pub use oer_protocols_hil_agent::console::Writer;
@@ -33,4 +32,4 @@ pub use oer_protocols_hil_agent::serve::{self, After, Trap};
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;
 #[cfg(target_arch = "riscv32")]
-pub use esp32s31::{Image, Mount, Records, boot_identity, profile, serve};
+pub use esp32s31::{Image, Mount, boot_identity, profile, serve};

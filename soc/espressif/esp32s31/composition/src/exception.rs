@@ -15,13 +15,12 @@
 //! The two records are committed and cleared independently: a hook that
 //! faults before its commit leaves an earlier trap's observations behind,
 //! and a print may clear one record and keep the other. A later trap at the
-//! same place may leave the same registers, so the record copies the trap's
-//! [`Terminal`] number, which the runtime's record also holds and every
-//! terminal draws anew, beside the frame's identifying registers
+//! same place may leave the same registers, but each record names the start it was made in
+//! ([`starts`]), beside the frame's identifying registers
 //! ([`TrapIdentity`]). An image pairs it with a retained trap only when both
 //! match ([`Observed::follows`]); its printed notes start with the number
 //! and the `mepc` of their trap (`fatal_trap_vectors`), which the runtime's
-//! `fatal_terminal` names.
+//! `fatal_start` names.
 //!
 //! Every step is a register read through a typed accessor or a bounded
 //! copy, without allocation, waiting or a panic path, so the hook stays a
@@ -37,7 +36,7 @@ use oer_portable_records_diagnostics::fault::{Class, Domain};
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::retained_fault;
-pub use oer_soc_espressif_family_platform_runtime::retained_fault::Terminal;
+use oer_soc_espressif_family_platform_runtime::starts::Start;
 
 pub use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
 const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
@@ -66,12 +65,12 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 pub struct Observed {
     /// The hart that trapped.
     pub hart: u32,
-    /// The terminal the trap claimed; `None` when it numbered none, and
+    /// The start the trap ended; `None` when its number was not known, and
     /// then these observations follow no trap.
-    pub terminal: Option<Terminal>,
+    pub start: Option<Start>,
     /// The trap these observations follow, copied from the frame the
     /// runtime retained first: the observations belong to a retained trap
-    /// only when it holds the same values and terminal
+    /// only when it holds the same values and start
     /// ([`Observed::follows`]).
     pub trap: TrapIdentity,
     /// Whether the fatal path stopped the other hart before the reads.
@@ -130,7 +129,6 @@ mod payload {
     #[repr(C)]
     pub(super) struct Payload {
         pub(super) flags: u32,
-        pub(super) terminal: u32,
         pub(super) mcause: u32,
         pub(super) mepc: u32,
         pub(super) mtval: u32,
@@ -148,17 +146,17 @@ mod payload {
 
 impl Observed {
     /// Whether these observations follow `trap`, the runtime's retained
-    /// frame: the same terminal, hart and identifying registers. Records of
+    /// frame: the same start, hart and identifying registers. Records of
     /// two traps are cleared independently, so a record of an earlier trap
-    /// can outlive it; it carries the earlier terminal's number and follows
+    /// can outlive it; it carries the earlier start's number and follows
     /// no later trap, even one with the same registers. Without a number on
     /// either side nothing follows.
     pub fn follows(
         &self,
         trap: &oer_soc_espressif_family_platform_runtime::trap::PreviousException,
     ) -> bool {
-        self.terminal.is_some()
-            && self.terminal == trap.terminal
+        self.start.is_some()
+            && self.start == trap.start
             && self.hart == trap.hart
             && self.trap
                 == TrapIdentity {
@@ -178,7 +176,6 @@ impl Observed {
         Payload {
             flags: (if self.stopped { STOPPED } else { 0 })
                 | (if self.line.is_some() { INTERRUPT } else { 0 }),
-            terminal: Terminal::word(self.terminal),
             mcause: self.trap.mcause,
             mepc: self.trap.mepc,
             mtval: self.trap.mtval,
@@ -216,7 +213,7 @@ impl Observed {
         };
         Some(Self {
             hart: view.hart,
-            terminal: Terminal::from_word(payload.terminal),
+            start: Start::new(view.start),
             trap: TrapIdentity {
                 mcause: payload.mcause,
                 mepc: payload.mepc,
@@ -255,14 +252,14 @@ pub fn capture(
         oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
 ) {
-    if let Ok(record) = observe(claim.terminal(), frame, stop).record() {
+    if let Ok(record) = observe(claim.start(), frame, stop).record() {
         let _committed = claim.commit(&SLOT, record);
     }
 }
 
 #[cfg(target_arch = "riscv32")]
 fn observe(
-    terminal: Option<Terminal>,
+    start: Option<Start>,
     frame: &oer_soc_espressif_family_platform_runtime::trap::TrapFrame,
     stop: Result<
         &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
@@ -321,7 +318,7 @@ fn observe(
     });
     Observed {
         hart: registers.hart as u32,
-        terminal,
+        start,
         trap: TrapIdentity {
             mcause: frame.mcause,
             mepc: frame.mepc,
@@ -353,6 +350,16 @@ fn set(words: &mut [u32; SOURCE_WORDS], source: usize) {
 pub fn peek_previous() -> Option<Observed> {
     let slot = retained_fault::peek(&SLOT)?;
     Observed::from_record(&slot.peek().ok()?)
+}
+
+/// Let go the record: it names a start of a count that is gone.
+#[cfg(target_arch = "riscv32")]
+pub(crate) fn forget() {
+    if oer_soc_espressif_family_platform_runtime::starts::this() == Some(Start::FIRST)
+        && let Some(mut slot) = retained_fault::peek(&SLOT)
+    {
+        *slot = Record::EMPTY;
+    }
 }
 
 /// Print the previous boot's observations early at boot; clear them only
@@ -393,10 +400,10 @@ fn report(
     record
         .report(|view| {
             let observed = Observed::from_record(&view).ok_or(())?;
-            // Names the trap, by its terminal and `mepc`, that the other
+            // Names the trap, by its start and `mepc`, that the other
             // notes follow.
             emit(&Note::fatal_trap_vectors(
-                Terminal::word(observed.terminal),
+                observed.start.map_or(0, Start::get),
                 observed.trap.mepc,
                 observed.mtvec,
                 observed.mtvt,

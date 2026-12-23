@@ -10,6 +10,11 @@ id = "HW1_S31_RESET_20261026"
 description = "SOURCE: stand s31-a rev0 run hw1-20261026-reset-06, lease #774; ermacv/oer-notes research/hw-interrupt-facts.md. The typed SYS_SW_RST trigger reset both HP cores: their next-boot reset causes read 3. A 12-word probe reason record survived in LP RAM. Pre-trigger UART0 read XTAL selector 0, integer/fractional dividers 0 and gate enabled after an observed divider perturbation to 3; hart1 was globally reset with its CPU clock gated and boot address zero. LP wakeup flag read zero before and after: preservation of an already-pending event was not established. ROM MEM_END loaded the observer without a second reset."
 
 [[sources]]
+id = "HW_S31_LP_RAM_OUTLIVES_RTC_WATCHDOG_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-c rev0, tasks/741, scenario last-boot, queue #3232, run 1798058110452586384, no radio. The RTC watchdog's stage 0 (ResetRtc) expired over a hart that nothing fed it from: hart 0's next reset cause reads 16 (0x10). The checked words of the count of the starts, in LP RAM at 0x2e007fd8 and in the runtime's retained records, read back whole and one further: 4 starts in a row after 3. One expiry, some 9 s after the last feed, the supply up all the while. In the same run a cycle of the hub port's power reads cause 1. The super watchdog and a brownout were not made."
+
+[[sources]]
 id = "HW1_S31_BOOT_ADDRESS_20261026"
 description = "SOURCE: stand s31-a rev0 run hw1-20261026-boot-07, lease #775; ermacv/oer-notes research/hw-interrupt-facts.md. With hart1 global reset asserted and CPU clock gated throughout, typed writes of 0, 0x2f001234, complementary words 0x01234567 and 0xfedcba98, then 0 read back exactly, including bits 1:0. Zero was read before and after the hart1 reset pulse. The necessity of clear-before-pulse ordering was not tested. No test word was executed; this does not separately prove the ROM waiting protocol or a running-hart reset/drain."
 

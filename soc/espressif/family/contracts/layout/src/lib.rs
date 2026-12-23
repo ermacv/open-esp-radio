@@ -14,7 +14,8 @@
 //! each chip's platform (`soc/<vendor>/<soc>/platform/layout`) states its address map as a [`Layout`].
 //!
 //! [`boot`] names the one hart that boots; [`boot_stage`] the word that
-//! keeps the last stage a boot reached; [`memory`] owns the address map
+//! keeps the last stage a boot reached; [`starts`] the count of the chip's starts beside it;
+//! [`memory`] owns the address map
 //! type; [`stage_two`] the image header and the place of its checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
 //! zeroes; [`section!`] the input section names the code writes, each one a
@@ -27,6 +28,7 @@ pub mod boot_stage;
 pub mod handoff;
 pub mod memory;
 pub mod stage_two;
+pub mod starts;
 pub mod statics;
 pub mod zeroed;
 

@@ -148,6 +148,10 @@ fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
             "{error}"
         );
     }
+    stage.memory.as_mut().unwrap().retained_reserved_tail = length - 4;
+    let error = start_words(memory, &stage).unwrap_err().to_string();
+    assert!(error.contains("no room for the count"), "{error}");
+    assert_eq!(start_words(memory, &s31()).unwrap(), 0x2e00_7fd8);
     let mut without = memory.clone();
     without.retained = None;
     assert!(boot_stage_word(&without, &s31()).is_err());

@@ -8,16 +8,16 @@ use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, ExceptionFault, Fault, ImageKeySet, PlatformPanic, PostMortemCheckpoints,
-    PostMortemSummary, ResetReason, TrapLine, TrapObservation, TrapState,
+    BootEvidence, End, ExceptionFault, ImageKeySet, PlatformPanic, ResetReason, TrapLine,
+    TrapObservation, TrapState,
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
     exception::Observed,
     platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
+    start::{self, Last, PreviousException, Trapped},
 };
-use oer_soc_espressif_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
 
 /// What the console of an image is made of, all the image's: the writer's
 /// place, what observes and what commands, split once at its composition.
@@ -43,16 +43,16 @@ pub struct Image {
     pub keys: ImageKeySet<'static>,
 }
 
-/// What the image read before its boot: the base module's boot evidence.
-#[derive(Clone, Copy, Debug)]
-pub struct Records {
-    /// Why hart 0 left reset.
-    pub reset_cause: ResetCause,
-    /// The previous boot's panic, already printed and cleared.
-    pub previous_panic: Option<PanicRecord>,
-    /// The previous boot's CPU exception, with what the exception hook read
-    /// after the stop when a record of it follows this trap.
-    pub previous_exception: Option<(PreviousException, Option<Observed>)>,
+/// This boot's identity, by which the host tells one boot from another: two words of
+/// the generator, never zero, which the link keeps for itself.
+///
+/// # Errors
+/// `boot-identity`: the generator's health test failed, and its flag stays set until
+/// the next boot resets it, so that nothing is asked twice. The image ends by it: a
+/// stand whose boots cannot be told apart gives wrong verdicts.
+pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
+    let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
+    Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
 }
 
 /// The chip's console as the agent's transport.
@@ -68,31 +68,18 @@ impl console::Transport for Usb<'_> {
     }
 }
 
-/// This boot's identity, by which the host tells one boot from another: two words of
-/// the generator, never zero, which the link keeps for itself.
-///
-/// # Errors
-/// `boot-identity`: the generator's health test failed, and its flag stays set until
-/// the next boot resets it, so that nothing is asked twice. The image ends by it: a
-/// stand whose boots cannot be told apart gives wrong verdicts.
-pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
-    let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
-    Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
-}
-
 /// Serve the host over `console` (the chip's, or a probe's own of its type)
 /// until the chip resets: the base
-/// module from this boot's identity `boot` and `records`, the observations
+/// module from this boot's identity `boot` and how the `last` ended, the observations
 /// of the image's services set `R` on `mount`'s observing value in the step
 /// that decoded them, and its commands on the commanding value, one at a
 /// time. It ends for nothing but a command whose answer asks for a trap: here, once
 /// written whole, on an illegal instruction: the runtime's exception path records the
-/// exception and resets, and the next boot serves the record as its
-/// post-mortem.
+/// exception and resets, and the next boot tells it as the last end.
 pub async fn serve<R, O, D>(
     console: &mut Console,
     boot: u64,
-    records: &Records,
+    last: &Last,
     image: Image,
     mount: Mount<'_, O, D>,
 ) -> !
@@ -105,7 +92,7 @@ where
         image.keys,
         oer_soc_espressif_family_platform_runtime::layout::payload_crc32(),
     );
-    let platform = Platform(records);
+    let platform = Platform(last);
     let Mount {
         writer,
         observer,
@@ -125,75 +112,87 @@ where
 }
 
 /// The boot evidence the base module serves, as the image read it.
-struct Platform<'a>(&'a Records);
+struct Platform<'a>(&'a Last);
 
 impl oer_protocols_hil_agent::base::Platform for Platform<'_> {
     fn boot_evidence(&self) -> BootEvidence {
-        let cause = self.0.reset_cause;
+        let cause = self.0.cause();
         BootEvidence {
             reset_reason: reset_reason(cause),
             raw_reset_reason: cause.code().to_u8(),
-            post_mortem: self
-                .0
-                .previous_exception
-                .as_ref()
-                .map(|(trap, observed)| post_mortem(trap, observed.as_ref())),
-            platform_panic: self.0.previous_panic.as_ref().map(|record| PlatformPanic {
-                hart: record.hart,
-                in_interrupt: record.in_interrupt,
-                interrupted_pc: record.interrupted_pc,
-                // At most 48 bytes, the protocol's bound.
-                file: record.file().try_into().unwrap_or_default(),
-                line: record.line,
-                column: record.column,
-            }),
+            end: end(&self.0.end),
+            starts: self.0.starts,
         }
     }
 
     /// The image printed and cleared the previous boot's panic before the
     /// boot.
     fn boot_evidence_written(&self) {}
+}
 
-    /// Every page is empty: the post-mortem of an exception holds no
-    /// checkpoints.
-    fn post_mortem_checkpoints(&self, first: u8) -> PostMortemCheckpoints {
-        PostMortemCheckpoints {
-            first,
-            checkpoints: Default::default(),
-        }
+/// How the start before this one ended, as the base module says it.
+fn end(end: &start::End<Trapped>) -> End {
+    match end {
+        start::End::Unrecorded => End::Unrecorded,
+        start::End::Bootstrap(stage) => End::Bootstrap {
+            stage: named(stage.name()),
+        },
+        start::End::Panic(record) => End::Panic(PlatformPanic {
+            hart: record.hart,
+            in_interrupt: record.in_interrupt,
+            interrupted_pc: record.interrupted_pc,
+            // At most 48 bytes, the protocol's bound.
+            file: record.file().try_into().unwrap_or_default(),
+            line: record.line,
+            column: record.column,
+        }),
+        start::End::Exception((trap, seen)) => End::Exception(exception(trap, seen.as_ref())),
+        start::End::InvalidHart { raw } => End::InvalidHart { raw: *raw },
+        start::End::Fault(fault) => End::Fault {
+            name: named(fault.reason.name()),
+            hart: fault.hart,
+            observations: fault.observations,
+        },
+        start::End::Refused(reason) => End::Refused {
+            reason: named(reason.as_str()),
+        },
+        start::End::Program(reason) => End::Program {
+            reason: named(reason.as_str()),
+        },
+        start::End::Restart => End::Restart,
     }
 }
 
-/// The previous boot's exception as the base module's post-mortem: the one
-/// boot that wrote it, no checkpoints.
-fn post_mortem(trap: &PreviousException, observed: Option<&Observed>) -> PostMortemSummary {
-    PostMortemSummary {
-        boot_count: 1,
-        checkpoints: 0,
-        fault: Some(Fault::Exception(ExceptionFault {
-            trap: TrapState {
-                // A hart number the runtime retained; never above one.
-                hart: u8::try_from(trap.hart).unwrap_or(u8::MAX),
-                mcause: trap.mcause,
-                mepc: trap.mepc,
-                mtval: trap.mtval,
-                ra: trap.ra,
-                sp: trap.sp,
-                mscratch: trap.mscratch,
-            },
-            observed: observed.map(|observed| TrapObservation {
-                stopped: observed.stopped,
-                mtvec: observed.mtvec,
-                mtvt: observed.mtvt,
-                pending: observed.pending,
-                line: observed.line.map(|line| TrapLine {
-                    vector: line.vector,
-                    slot: line.slot,
-                    state: line.state,
-                    routed: line.routed,
-                }),
+/// `text` as a name of the protocol's: every name of an end has at most its octets.
+fn named<'t, N: TryFrom<&'t str> + Default>(text: &'t str) -> N {
+    text.try_into().unwrap_or_default()
+}
+
+/// The previous start's CPU exception: the trap, and what the hook read after it.
+fn exception(trap: &PreviousException, observed: Option<&Observed>) -> ExceptionFault {
+    ExceptionFault {
+        trap: TrapState {
+            // A hart number the runtime retained; never above one.
+            hart: u8::try_from(trap.hart).unwrap_or(u8::MAX),
+            mcause: trap.mcause,
+            mepc: trap.mepc,
+            mtval: trap.mtval,
+            ra: trap.ra,
+            sp: trap.sp,
+            mscratch: trap.mscratch,
+        },
+        observed: observed.map(|observed| TrapObservation {
+            stopped: observed.stopped,
+            mtvec: observed.mtvec,
+            mtvt: observed.mtvt,
+            pending: observed.pending,
+            line: observed.line.map(|line| TrapLine {
+                vector: line.vector,
+                slot: line.slot,
+                state: line.state,
+                routed: line.routed,
             }),
-        })),
+        }),
     }
 }
 

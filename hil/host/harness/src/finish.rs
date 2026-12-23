@@ -16,6 +16,8 @@ use oer_protocols_hil_protocol::base::GetHello;
 pub(crate) trait Board {
     /// Reset the board through the first reset its stand file lists.
     fn reset(&self) -> Result<(), String>;
+    /// Cycle the power of the board's hub port: a power-on start.
+    fn power_cycle(&self) -> Result<(), String>;
     /// Examine the board by its JTAG without a reset (`Operation::Examine`):
     /// each hart's registers or why it was not read, and the reset cause.
     fn examine(&self) -> Result<serde_json::Value, String>;

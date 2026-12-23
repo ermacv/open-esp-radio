@@ -177,7 +177,7 @@ mod tests {
             },
             sequence,
         )
-        .note(&Note::fatal_terminal(1, 20))
+        .note(&Note::fatal_start(1, 20))
         .unwrap();
         // The line itself, without its line ends.
         bytes[2..bytes.len() - 2].to_vec()

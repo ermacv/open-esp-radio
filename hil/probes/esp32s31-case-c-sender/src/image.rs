@@ -164,7 +164,7 @@ fn main(
     let (
         (
             table,
-            reset_cause,
+            last,
             runtime_efuse,
             runtime_radio,
             runtime_system_timer,
@@ -188,10 +188,12 @@ fn main(
         |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
+            // Before the records are printed and cleared.
+            let last = oer_soc_espressif_esp32s31_composition::start::Last::of(reset_causes);
             crate::diagnostic::report_previous();
             (
                 table,
-                reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
+                last,
                 hardware.efuse,
                 hardware.radio,
                 hardware.system_timer,
@@ -291,7 +293,7 @@ fn main(
         let agc_disable = pair::agc_disable(&runtime_radio, &observed.1);
         pair::cold(
             cold,
-            reset_cause.code().get(),
+            last.cause().code().get(),
             observed,
             runtime_radio.observe_sensor_power_word(),
             agc_disable,
@@ -336,16 +338,10 @@ fn main(
         },
         &on_hart,
     );
-    // The probe reads no previous boot's panic or exception record: its
-    // diagnostic hook keeps its own (`diagnostic::report_previous`).
     let host = Host {
         console,
         boot,
-        records: oer_hil_agent::Records {
-            reset_cause,
-            previous_panic: None,
-            previous_exception: None,
-        },
+        last,
         writer,
         observing,
         owner: Owner {
@@ -629,7 +625,7 @@ static RADIO: static_cell::StaticCell<crate::radio::Handover<SenderCommand, Outc
 pub(crate) struct Host {
     pub(crate) console: usb::Console,
     pub(crate) boot: u64,
-    pub(crate) records: oer_hil_agent::Records,
+    pub(crate) last: oer_soc_espressif_esp32s31_composition::start::Last,
     pub(crate) writer: &'static mut oer_hil_agent::Writer,
     pub(crate) observing: Observing,
     pub(crate) owner: Owner,
@@ -646,7 +642,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     oer_hil_agent::serve::<SenderRequest, _, _>(
         &mut host.console,
         host.boot,
-        &host.records,
+        &host.last,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,
