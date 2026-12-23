@@ -478,7 +478,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
 /// PHY's registers, which open RF lends: with RF in another state neither is
 /// readable. Written into `readings`, the place
 /// it lies in for the registration's life, emptied first: a level task's
-/// future does not carry a snapshot built and moved (tasks/676).
+/// future does not carry a snapshot built and moved.
 pub(crate) fn up(
     readings: &mut Readings,
     reset_cause: u32,
@@ -555,7 +555,7 @@ pub(crate) fn up(
 #[derive(Default)]
 ///
 /// Each point's words are written into its field where they are read
-/// ([`power_words_into`]), never carried by value (tasks/676).
+/// ([`power_words_into`]), never carried by value.
 pub(crate) struct PowerRecord {
     pub(crate) woken: Option<PowerReadings>,
     pub(crate) last_down: Option<PowerReadings>,
@@ -589,14 +589,14 @@ pub(crate) fn power_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, 
 }
 
 /// The power words after a take-down. The last release leaves the modem's
-/// register bus clock off (`tasks/474`), so the modem's words read
+/// register bus clock off, so the modem's words read
 /// unreadable: the probe opens the clock for one more reading by its own
 /// claim of the word, closes it again, and takes from that reading only the
 /// words the first could not read. Every other word is the first reading's,
 /// the bus clock's own among them.
 ///
 /// Written into `slot`, the worker's place for them, in this function's
-/// own frame (tasks/676).
+/// own frame.
 #[inline(never)]
 pub(crate) fn taken_down_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, sar: u32) {
     power_words_into(slot, radio, sar);

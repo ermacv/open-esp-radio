@@ -1,9 +1,9 @@
 # esp32s31-flash-reset
 
-What the flash controller's reset clears (tasks/711, Q-C3): the reset pair
+What the flash controller's reset clears: the reset pair
 of `HP_SYS_CLKRST.FLASH_CTRL0` (`REG_FLASH_AXI_RST_EN`,
 `REG_FLASH_APB_RST_EN`), which the vendor never writes after the ROM; and
-the flash driver's take after it (B2). The
+the flash driver's take after it. The
 host program, its order and verdicts are the scenario
 [`flash-reset`](../../scenarios/flash-reset/README.md); the messages are
 the service `oer-hil-services-flash-reset`.

@@ -15,7 +15,7 @@
 //! disables it.
 //!
 //! DEPARTURE (same state, failure paths only; the owner's word of
-//! 2026-12-07, tasks/622): after any failure the vendor's
+//! 2026-12-07): after any failure the vendor's
 //! `phy_bb_init` writes the gain's disable, the idle mode and the AGC's
 //! enable (`FailureDisableForcedDigitalGain`, `FailureSetIdle`,
 //! `FailureEnableAgc`, in that order). Ours takes down the scopes still
@@ -136,9 +136,8 @@ where
             // (`AGC_ANTENNA_CONTROL` bit 29), which is clear already: no
             // disabler runs between the two enables (`cargo blobray callers`
             // over the pinned ROM and libphy: `phy_xpd_rf`, `phy_xpd_rf_new`,
-            // `phy_chip_set_chan`, `phy_chip_set_chan_offset`; tasks/622, "The
-            // second AGC enable, checked"). A build without it
-            // (HW_S31_PHY_MARKS_20261223) left the same words and received
+            // `phy_chip_set_chan`, `phy_chip_set_chan_offset`).
+            // A build without it (HW_S31_PHY_MARKS_20261223) left the same words and received
             // 3000 frames at 54 Mb/s and -9 dBm as the others. Not known:
             // whether its forced-gain pulse (`AGC_SHARED_CONTROL` set, then
             // cleared) is needed after the RX gain, the register init and the

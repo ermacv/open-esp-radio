@@ -83,7 +83,7 @@ where
 
     // SOURCE: libphy `phy_bt_tx_gain_init`'s
     // `phy_set_channel_rfpll_freq_new(0x985, …, 0)`: a frequency of the
-    // table, its switch and no capacitor search (tasks/648 row 5).
+    // table, its switch and no capacitor search.
     crate::analog::rfpll::set_table_frequency::<_>(
         timer,
         registers,
@@ -162,7 +162,7 @@ pub(super) fn publish_gain<K, R>(
 /// the vendor's order. The vendor reads the control's first low and high
 /// bytes at the set-up to write them back; ours writes the value the
 /// registration's analog I2C configuration wrote there (`registration`),
-/// which they hold whenever this level is made (tasks/681).
+/// which they hold whenever this level is made.
 pub struct BluetoothTxPowerLevel<'a, K: ?Sized, R> {
     pub(super) timer: &'a K,
     pub(super) registers: &'a mut R,

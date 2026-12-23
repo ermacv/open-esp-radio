@@ -68,8 +68,6 @@ fn a_residue_is_below_its_modulus() {
     assert_eq!(Index::<3>::residue(usize::MAX).get(), usize::MAX % 3);
 }
 
-// Moved from the PHY's `Ordinal` (tasks/635), with their assertions.
-
 #[test]
 fn a_walk_visits_every_entry_once_and_ends() {
     let table = [10, 20, 30];
@@ -136,8 +134,6 @@ fn the_walk_ends_at_both_ends_of_the_bound() {
     assert_eq!(Index::<32>::constant::<31>().coarse::<8>().get(), 7);
     assert_eq!(Index::<32>::constant::<4>().coarse::<16>().get(), 2);
 }
-
-// Moved from `soc/espressif/family/radio/ieee80211/receive-list`'s own index (tasks/635).
 
 #[test]
 fn positions_wrap_and_keep_their_distance() {

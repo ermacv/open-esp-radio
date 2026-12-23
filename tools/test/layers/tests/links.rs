@@ -245,6 +245,20 @@ fn cites_a_note(line: &str) -> bool {
             .any(|after| after.starts_with(|first: char| first.is_ascii_alphanumeric()))
 }
 
+/// A task's number in `line`, outside the reason of a debt, whose step has no
+/// other name. A reason is a lint's (`reason = "…"`) or a row of the layer
+/// tests' lists, a string that stands alone on its line.
+fn names_a_task(path: &Path, line: &str) -> bool {
+    let numbered = line.split(concat!("tas", "ks/")).skip(1).any(|after| {
+        let after = after.strip_prefix('h').unwrap_or(after);
+        after.starts_with(|first: char| first.is_ascii_digit())
+    });
+    let line = line.trim_start();
+    let reason = line.starts_with("reason = \"")
+        || path.ends_with("tools/test/layers/tests/layers.rs") && line.starts_with('"');
+    numbered && !reason
+}
+
 /// The lines that cite a note, by file, outside the records.
 fn cited_notes(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     let mut files = Vec::new();
@@ -254,7 +268,7 @@ fn cited_notes(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
     for path in files.iter().filter(|path| !holds_records(path)) {
         let text = read_to_string(fs, path).expect("a text of the tree is UTF-8");
         for (number, line) in (1..).zip(text.lines()) {
-            if cites_a_note(line) {
+            if cites_a_note(line) || names_a_task(path, line) {
                 let path = path.strip_prefix(root).expect("below the root");
                 cited.push(format!("{}:{number}: {}", path.display(), line.trim()));
             }
@@ -265,7 +279,8 @@ fn cited_notes(fs: &dyn FileSystem, root: &Path) -> Vec<String> {
 
 /// Code, facts and pages cite a run or a reading by the `id` of its record
 /// (`registers/evidence`, a unit's `facts/sources.toml`): the notes are not in
-/// the checkout, so nobody else can read what they are cited for.
+/// the checkout, so nobody else can read what they are cited for. A task's
+/// number names a step, and stands in the reason of a debt too.
 #[test]
 fn a_note_outside_the_checkout_is_cited_by_a_record_alone() {
     let root = lexical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
@@ -275,8 +290,9 @@ fn a_note_outside_the_checkout_is_cited_by_a_record_alone() {
 
 #[test]
 fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
-    let note = concat!("(oer-", "notes `tasks/1`)");
+    let note = concat!("(oer-", "notes)");
     let page = concat!("resear", "ch/1-a-page.md");
+    let task = concat!("tas", "ks/1");
     let fs = Memory::new();
     let root = Path::new("/r");
     for (path, text) in [
@@ -286,6 +302,14 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
         ("d/registers/evidence/runs.toml", format!("# {note}\n")),
         ("ip/e/facts/sources.toml", format!("# {note}\n")),
         ("target/made.md", format!("{note}\n")),
+        (
+            "g/src/lib.rs",
+            format!("// Decided ({task}).\n    reason = \"{task} removes it\"\n"),
+        ),
+        (
+            "tools/test/layers/tests/layers.rs",
+            format!("    // Of {task}.\n    \"{task}: a row's step\",\n"),
+        ),
         (
             "f/README.md",
             "Its research/ and nothing of it.\n".to_owned(),
@@ -299,6 +323,12 @@ fn a_cited_note_is_found_in_code_facts_and_pages_and_not_in_a_record() {
         .collect();
     assert_eq!(
         found,
-        ["a/src/lib.rs:2", "b/facts/chip.toml:1", "c/README.md:1"]
+        [
+            "a/src/lib.rs:2",
+            "b/facts/chip.toml:1",
+            "c/README.md:1",
+            "g/src/lib.rs:1",
+            "tools/test/layers/tests/layers.rs:1"
+        ]
     );
 }

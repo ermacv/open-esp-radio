@@ -5,7 +5,7 @@
 //!   memory's access, a word or a byte; a half-word is refused (the
 //!   journal has none), and the run stops there.
 //! - A load the machine names a repeat that changed nothing is a sample of
-//!   a wait (`tasks/603`, "Q2 narrowed"): it moves the run's time one
+//!   a wait: it moves the run's time one
 //!   microsecond before it reads, the models answer it, and the journal
 //!   does not record it. The samples are counted, and their count is
 //!   marked once, [`Mark::Samples`], before the next entry or at the run's

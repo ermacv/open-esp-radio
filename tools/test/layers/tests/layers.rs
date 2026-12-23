@@ -9359,11 +9359,10 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
     "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
-    // The transmit queues' probe keeps each queue's words as they lie
-    // (tasks/714).
+    // The transmit queues' probe keeps each queue's words as they lie.
     "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
     // The flash reset probe keeps the flash controllers' words before and
-    // after the reset (tasks/711, Q-C3).
+    // after the reset.
     "hil/probes/esp32s31-flash-reset/src/words.rs",
 ];
 
@@ -9873,7 +9872,7 @@ const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "protocols/hil/agent/src/line.rs::Line.end",
-        "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference (tasks/717)",
+        "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.app_alarm",
@@ -9897,11 +9896,11 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",
-        "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
+        "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it",
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
-        "correct: the A-MPDU walk of an HT or HE link, which no other link has (tasks/432)",
+        "correct: the A-MPDU walk of an HT or HE link, which no other link has",
     ),
     (
         "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
@@ -10141,23 +10140,23 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
-        "correct: a beacon's DS Parameter Set, absent when it carries none (tasks/402)",
+        "correct: a beacon's DS Parameter Set, absent when it carries none",
     ),
     (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_capability_ie",
-        "correct: a beacon's HT Capabilities element, absent when it carries none (tasks/402)",
+        "correct: a beacon's HT Capabilities element, absent when it carries none",
     ),
     (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_operation_ie",
-        "correct: a beacon's HT Operation element, absent when it carries none (tasks/402)",
+        "correct: a beacon's HT Operation element, absent when it carries none",
     ),
     (
         "protocols/ieee80211/wire/src/security.rs::RsnAssociation.pmkid",
-        "correct: the PMKSA an association resumes, absent when it resumes none (tasks/402)",
+        "correct: the PMKSA an association resumes, absent when it resumes none",
     ),
     (
         "protocols/ieee80211/wire/src/station_beacon.rs::StaBeaconProtection.he_txop_rts_threshold",
-        "correct: a beacon's HE TXOP RTS threshold, absent when it names none (tasks/402)",
+        "correct: a beacon's HE TXOP RTS threshold, absent when it names none",
     ),
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
@@ -10165,7 +10164,7 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",
-        "correct: the run the port knows its buffer holds, absent when it knows of none (tasks/429)",
+        "correct: the run the port knows its buffer holds, absent when it knows of none",
     ),
     (
         "protocols/network/runtime/src/local.rs::Producer.at",
@@ -11166,13 +11165,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
         "clippy::disallowed_methods",
         1,
-        "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames",
+        "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
         "unsafe_code",
         1,
-        "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames",
+        "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
@@ -11280,13 +11279,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-timer-facts/src/comparators.rs",
         "clippy::disallowed_methods",
         1,
-        "tasks/380: the probe's second claim of the system timer, approved by the architect",
+        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
     ),
     (
         "hil/probes/esp32s31-timer-facts/src/comparators.rs",
         "unsafe_code",
         1,
-        "tasks/380: the probe's second claim of the system timer, approved by the architect",
+        "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first",
     ),
     (
         "hil/services/radio-pair/src/lib.rs",
@@ -12370,15 +12369,15 @@ mod pac_authority {
     use std::path::Path;
 
     /// The timer facts probe: its one second claim of the system timer
-    /// (`tasks/380`) names the PAC's part types.
+    /// names the PAC's part types.
     const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
     /// opened behind the HAL to read the modem's words at rest, names the PAC's
     /// part type.
     const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
     /// The pair's sender: its one claim of the MAC's transmit words, for the
-    /// frames it sends on queues 4 to 7, which the HAL has no operation for
-    /// (`tasks/714`), names the PAC's part types.
+    /// frames it sends on queues 4 to 7, which the HAL has no operation for,
+    /// names the PAC's part types.
     const SENDER: &str = "hil/probes/esp32s31-case-c-sender";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).

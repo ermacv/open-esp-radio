@@ -106,8 +106,7 @@ impl CpuFrequency {
 /// The runtime's reader of the CPU clock: the root and the CPU's divider
 /// (`HP_SYS_CLKRST`) and the CPU PLL's pair (`LP_AON_CLKRST`), read through
 /// the two devices' read atoms. It is the HAL's implementation of the
-/// family's `adoption::CpuClock` until the slice of tasks/711 that takes
-/// the runtime's adoption.
+/// family's `adoption::CpuClock`.
 ///
 /// Read-only adoption authority: it gives no clock-programming operation.
 /// After the sample, the port's finish takes the clock tree's keeper out of

@@ -26,7 +26,7 @@ comes first (`oer-hil-services-timer-facts`).
 
 The executor's time driver holds the root's claim of the `Systimer` part.
 The probe makes one second claim of it and of the counter latch
-(`src/comparators.rs`), approved for `tasks/380`; its `// SAFETY:` holds
+(`src/comparators.rs`): its `// SAFETY:` holds
 the table of who writes which word. The claim's blocks never leave that
 module.
 

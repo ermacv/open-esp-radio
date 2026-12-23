@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! The service of the profile's own check (`tasks/729`): the image spends known
+//! The service of the profile's own check: the image spends known
 //! shares of its hart's time in two functions, one of them at an interrupt's
 //! level, and waits for the rest. What a profile of it has to say is known
 //! before it runs.

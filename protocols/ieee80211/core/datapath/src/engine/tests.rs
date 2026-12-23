@@ -2657,7 +2657,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
 }
 
 /// The engine's host size for an access point's clients: a figure for the
-/// report, not a gate (`tasks/114`, O8).
+/// report, not a gate.
 #[test]
 fn the_access_points_engine_size_at_two_and_fifteen_clients() {
     let two = core::mem::size_of::<ApEngine<'static, 2, 32>>();
@@ -2670,7 +2670,7 @@ fn the_access_points_engine_size_at_two_and_fifteen_clients() {
 }
 
 /// The host sizes of the values built into a variant, for the audit of
-/// copies and frames (`tasks/126`): the link at an association. The places
+/// copies and frames: the link at an association. The places
 /// are written once, where the engine lives; their sizes are a figure for
 /// the report.
 #[test]

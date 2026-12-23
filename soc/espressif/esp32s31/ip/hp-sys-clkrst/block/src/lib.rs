@@ -360,7 +360,8 @@ impl<P: Placement> BootClocks<P> {
 
     /// Put both of the flash controller's resets (AXI and APB) in `reset`,
     /// as the PSRAM's pair. The vendor never resets the flash's controller
-    /// after the ROM; the pair's use is a stand run's (tasks/711, Q-C3).
+    /// after the ROM; the pair's use is a stand run's
+    /// (HW_S31_FLASH_RESET_WORDS_20261221).
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:981-1005`

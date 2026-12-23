@@ -163,7 +163,8 @@ impl Walker for ModelWalker {
 /// `LAST.next`; it stands with NEXT zero at a zero link. A frame no station
 /// acknowledges is written into a descriptor whose link is zero; one
 /// addressed to the receiver is not written there, nor acknowledged
-/// (`tasks/444`'s stand runs).
+/// (HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127,
+/// HW_RX_ADDRESSED_TAIL_REFUSED_20261127).
 pub(crate) struct Links {
     /// The hardware's own way to the descriptors the ring's table holds.
     descriptors: core::ptr::NonNull<RxDescriptors<RING>>,
@@ -582,7 +583,7 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
 }
 
 brand!(exhausted);
-/// `tasks/262`'s hole: an exhausted ring, one unit exchanged, the service
+/// An exhausted ring, one unit exchanged, the service
 /// returns; the ring rings, and again when the walker settled with NEXT zero
 /// and LAST short of the new tail.
 #[test]
@@ -652,7 +653,7 @@ fn the_view_ends_at_last_and_after_a_dropped_unit() {
 }
 
 brand!(chain);
-/// `tasks/263`: a chain of three buffers, each continuation counting from
+/// A chain of three buffers, each continuation counting from
 /// its first byte; the reader yields exactly the frame, in order, and the
 /// buffers are re-armed only after the copy.
 #[test]
@@ -1058,7 +1059,7 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
 }
 
 brand!(written_whole);
-/// `tasks/444`'s defect: the walker wrote every descriptor, the tail too,
+/// The walker wrote every descriptor, the tail too,
 /// before the first service. One service gives every unit, LAST's last,
 /// once the walker has left it; the walker goes on.
 #[test]

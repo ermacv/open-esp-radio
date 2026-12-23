@@ -1,7 +1,7 @@
-//! SYSTIMER facts on the stand (`tasks/380`, `tasks/381`): a target loaded
+//! SYSTIMER facts on the stand: a target loaded
 //! into a comparator whose enable and interrupt enable were written once at
-//! boot, over the probe `esp32s31-timer-facts`. One case a row of the
-//! tasks' tables; every number the image answers is a measure of the
+//! boot, over the probe `esp32s31-timer-facts`. One case a
+//! question; every number the image answers is a measure of the
 //! results file.
 //!
 //! a, b and f pass when every trial gave the expected outcome. c′, d′, e′,

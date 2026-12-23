@@ -204,7 +204,7 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     let dc = within(ControlCleared::new(&mut *registers), |root| {
         calibrate::<K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
-    // The searches' convergence, kept in the record (tasks/661).
+    // The searches' convergence, kept in the record.
     record.rx_dc_calibrated(dc);
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
         publish::<K, R>(counter, registers, parameters.memory, tables, bank, record)?;

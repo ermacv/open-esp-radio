@@ -1,7 +1,7 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
-//! SYSTIMER facts on the stand (`tasks/380`): targets loaded into
+//! SYSTIMER facts on the stand: targets loaded into
 //! comparators 1 and 2 of unit 0, whose enables were written once at boot,
 //! while the executor's own alarm keeps comparator 0. The host asks for a
 //! case over HIL; the image runs it and answers with its counts and times

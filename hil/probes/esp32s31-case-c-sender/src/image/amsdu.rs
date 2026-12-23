@@ -1,4 +1,4 @@
-//! Case C's sender (`tasks/154`, with `159`'s provenance series): from this
+//! Case C's sender (with the provenance series): from this
 //! board to the receiving probe, in rounds, one frame of each of
 //! [`case_c`](crate::case_c)'s cases a round, each awaited, in the round's
 //! drawn order; counted per case and per the frame before it.
@@ -37,7 +37,7 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 /// The rounds, each frame awaited; per case, by the frame before it:
 /// acknowledged, ACK timeouts, other ends.
 /// The cases' ends are written into `cases`, the caller's place for them,
-/// emptied first (tasks/676).
+/// emptied first.
 pub(super) async fn series(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut RadioAccess,

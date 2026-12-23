@@ -1,10 +1,10 @@
-//! `take-down` (`tasks/467`, `tasks/471`, `tasks/473`): the PHY's
+//! `take-down`: the PHY's
 //! take-down on the receiver, from RF open, from RF closed and after a
 //! registration let go at moments spread over its healthy length; each followed by the words read after it against the
 //! first take-down's (one known image), a registration again and traffic.
 //! The image may differ from the run's first cold snapshot (a true one
-//! only after a power cycle) only in a named set (`tasks/474`). Then
-//! `warm-reset` (`tasks/468`, `tasks/475`): resets with the radio up, each
+//! only after a power cycle) only in a named set. Then
+//! `warm-reset`: resets with the radio up, each
 //! followed to its new boot and judged by the registration after it and
 //! its traffic; the new boot's cold words against the run's first cold are
 //! a record. Every registration's polls and time are kept as a record.
@@ -33,7 +33,7 @@ const LENGTH: u16 = 100;
 const SOFTWARE_RESETS: u32 = 3;
 
 /// The bits of a word the take-down may leave other than the run's first
-/// cold snapshot has them, `tasks/474`'s named set.
+/// cold snapshot has them: a named set.
 /// SOURCE: `soc/espressif/esp32s31/registers/types/modem-syscon.toml`
 /// (`WIFI_BB_CFG.BITS_11_13_OPAQUE`, bits 13:11, the AGC update mode: the
 /// registration's configuration).

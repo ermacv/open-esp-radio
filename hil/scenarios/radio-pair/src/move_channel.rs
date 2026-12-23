@@ -1,4 +1,4 @@
-//! `move` (`tasks/717`, PR 2): the receiver's channel moved away and home
+//! `move`: the receiver's channel moved away and home
 //! under the sender's frames, with its ring up: the MAC quiet, two tunes,
 //! the MAC running again. Then one turn, and the words of the MAC's block that
 //! the vendor's stop takes back and ours leaves to the block's reset.

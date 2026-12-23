@@ -53,7 +53,7 @@ pub struct PhyTxTargetPowerPair {
 /// ([`PhyTxTargetPowerProfile`]) and the channel's cap apart and takes the
 /// lesser where the table is built, so on channels 1 to 13 after a visit to
 /// 14 the maximum is the application's. On channels 1 to 13 without a visit
-/// to 14 the two agree. The owner's word, 2026-12-12 (tasks/633). Not shown
+/// to 14 the two agree. The owner's word, 2026-12-12. Not shown
 /// on a board: no frame is sent on channel 14 without the owner's word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyChannelPowerCap {

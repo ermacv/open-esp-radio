@@ -1,5 +1,5 @@
-//! The compiler's classes as a fact of the image's indirect sites
-//! (`tasks/628`), and the refusals that hold its premises.
+//! The compiler's classes as a fact of the image's indirect sites,
+//! and the refusals that hold its premises.
 //!
 //! **A site's targets.** A site in a function with a body of ours (an
 //! instance the compiler read) takes the classes of the indirect calls of

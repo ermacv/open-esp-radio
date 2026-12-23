@@ -489,7 +489,7 @@ fn realignment(instruction: &Instruction) -> Option<Offset> {
     }
 }
 
-/// Rule 3 (`tasks/628`): a jump through `t0`, the alternate link register,
+/// Rule 3: a jump through `t0`, the alternate link register,
 /// is a return of its function where every transfer into the function links
 /// `t0` (`links`, the register each entry links in, at least one), the
 /// function does not write `t0`, and the jump is its only way out (`exits`,

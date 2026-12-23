@@ -5,8 +5,8 @@
 //!
 //! SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: the words the
 //! vendor's loader leaves, the words after the flash controller's reset,
-//! and the flash MMU kept across it; the record of tasks/711, Q-E1 (the
-//! same board): `CACHE_FCTRL` and the MMU's page before and after the
+//! and the flash MMU kept across it; HW_S31_FLASH_RECORD_WORDS_20261221:
+//! `CACHE_FCTRL` and the MMU's page before and after the
 //! reset; and HW_S31_FLASH_WORDS_AT_BOOT_20261220: the timing words at the
 //! bootstrap's entry.
 
