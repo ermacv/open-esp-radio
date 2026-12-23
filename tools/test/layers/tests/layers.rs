@@ -11301,24 +11301,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::indexing_slicing",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::panic",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::unwrap_used",
-        1,
-        "unknown, to read",
-    ),
-    (
         "portable/records/diagnostics/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
