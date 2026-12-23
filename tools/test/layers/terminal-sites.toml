@@ -8,9 +8,9 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 
 # The step a site leaves at, where our own software causes it (the debts page).
 [steps]
-images = "tasks/733, request 2: the images on the start; the entry's facade goes"
 hart1 = "tasks/733, request 3: hart 1"
 radio-probes = "tasks/733, request 4: the radio's probes"
+small-blocks = "tasks/734: the small peripherals"
 comparator = "tasks/733, request 5: a comparator an executor"
 exception-path = "step 18: the CPU exception path as one module"
 bootstrap = "step 21: the rows no step rewrites"
@@ -174,7 +174,7 @@ mechanism = "the one way the chip ends, whoever decides it"
 "hil/probes/esp32s31-peer-overdue/src/entry.rs:crate:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation"], leaves = "hart1" }
 
 # hil/probes/esp32s31-ecc-facts/src/image.rs
-"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"], leaves = "images" }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "small-blocks" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["unexpected-hardware"], stays = "mechanism" }
 
@@ -246,22 +246,18 @@ mechanism = "the one way the chip ends, whoever decides it"
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 
 
-# examples/formatted-text/src/entry.rs
-"examples/formatted-text/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "images", stays = "hardware" }
+# examples/formatted-text/src/start.rs
+"examples/formatted-text/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"examples/formatted-text/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "examples/formatted-text", classes = ["unexpected-hardware"], stays = "mechanism" }
 
-# hil/images/aes/src/entry.rs
-"hil/images/aes/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "images", stays = "hardware" }
+# hil/images/aes/src/start.rs
+"hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/aes/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/aes", classes = ["unexpected-hardware"], stays = "mechanism" }
 
-# hil/images/network/src/entry.rs
-"hil/images/network/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/network", classes = ["rust-panic", "cpu-exception"], leaves = "images", stays = "hardware" }
-
-# soc/espressif/esp32s31/entry/src/lib.rs
-"soc/espressif/esp32s31/entry/src/lib.rs:crate::start:terminal-entry:start:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot"], leaves = "images" }
-"soc/espressif/esp32s31/entry/src/lib.rs:crate::fail:terminal-entry:fail:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"], leaves = "images", stays = "hardware" }
-"soc/espressif/esp32s31/entry/src/lib.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"], leaves = "images", stays = "hardware" }
-# soc/espressif/esp32s31/entry/src/hart1.rs
-"soc/espressif/esp32s31/entry/src/lib.rs:crate::start:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["software-invariant", "configuration-boot", "unexpected-hardware"], leaves = "images", stays = "hardware" }
-"soc/espressif/esp32s31/entry/src/hart1.rs:crate::hart1::launch:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["software-invariant", "configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
+# hil/images/network/src/start.rs
+"hil/images/network/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network", classes = ["rust-panic", "cpu-exception"], leaves = "exception-path", stays = "hardware" }
+"hil/images/network/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network", classes = ["unexpected-hardware"], stays = "mechanism" }
+"hil/images/network/src/start.rs:crate::start::ends_by:terminal-entry:ends_by:1" = { owner = "hil/images/network", classes = ["unexpected-hardware"], stays = "mechanism" }
 
 [nonterminal]
 "soc/espressif/esp32s31/hal/src/peripherals/aes.rs:crate::peripherals::aes::impl Registers for AesRegisters <'_ >::reset:reset-method:reset:1" = "the block's own reset, by its clock's owner"

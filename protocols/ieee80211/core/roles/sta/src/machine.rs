@@ -780,7 +780,8 @@ pub enum StaDisconnectReason {
     AuthenticationFailed,
     /// The selected SAE exchange ended with its concrete cause.
     Sae(StaSaeFailure),
-    /// The access point refused or never answered the association.
+    /// The access point refused or never answered the association, or it has no rate that
+    /// the station sends on their channel.
     AssociationFailed,
     /// The access point answered an HE20 request without setting up the HE
     /// association: its Association Response lacks, repeats or malforms an
@@ -4576,6 +4577,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                     join.erp,
                                     &response,
                                     join.phy.mode(),
+                                    join.channel,
                                 ) {
                                     Ok(associated) => {
                                         // The access point's EDCA set enters

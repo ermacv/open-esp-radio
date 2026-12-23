@@ -405,7 +405,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   is a typed boot failure, never a fallback value. Portable protocols take
   no blocking mutex.
 - **Static call graph.** Library code an image's roots reach (drivers,
-  protocols, runtimes, the platform, the application entry) makes no
+  protocols, runtimes, the platform) makes no
   indirect call but through the executor's one waker vtable, the generated
   interrupt table and a compiler jump table, makes no recursive call,
   direct or through a cycle of calls, but a direct one the image's stack
@@ -581,10 +581,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
     scenario only the public API. The work between the device and the host
     goes through the HIL protocol and the agent.
   - Only the image pipeline builds images: `cargo fw`, and the HIL harness for
-    a scenario's image. An example or a HIL image names no chip: it depends on
-    `oer` with the capabilities it needs, and the pipeline selects the board's
-    chip and links the image for it.
-  - Every package builds and is named `oer-` plus its whole path (the entry is
+    a scenario's image. An example or a HIL image names the chip in one module,
+    its start, by the path `oer::<chip>`; nothing else of it names one. Of what
+    knows a chip it depends on `oer` alone, a HIL image on the chip's HIL agent
+    besides, with the capabilities it needs (`network`, `console`, …), and the
+    pipeline links it for the board's chip.
+  - Every package builds and is named `oer-` plus its whole path (`oer/` is
     `oer`). A crate never sits inside another; a new crate needs a reason
     (dependency direction, license, target, independent consumer). Executables
     lie only in `examples/`, `hil/`, `tools/`, `build/`, `analysis/`, `lab/`
@@ -658,7 +660,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   to review: `cargo fmt --check`, `cargo lint -p <pkg>` and
   `cargo test -p <pkg>` for the packages changed, and
   `cargo test -p oer-tools-test-layers`. A change that only the chip's target
-  compiles (a probe, an image, the entry, code under that `cfg`) adds
+  compiles (a probe, an image, code under that `cfg`) adds
   `cargo lint --chip -p <pkg>` for the packages changed. What passed on a tree is not run on
   it again, by anybody: a rebase over other packages repeats the format and the
   layer tests alone, and a review runs what nobody ran. Everything else is

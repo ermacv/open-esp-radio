@@ -1,4 +1,4 @@
-//! The HIL AES scenario: the SDK RPC image unwraps RFC 3394 key data with
+//! The HIL AES scenario: the image `hil-aes` unwraps RFC 3394 key data with
 //! the library's synchronous product hardware engine; the host checks every answer against the RFC's
 //! known answer and against its own reference wrap, which shares no code
 //! with the image's.

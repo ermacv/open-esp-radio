@@ -430,8 +430,7 @@ is checked at compile time.
 `DataPlane::publish` asks the port, for each access category whose air is
 free, to publish one of its lists that wait, the one its caller chooses: the
 engine's choice is that of its queues, the least air used
-(`TxQueues::least_air`). A list that sends nothing now (its head has no plan)
-gives its turn to the next. The PPDU is as the caller's rate plan gives it
+(`TxQueues::least_air`). The PPDU is as the caller's rate plan gives it
 (`Publishing::Went`, or `Dropped` when none went and a frame that waited was
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when the rate policy gives it a rate and the record after the
@@ -449,11 +448,14 @@ its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
 aggregate's rate), so no answer is of a kind the plane did not ask. An
 aggregate's rate may be asked and not used, so a policy changes nothing by
-being asked; `None` for an aggregate sends the head as a single, and only a
-single's `None` leaves the list waiting. The
+being asked; `None` for an aggregate sends the head as a single. **A single always has a
+plan** (`Rates::single`): a linked peer has a rate that both sides have and the channel
+carries, or its association was refused, by the station
+(`StaAssociatedPeerError::NoCommonRate`) as by the access point (Status Code
+`DENIED_RATES`). A queue that could not go would hold its category, as the one with the least
+air. The
 plan is asked at each publication and each settlement, never kept: the
-frame's single transmissions pick its stage of the plan as it is now, and
-no plan sends nothing and keeps the frame. A frame withdrawn at a
+frame's single transmissions pick its stage of the plan as it is now. A frame withdrawn at a
 publication under its TID's agreement moves the window past it, to the
 number after its own: every number of the TID before the head's left the
 port settled, since a TID's frames lie in one list in order and no
@@ -474,7 +476,7 @@ aggregates the agreement's attempts (`AggregateRetry::attempts`), or
 their single transmissions the plan's (`RetryPlan::transmissions`), then
 dropped. The two counts are a frame's own and count only what may have
 reached a receiver: a member that leaves the aggregates starts its single
-plan at the first stage, and a frame with no plan now stays. A kept frame
+plan at the first stage. A kept frame
 is marked Retry once a transmission of it reached the air; a CTS timeout
 before its MPDU leaves it as it was. A drop under an agreement moves its
 window and owes a BlockAckReq. The debt lies in the window (`TxWindow`,

@@ -485,9 +485,9 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 /// aggregate's rate. Each answers its own kind, so no answer is of a
 /// kind the plane did not ask.
 pub trait PlanRates<'id, K, const PEERS: usize> {
-    /// The plan of a single MPDU of `plan`; `None` when the policy gives
-    /// none now, and the list waits.
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> Option<RetryPlan<PortRate<'id, K>>>;
+    /// The plan of a single MPDU of `plan`: a linked peer has a rate that the channel
+    /// carries, so there is always one.
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
     /// The rates of an aggregate of `plan`; `None` when the policy sends no
     /// aggregate now, and the list's head goes as a single MPDU.
     ///
@@ -1171,7 +1171,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
                     queue,
                     kind: PpduKind::Single,
                 })
-                .map(|plan| plan.transmissions())
+                .transmissions()
         };
         let current = |queue: QueueId<PEERS>, record: &Frame| {
             self.linked(queue.peer())
@@ -1216,7 +1216,7 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
             port,
             Settling::Resting,
             &|_: QueueId<PEERS>, _: &Frame| Some(None),
-            |_: QueueId<PEERS>| None,
+            |_: QueueId<PEERS>| 0,
             events,
         );
         if ended.is_none() {
@@ -1233,7 +1233,7 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug)]
 enum Head {
-    /// The port has not asked yet, or the head goes alone or waits.
+    /// The port has not asked yet, or the head goes alone.
     Asked,
     /// The MSDU of the head, of this number, outlived its lifetime: nothing
     /// goes, and it is withdrawn.
@@ -1423,9 +1423,8 @@ where
             }
         }
         // The plan is asked at each publication: the head's singles pick its
-        // stage of the plan as it is now. No plan sends nothing and the head
-        // waits; a plan shorter now than the head's single transmissions has
-        // spent them, and the head is withdrawn.
+        // stage of the plan as it is now. A plan shorter now than the head's
+        // single transmissions has spent them, and the head is withdrawn.
         // A queue is a linked peer's, an individual address: each of its
         // frames solicits an Ack.
         let Some(stage) = self
@@ -1433,7 +1432,7 @@ where
             .single(PpduPlan {
                 queue,
                 kind: PpduKind::Single,
-            })?
+            })
             .stage_at(head.singles, TxResponse::Ack)
         else {
             self.head = Head::RetryLimit(head.sequence);

@@ -772,13 +772,12 @@ fn image_file(path: &str) -> bool {
 }
 
 /// The packages below the images that end the chip on their behalf.
-const PLATFORM: [&str; 6] = [
+const PLATFORM: [&str; 5] = [
     "soc/espressif/esp32s31/hal",
     "soc/espressif/esp32s31/composition",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/platform/executor",
-    "soc/espressif/esp32s31/entry",
 ];
 
 /// Whether `path` is of the platform ([`PLATFORM`]).

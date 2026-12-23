@@ -169,7 +169,7 @@ pub struct Facts {
     pub memory: Option<Memory>,
     /// The interrupt contract the interrupt-stack check reads.
     pub interrupts: Option<InterruptContract>,
-    /// The image's interrupt layout, on a chip that has an application entry.
+    /// The image's interrupt layout, on a chip that `oer` names.
     pub interrupt_layout: Option<InterruptLayout>,
     /// The ROM the stack analyses read; `None` for a chip without a pinned
     /// ROM ELF.

@@ -6,16 +6,21 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "The Espressif family's application entry: peripherals, drivers and services with their tasks, interrupts and defaults, for one chip selected by feature"
+description = "What an application may name: its chip's start, the time, the network and a line on the console, for the one chip its build selects"
 
 [features]
-## The ESP32-S31 implementation. Exactly one chip feature is selected; the
+## The ESP32-S31. Exactly one chip feature is selected; the
 ## image pipeline selects it from the board, never the image's manifest.
-esp32s31 = ["dep:oer-soc-espressif-esp32s31-entry"]
+esp32s31 = [
+    "dep:oer-soc-espressif-esp32s31-composition",
+    "dep:oer-soc-espressif-esp32s31-entry",
+    "dep:oer-soc-espressif-esp32s31-hal",
+    "dep:oer-soc-espressif-family-platform-executor",
+]
 ## The USB Serial/JTAG console as the application's byte stream.
 console = ["oer-soc-espressif-esp32s31-entry?/console"]
 ## The network: the core, its runtime and what a port of theirs needs, as the
-## module `network`, and the image's right to its networks.
+## module `network`, and the clock of what a network counts.
 network = [
     "dep:oer-protocols-network-core",
     "dep:oer-protocols-network-runtime",
@@ -24,21 +29,20 @@ network = [
     "dep:oer-protocols-ieee802-wire",
     "oer-soc-espressif-esp32s31-entry?/network",
 ]
-## The task group (`entry!(main, group = setup)`), with the networks it
-## starts, on its own hart where the chip has a second core. Without it a
-## task group runs on the application's executor: both are product
-## placements.
-group = ["oer-soc-espressif-esp32s31-entry?/group"]
 
 [dependencies]
-oer-soc-espressif-family-entry = { path = "../soc/espressif/family/entry" }
 oer-portable-records-diagnostics = { path = "../portable/records/diagnostics" }
-oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
+oer-portable-time-contracts-clock = { path = "../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../portable/time/values" }
 oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
 oer-protocols-network-runtime = { path = "../protocols/network/runtime", optional = true }
 oer-protocols-network-wire = { path = "../protocols/network/wire", optional = true }
+oer-soc-espressif-esp32s31-composition = { path = "../soc/espressif/esp32s31/composition", optional = true }
+oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
+oer-soc-espressif-esp32s31-hal = { path = "../soc/espressif/esp32s31/hal", optional = true }
+oer-soc-espressif-family-platform-executor = { path = "../soc/espressif/family/platform/executor", optional = true }
 
 [lints]
 workspace = true

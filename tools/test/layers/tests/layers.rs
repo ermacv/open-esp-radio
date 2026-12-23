@@ -86,7 +86,7 @@ fn a_feature_is_seen_plain_and_under_a_condition_and_no_cargo_feature_is_one() {
 }
 
 /// The name of the package at `path`: `oer-` and its whole path, the root
-/// included; the application entry (`oer/`) is `oer`.
+/// included; what an application names (`oer/`) is `oer`.
 fn expected_name(path: &str) -> String {
     if path == "oer" {
         return "oer".to_owned();
@@ -1706,9 +1706,9 @@ enum Role {
     Platform,
     /// The chip's side of an image: it may assemble runtimes and backends.
     Composition,
-    /// A family's application entry: for the chip its feature selects, it
-    /// places drivers, the composition and their tasks for an image.
-    Sdk,
+    /// What an image may name (`oer`), and a chip's interrupt table for the images
+    /// on it.
+    Application,
     /// An instrumentation event vocabulary: values, no owner.
     ObservationContract,
     /// The HIL framing, envelope and message skeleton.
@@ -1717,9 +1717,9 @@ enum Role {
     HilAgent,
     /// The dictionary of one HIL service.
     HilBinding,
-    /// The HIL agent on a family's application entry: the console, boot
-    /// evidence and request hand-over of a test image built on the SDK.
-    HilSdkAgent,
+    /// The HIL agent over the chip's composition: the console, the boot evidence and
+    /// the boot's identity of an image and of a probe.
+    HilChipAgent,
     /// A HIL test image.
     HilImage,
     Protocol(ProtocolRole),
@@ -1834,7 +1834,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
         ["soc", _, _, "platform", _] => Role::Platform,
-        ["soc", _, _, "entry"] | ["oer"] => Role::Sdk,
+        ["soc", _, _, "entry"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
         ["protocols", "hil", "agent"] => Role::HilAgent,
         ["protocols", "radio" | "network", ..] => Role::SharedVocabulary,
@@ -1846,7 +1846,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         ["portable", "machine", "isa"] => Role::Portable,
         ["portable", "machine", ..] => Role::HardwareAccess,
         ["portable", group, ..] if PORTABLE_GROUPS.contains(group) => Role::Portable,
-        ["hil", "agent"] => Role::HilSdkAgent,
+        ["hil", "agent"] => Role::HilChipAgent,
         ["hil", "services", _] => Role::HilBinding,
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
@@ -2011,21 +2011,20 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::Composition => assembled,
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
-        Role::Sdk => assembled || matches!(to, Role::Composition | Role::Sdk),
+        Role::Application => assembled || matches!(to, Role::Composition | Role::Application),
         Role::HilProtocol => to == Role::Portable,
         Role::HilAgent => matches!(to, Role::HilProtocol | Role::Portable),
-        // The one agent of probes and images, below the entry: it serves the
+        // The one agent of probes and images: it serves the
         // HIL console over the console and the records its image hands it;
         // the composition writes notes before the console opens and names
         // the records' types, the platform places the console and names the
         // image, and `oer-portable-machine-riscv` raises the fault a test requests.
         // It serves one service, the profile, over the platform's sampler, whose type names
         // the image's entry of the interrupt table.
-        Role::HilSdkAgent => {
+        Role::HilChipAgent => {
             matches!(
                 to,
-                Role::Sdk
-                    | Role::PlatformContract
+                Role::PlatformContract
                     | Role::HilAgent
                     | Role::HilProtocol
                     | Role::Platform
@@ -2053,12 +2052,12 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 && !waits_by_its_dependencies(&format!("oer-{}", to_path.replace('/', "-"))))
         }
         // A HIL image is an application of the entry: besides it, only the
-        // HIL agent on the entry, the HIL protocol and agent and its
+        // chip's HIL agent, the HIL protocol and agent and its
         // services' dictionaries.
         Role::HilImage => matches!(
             to,
-            Role::Sdk
-                | Role::HilSdkAgent
+            Role::Application
+                | Role::HilChipAgent
                 | Role::HilBinding
                 | Role::HilAgent
                 | Role::HilProtocol
@@ -3480,11 +3479,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
                 | Role::Protocol(ProtocolRole::Wire | ProtocolRole::Cipher | ProtocolRole::Core)
         ),
         "embassy-sync" => false,
-        "embassy-time" => {
-            path == "portable/time/embassy"
-                // The application entry re-exports the executors' clock.
-                || path == "soc/espressif/esp32s31/entry"
-        }
+        "embassy-time" => path == "portable/time/embassy",
         "embassy-time-driver" => path == "soc/espressif/family/platform/executor",
         "trouble-host" => image_path(path),
         "bt-hci" => false,
@@ -4393,7 +4388,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         ),
         member("portable/memory/placement", &[], &[]),
         member("hil/probes/rx-ring", &[], &["build/link/script"]),
-        // A recipe on a product crate directly, and on the entry.
+        // A recipe on a product crate directly, and on `oer`.
         member(
             "soc/espressif/esp32s31/hal",
             &[],
@@ -5450,12 +5445,12 @@ fn only_the_hal_takes_test_support() {
         Role::PlatformContract,
         Role::Platform,
         Role::Composition,
-        Role::Sdk,
+        Role::Application,
         Role::ObservationContract,
         Role::HilProtocol,
         Role::HilAgent,
         Role::HilBinding,
-        Role::HilSdkAgent,
+        Role::HilChipAgent,
         Role::HilImage,
         Role::Bridge,
         Role::TestSupport,
@@ -5904,7 +5899,7 @@ fn an_observation_contract_names_values_and_no_owner() {
 }
 
 #[test]
-fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
+fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
     assert_role_cases(
         Role::HilProtocol,
         &[
@@ -5933,9 +5928,9 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
         ],
     );
     assert_role_cases(
-        Role::HilSdkAgent,
+        Role::HilChipAgent,
         &[
-            (Role::Sdk, "oer", true),
+            (Role::Application, "oer", false),
             (Role::HilAgent, "protocols/hil/agent", true),
             (
                 Role::Composition,
@@ -5973,9 +5968,9 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
     assert_role_cases(
         Role::HilImage,
         &[
-            (Role::Sdk, "oer", true),
+            (Role::Application, "oer", true),
             (Role::HilBinding, "protocols/ieee80211/hil", true),
-            (Role::HilSdkAgent, "hil/agent", true),
+            (Role::HilChipAgent, "hil/agent", true),
             (Role::EmbassyAdapter, "portable/time/embassy", true),
             (
                 Role::Composition,
@@ -6016,32 +6011,31 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
     );
 }
 
-/// What an image built on the application entry may take besides it. The
-/// entry places the composition, platform and interrupt table,
-/// so an example and a HIL test image of one function build it the same
-/// way; a HIL image adds only the HIL agent on the entry, the HIL protocol
+/// What an image on `oer` may take besides it: what knows no chip. Its start names
+/// the chip's parts by `oer` alone, in an example and in a HIL image alike; a HIL
+/// image adds only the chip's HIL agent, the HIL protocol
 /// and agent, and its services' dictionaries.
 fn beside_the_entry(from: Role, to: Role) -> bool {
     match to {
-        Role::Sdk | Role::Portable | Role::EmbassyAdapter => true,
-        Role::HilSdkAgent | Role::HilAgent | Role::HilProtocol | Role::HilBinding => {
+        Role::Application | Role::Portable | Role::EmbassyAdapter => true,
+        Role::HilChipAgent | Role::HilAgent | Role::HilProtocol | Role::HilBinding => {
             from == Role::HilImage
         }
         _ => false,
     }
 }
 
-/// An image's direct normal dependency beside the application entry that
+/// An image's direct normal dependency beside `oer` that
 /// [`beside_the_entry`] does not allow.
 fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
-    let sdk = members
+    let application = members
         .iter()
-        .filter(|member| role(&member.path) == Some(Role::Sdk))
+        .filter(|member| role(&member.path) == Some(Role::Application))
         .map(|member| member.name.clone())
         .collect::<BTreeSet<_>>();
     let on_the_entry = |member: &Member| {
         matches!(role(&member.path), Some(Role::Image | Role::HilImage))
-            && !member.dependencies.is_disjoint(&sdk)
+            && !member.dependencies.is_disjoint(&application)
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)
@@ -6053,15 +6047,15 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
 }
 
 #[test]
-fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
+fn an_image_on_oer_takes_nothing_else_that_knows_a_chip() {
     let members = workspace_members();
     assert_eq!(outside_the_entry(&members), BTreeSet::new());
     for (from, to, allowed) in [
-        (Role::HilImage, Role::HilSdkAgent, true),
+        (Role::HilImage, Role::HilChipAgent, true),
         (Role::HilImage, Role::HilBinding, true),
         (Role::HilImage, Role::EmbassyAdapter, true),
-        (Role::Image, Role::Sdk, true),
-        (Role::Image, Role::HilSdkAgent, false),
+        (Role::Image, Role::Application, true),
+        (Role::Image, Role::HilChipAgent, false),
         (Role::HilImage, Role::Composition, false),
         (Role::HilImage, Role::Platform, false),
         (Role::HilImage, Role::PlatformContract, false),
@@ -6070,8 +6064,84 @@ fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
     }
 }
 
+/// The words of `tokens`, those in its groups too.
+fn words(tokens: TokenStream, found: &mut BTreeSet<String>) {
+    for token in tokens {
+        match token {
+            TokenTree::Group(group) => words(group.stream(), found),
+            TokenTree::Ident(ident) => {
+                found.insert(ident.to_string());
+            }
+            TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+        }
+    }
+}
+
+/// Whether the code of `source` names one of `chips`, by the module of `oer` or by
+/// a package of its own.
+fn names_a_chip(source: &str, chips: &BTreeSet<String>) -> bool {
+    let mut found = BTreeSet::new();
+    words(source.parse().expect("Rust source"), &mut found);
+    found.iter().any(|word| {
+        word.split('_')
+            .any(|part| chips.iter().any(|chip| chip == part))
+    })
+}
+
+/// Of an image one module names the chip, its start: every other takes what the
+/// start hands over.
 #[test]
-fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
+fn an_images_start_alone_names_its_chip() {
+    let root = root();
+    let chips: BTreeSet<_> = std::fs::read_dir(root.join("soc/espressif"))
+        .expect("the family's chips")
+        .map(|entry| {
+            entry
+                .expect("a chip")
+                .file_name()
+                .into_string()
+                .expect("a name")
+        })
+        .filter(|name| name.starts_with("esp32"))
+        .collect();
+    assert!(chips.contains("esp32s31"));
+    let mut images = 0;
+    for (path, _) in packages(&root) {
+        if !path.starts_with("examples/") && !path.starts_with("hil/images/") {
+            continue;
+        }
+        images += 1;
+        let mut files = Vec::new();
+        rust_files(&root.join(&path).join("src"), &mut files);
+        let naming: Vec<_> = files
+            .iter()
+            .filter(|file| {
+                let source = std::fs::read_to_string(file).expect("a source");
+                names_a_chip(&source, &chips)
+            })
+            .map(|file| file.file_name().and_then(|name| name.to_str()))
+            .collect();
+        assert_eq!(naming, [Some("start.rs")], "{path}");
+    }
+    assert!(images >= 3);
+}
+
+#[test]
+fn a_chip_is_named_by_a_path_and_not_by_a_comment() {
+    let chips = BTreeSet::from(["esp32s31".to_owned()]);
+    for (source, names) in [
+        ("use oer::esp32s31::Chip;", true),
+        ("use oer::{esp32s31::{Chip}, time};", true),
+        ("fn f() { oer_soc_espressif_esp32s31_hal::go() }", true),
+        ("// On the esp32s31.\nuse oer::time;", false),
+        ("const CHIP: &str = \"esp32s31\";", false),
+    ] {
+        assert_eq!(names_a_chip(source, &chips), names, "{source}");
+    }
+}
+
+#[test]
+fn an_image_on_oer_is_judged_and_one_without_it_is_not() {
     let members = [
         member(
             "hil/images/aes",
@@ -6102,24 +6172,25 @@ fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
     );
 }
 
-/// The HIL images that do not depend on the application entry.
+/// The HIL images that do not depend on `oer`.
 fn hil_images_off_the_entry(members: &[Member]) -> BTreeSet<String> {
-    let sdk = members
+    let application = members
         .iter()
-        .filter(|member| role(&member.path) == Some(Role::Sdk))
+        .filter(|member| role(&member.path) == Some(Role::Application))
         .map(|member| member.name.clone())
         .collect::<BTreeSet<_>>();
     members
         .iter()
         .filter(|member| {
-            role(&member.path) == Some(Role::HilImage) && member.dependencies.is_disjoint(&sdk)
+            role(&member.path) == Some(Role::HilImage)
+                && member.dependencies.is_disjoint(&application)
         })
         .map(|member| member.path.clone())
         .collect()
 }
 
 #[test]
-fn every_hil_image_is_an_application_of_the_entry() {
+fn every_hil_image_is_on_oer() {
     assert_eq!(
         hil_images_off_the_entry(&workspace_members()),
         BTreeSet::new()
@@ -8212,7 +8283,6 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
 
 /// What removes a list's entry: the step it leaves at, by its row of the
 /// debts (`design/debts-and-their-steps-2026-12-20.md`), or why it stays.
-const BY_IMAGES: &str = "tasks/733, request 2: the images on the start; the entry's facade goes";
 const BY_HART1: &str = "tasks/733, request 3: hart 1";
 const BY_RADIO_PROBES: &str = "tasks/733, request 4: the radio's probes";
 const BY_COMPARATOR: &str = "tasks/733, request 5: a comparator an executor";
@@ -8261,7 +8331,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/esp32s31/knowledge", BY_BLOCKS),
     ("soc/espressif/esp32s31/composition/src/sampler", BY_PUMP),
     ("soc/espressif/esp32s31/composition", BY_EXCEPTION_PATH),
-    ("soc/espressif/esp32s31/entry", BY_IMAGES),
+    ("soc/espressif/esp32s31/entry", BY_HART1),
     ("soc/espressif/esp32s31/bootstrap", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
     ("soc/espressif/family/radio/ieee80211/policy", BY_CONTROLLER),
@@ -8274,7 +8344,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     ("soc/espressif/family/drivers", BY_BLOCKS),
-    ("soc/espressif/family/entry", BY_IMAGES),
     ("soc/espressif/family/interrupt-table", BY_COMPARATOR),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
@@ -8297,7 +8366,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
     ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
     ("soc/espressif/family/contracts/layout", BY_UNOWNED_ROWS),
-    ("oer/", BY_IMAGES),
+    ("oer/", BY_UNOWNED_ROWS),
     ("protocols/network/", BY_PUMP),
     ("protocols/radio/contracts/installation", BY_PORT),
     ("protocols/radio/contracts/coex", BY_PHY_BLOCKS),
@@ -8305,7 +8374,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/runtime", BY_PORT),
     ("protocols/ieee80211/testing", BY_PORT),
     ("protocols/ieee80211/", BY_CONTROLLER),
-    ("protocols/hil/", BY_IMAGES),
+    ("protocols/hil/", BY_UNOWNED_ROWS),
     ("hil/probes/esp32s31-case-c-sender", BY_RADIO_PROBES),
     ("hil/probes/esp32s31-rx-ring", BY_RADIO_PROBES),
     ("hil/probes/esp32s31-boot-smoke", BY_HART1),
@@ -8326,7 +8395,6 @@ fn remover(file: &str) -> &'static str {
 fn remover_name(file: &str) -> &'static str {
     [
         ("BY_TESTS", BY_TESTS),
-        ("BY_IMAGES", BY_IMAGES),
         ("BY_HART1", BY_HART1),
         ("BY_RADIO_PROBES", BY_RADIO_PROBES),
         ("BY_COMPARATOR", BY_COMPARATOR),
@@ -8353,7 +8421,6 @@ const NO_STEP: &str = "no step: name it in the plan";
 /// refusal, a cell filled once), by file with their count. The list only
 /// shrinks.
 const CLAIMS: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_IMAGES),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
         5,
@@ -8404,7 +8471,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         2,
         BY_PUMP,
     ),
-    ("soc/espressif/family/entry/src/channel.rs", 2, BY_IMAGES),
     (
         "soc/espressif/family/platform/executor/src/chip.rs",
         3,
@@ -8427,7 +8493,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_IMAGES),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs",
         2,
@@ -8504,16 +8569,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::_hart1",
-        1,
-        BY_HART1,
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::_note",
-        1,
-        BY_IMAGES,
-    ),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
@@ -8726,9 +8781,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/console.rs", 1, BY_IMAGES),
-    ("soc/espressif/esp32s31/entry/src/cpu.rs", 1, BY_IMAGES),
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_IMAGES),
     (
         "soc/espressif/esp32s31/drivers/radio/phy/src/lib.rs",
         1,
@@ -8754,7 +8806,11 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         1,
         "correct: what the statics' macros name in their caller",
     ),
-    ("oer/src/print.rs", 1, BY_IMAGES),
+    (
+        "oer/src/print.rs",
+        1,
+        "correct: what `println!` names in its caller",
+    ),
 ];
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an
@@ -9593,7 +9649,7 @@ fn outside_the_bool_lints(path: &str) -> bool {
 
 /// The Wi-Fi path, never deferred: every package under
 /// `protocols/ieee80211`, every one whose path holds `radio/ieee80211`,
-/// `oer` and the entries.
+/// `oer` and a chip's entry.
 fn wifi_path(path: &str) -> bool {
     path.starts_with("protocols/ieee80211/")
         || path.contains("radio/ieee80211")
@@ -9601,12 +9657,12 @@ fn wifi_path(path: &str) -> bool {
         || (path.starts_with("soc/") && path.ends_with("/entry"))
 }
 
-/// The two rules that know the applications' entries by the end of their path
-/// find them, the chip's and the family's: a rename of the folder that the
+/// The two rules that know a chip's entry by the end of its path
+/// find it: a rename of the folder that the
 /// rules did not follow would end them silently.
 #[test]
 fn the_rules_of_the_entries_find_them() {
-    let entries = ["soc/espressif/esp32s31/entry", "soc/espressif/family/entry"];
+    let entries = ["soc/espressif/esp32s31/entry"];
     let packages = packages(&root());
     for rule in [state_code as fn(&str) -> bool, wifi_path] {
         let found: Vec<_> = packages
@@ -10047,22 +10103,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "protocols/hil/agent/src/line.rs::Line.end",
         "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.app_alarm",
-        BY_IMAGES,
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.entropy",
-        BY_IMAGES,
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timer",
-        BY_IMAGES,
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timers",
-        BY_IMAGES,
     ),
     (
         "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs::Walk.anomaly",
@@ -10782,6 +10822,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the sites are the host line's debt",
     ),
     (
+        "examples/formatted-text/src/report.rs",
+        "clippy::use_debug",
+        1,
+        "the application's own task, whose stack's size is declared, formats its text",
+    ),
+    (
         "board/device/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
@@ -10900,24 +10946,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::allow_attributes",
         1,
         "a macro's attribute, of which only some expansions have a use",
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_IMAGES,
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs",
-        "dead_code",
-        1,
-        "only a trace build asks a task set for its observer",
-    ),
-    (
-        "soc/espressif/esp32s31/entry/src/lib.rs",
-        "unused_variables",
-        1,
-        "the second hart's group reads the mailbox",
     ),
     (
         "soc/espressif/esp32s31/drivers/psram/src/sequence.rs",
