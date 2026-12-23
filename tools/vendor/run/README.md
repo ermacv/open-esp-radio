@@ -25,13 +25,34 @@ the notes.
 | --- | --- |
 | The pinned ROM ELF, verified by its SHA-256 in the host-wide store | `oer-build-pins-artifacts` (`cargo pins fetch --chip esp32s31 rom` writes it) |
 | The pinned `libpp.a`, for the pairs of the MAC | the same `link`, its missing names at zero (`Missing::AtZero`) |
-| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's, the comments, unwind tables, the GNU property note and the RISC-V attributes (`rust-lld` makes one of each itself, `<internal>`) discarded; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
+| The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), bound as [the vendor's firmware binds them](#names-as-the-firmware-binds-them), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's, the comments, unwind tables, the GNU property note and the RISC-V attributes (`rust-lld` makes one of each itself, `<internal>`) discarded; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM, the ROM's `.stack*` as RAM; the linked library laid out the same way beside it | `journal-run`'s `image` |
 | The vendor's function run: entry by symbol, `ra` the sentinel, `sp` and `s0`–`s11` given named values and checked after the return; every other register unset | `oer-analysis-riscv-execute`, `Runs::base().with(M).with(C)` |
 | The vendor's bus: an address a journal memory holds is its access (`JournalLog::block_at`); a half-word is refused; a call to the ROM's `ets_delay_us(n)` is taken as a hold; a call to an answered name returns its answer in `a0` (`rtc_clk_xtal_freq_get`: the crystal's frequency in MHz, from the HAL's `XTAL_HZ`) | `journal-run`'s `run`; the names and the answer this crate's |
 | `registration`'s arguments: `init_data` read from the pinned `esp_phy/esp32s31/phy_init_data.c` (each entry a literal or `LIMIT` over `CONFIG_ESP_PHY_MAX_TX_POWER`'s Kconfig default), laid as constants; `cal_data` zeroed, as data; both beside the image | this crate's `init_data` and `registration`; the segments `journal-run`'s `Image::give` |
 | Our procedure, called by its real signature over `with_hardware`, its counter marking what it asks of time | `oer-soc-espressif-esp32s31-drivers-radio-phy` (the procedure made public by its comparison); the counter this crate's (`ours.rs`) |
 | The two planes and their printer | `journal-run`'s `planes` and `report`; the ends and the verdict's exit code this crate's (`report.rs`) |
+
+## Names as the firmware binds them
+
+The ROM and a library both define many names. ESP-IDF's scripts of the ROM's
+names (`components/esp_rom/esp32s31/ld/`; pinned are the common one and the
+radio's four, and the others assign no name of the two libraries) say which copy a firmware runs: a name a script
+assigns is the ROM's, also where a library defines it; every other global of
+the ROM yields to the library's, so the names Espressif patches, commented out
+there, run the library's. Of `libphy.a`'s names one is assigned
+(`phy_fe_reg_update`), of `libpp.a`'s 291.
+
+A script gives most functions the address of a slot in the ROM's table of
+jumps. The link binds the name to the function itself, whose name the reports
+print, after it checked that the slot jumps there; a script of another ROM, or
+a statement that is no assignment, refuses the link.
+
+A **weak** function of a library is the one thing the scripts do not settle: a
+firmware may link its own definition (ESP-IDF's `esp_phy` gives
+`phy_set_tsens_power` and `phy_get_tsens_value`, `libcoexist.a` the grant's
+two), and the run has the library's. Each report names the weak functions its
+run called.
 
 ## Time on each side
 
@@ -190,13 +211,21 @@ names of its stated differences, and its expectation.
   written out by hand, and nothing of a pair lies in the product: the
   procedure carries no mark.
 
+A case holds only where both sides ended well: ours without a failure, the
+vendor's returned with its callee-saved registers as given. Otherwise it is
+`STOPPED`, whatever its steps, and counts as one that parts. A name the pair
+answers, a pointer or an object that the image lacks refuses the pair.
+
 `cargo vendor-run pair [NAME]` runs one pair or every pair: per case,
 whether ours is the expectation, and where not, the vendor's steps, ours
-and the expectation. Exit 0 where every case holds, 1 where one parts.
+and the expectation. Exit 0 where every case holds, 1 where one does not, 2
+where a pair is refused or the tool could not run.
 
 | Pair | Vendor | Ours | Stated differences |
 | --- | --- | --- | --- |
 | `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | the DAC at reset (0) primed to DAC 5; each side selects from the range it entered with |
+| `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd`, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples |
+| `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureDevice::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's |
 | `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
 | `ampdu-delimiters` | the ROM's `ppProcTxSecFrame`, the count of an HT subframe's empty delimiters | the port's `TxFree::link_aggregate` | the minimum is what the aggregate's rate sends in the spacing; the count is rounded up |
 | `he-ampdu-length` | the ROM's `rx11AXRate2AMPDULimit`, its table for a TXOP of zero, the thirty entries | `PhyRate::max_psdu_within` of the rate's `max_txtime` | the PPDU lasts up to the PHY's 5.484 ms, not 3.5 ms |
@@ -209,14 +238,24 @@ the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. Nothing runs
 before their functions.
 
-**The one rule of the whole run.** The vendor's run marks each call of a
-pair's function (`Mark::PairedBegan`, `Mark::PairedEnded`). A block whose
-vendor accesses all lie inside one such call, or, where only ours's
-accesses part, whose vendor accesses just before and just after it both
-do, is held by that pair: it is printed as held and is no parting. A
-consequence of a departure outside the paired function's call (a later
-procedure that reads what the departure left) is not held: it parts and is
-named.
+**In a whole run** the vendor's run marks each call of a pair's function
+(`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands
+over the vendor's steps of that call (`src/standing.rs`). Ours is compared
+with it step by step, as the pair compares its own runs, time included:
+
+- Where ours lies is what the blocks say: between them the sides make the same
+  accesses. A call with the blocks that touch it, and the calls and blocks
+  those touch, is one region: two departures in a row are compared together.
+  What lies in a region outside the calls is expected as the vendor made it.
+- A region where ours is the expectation leaves both views. One where it is not
+  stays in the planes, and the report names the first step that differs, each
+  side's. So nothing in a paired call is let through but what its pair states:
+  the procedure between the edges of a frame, which the pair's own runs answer,
+  is compared here.
+- An expectation over a whole run has that call's steps alone. Where a pair's
+  start states a value the run has of its own, the pair says how the steps show
+  it (`Expected::OfStart`); one that needs its case (`Expected::OfCase`) does
+  not stand in a whole run.
 
 ## Declarations
 
@@ -333,8 +372,9 @@ only where the tool could not run.
 | `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, PBUS and the analog master idle at their first read, the analog devices settled, the frequency synthesizer ready at its first read, the eFuse block reading zero; the power detector reading a parabola over the forced DCO codes, its least as `--detector` says (`near`, the default: 261 and 253, within a spacing of the search's start 256; `far`: 276 and 239, beyond it; `quiet`: every sample zero) |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
+| `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
 | `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth | as `registration` |
-| `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part (the owner's own operation; the vendor's read at its end lies in `phy_tsens_temp_read`, held by that pair) | as `registration` |
+| `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part (the owner's own operation; the vendor's read at its end, `phy_tsens_temp_read`, has nothing of ours beside it and parts) | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration`, `--detector` too |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
 | `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration`, each decided by the vendor's thresholds at the state's temperature | as `registration` |

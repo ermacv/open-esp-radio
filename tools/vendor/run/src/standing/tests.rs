@@ -173,8 +173,8 @@ fn a_parting_outside_the_calls_is_the_planes() {
         vec![write(6), write(8)],
     ]
     .concat();
-    let standing = super::tests::standing(&before, &vendor);
-    assert_eq!(standing.departures(), 0);
-    assert_eq!(left(&standing.ours), [1, 6, 7]);
-    assert_eq!(left(&standing.vendor), [1, 6, 8]);
+    let around = super::tests::standing(&before, &vendor);
+    assert_eq!(around.departures(), 0);
+    assert_eq!(left(&around.ours), [1, 6, 7]);
+    assert_eq!(left(&around.vendor), [1, 6, 8]);
 }
