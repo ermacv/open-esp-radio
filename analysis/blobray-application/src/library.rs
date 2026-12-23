@@ -452,7 +452,10 @@ type Researched = (
 /// `sink`. `references` keeps each section's prepared relocations for the
 /// object's other functions. A fact of the function that blocks its
 /// analysis is the inner refusal; every error ends the operation.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function's research: its object, its symbol and the question's assumptions"
+)]
 fn research_function(
     object: &mut oer_analysis_blobray_artifacts::PreparedObject<'_>,
     references: &mut Vec<(u32, oer_analysis_riscv_analysis::PreparedReferences)>,
@@ -553,7 +556,10 @@ fn in_profile(
         .and_then(oer_analysis_blobray_artifacts::profile)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one object's analysis: its member, its assumptions and what it fills"
+)]
 fn analyze_object(
     input: u64,
     member: Member<'_, '_>,

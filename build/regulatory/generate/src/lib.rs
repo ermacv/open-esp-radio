@@ -2,21 +2,7 @@
 //! its reading, its comparison with a wireless-regdb `db.txt` it is a subset
 //! of, and its render into the tables of `oer-protocols-radio-regulatory`,
 //! which that crate's recipe calls.
-#![expect(
-    clippy::float_arithmetic,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::path::{Path, PathBuf};
 

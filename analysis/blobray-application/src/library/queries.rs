@@ -73,7 +73,6 @@ fn query(
 }
 
 /// Accesses whose root/path ends at `offset`, optionally selecting the width.
-#[allow(clippy::too_many_arguments)]
 pub fn field_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
@@ -123,7 +122,6 @@ pub fn field_accesses(
 }
 
 /// Integer argument values at exact and may call sites of `symbols`.
-#[allow(clippy::too_many_arguments)]
 pub fn call_arguments(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
@@ -168,7 +166,6 @@ pub fn call_arguments(
 }
 
 /// Relocations, exact/may transfers and candidate pointer storage for `symbols`.
-#[allow(clippy::too_many_arguments)]
 pub fn callers(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,

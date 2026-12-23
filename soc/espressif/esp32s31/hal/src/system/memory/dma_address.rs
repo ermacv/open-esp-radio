@@ -18,7 +18,7 @@ use crate::layouts::{DmaLayout, DmaRef, DmaWindowAddress};
 
 /// A synthetic reference recorded by a host transaction model.
 #[cfg(test)]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "host model addresses are recorded, never dereferenced"
 )]

@@ -29,19 +29,6 @@
 //! - [`psram`]: the PSRAM's failure, a chip driver's to report.
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::panic_in_result_fn,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 #[cfg(test)]
 extern crate self as oer_soc_espressif_family_boot;

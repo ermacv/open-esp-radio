@@ -384,7 +384,12 @@ fn aligned_words_to_write_land_on_every_octet_in_order() {
                 next += 1;
             }
             for word in words.iter_mut() {
-                *word = u32::from_ne_bytes([next, next + 1, next + 2, next + 3]);
+                #[expect(
+                    clippy::host_endian_bytes,
+                    reason = "the case is octets laid in memory as they stand"
+                )]
+                let laid = u32::from_ne_bytes([next, next + 1, next + 2, next + 3]);
+                *word = laid;
                 next += 4;
             }
             for byte in tail.iter_mut() {

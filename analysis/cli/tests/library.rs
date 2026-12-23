@@ -1,44 +1,5 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    elided_lifetimes_in_paths,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_wrap,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_sign_loss,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -390,7 +351,7 @@ fn switches_object(words: &[u32], tables: &[(u64, &[i64], usize)]) -> Vec<u8> {
         flags: SymbolFlags::None,
     });
     let text_symbol = object.section_symbol(text);
-    let relocate = |object: &mut Object, section, offset, symbol, addend, r_type| {
+    let relocate = |object: &mut Object<'_>, section, offset, symbol, addend, r_type| {
         object
             .add_relocation(
                 section,
@@ -638,7 +599,7 @@ fn functions_object(
     let mut obj = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = obj.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
     obj.append_section_data(text, &bytes, 4);
-    let symbol = |obj: &mut Object, name: &str, value, size, section| {
+    let symbol = |obj: &mut Object<'_>, name: &str, value, size, section| {
         obj.add_symbol(Symbol {
             name: name.as_bytes().to_vec(),
             value,

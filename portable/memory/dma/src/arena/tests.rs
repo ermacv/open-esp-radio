@@ -14,11 +14,10 @@ impl DmaWindow for Window {
 /// The tests' placement: a zeroed static at a model address.
 struct HostStatic<T, const AT: u32>(ZeroedStatic<T>);
 
-#[allow(unsafe_code, reason = "the tests' placement")]
+#[expect(unsafe_code, reason = "the tests' placement")]
 // SAFETY: the value is the static's own, claimed once by `try_take`; the
 // model address is followed by no hardware.
 unsafe impl<T: DmaLayout, const AT: u32> PlacedStatic<T> for HostStatic<T, AT> {
-    #[allow(clippy::mut_from_ref, reason = "the claim-once static's claim")]
     fn claim(&'static self) -> Option<(&'static mut T, DmaRef<T>)> {
         Some((self.0.try_take()?, DmaRef::model(AT)))
     }
@@ -59,7 +58,7 @@ const INSPECT_BASE: u32 = 0x4000_4000;
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
 /// in another crate it is not (`tests/ui/arena_under_forbid.rs`).
-#[allow(unsafe_code, reason = "this crate's own expansion of `arena!`")]
+#[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
     use super::{
         FLOOR_BASE, FloorStatic, HostStatic, INSPECT_BASE, InspectStatic, RX_BASE, RxStatic,
@@ -92,7 +91,7 @@ const RX_BASE: u32 = 0x4000_1000;
 const TX_BASE: u32 = 0x4000_2000;
 
 fn release<B: Brand>(lent: BufferIndex<B>, start: usize, len: usize) -> Released<B> {
-    #[allow(unsafe_code, reason = "the test is the hardware")]
+    #[expect(unsafe_code, reason = "the test is the hardware")]
     // SAFETY: no hardware touches the model's buffers.
     unsafe {
         Released::assume(lent, Span::new(start, len).expect("within the buffer"))
@@ -129,12 +128,12 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
     // the unit begins and how long it is, and the handle gives exactly that.
     let place = arena.place.bytes.get().cast::<u8>();
     for offset in 0..64 {
-        #[allow(unsafe_code, reason = "the test is the hardware")]
+        #[expect(unsafe_code, reason = "the test is the hardware")]
         // SAFETY: the buffer is lent, inside the place; the test is the
         // hardware.
         unsafe {
             place
-                .add(3 * 64 + offset)
+                .wrapping_add(3 * 64 + offset)
                 .write(0xA0 | (offset as u8 & 0xF));
         }
     }
@@ -163,7 +162,7 @@ fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
 macro_rules! geometry {
     ($name:ident: $count:expr, $size:expr, $floor:expr) => {
         enum $name {}
-        #[allow(unsafe_code, reason = "geometry-only brands that never make an arena")]
+        #[expect(unsafe_code, reason = "geometry-only brands that never make an arena")]
         // SAFETY: the brand has no place (`()` claims nothing);
         // no arena is made of it.
         unsafe impl Brand for $name {
@@ -248,11 +247,11 @@ fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
     // `b * 64 + k`, below the floor and above it.
     let place = arena.place.bytes.get().cast::<u8>();
     for offset in 0..3 * 32 {
-        #[allow(unsafe_code, reason = "the test is the hardware")]
+        #[expect(unsafe_code, reason = "the test is the hardware")]
         // SAFETY: inside the place; no slice of these bytes is live.
         unsafe {
             place
-                .add(offset)
+                .wrapping_add(offset)
                 .write((offset / 32 * 64 + offset % 32) as u8);
         }
     }
@@ -280,14 +279,14 @@ fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
     let (lent, _) = arena.lend(second);
     let place = arena.place.bytes.get().cast::<u8>();
     for offset in 0..16 {
-        #[allow(unsafe_code, reason = "the test is the hardware")]
+        #[expect(unsafe_code, reason = "the test is the hardware")]
         // SAFETY: the buffer is lent, inside the place; the test is the
         // hardware.
         unsafe {
-            place.add(16 + offset).write(offset as u8 + 1);
+            place.wrapping_add(16 + offset).write(offset as u8 + 1);
         }
     }
-    #[allow(unsafe_code, reason = "the test is the hardware, which is done")]
+    #[expect(unsafe_code, reason = "the test is the hardware, which is done")]
     // SAFETY: no hardware touches the model's buffers.
     let quiet = unsafe { Quiet::assume(&lent, Span::new(4, 8).expect("within the buffer")) };
     let bytes = arena.inspect(&quiet, |handle| arena.bytes(handle).to_vec());

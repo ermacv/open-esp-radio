@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! A page's relative link leads to a file or a folder of the checkout, and its
 //! anchor to a heading of that page. A move changes places, and no compiler
 //! reads Markdown.

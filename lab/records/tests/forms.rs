@@ -1,14 +1,5 @@
 //! The JSON form of every record the stand's programs exchange or store:
 //! one value of each variant, as its bytes. A change of a form fails here.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unwrap_used,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::{collections::BTreeMap, fmt::Debug, net::Ipv4Addr};
 

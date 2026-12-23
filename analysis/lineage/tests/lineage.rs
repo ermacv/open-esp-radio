@@ -1,17 +1,4 @@
 //! End-to-end behavior over synthetic archive revisions.
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 
 use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,

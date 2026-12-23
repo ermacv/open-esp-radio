@@ -25,7 +25,7 @@ impl LinkAddress {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "rustix binds foreign address types through SocketAddrArg"
 )]

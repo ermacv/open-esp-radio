@@ -43,17 +43,6 @@
 
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use oer_portable_values_bounded::Index;
 #[cfg(test)]

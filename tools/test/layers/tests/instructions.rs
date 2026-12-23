@@ -1,8 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! Architectural instructions have one owner; entry/trap ABI assembly is separate.
 use std::{
     io,
@@ -128,6 +123,8 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
+        } else {
+            // Not a source.
         }
     }
 }

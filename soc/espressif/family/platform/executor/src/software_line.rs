@@ -24,7 +24,7 @@ pub(crate) use oer_soc_espressif_family_contracts_platform::SoftwareLine;
 /// raise.
 #[cfg_attr(
     not(feature = "chip"),
-    allow(dead_code, reason = "the chip's executor raises")
+    expect(dead_code, reason = "the chip's executor raises")
 )]
 #[inline(always)]
 pub(crate) fn raise(line: &impl SoftwareLine) {

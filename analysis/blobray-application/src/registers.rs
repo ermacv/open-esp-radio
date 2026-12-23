@@ -45,7 +45,10 @@ pub(crate) struct ReadObservations<'f, 'a, S> {
 }
 
 impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one function's facts and what names its registers"
+    )]
     pub fn new(
         facts: &'f Facts<'a, S>,
         decoder: &'f dyn FunctionSemantics,

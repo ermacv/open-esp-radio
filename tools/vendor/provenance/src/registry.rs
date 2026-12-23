@@ -289,7 +289,7 @@ fn production_words(
 
 /// Every function of every fetched vendor artifact of `chip`, by artifact,
 /// and the name of every symbol they define.
-#[allow(clippy::type_complexity, reason = "read once and split by the survey")]
+#[expect(clippy::type_complexity, reason = "read once and split by the survey")]
 fn pinned_functions(
     root: &Path,
     chip: &str,

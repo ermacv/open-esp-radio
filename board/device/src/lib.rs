@@ -10,8 +10,10 @@
 //! before the flash changes and publishes the whole bundle's receipt after:
 //! no writer leaves a stale claim of what a board holds.
 #![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
 )]
 #![expect(
     let_underscore_drop,
@@ -22,22 +24,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 pub mod boards;
 pub mod console;

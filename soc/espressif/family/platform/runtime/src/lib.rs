@@ -15,19 +15,6 @@
     )
 )]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::multiple_unsafe_ops_per_block,
-        clippy::panic_in_result_fn,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![expect(
     clippy::arithmetic_side_effects,
     reason = "the CPU exception path as one module"

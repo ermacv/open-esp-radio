@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The HIL Ethernet service: a wire between the host and a network of the
 //! device. The host gives the device whole frames and takes the device's, each
 //! in parts that fit a message, and asks what the network counted.

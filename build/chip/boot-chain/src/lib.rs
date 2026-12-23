@@ -11,17 +11,6 @@
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::arithmetic_side_effects,
-        clippy::unwrap_in_result,
-        clippy::cast_possible_truncation,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 extern crate alloc;
 

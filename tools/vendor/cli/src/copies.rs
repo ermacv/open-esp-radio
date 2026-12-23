@@ -395,7 +395,10 @@ fn writes(removed: &[MmioAccess], added: &[MmioAccess]) -> Verdict {
 /// `read_only` flash windows), others against the archives. `cited` names
 /// the copies our facts cite, by function name. Each comparison runs under
 /// its own `budget`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the comparison's inputs, as the command line gives them"
+)]
 pub fn compare(
     chip: &str,
     roms: &[Input],

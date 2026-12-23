@@ -616,12 +616,11 @@ impl From<bool> for Fact {
     }
 }
 
+/// One way a step can go.
+type Way = (S, Vec<Item>, &'static str, Rest, Option<Instant>, u32);
+
 /// Every way one step can go.
-fn steps(
-    env: &Env,
-    inp: In,
-    nref: u32,
-) -> Vec<(S, Vec<Item>, &'static str, Rest, Option<Instant>, u32)> {
+fn steps(env: &Env, inp: In, nref: u32) -> Vec<Way> {
     let mut ways = Vec::new();
     let mut stack: Vec<(Vec<&'static str>, u32)> = vec![(Vec::new(), 0)];
     while let Some((answers, used)) = stack.pop() {
@@ -651,6 +650,8 @@ fn inputs(env: &Env) -> Vec<(In, Budget)> {
         out.push((In::of("turn"), env.budget));
     } else if nlate > 0 {
         out.push((In::of("turn"), (nreq, nind, nlate - 1, nref)));
+    } else {
+        // The turn is not held, and no late one is left.
     }
     if env.open.is_none() && nreq > 0 {
         for &request in allowed(env.permit, env.s.pos) {
@@ -678,6 +679,8 @@ fn inputs(env: &Env) -> Vec<(In, Budget)> {
         out.push((In::of("network_stopped"), env.budget));
     } else if nlate > 0 {
         out.push((In::of("network_stopped"), (nreq, nind, nlate - 1, nref)));
+    } else {
+        // The network is not held, and no late stop is left.
     }
     if nlate > 0 && env.open.is_some() {
         out.push((In::of("deadline"), (nreq, nind, nlate - 1, nref)));
@@ -725,7 +728,7 @@ struct Search {
     table: Table,
 }
 
-#[allow(clippy::too_many_lines, reason = "the model's search, check by check")]
+#[expect(clippy::too_many_lines, reason = "the model's search, check by check")]
 fn explore(budget: Budget) -> Search {
     let first = Env {
         s: S {
@@ -1086,6 +1089,10 @@ fn explore(budget: Budget) -> Search {
     }
     let rest_states: HashSet<Env> = seen.iter().copied().filter(quiet).collect();
     let mut back: HashMap<Env, Vec<Env>> = HashMap::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "the walk only collects each state's predecessors: no result has its order"
+    )]
     for (a, outs) in &edges {
         for b in outs {
             back.entry(*b).or_default().push(*a);

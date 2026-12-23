@@ -1,20 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::cast_possible_truncation,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 //! Our TCP against smoltcp's, another reading of the same documents, over an
 //! air that loses, repeats and reorders: every octet arrives once and in its
 //! order, both ways, and both ends agree on the end. All of it lies in

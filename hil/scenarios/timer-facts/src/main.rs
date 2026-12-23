@@ -10,16 +10,6 @@
 //! without an alarm at its time (d′, e′, f), and in h no alarm while the
 //! counter read after the strobe still had the target ahead.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::time::Duration;
 

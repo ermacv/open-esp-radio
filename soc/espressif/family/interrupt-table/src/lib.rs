@@ -1,11 +1,4 @@
 #![expect(clippy::fn_params_excessive_bools, reason = "a level's task")]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
 //! handler class, declared once with [`interrupt_table!`].
@@ -65,18 +58,6 @@
 //! ```
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
@@ -780,7 +761,11 @@ macro_rules! interrupt_table {
             $($(#[cfg($cfg)])* pub $field: $token,)*
         }
 
-        #[allow(dead_code, reason = "an image without bindings takes no token")]
+        #[allow(
+            dead_code,
+            clippy::allow_attributes,
+            reason = "an image without bindings takes no token, and one with them would leave an expectation unfulfilled"
+        )]
         impl Interrupts {
             /// The tokens, once per image.
             pub fn take() -> ::core::option::Option<Self> {
@@ -1506,7 +1491,6 @@ macro_rules! __fake_parts {
             const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(2);
         }
         /// A part every build leaves out, source 6.
-        #[allow(dead_code, reason = "no build binds the absent part")]
         pub struct AbsentIrq;
         impl $crate::InterruptSource for AbsentIrq {
             const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(6);
@@ -1868,7 +1852,7 @@ macro_rules! __fake_table {
 extern crate std;
 
 #[cfg(test)]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the table's own link macros expand in its tests: their exported symbols"
 )]

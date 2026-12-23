@@ -60,7 +60,7 @@ enum TestExecutor {}
 std::thread_local! {
     static LIST: &'static SignalList<host::HostTask, TestExecutor> = Box::leak(Box::new(SignalList::new()));
 }
-#[allow(unsafe_code, reason = "the test executor's contract")]
+#[expect(unsafe_code, reason = "the test executor's contract")]
 // SAFETY: the test thread alone touches its leaked signals and list;
 // the pend counts, and the test plays its executor's handler.
 unsafe impl oer_portable_memory_placement::ExecutionContext for TestExecutor {
@@ -344,7 +344,7 @@ fn a_waker_of_no_task_is_refused_without_registering() {
         static REFUSING_LIST: &'static SignalList<host::HostTask, Refusing> = Box::leak(Box::new(SignalList::new()));
         static WAKES: Cell<u32> = const { Cell::new(0) };
     }
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "fixture owns its signal list on this test thread"
     )]

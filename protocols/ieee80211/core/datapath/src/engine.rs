@@ -2867,6 +2867,10 @@ where
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a `String` takes every write"
+    )]
     pub(crate) fn key(&self) -> std::string::String {
         use core::fmt::Write;
         let running =
@@ -2915,4 +2919,8 @@ use receive::{Flow, Links, Receive, Ring, Rounded};
 use senders::Senders;
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod tests;

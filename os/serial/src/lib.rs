@@ -1,7 +1,3 @@
-#![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! An open serial port's descriptor, as an `OwnedFd`.
@@ -14,7 +10,7 @@
 use std::os::fd::{FromRawFd as _, IntoRawFd as _, OwnedFd};
 
 /// The descriptor of `port`, which closes when the result drops.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "adopts the port descriptor serialport hands over"
 )]

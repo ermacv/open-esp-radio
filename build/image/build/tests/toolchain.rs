@@ -10,15 +10,6 @@
 //! rustc reads its source on its standard input, lld its object and its
 //! scripts, the S31's rendered `bootstrap.x` and its module's `module.x`
 //! among them, from memfds.
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::disallowed_methods,
-    clippy::disallowed_macros,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 
 use std::{
     io::Write as _,

@@ -159,7 +159,7 @@ impl<O: crate::Observer> Owner<O> {
     /// it is read only inside the observation point.
     #[cfg_attr(
         not(oer_trace),
-        allow(
+        expect(
             unused_variables,
             reason = "the observation that reads it is compiled out"
         )
@@ -180,7 +180,7 @@ struct Child<'a, O: crate::Observer>(&'a O);
 impl<O: crate::Observer> Child<'_, O> {
     #[cfg_attr(
         not(oer_trace),
-        allow(
+        expect(
             unused_variables,
             reason = "the observation that reads it is compiled out"
         )

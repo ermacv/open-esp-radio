@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The HIL flash reset service (tasks/711, Q-C3 and B2): what the flash
 //! controller's reset (`HP_SYS_CLKRST.FLASH_CTRL0`'s AXI and APB pair)
 //! clears, and the flash driver's take after it.

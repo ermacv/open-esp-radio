@@ -1,14 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "known-answer test: a malformed vector or a wrong answer fails it"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 //! Independent CCMP known-answer tests; only vector facts are incorporated.
 //!
 //! SOURCE: IEEE Std 802.11-2020 Annex J.6.4 (CCMP-128 PV0) and J.9.2

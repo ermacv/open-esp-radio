@@ -208,7 +208,7 @@ A memory layout's image (a word or a range) is made inside the PAC only: by
 its `ZERO` and field setters, or by the PAC's own read of a register field
 that carries it. It has no `from_bits`. Its raw word is read through one trait,
 `oer_portable_machine_mmio::LayoutWord::word`, which the root `clippy.toml` bans: tests
-take it by their crate's test line and a probe allows it at its site with
+are outside the ban and a probe allows it at its site with
 its reason; the product reads an image by its fields.
 
 Fields of one meaning share one value list: a type's top-level

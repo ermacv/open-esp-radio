@@ -7,32 +7,9 @@
 //! The operations are reached through `support/budget.rs`, which holds the
 //! control, the working memory and the signatures; this file names none of
 //! them.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 
-#[allow(dead_code, reason = "each test reads a part of the support")]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 
 use std::fmt::Debug;

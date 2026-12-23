@@ -8,16 +8,6 @@
 //! post-monomorphization constant evaluation (E0080) is reported only
 //! there. This is the repository's test exception for a program of the
 //! pinned toolchain: nothing but the compilers' output is written.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::path::Path;
 

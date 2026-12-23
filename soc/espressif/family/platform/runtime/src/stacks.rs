@@ -273,6 +273,10 @@ pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
 /// scanning if the stack is uninitialized or the caller is on that IRQ stack.
 /// Painting measures observed writes, not a worst-case call-chain bound.
 #[cfg(target_arch = "riscv32")]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the platform's step removes it: the sampler's two run-time assertions"
+)]
 pub fn current_hart_interrupt_stack_free_bytes() -> usize {
     let hart = oer_portable_machine_riscv::hart_id();
     let sp = oer_portable_machine_riscv::stack_pointer();

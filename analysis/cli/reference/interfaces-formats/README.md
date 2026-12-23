@@ -106,7 +106,7 @@ the names of a `--signatures` file are a dictionary, not a query.
 
 ```console
 cargo test --manifest-path analysis/cli/Cargo.toml --workspace
-cargo clippy --manifest-path analysis/cli/Cargo.toml --workspace --all-targets
+cargo lint
 ```
 
 Tests use synthetic binaries.

@@ -421,7 +421,7 @@ mod launch {
     const ENTRY: u32 = 0x2f00_1000;
 
     fn entry() -> SecondaryEntry {
-        #[allow(unsafe_code, reason = "a host test's entry is never executed")]
+        #[expect(unsafe_code, reason = "a host test's entry is never executed")]
         // SAFETY: host memory only; no hart is released into this address.
         unsafe {
             SecondaryEntry::new::<1>(ENTRY)

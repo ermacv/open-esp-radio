@@ -39,7 +39,7 @@ fn a_table_refuses_no_elements_a_zero_base_and_an_end_past_the_width() {
 fn recorded_addresses_read_back_typed_and_absent_ones_do_not() {
     let mut addresses = PlacedAddresses::<3>::new();
     assert!(addresses.get(0).is_none());
-    #[allow(unsafe_code, reason = "a host model's synthetic address")]
+    #[expect(unsafe_code, reason = "a host model's synthetic address")]
     // SAFETY: the address is recorded and compared, never dereferenced.
     let address = unsafe { crate::layouts::DmaWindowAddress::new_unchecked(BASE) };
     assert!(addresses.record(1, address));

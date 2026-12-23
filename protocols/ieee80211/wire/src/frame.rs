@@ -962,6 +962,10 @@ oer_portable_values_wire::bitfield! {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod fuzz_tests;
 #[cfg(test)]
 mod header_tests;
