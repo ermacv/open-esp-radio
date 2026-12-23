@@ -6,6 +6,8 @@
 //! data cache share its words, so it is their one writer and lends what a
 //! caller needs of them:
 //!
+//! - **The data cache's arbitration** ([`L1Cache::arbitrate`]): how it picks
+//!   among the buses that wait for it.
 //! - **Autoload** ([`L1Cache::autoload`], [`L1Cache::stop_autoload`]): the
 //!   loads each of the three caches makes ahead of its core's.
 //! - **A core's instruction fetch suspended**
@@ -50,8 +52,9 @@ extern crate std;
 
 use oer_portable_machine_mmio::{At, Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
-/// The model's name of an instruction bus's access to its cache.
-pub use oer_soc_espressif_esp32s31_pac::cache::dictionaries::IbusAccess;
+/// The model's names of the data cache's arbitration, and of an instruction bus's
+/// access to its cache.
+pub use oer_soc_espressif_esp32s31_pac::cache::dictionaries::{CacheArbitration, IbusAccess};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{CacheBoot, LINE_BYTES},
     dictionaries::{L1Cache as Cache, L1CacheMap},
@@ -90,6 +93,16 @@ impl<P: Placement> L1Cache<P> {
     /// The device over its part, untouched.
     pub const fn new(words: CacheBoot<P>) -> Self {
         Self { words }
+    }
+
+    /// Have the data cache pick by `arbitration` among the buses that wait for it. The
+    /// cache may be at work: the loader writes the word so.
+    ///
+    /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION.
+    pub fn arbitrate(&mut self, arbitration: CacheArbitration) {
+        self.words.modify_l1_dcache_ctrl(|w| {
+            w.set_l1_dcache_arbitration(arbitration);
+        });
     }
 
     /// Whether autoload is on in any of the three caches. It writes nothing.

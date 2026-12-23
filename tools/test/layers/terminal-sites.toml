@@ -184,9 +184,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # hil/probes/esp32s31-hart-1/src/image.rs
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "mechanism" }
-"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::run:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "hardware" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-entry:silent:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::stuck:terminal-entry:stuck:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "hardware" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::stuck:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # hil/probes/esp32s31-last-boot/src/image.rs
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["rust-panic"], leaves = "exception-path" }

@@ -34,7 +34,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_machine_model::{Read, Region, Write, offset};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{
-        self, CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
+        CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
         l1_icache0_autoload_ctrl, l1_icache0_preload_ctrl, l1_icache1_autoload_ctrl,
         l1_icache1_preload_ctrl, lock_ctrl, sync_ctrl,
     },
@@ -210,7 +210,7 @@ impl Caches {
             .and_then(|offset| self.words.get(offset / 4))?;
         word.set(write.word);
         let mut copy: Vec<u32> = self.words.iter().map(Cell::get).collect();
-        let words = cache::cache_host(&mut copy).ok()?.1;
+        let words = CacheBoot::host(&mut copy).ok()?;
         if write.offset == offset!(l1_icache_ctrl::OFFSET) {
             let gates = words.read_l1_icache_ctrl();
             self.bus(Core::Zero, gates.l1_icache_shut_ibus0());

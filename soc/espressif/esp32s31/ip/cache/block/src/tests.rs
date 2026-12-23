@@ -6,7 +6,6 @@ use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, R
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Core, Fetch, Flag,
 };
-use oer_soc_espressif_esp32s31_pac::cache::cache_divide;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use oer_soc_espressif_esp32s31_knowledge::memory::PSRAM_WINDOW;
@@ -44,7 +43,7 @@ fn on_caches<T>(
 
 /// The caches' part over the journal.
 fn part(log: &JournalLog<Stand>, block: JournalBlock) -> CacheBoot<Hooked<'_, JournalLog<Stand>>> {
-    cache_divide(Block::hooked(log, block).expect("the journal holds the block")).1
+    CacheBoot::new(Block::hooked(log, block).expect("the journal holds the block"))
 }
 
 /// The device over it.

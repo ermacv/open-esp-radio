@@ -1,11 +1,11 @@
 # esp32s31-hart-1
 
-Two harts whose tasks wake each other, and a program that ends when its second hart does
-not answer. The scenario is [`hart-1`](../../scenarios/hart-1/README.md), the messages are
+Two harts whose tasks wake each other and whose loads share one data cache, and a program
+that ends when its second hart does not answer. The scenario is [`hart-1`](../../scenarios/hart-1/README.md), the messages are
 the service `oer-hil-services-hart-1`.
 
 Hart 0 runs the HIL console, hart 1 its own executor, with its own timer, a comparator hart
-0's executor programs. Between them lie three exchanges
+0's executor programs. Between them lie four exchanges
 (`oer_portable_memory_hand_over::exchange`) in SRAM, whose ends wake each other's tasks by
 their wakers:
 
@@ -14,11 +14,17 @@ their wakers:
 | `down` | hart 0 | hart 1, each question with its complement |
 | `up` | hart 1 | hart 0, the same |
 | `job` | hart 0: ask so many questions, or keep the hart for good | hart 1, how its questions went |
+| `poll` | hart 0: poll a word until it is zero | hart 1, for how many cycles it did |
 
 - **`hart-1/cross`** has both harts ask each other so many questions at once, each after the
   answer of the one before. It answers with the wakes that found a waiting task, by the hart
   they reached, the longest question of each hart, and the answers that were not their
   question's. No question has a timer of its own, which would hide a wake that is lost.
+- **`hart-1/miss`** has hart 1 poll a word of the PSRAM, by a load and a branch, while hart 0 reads one word of each
+  of 2 048 lines in turn, 128 KiB, and takes the cycles of every read, its end awaited by a
+  fence. The data cache's arbitration is the image's or the random one, by the request; the
+  image's is back before hart 1 is told to end. An interrupt's handler on hart 0 is part of
+  the read it falls into.
 - **`hart-1/hang`** has hart 1 loop without giving its executor back.
 
 Between the host's orders the program asks hart 1 something every 100 ms. No answer within

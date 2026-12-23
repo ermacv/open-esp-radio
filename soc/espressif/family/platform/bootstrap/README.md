@@ -29,7 +29,8 @@ initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 puts the radio's power at its power-on value (`BootProfile::rest_radio_power`:
 a reset may keep it of the program before), takes over watchdogs with RTC still armed, applies brownout policy, takes
-the L1 caches (`BootProfile::take_caches`: the chip's driver compares their
+the L1 caches (`BootProfile::take_caches`: the chip's driver writes the data
+cache's arbitration, on the S31 the safe one for two harts, and compares their
 autoload with off, its known state, and turns it off where one is on;
 `OER_BOOT cache-autoload=<kept|autoload-stopped>` says which), takes
 the flash controllers (`BootProfile::take_flash`: the chip's flash driver

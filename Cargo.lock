@@ -2111,6 +2111,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",

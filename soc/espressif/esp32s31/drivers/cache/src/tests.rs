@@ -11,7 +11,7 @@ use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
-use oer_soc_espressif_esp32s31_pac::cache::{CacheBoot, cache_divide};
+use oer_soc_espressif_esp32s31_pac::cache::CacheBoot;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 
@@ -53,7 +53,7 @@ fn journal(completion: Completion) -> (JournalLog<Stand>, JournalBlock) {
 
 /// The part of the caches the bootstrap owns.
 fn part(log: &JournalLog<Stand>, block: JournalBlock) -> CacheBoot<Hooked<'_, JournalLog<Stand>>> {
-    cache_divide(Block::hooked(log, block).expect("the journal holds the block")).1
+    CacheBoot::new(Block::hooked(log, block).expect("the journal holds the block"))
 }
 
 /// The boot's clock over the run's time: each reading one microsecond on.
@@ -83,16 +83,28 @@ const fn flags(core: Core) -> [(Flag, BootWait); 6] {
     ]
 }
 
+/// Whatever the loader left, and nothing of the word beside it.
 #[test]
-fn caches_with_autoload_off_are_kept_and_written_by_nothing() {
-    let (log, block) = journal(Completion::Never);
-    let mut cache = L1Cache::new(part(&log, block));
-    assert_eq!(take(&mut cache), CachesStart::Kept);
-    assert!(
-        log.accesses()
+fn a_take_writes_the_data_cache_s_arbitration_alone_where_autoload_is_off() {
+    for left in [CacheArbitration::Random, CacheArbitration::HoldUntilFetched] {
+        let (log, block) = journal(Completion::Never);
+        part(&log, block).modify_l1_dcache_ctrl(|w| {
+            w.set_l1_dcache_arbitration(left).set_l1_dcache_shut_dbus1();
+        });
+        let before = log.accesses().len();
+        let mut cache = L1Cache::new(part(&log, block));
+        assert_eq!(take(&mut cache), CachesStart::Kept);
+        let written = log
+            .accesses()
             .iter()
-            .all(|access| access.direction == Direction::Read)
-    );
+            .skip(before)
+            .filter(|access| access.direction == Direction::Write)
+            .count();
+        assert_eq!(written, 1, "{left:?}");
+        let word = part(&log, block).read_l1_dcache_ctrl();
+        assert_eq!(word.l1_dcache_arbitration(), ARBITRATION);
+        assert!(word.l1_dcache_shut_dbus1());
+    }
 }
 
 #[test]

@@ -1,12 +1,16 @@
 #![forbid(unsafe_code)]
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
-//! other, and a hart that hangs is noticed by the program. See the README.
+//! other, the one's misses are served while the other polls, and a hart that hangs is
+//! noticed by the program. See the README.
 
 use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_hart_1::{Cross, Crossed, Hang, Request, SILENT};
+use oer_hil_host_link::CallError;
+use oer_hil_services_hart_1::{
+    Arbitration, Cross, Crossed, Hang, MOST_READS, Miss, Missed, Request, SILENT,
+};
 use oer_protocols_hil_protocol::{
     Service as _,
     base::{End, GetBootStatus, ResetReason},
@@ -29,10 +33,21 @@ const CROSSED: u32 = WAKES / 2;
 /// later.
 const LOST_MICROS: u32 = 5_000;
 
+/// The runs of reads in each arbitration.
+const WALKS: usize = 16;
+/// A line of the PSRAM comes in about a microsecond, and an interrupt's handler may lie
+/// in a read. In the random arbitration a read waited up to a millisecond (esp-idf's issue
+/// 19682), or its hart took an access fault after 65 535 cycles.
+const STARVED_NANOS: u64 = 20_000;
+
 const CASES: &[Case] = &[
     Case {
         name: "wakes-cross",
         run: wakes_cross,
+    },
+    Case {
+        name: "misses-beside-a-polling-hart",
+        run: misses_beside_a_polling_hart,
     },
     Case {
         name: "a-hart-that-hangs",
@@ -95,6 +110,90 @@ fn wakes_cross(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }),
     );
     doubt(&all).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// The longest read of a run; none where the run says nothing of time.
+fn longest_nanos(run: &Missed) -> Option<u64> {
+    u64::from(run.longest_cycles)
+        .checked_mul(u64::from(run.took_micros))?
+        .checked_mul(1_000)?
+        .checked_div(run.cycles)
+}
+
+/// What the runs in one arbitration gave.
+#[derive(Debug, Default)]
+struct Walks {
+    runs: Vec<Missed>,
+    /// The device started again in one more.
+    restarted: bool,
+}
+
+impl Walks {
+    fn longest_nanos(&self) -> Option<u64> {
+        self.runs.iter().filter_map(longest_nanos).max()
+    }
+
+    /// Why these runs do not show that the arbitration serves both harts; none where they
+    /// do.
+    fn doubt(&self) -> Option<String> {
+        if self.restarted {
+            return Some(String::from("the device started again"));
+        }
+        let whole = |run: &Missed| run.reads == MOST_READS && run.polled_cycles >= run.cycles;
+        if self.runs.len() != WALKS || !self.runs.iter().all(whole) {
+            return Some(String::from(
+                "a run is short, or hart 1 did not poll through it",
+            ));
+        }
+        match self.longest_nanos() {
+            Some(nanos) if nanos < STARVED_NANOS => None,
+            longest => Some(format!("a read was kept waiting: {longest:?} ns")),
+        }
+    }
+}
+
+/// Runs of reads in `arbitration`, until the device starts again or all are over.
+fn walks(cx: &mut Cx<'_>, arbitration: Arbitration) -> Result<Walks, Failure> {
+    let mut walks = Walks::default();
+    for _ in 0..WALKS {
+        let asked = Miss {
+            arbitration,
+            reads: MOST_READS,
+        };
+        match cx.device("dut")?.request(asked, ANSWER) {
+            Ok(run) => walks.runs.push(run),
+            Err(CallError::Rebooted { .. }) => {
+                walks.restarted = true;
+                cx.follow_restart()?;
+                let told = cx.call(GetBootStatus, ANSWER)?;
+                cx.measure("told", serde_json::json!(format!("{:?}", told.end)));
+                break;
+            }
+            Err(error) => return Err(Failure::Incomplete(format!("{arbitration:?}: {error}"))),
+        }
+    }
+    let of = |value: fn(&Missed) -> u64| walks.runs.iter().map(value).collect::<Vec<_>>();
+    cx.measure(
+        format!("misses-{arbitration:?}").to_lowercase(),
+        serde_json::json!({
+            "restarted": walks.restarted,
+            "longest_nanos": walks.runs.iter().map(longest_nanos).collect::<Vec<_>>(),
+            "longest_cycles": of(|run| u64::from(run.longest_cycles)),
+            "cycles": of(|run| run.cycles),
+            "took_micros": of(|run| u64::from(run.took_micros)),
+            "polled_cycles": of(|run| run.polled_cycles),
+            "polled": walks.runs.first().map(|run| format!("{:#010x}", run.polled)),
+            "walked": walks.runs.first().map(|run| format!("{:#010x}", run.walked)),
+        }),
+    );
+    Ok(walks)
+}
+
+fn misses_beside_a_polling_hart(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let safe = walks(cx, Arbitration::Safe)?;
+    // What the random one does is a record: it is no image's.
+    walks(cx, Arbitration::Random)?;
+    safe.doubt().map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
 fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -161,5 +260,50 @@ mod tests {
         );
         let few = [Crossed { to_hart1: 1, ..RUN }; RUNS as usize];
         assert!(doubt(&sum(&few)).unwrap().contains("too few"));
+    }
+
+    /// 320 cycles a microsecond.
+    const WALK: Missed = Missed {
+        reads: MOST_READS,
+        longest_cycles: 640,
+        cycles: 32_000_000,
+        took_micros: 100_000,
+        polled_cycles: 32_400_000,
+        polled: 0x5000_0010,
+        walked: 0x5000_0040,
+    };
+
+    fn sixteen(last: Missed) -> Walks {
+        let mut runs = vec![WALK; WALKS];
+        runs[3] = last;
+        Walks {
+            runs,
+            restarted: false,
+        }
+    }
+
+    #[test]
+    fn reads_pass_only_whole_in_time_and_beside_a_hart_that_polls() {
+        assert_eq!(sixteen(WALK).doubt(), None);
+        let late = Missed {
+            longest_cycles: 6_400,
+            ..WALK
+        };
+        assert_eq!(longest_nanos(&late), Some(STARVED_NANOS));
+        assert!(sixteen(late).doubt().unwrap().contains("kept waiting"));
+        for short in [
+            Missed {
+                polled_cycles: 1,
+                ..WALK
+            },
+            Missed { reads: 1, ..WALK },
+        ] {
+            assert!(sixteen(short).doubt().unwrap().contains("short"));
+        }
+        let restarted = Walks {
+            restarted: true,
+            ..sixteen(WALK)
+        };
+        assert!(restarted.doubt().is_some());
     }
 }

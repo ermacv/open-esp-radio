@@ -14,6 +14,10 @@ accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
 
+[review.entity."L1_DCACHE_CTRL.L1_DCACHE_ARBITRATION"]
+sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]
+naming = "descriptive"
+
 [[registers]]
 name = "L1_ICACHE_CTRL"
 offset = 0x0
@@ -52,7 +56,7 @@ name = "L1_DCACHE_CTRL"
 offset = 0x4
 description = "L1 data Cache(L1-DCache) control register"
 reset = { value = 0x0 }
-reserved = { mask = 0xffffffe0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
+reserved = { mask = 0xfffffce0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }
 
 [[registers.fields]]
 name = "L1_DCACHE_SHUT_DBUS0"
@@ -83,6 +87,13 @@ name = "L1_DCACHE_SHUT_DMA"
 bits = "4"
 class = "debug-only"
 description = "The bit is used to disable DMA access L1-DCache, 0: enable, 1: disable"
+
+[[registers.fields]]
+name = "L1_DCACHE_ARBITRATION"
+bits = "9:8"
+class = "plain"
+values = { dictionary = "CACHE_ARBITRATION" }
+description = "Project-assigned name. How the data cache picks among the buses that wait for it. The vendor's `l1_dcache_undef_op`, bits 15:8, holds it in its two lowest bits."
 
 [[registers]]
 name = "L1_BYPASS_CACHE_CONF"
@@ -5060,3 +5071,10 @@ description = "An instruction bus's access to the L1 instruction cache: enabled,
 width = 1
 values = [{ name = "ENABLED", value = 0x0, description = "The bus accesses the cache.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }, { name = "DISABLED", value = 0x1, description = "The bus's access to the cache is disabled.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"] }]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H"]
+
+[[dictionaries]]
+name = "CACHE_ARBITRATION"
+description = "How a cache picks among the buses that wait for it."
+width = 2
+values = [{ name = "HOLD_UNTIL_FETCHED", value = 0x0, description = "Round robin; the bus is held until its fetch ends.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RELEASE_AFTER_REQUEST", value = 0x1, description = "Round robin; the bus is released once its request is issued.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RANDOM", value = 0x2, description = "Random. The vendor's loader sets this one.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RANDOM_3", value = 0x3, description = "Random, told of together with 2.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]

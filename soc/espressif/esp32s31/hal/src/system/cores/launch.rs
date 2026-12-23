@@ -3,8 +3,7 @@
 //!
 //! The permit holds what nothing else may touch while the hart starts: hart
 //! 1's interrupt grant (its interrupt-matrix routes and its own CLIC's
-//! parts), the retained wake-stub word the ROM consults on a secondary entry
-//! and an observer of the cache's bus gates. Only
+//! parts) and the retained wake-stub word the ROM consults on a secondary entry. Only
 //! [`Root::into_runtime`](crate::system::root::Root::into_runtime) mints it, once.
 //! The start consumes it; every refusal before the release leaves the hart
 //! held and its boot word zero. The released hart's grant moves out once
@@ -16,7 +15,6 @@ use oer_portable_memory_placement::ClaimCell;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
-    cache::CacheBusObserver,
     clic::{Clic, ClicEnables, ClicObserver, ClicPending},
     instances, interrupt_core,
     lp_system_reg::LpWakeStub,
@@ -42,13 +40,11 @@ use crate::{
 pub struct LaunchPermit<
     M: Placement = At<instances::InterruptCore1>,
     L: Placement = At<instances::LpSys>,
-    C: Placement = At<instances::Cache>,
     K: Placement = At<instances::Clic>,
     G: LineStores<1> = HartLines<1>,
 > {
     interrupts: InterruptGrant<Hart1Routes<M>, 1, K, G>,
     wake_stub: LpWakeStub<L>,
-    buses: CacheBusObserver<C>,
 }
 
 impl LaunchPermit {
@@ -64,7 +60,6 @@ impl LaunchPermit {
         let SecondaryLaunchPeripherals {
             interrupt_core1,
             lp_wake_stub,
-            cache_bus_observer,
         } = peripherals;
         Self {
             interrupts: InterruptGrant::new(
@@ -74,7 +69,6 @@ impl LaunchPermit {
                 HartLines::new(clic_pending, clic_enables),
             ),
             wake_stub: lp_wake_stub,
-            buses: cache_bus_observer,
         }
     }
 
@@ -129,8 +123,6 @@ pub enum StartError {
     Cores(CoresError),
     /// The hart was not held in reset with its clock gated.
     NotHeld { state: CoreState },
-    /// The hart's instruction bus or the shared data bus is shut to the cache.
-    FetchBusShut { ibus1: bool, dbus0: bool },
     /// After a PMU power-down reset of HP core 0 the ROM would send the hart
     /// to the light-sleep wake stub instead of its boot word.
     WakeStubArmed { cause: ResetCause, store8: u32 },
@@ -156,7 +148,6 @@ impl StartError {
                 },
                 0,
             ],
-            Self::FetchBusShut { ibus1, dbus0 } => [4, ibus1 as u32, dbus0 as u32],
             Self::WakeStubArmed { cause, store8 } => [5, cause.code().get(), store8],
             Self::Unconfirmed => [6, 0, 0],
             Self::BootWordKept { readback } => [7, readback, 0],
@@ -195,12 +186,11 @@ pub(super) fn start_with<
     T: Placement,
     M: Placement,
     L: Placement,
-    C: Placement,
     K: Placement,
     G: LineStores<1>,
 >(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, W>,
-    permit: LaunchPermit<M, L, C, K, G>,
+    permit: LaunchPermit<M, L, K, G>,
     causes: ResetCauses,
     entry: SecondaryEntry,
 ) -> Result<Released<M, K, G>, StartError> {
@@ -208,7 +198,6 @@ pub(super) fn start_with<
     let LaunchPermit {
         mut interrupts,
         wake_stub,
-        buses,
     } = permit;
     let routes = interrupts.bank();
     // (1) The hart is held, as containment and every fatal reset leave it.
@@ -216,15 +205,9 @@ pub(super) fn start_with<
     if state != CoreState::Held {
         return Err(StartError::NotHeld { state });
     }
-    // (2) Its instruction bus and the shared data bus reach the cache: the
-    // bootstrap opened them for the image's declared harts.
-    let ibus1 = buses.read_l1_icache_ctrl().l1_icache_shut_ibus1()
-        == oer_soc_espressif_esp32s31_pac::cache::dictionaries::IbusAccess::Disabled;
-    let dbus0 = buses.read_l1_dcache_ctrl().l1_dcache_shut_dbus0();
-    if ibus1 || dbus0 {
-        return Err(StartError::FetchBusShut { ibus1, dbus0 });
-    }
-    // (3) The ROM takes its boot-word path, not the light-sleep wake stub:
+    // Its instruction bus is open: the bootstrap opens it for every hart the image
+    // declares, and no other hart has an entry.
+    // (2) The ROM takes its boot-word path, not the light-sleep wake stub:
     // after cause 5 or 6 of HP core 0 it jumps to bits 31:2 of LP_STORE8
     // when bit 0 (deep sleep) is clear and the address is nonzero.
     let cause = causes.of(Hart::H0);
@@ -232,7 +215,7 @@ pub(super) fn start_with<
     if wake_stub_cause(cause) && store8 & 1 == 0 && store8 & !3 != 0 {
         return Err(StartError::WakeStubArmed { cause, store8 });
     }
-    // (4) No source reaches the hart before an owner routes it.
+    // (3) No source reaches the hart before an owner routes it.
     let mut disconnected = 0_u16;
     let mut first = None;
     for source in 0..interrupt_core::route::COUNT {
@@ -248,7 +231,7 @@ pub(super) fn start_with<
         }
     }
     routes.order(Fence::All);
-    // (5) Release, the boot word last.
+    // (4) Release, the boot word last.
     operate(cell, |words| {
         driver::release(words, hart, entry.address(), STALL_POLLS)
     })
@@ -290,22 +273,19 @@ impl<'a>
         oer_portable_machine_mmio::Host<'a>,
         oer_portable_machine_mmio::Host<'a>,
         oer_portable_machine_mmio::Host<'a>,
-        oer_portable_machine_mmio::Host<'a>,
         crate::system::platform::interrupt_controller::HostLines<'a, 1>,
     >
 {
-    /// The permit over host memory: hart 1's route bank, LP_SYS, the cache,
+    /// The permit over host memory: hart 1's route bank, LP_SYS,
     /// hart 1's CLIC and its pending bytes (their own memory: a host block
     /// borrows its memory alone).
     pub(super) fn host(
         routes: &'a mut [u32],
         lp_sys: &'a mut [u32],
-        cache: &'a mut [u32],
         clic: &'a mut [u32],
         pending: &'a mut [u32],
         enables: &'a mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        let (buses, _cache_boot) = oer_soc_espressif_esp32s31_pac::cache::cache_host(cache)?;
         let (lines, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host(clic)?;
         Ok(Self {
             interrupts: InterruptGrant::new(
@@ -315,7 +295,6 @@ impl<'a>
                 crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,
-            buses,
         })
     }
 }

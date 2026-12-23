@@ -423,12 +423,11 @@ mod launch {
         }
     }
 
-    /// Hart 1's route bank, LP_SYS, the cache and hart 1's CLIC over host
+    /// Hart 1's route bank, LP_SYS and hart 1's CLIC over host
     /// memory.
     struct Permit {
         routes: Vec<u32>,
         lp_sys: Vec<u32>,
-        cache: Vec<u32>,
         clic: Vec<u32>,
         /// Hart 1's pending bytes, apart: a host block borrows its memory
         /// alone.
@@ -438,12 +437,11 @@ mod launch {
     }
 
     impl Permit {
-        /// Buses open, no wake stub, `connected` sources routed to line 17.
+        /// No wake stub, `connected` sources routed to line 17.
         fn new(connected: &[usize]) -> Self {
             let mut permit = Self {
                 routes: vec![0; instances::interrupt_core1::SIZE / 4],
                 lp_sys: vec![0; instances::lp_sys::SIZE / 4],
-                cache: vec![0; instances::cache::SIZE / 4],
                 clic: vec![0; instances::clic::SIZE / 4],
                 pending: vec![0; instances::clic::SIZE / 4],
                 enables: vec![0; instances::clic::SIZE / 4],
@@ -463,13 +461,11 @@ mod launch {
             Host<'_>,
             Host<'_>,
             Host<'_>,
-            Host<'_>,
             crate::system::platform::interrupt_controller::HostLines<'_, 1>,
         > {
             LaunchPermit::host(
                 &mut self.routes,
                 &mut self.lp_sys,
-                &mut self.cache,
                 &mut self.clic,
                 &mut self.pending,
                 &mut self.enables,
@@ -600,24 +596,6 @@ mod launch {
             },
         );
         assert_eq!(permit.routed(), 1, "no route is touched");
-    }
-
-    #[test]
-    fn a_shut_fetch_bus_is_refused_with_the_hart_still_held() {
-        let mut memory = held();
-        let mut permit = Permit::new(&[]);
-        permit.cache.fill(u32::MAX);
-        refused(
-            &mut memory,
-            &mut permit,
-            causes(0x17),
-            StartError::FetchBusShut {
-                ibus1: true,
-                dbus0: true,
-            },
-        );
-        let cell = memory.cell();
-        assert_eq!(hart_state(&cell), CoreState::Held);
     }
 
     #[test]

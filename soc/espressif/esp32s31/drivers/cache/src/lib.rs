@@ -5,8 +5,9 @@
 //! (`oer-soc-espressif-esp32s31-ip-cache-block`): the order of its operations and
 //! their waits, each a named boot wait under the boot's deadline.
 //!
-//! - **The take** ([`take`]): autoload off is the known state of the three
-//!   caches, compared once; one that is on is turned off in all three.
+//! - **The take** ([`take`]): the data cache's arbitration is written
+//!   ([`ARBITRATION`]), whatever the loader left. Autoload off is the known state of the
+//!   three caches, compared once; one that is on is turned off in all three.
 //!   Neither the ROM's suspension nor what runs under it meets a cache that
 //!   loads ahead by itself, so a suspension saves and restarts nothing.
 //! - **The suspension** ([`suspend`]): a core's instruction fetch stopped
@@ -47,7 +48,7 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{
     Autoload, DropInstructions, SyncEngine, Work, WriteBack,
 };
 pub use oer_soc_espressif_esp32s31_ip_cache_block::{
-    CORE_0, CORE_1, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
+    CORE_0, CORE_1, CacheArbitration, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
 };
 use oer_soc_espressif_family_boot::{
     WaitFailure,
@@ -104,10 +105,20 @@ pub const SUSPEND: SuspendWaits = SuspendWaits {
 /// polls `SYNC_DONE` without a limit; the bound is ours.
 pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 
+/// How the data cache picks among the buses that wait for it, in every image: round
+/// robin, a bus held until its fetch ends. The loader leaves it random, and in that and in
+/// the third way a hart that polls a word of the PSRAM may keep the other's misses waiting
+/// for good. The instruction caches keep the loader's: theirs has no such fault.
+///
+/// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
+/// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
+/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it).
+pub const ARBITRATION: CacheArbitration = CacheArbitration::HoldUntilFetched;
+
 /// How the caches were found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CachesStart {
-    /// No cache loaded ahead: nothing was written.
+    /// No cache loaded ahead.
     Kept,
     /// Autoload was on in at least one: it was turned off in all three.
     AutoloadStopped,
@@ -123,8 +134,10 @@ impl CachesStart {
     }
 }
 
-/// Take the caches: autoload off in all three.
+/// Take the caches: the data cache's arbitration by [`ARBITRATION`], and autoload off in
+/// all three.
 pub fn take<P: Placement>(cache: &mut L1Cache<P>) -> CachesStart {
+    cache.arbitrate(ARBITRATION);
     match cache.autoload() {
         Autoload::Off => CachesStart::Kept,
         Autoload::On => {
