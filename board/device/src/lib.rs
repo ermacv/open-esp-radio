@@ -10,6 +10,12 @@
 //! before the flash changes and publishes the whole bundle's receipt after:
 //! no writer leaves a stale claim of what a board holds.
 #![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

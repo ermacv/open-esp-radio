@@ -1,5 +1,13 @@
 //! Captured inventory, data, MMIO and register-access records over the
 //! identities and contracts of `oer-analysis-riscv-model`. No filesystem access.
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

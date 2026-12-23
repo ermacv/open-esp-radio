@@ -3,6 +3,23 @@
 //! command line; its modules hold the commands, over the image pipeline
 //! (`oer-build-image-build`) and the stand's one board path (`oer-lab-board`).
 #![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

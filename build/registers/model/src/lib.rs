@@ -3,6 +3,15 @@
 //! PAC renderer over them (`chip_render`) and the evidence catalogs every
 //! fact cites.
 #![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

@@ -18,6 +18,10 @@
 //! queue is bounded: the host's frames wait in [`OUTBOUND_CAPACITY`] places
 //! and a full queue refuses a request before it leaves.
 #![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

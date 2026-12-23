@@ -19,6 +19,11 @@
 //! `ui_reject` needs no check-cfg registration: case files are no target of
 //! any ordinary build, and both generated copies have the cfg rewritten.
 #![expect(
+    clippy::panic,
+    clippy::expect_used,
+    reason = "a test runner reports a broken case by panicking with its name"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

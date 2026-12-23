@@ -11,10 +11,11 @@ The kind of a row:
   pull request and on every push to `main`. Image
   checks (`cargo fw build`, the HIL image builds) and the chip target's
   Clippy run in CI's `chip` job once a day on `main` and by hand. A lint is
-  in one of two lists of the root `Cargo.toml`: `[workspace.lints.clippy]`
-  holds all code and all tests, and
-  `[workspace.metadata.open-radio.image-lints.clippy]` an image's code alone,
-  by the second pass of `cargo lint` ([tools/lint](../tools/lint/README.md)).
+  in one of three lists of the root `Cargo.toml`: `[workspace.lints.clippy]`
+  holds all code and all tests,
+  `[workspace.metadata.open-radio.code-lints.clippy]` all code without its
+  tests, the host's too, and `image-lints` beside it an image's code alone;
+  `cargo lint` runs them ([tools/lint](../tools/lint/README.md)).
   Every warning is denied, so a lint at its default level is denied too.
 - **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
 - **report**: a tool prints it and nothing fails.
@@ -69,11 +70,11 @@ fails it, and so does a stale entry.
 | A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
 | | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
-| Runtime panics | The panic lints of an image's list, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
+| Runtime panics | The panic lints of the list of all code without its tests, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Mutation testing of a pull request's sans-IO diff: CI's `mutants` job (`tools/README.md`, "Mutation testing"); a missed mutant is answered in the next pull request of that code | report |
-| Panic lints | The two lists of the root `Cargo.toml` and `cargo lint`; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `each_lint_is_in_one_of_the_two_lists`, `one_clippy_configuration_serves_the_tree`, `no_crate_root_silences_a_lint_in_silence_or_for_its_tests`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
+| Panic lints | The three lists of the root `Cargo.toml` and `cargo lint`; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `each_lint_is_in_one_of_the_three_lists`, `one_clippy_configuration_serves_the_tree`, `no_crate_root_silences_a_lint_in_silence_or_for_its_tests`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
 | Panic lints: a table is read by its index | `layers.rs`: `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED` holds `portable/values/bounded/src/lib.rs`'s two `indexing_slicing` expectations, `Index::read` and `Index::slot`); that no crate writes a second index type | build; review |
 | | Every warning of the compiler and of Clippy, in every package, `tools/` included: `warnings` denied in the workspace's table. The chip target's step fails by its exit code; it forces `large_futures` alone to a warning, which the denial does not raise | build |
 | | `allow_attributes`, `allow_attributes_without_reason`: an outer `allow` is an `expect` with its reason | build |

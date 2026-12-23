@@ -1,4 +1,8 @@
 //! The driver loads the exact compiler libraries of its build toolchain.
+#![expect(
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 
 fn main() {

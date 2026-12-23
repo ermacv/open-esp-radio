@@ -255,14 +255,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   overflow, invalid division and panicking core methods return typed errors
   instead. They never depend on fatal, reset or retained-record owners and
   never reset.
-- **Panic lints.** The root `Cargo.toml` holds two lists of lints, each lint
-  in one of them: the rules of all code and of all tests, and the rules of an
-  image's code alone, the panic lints among them. `cargo lint` runs both
-  passes, and no crate states a lint of either list again. Tests and the
-  host's code are outside the second list and say nothing of it. A package of
-  an image's code with sites left expects a lint at its crate root, naming
-  the step that removes them; a change adds no expectation to a clean
-  package. `disallowed_methods` and `disallowed_types` are never allowed or
+- **Panic lints.** The root `Cargo.toml` holds three lists of lints, each lint
+  in one of them: all code and all tests; all code without its tests, the
+  host's too, the panic lints among them; an image's alone. `cargo lint` runs
+  them, and no crate states a lint of them again. A test says nothing of the
+  last two lists, and the host's code nothing of the last. A package with
+  sites left expects a lint at its crate root, naming the step that removes
+  them (a host tool: that they are the host line's); a change adds no
+  expectation to a clean package. `disallowed_methods` and `disallowed_types` are never allowed or
   expected at a crate root or for a module: a site expects one only at the
   method's or the type's own home, with its reason, and a site of debt
   expects it at the site, naming the step that removes it. The root

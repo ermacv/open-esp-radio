@@ -23,6 +23,10 @@
 //! `uhubctl`'s report ([`hubs`]) and the equipment reports ([`equipment`]).
 
 #![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

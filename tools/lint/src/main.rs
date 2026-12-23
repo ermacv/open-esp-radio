@@ -1,9 +1,10 @@
-//! `cargo lint`: Clippy's two passes. The first holds the rules of all code
-//! and of all tests (`[workspace.lints]`) over every target of the packages
-//! named; the second holds the rules of an image's code
-//! (`[workspace.metadata.open-radio.image-lints]`) over the code alone of
-//! those that are an image's. This program reads the workspace and starts
-//! Cargo; what the passes are is the library beside it.
+//! `cargo lint`: Clippy's passes over the three lists of the root manifest.
+//! The first holds the rules of all code and of all tests
+//! (`[workspace.lints]`) over every target of the packages named; then each
+//! package's code, without its tests, is held by the rules of all code
+//! (`[workspace.metadata.open-radio.code-lints]`), an image's with its own
+//! too (`image-lints`). This program reads the workspace and starts Cargo;
+//! what the passes are is the library beside it.
 
 #![forbid(unsafe_code)]
 
@@ -14,7 +15,7 @@ use oer_os_process::{Parent, Program};
 use oer_tools_lint::{passes, workspace};
 
 #[derive(Parser)]
-#[command(about = "Clippy's two passes: the rules of all code and tests, then an image's")]
+#[command(about = "Clippy's passes: the rules of all code and tests, of code alone, of an image's")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -31,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print what the second pass gives Clippy after `--`, one word a line.
+    /// Print what an image's code is given after `--`, one word a line.
     Flags,
     /// Print the packages that are an image's code, one a line.
     Packages,
@@ -91,15 +92,16 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
         eprintln!("lint: {error}");
         clean = false;
     }
-    match passes.image {
-        Some(image) => {
-            eprintln!("lint: the rules of an image's code");
-            if let Err(error) = oer_os_process::run(parent, &mut cargo(parent, &image, cli)) {
-                eprintln!("lint: {error}");
-                clean = false;
-            }
+    for (what, pass) in [
+        ("the rules of all code without its tests", passes.code),
+        ("the same and an image's own", passes.image),
+    ] {
+        let Some(pass) = pass else { continue };
+        eprintln!("lint: {what}");
+        if let Err(error) = oer_os_process::run(parent, &mut cargo(parent, &pass, cli)) {
+            eprintln!("lint: {error}");
+            clean = false;
         }
-        None => eprintln!("lint: no package named is an image's code"),
     }
     Ok(if clean {
         ExitCode::SUCCESS

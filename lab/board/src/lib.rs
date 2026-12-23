@@ -6,6 +6,10 @@
 //! model's (`oer_lab_model::rom`). Only the LAB service
 //! (`oer-lab-service`), the one owner of the stand's hardware, runs
 //! these operations.
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 
 pub mod hub;

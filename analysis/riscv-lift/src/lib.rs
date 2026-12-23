@@ -1,4 +1,14 @@
 //! ISA-only function decoder and relocation interpretation; no I/O authority.
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

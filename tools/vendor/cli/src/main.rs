@@ -2,6 +2,15 @@
 //! checks provenance, compares the ROM's and the libraries' copies of a
 //! function, carries symbol lineage and audits the PHY archive.
 #![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

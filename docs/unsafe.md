@@ -21,18 +21,20 @@ it:
   refuses that attribute even from a foreign macro (E0453), while the lint
   does not fire on the macro's own unsafe code. A crate that expands its own
   macro allows the unsafe code at the call site.
-- Clippy's lints lie in two lists of the root `Cargo.toml`, and a lint is in
-  one of them (`each_lint_is_in_one_of_the_two_lists`).
+- Clippy's lints lie in three lists of the root `Cargo.toml`, and a lint is in
+  one of them (`each_lint_is_in_one_of_the_three_lists`).
   `[workspace.lints.clippy]` holds all code and all tests: the unsafe and
   pointer lints, `let_underscore_must_use`, the lints that ask for a reason.
+  `[workspace.metadata.open-radio.code-lints.clippy]` holds all code without
+  its tests, the host's too: the panic lints (`unwrap_used`, `expect_used`,
+  `panic`, `unreachable`, `indexing_slicing`, `arithmetic_side_effects`) and
+  the casts that lose a value.
   `[workspace.metadata.open-radio.image-lints.clippy]` holds an image's code
   alone, without its tests: `disallowed_methods`, `disallowed_macros`,
-  `disallowed_types`, the panic lints (`unwrap_used`, `expect_used`, `panic`,
-  `unreachable`, `indexing_slicing`, `arithmetic_side_effects`), the casts
-  that lose a value. `cargo lint` runs both passes
-  ([tools/lint](../tools/lint/README.md)), and CI's chip step runs both for
-  the chip's target. Neither a host package nor a test says that the second
-  list is not its own.
+  `disallowed_types`, printing, floating point. `cargo lint` runs them
+  ([tools/lint](../tools/lint/README.md)), and CI's chip step runs all three
+  for the chip's target. No test says that the last two are not its own, and
+  no host package that the last is not.
 - The one `clippy.toml` (`one_clippy_configuration_serves_the_tree`) is the
   catalogue the bans read: direct `core::mem::{zeroed, transmute}` and their
   `std` counterparts and the methods only their home calls, each with its
@@ -42,15 +44,17 @@ it:
   module's compile-fail examples show the refusal).
   It also sets `suppress-restriction-lint-in-const = false`: a
   runtime-callable `const fn` is not a compile-time-only check.
-- A package of an image's code with sites left expects a lint at its crate
-  root, naming the step that removes them (code built only for the
+- A package with sites left expects a lint at its crate
+  root, naming the step that removes them, a host package that they are the
+  host line's (code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
   is expected at a banned method's own home, with its reason, or at a site of
   debt, naming its step; never at a crate root. Every attribute that silences
-  a lint in an image's code outside tests is listed in `SILENCED` (S8d) by
-  file and lint, with its reason; the list only shrinks. In the host's code
-  and in tests the compiler holds an attribute's reason and that it still
-  fires; a crate root silences nothing for its tests
+  a lint in an image's code outside tests, and in the host's a lint of the
+  second list, is listed in `SILENCED` (S8d) by
+  file and lint, with its reason; the list only shrinks. For the host's other
+  lints and in tests the compiler holds an attribute's reason and that it
+  still fires; a crate root silences nothing for its tests
   (`no_crate_root_silences_a_lint_in_silence_or_for_its_tests`). The PAC
   expects `fn_params_excessive_bools` at its root
   for good: the value form of a one-bit field (`assign_`,

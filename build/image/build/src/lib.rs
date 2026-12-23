@@ -15,6 +15,11 @@
 //! selection, where the chip's boot chain reads them ([`boot`]). A flash
 //! only writes a bundle's files (`ImageBundle::segments`).
 #![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

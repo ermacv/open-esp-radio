@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "`cargo lint`: Clippy's two passes, the rules of all code and the rules of an image's code"
+description = "`cargo lint`: Clippy over the three lists of lints: all code and all tests, all code without its tests, an image's code alone"
 
 [[bin]]
 name = "lint"

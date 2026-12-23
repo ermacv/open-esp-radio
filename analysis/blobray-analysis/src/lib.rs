@@ -1,6 +1,23 @@
 //! Blobray analyses over the function records of `oer-analysis-riscv-model`:
 //! register-access recognition and record navigation. No filesystem, project
 //! or ISA implementation.
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_possible_wrap,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

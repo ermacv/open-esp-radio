@@ -1,6 +1,23 @@
 //! `cargo registers`: the generated outputs of a chip's register model and
 //! the register checks. The builds render these outputs, and no file of the
 //! tree holds one: this prints them for a review.
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::cast_sign_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 
 use std::path::Path;

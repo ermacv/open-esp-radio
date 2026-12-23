@@ -13,6 +13,10 @@
 //! tests that write programs.
 //!
 //! Encodings: the unprivileged ISA, <https://docs.riscv.org/reference/isa/unpriv/>.
+#![expect(
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

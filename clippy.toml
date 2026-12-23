@@ -1,6 +1,6 @@
 # The one Clippy configuration of the tree (CLAUDE.md, Panic lints): Clippy
 # reads the nearest file and merges none. Which lint holds which code is said
-# by the two lists of the root `Cargo.toml`: the bans of methods, macros and
+# by the three lists of the root `Cargo.toml`: the bans of methods, macros and
 # types below are an image's; `await-holding-invalid-types` holds all code.
 # `clippy::large_futures` is a report until its own gate: CI's chip step
 # forces it to a warning (`-- --force-warn clippy::large_futures`) in every
@@ -433,8 +433,9 @@ disallowed-methods = [
     { path = "oer_portable_machine_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
-# The panic lints are an image's list, whose pass reads no test target; what
-# follows says the same to an editor or a run that gives the lints to both.
+# The panic lints are given to code without its tests, by a pass that reads no
+# test target; what follows says the same to an editor or a run that gives
+# them to both.
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true

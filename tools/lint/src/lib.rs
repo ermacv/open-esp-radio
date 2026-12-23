@@ -1,4 +1,4 @@
-//! The two passes as data: what `cargo metadata` says of the workspace,
+//! The passes as data: what `cargo metadata` says of the workspace,
 //! which of its packages are an image's code, and the arguments of each
 //! pass. The program `cargo lint` starts them; the layer tests read which
 //! code is an image's here.
@@ -33,13 +33,13 @@ pub fn image_code(path: &str) -> bool {
         && !model
 }
 
-/// Why the two passes cannot be planned.
+/// Why the passes cannot be planned.
 #[derive(Debug, Eq, PartialEq)]
 pub enum Refusal {
     /// `cargo metadata` printed what is not its JSON, or lacks this member.
     Metadata(&'static str),
-    /// The root manifest's image list gives a lint a level the second pass
-    /// does not raise it to.
+    /// A list of the root manifest gives a lint a level no pass raises it
+    /// to.
     Level { lint: String, level: String },
     /// No package of the workspace has this name.
     Package(String),
@@ -51,8 +51,8 @@ impl fmt::Display for Refusal {
             Self::Metadata(member) => write!(f, "cargo metadata: no {member}"),
             Self::Level { lint, level } => write!(
                 f,
-                "[workspace.metadata.open-radio.image-lints]: {lint} is \"{level}\", and the \
-                 list holds only \"deny\""
+                "[workspace.metadata.open-radio]: {lint} is \"{level}\", and the lists hold \
+                 only \"deny\""
             ),
             Self::Package(name) => write!(f, "no package {name} in the workspace"),
         }
@@ -61,14 +61,16 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The workspace as the two passes read it.
+/// The workspace as the passes read it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Workspace {
     /// Each package's name with its directory relative to the root, by
     /// name.
     packages: Vec<(String, String)>,
-    /// An image's lints, each with its tool (`clippy::unwrap_used`), by
-    /// name.
+    /// The lints of all code without its tests, each with its tool
+    /// (`clippy::unwrap_used`), by name.
+    code_lints: Vec<String>,
+    /// The lints of an image's code alone, the same way.
     image_lints: Vec<String>,
 }
 
@@ -104,16 +106,24 @@ pub fn workspace(metadata: &[u8]) -> Result<Workspace, Refusal> {
         packages.push((name.to_owned(), directory.trim_matches('/').to_owned()));
     }
     packages.sort();
+    Ok(Workspace {
+        packages,
+        code_lints: listed(&metadata, "code-lints")?,
+        image_lints: listed(&metadata, "image-lints")?,
+    })
+}
+
+/// The lints of the list `list` of the root manifest, each with its tool, by
+/// name.
+fn listed(metadata: &serde_json::Value, list: &'static str) -> Result<Vec<String>, Refusal> {
     let tools = metadata
-        .pointer("/metadata/open-radio/image-lints")
+        .pointer("/metadata/open-radio")
+        .and_then(|lists| lists.get(list))
         .and_then(serde_json::Value::as_object)
-        .ok_or(Refusal::Metadata("metadata.open-radio.image-lints"))?;
-    let mut image_lints = Vec::new();
+        .ok_or(Refusal::Metadata(list))?;
+    let mut found = Vec::new();
     for (tool, lints) in tools {
-        for (lint, level) in lints
-            .as_object()
-            .ok_or(Refusal::Metadata("table of an image's lints"))?
-        {
+        for (lint, level) in lints.as_object().ok_or(Refusal::Metadata(list))? {
             let lint = format!("{tool}::{lint}");
             if level.as_str() != Some("deny") {
                 return Err(Refusal::Level {
@@ -123,14 +133,18 @@ pub fn workspace(metadata: &[u8]) -> Result<Workspace, Refusal> {
                         .map_or_else(|| level.to_string(), str::to_owned),
                 });
             }
-            image_lints.push(lint);
+            found.push(lint);
         }
     }
-    image_lints.sort();
-    Ok(Workspace {
-        packages,
-        image_lints,
-    })
+    found.sort();
+    Ok(found)
+}
+
+/// `lints` as Clippy's arguments: each denied.
+fn denied(lints: &[String]) -> impl Iterator<Item = String> {
+    lints
+        .iter()
+        .flat_map(|lint| [String::from("-D"), lint.clone()])
 }
 
 impl Workspace {
@@ -142,29 +156,45 @@ impl Workspace {
             .map(|(name, _)| name.as_str())
     }
 
-    /// What the second pass gives Clippy after `--`: each of an image's
-    /// lints, denied.
+    /// What an image's code is given after `--`: the lints of all code
+    /// without its tests and those of an image's alone, each denied.
     pub fn image_flags(&self) -> Vec<String> {
-        self.image_lints
-            .iter()
-            .flat_map(|lint| [String::from("-D"), lint.clone()])
+        denied(&self.code_lints)
+            .chain(denied(&self.image_lints))
             .collect()
     }
 }
 
-/// Cargo's arguments for the two passes.
+/// Cargo's arguments for each pass. A package is in two: the first, and
+/// one of the others.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Passes {
     /// The rules of all code and of all tests, over every target of the
     /// packages named.
     pub common: Vec<String>,
-    /// The rules of an image's code, over the code alone of those of the
-    /// packages named that are an image's; none where none of them is.
+    /// The rules of code without its tests, over the packages named that are
+    /// not an image's; none where none of them is.
+    pub code: Option<Vec<String>>,
+    /// The same rules and an image's own, over the packages named that are an
+    /// image's; none where none of them is.
     pub image: Option<Vec<String>>,
 }
 
-/// The two passes over the packages `named`, or over the whole workspace
-/// where none is named. Neither denies warnings itself: `[workspace.lints]`
+/// The pass that gives `flags` to the code alone of `packages`.
+fn over_code(packages: &[&str], flags: impl Iterator<Item = String>) -> Option<Vec<String>> {
+    (!packages.is_empty()).then(|| {
+        ["clippy", "--no-deps"]
+            .into_iter()
+            .chain(packages.iter().flat_map(|name| ["-p", *name]))
+            .chain(["--"])
+            .map(str::to_owned)
+            .chain(flags)
+            .collect()
+    })
+}
+
+/// The passes over the packages `named`, or over the whole workspace
+/// where none is named. None denies warnings itself: `[workspace.lints]`
 /// does, in every package.
 ///
 /// # Errors
@@ -172,32 +202,31 @@ pub struct Passes {
 /// [`Refusal::Package`] for a name the workspace does not have.
 pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal> {
     let mut common = vec![String::from("clippy"), String::from("--all-targets")];
-    let mut image = vec![String::from("clippy"), String::from("--no-deps")];
-    let mut any = false;
+    let mut chosen = Vec::new();
     for name in named {
-        let (_, path) = workspace
+        let package = workspace
             .packages
             .iter()
             .find(|(package, _)| package == name)
             .ok_or_else(|| Refusal::Package(name.clone()))?;
         common.extend([String::from("-p"), name.clone()]);
-        if image_code(path) {
-            image.extend([String::from("-p"), name.clone()]);
-            any = true;
-        }
+        chosen.push(package);
     }
     if named.is_empty() {
         common.push(String::from("--workspace"));
-        for name in workspace.image_packages() {
-            image.extend([String::from("-p"), name.to_owned()]);
-            any = true;
-        }
+        chosen.extend(&workspace.packages);
     }
-    image.push(String::from("--"));
-    image.extend(workspace.image_flags());
+    let of = |images: bool| -> Vec<&str> {
+        chosen
+            .iter()
+            .filter(|(_, path)| image_code(path) == images)
+            .map(|(name, _)| name.as_str())
+            .collect()
+    };
     Ok(Passes {
         common,
-        image: any.then_some(image),
+        code: over_code(&of(false), denied(&workspace.code_lints)),
+        image: over_code(&of(true), workspace.image_flags().into_iter()),
     })
 }
 
@@ -213,15 +242,11 @@ mod tests {
             { "name": "oer", "manifest_path": "/r/oer/Cargo.toml" },
             { "name": "oer-ip-espressif-ecc-model", "manifest_path": "/r/ip/espressif/ecc/model/Cargo.toml" }
         ],
-        "metadata": { "open-radio": { "image-lints": { "clippy": {
-            "unwrap_used": "deny",
-            "panic": "deny"
-        } } } }
+        "metadata": { "open-radio": {
+            "code-lints": { "clippy": { "unwrap_used": "deny", "panic": "deny" } },
+            "image-lints": { "clippy": { "exit": "deny" } }
+        } }
     }"#;
-
-    fn words(words: &[&str]) -> Vec<String> {
-        words.iter().map(|word| (*word).to_owned()).collect()
-    }
 
     #[test]
     fn an_images_code_is_what_an_image_is_built_of() {
@@ -257,54 +282,52 @@ mod tests {
         }
     }
 
+    /// The two packages of the metadata that are not an image's code.
+    const CODE: &str = "clippy --no-deps -p oer-ip-espressif-ecc-model -p oer-tools-fw -- \
+                        -D clippy::panic -D clippy::unwrap_used";
+    const IMAGE: &str = "clippy --no-deps -p oer -p oer-portable-values-bounded -- \
+                         -D clippy::panic -D clippy::unwrap_used -D clippy::exit";
+
+    fn split(line: &str) -> Vec<String> {
+        line.split_whitespace().map(str::to_owned).collect()
+    }
+
     #[test]
-    fn the_whole_workspace_is_both_passes_and_the_second_names_an_images_packages() {
+    fn the_whole_workspace_is_one_pass_and_each_package_one_more_by_its_kind() {
         let workspace = workspace(METADATA.as_bytes()).expect("the metadata");
         assert_eq!(
             passes(&workspace, &[]),
             Ok(Passes {
-                common: words(&["clippy", "--all-targets", "--workspace",]),
-                image: Some(words(&[
-                    "clippy",
-                    "--no-deps",
-                    "-p",
-                    "oer",
-                    "-p",
-                    "oer-portable-values-bounded",
-                    "--",
-                    "-D",
-                    "clippy::panic",
-                    "-D",
-                    "clippy::unwrap_used",
-                ])),
+                common: split("clippy --all-targets --workspace"),
+                code: Some(split(CODE)),
+                image: Some(split(IMAGE)),
             })
         );
     }
 
     #[test]
-    fn a_named_package_is_in_the_second_pass_only_where_it_is_an_images_code() {
+    fn a_named_package_is_in_the_first_pass_and_in_the_one_of_its_kind() {
         let workspace = workspace(METADATA.as_bytes()).expect("the metadata");
-        let host = passes(
-            &workspace,
-            &words(&["oer-tools-fw", "oer-ip-espressif-ecc-model"]),
-        )
-        .expect("two host packages");
         assert_eq!(
-            host.common,
-            words(&[
-                "clippy",
-                "--all-targets",
-                "-p",
-                "oer-tools-fw",
-                "-p",
-                "oer-ip-espressif-ecc-model",
-            ])
+            passes(&workspace, &split("oer-tools-fw")),
+            Ok(Passes {
+                common: split("clippy --all-targets -p oer-tools-fw"),
+                code: Some(split(
+                    "clippy --no-deps -p oer-tools-fw -- -D clippy::panic -D clippy::unwrap_used"
+                )),
+                image: None,
+            })
         );
-        assert_eq!(host.image, None);
-        let both = passes(&workspace, &words(&["oer-tools-fw", "oer"])).expect("one of each");
         assert_eq!(
-            both.image.as_deref().and_then(|image| image.get(..4)),
-            Some(words(&["clippy", "--no-deps", "-p", "oer"]).as_slice())
+            passes(&workspace, &split("oer")),
+            Ok(Passes {
+                common: split("clippy --all-targets -p oer"),
+                code: None,
+                image: Some(split(
+                    "clippy --no-deps -p oer -- \
+                     -D clippy::panic -D clippy::unwrap_used -D clippy::exit"
+                )),
+            })
         );
     }
 
@@ -312,7 +335,7 @@ mod tests {
     fn a_name_the_workspace_lacks_and_a_level_the_list_does_not_hold_are_refused() {
         let workspace_ = workspace(METADATA.as_bytes()).expect("the metadata");
         assert_eq!(
-            passes(&workspace_, &words(&["oer-nothing"])),
+            passes(&workspace_, &split("oer-nothing")),
             Err(Refusal::Package(String::from("oer-nothing")))
         );
         let warned = METADATA.replace(r#""panic": "deny""#, r#""panic": "warn""#);
@@ -323,11 +346,12 @@ mod tests {
                 level: String::from("warn"),
             })
         );
-        let without = METADATA.replace("image-lints", "other");
-        assert_eq!(
-            workspace(without.as_bytes()),
-            Err(Refusal::Metadata("metadata.open-radio.image-lints"))
-        );
+        for list in ["code-lints", "image-lints"] {
+            assert_eq!(
+                workspace(METADATA.replace(list, "other").as_bytes()),
+                Err(Refusal::Metadata(list))
+            );
+        }
         assert_eq!(workspace(b"{"), Err(Refusal::Metadata("JSON")));
     }
 }

@@ -1,4 +1,9 @@
 //! A workspace compiler wrapper. Reporting never changes the compiler verdict.
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 

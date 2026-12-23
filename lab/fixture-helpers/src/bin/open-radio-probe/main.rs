@@ -2,6 +2,15 @@
 //! packet socket needs `CAP_NET_RAW`: it runs through the `linux-net`
 //! launcher (`lab/linux-net/README.md`).
 #![expect(
+    clippy::cast_possible_truncation,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::expect_used,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

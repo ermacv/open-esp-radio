@@ -1,3 +1,15 @@
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "the port type and the conformance suite"
+)]
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::panic,
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "the suite's checks are assertions over a test's port"
+)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

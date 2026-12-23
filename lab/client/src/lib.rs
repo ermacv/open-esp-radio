@@ -6,6 +6,10 @@
 //! through this crate and those records alone; the service's scheduler and
 //! drivers stay out of their builds.
 #![expect(
+    clippy::arithmetic_side_effects,
+    reason = "host tool: the ban covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

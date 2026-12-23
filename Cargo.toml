@@ -519,8 +519,9 @@ trivial_numeric_casts = "deny"
 
 [workspace.lints.clippy]
 # The rules of all code and of all tests: the host's, an image's and every
-# test's. What holds an image's code alone is the second list, below; a
-# source says neither. `cargo lint` runs both (tools/lint).
+# test's. What holds code without its tests, and an image's code alone, are
+# the two lists below; a lint is in one of the three. `cargo lint` runs them
+# (tools/lint).
 # A mutable call inside `debug_assert!` disappears from optimized firmware.
 # Driver protocol state must advance identically in debug and release builds.
 debug_assert_with_mut_call = "deny"
@@ -591,21 +592,21 @@ await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 # Execution: no wait in a critical section (`clippy.toml` names its guards).
 await_holding_invalid_type = "deny"
-# The bans of `clippy.toml` are an image's (the second list): Clippy has
+# The bans of `clippy.toml` are an image's (the third list): Clippy has
 # them on by itself, so this list switches them off for the host's code and
 # for tests.
 disallowed_macros = "allow"
 disallowed_methods = "allow"
 disallowed_types = "allow"
 
-# The rules of an image's code alone: the second pass of `cargo lint` denies
-# them (`cargo clippy --no-deps -p <the image's packages> -- -D clippy::<lint>
-# …`, without the test targets) for the packages an image is built of, and
-# CI's chip step does for the chip's target. The host's code and every test
-# are outside them, and no source says so: Clippy has no "but not in tests"
-# for most of them. A package of an image's code with sites left expects a
-# lint at its crate root, naming the step that removes them.
-[workspace.metadata.open-radio.image-lints.clippy]
+# The rules of all code without its tests: the host's and an image's. Clippy
+# has no "but not in tests" for most of them, so `cargo lint` gives them to a
+# pass of their own that reads no test target
+# (`cargo clippy --no-deps -p <packages> -- -D clippy::<lint> …`), and no test
+# says that they are not its own. A package with sites left expects a lint at
+# its crate root, naming the step that removes them; a host tool, that they
+# are the host line's.
+[workspace.metadata.open-radio.code-lints.clippy]
 # Runtime code has no panic (CLAUDE.md, "Panic lints").
 unwrap_used = "deny"
 expect_used = "deny"
@@ -621,10 +622,22 @@ string_slice = "deny"
 # and does not panic.
 unwrap_in_result = "deny"
 panic_in_result_fn = "deny"
+# A cast that drops bits, a sign or wraps loses a value in silence:
+# `try_from` with the refusal handled, or a type whose range makes the
+# conversion lossless (tasks/312).
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+
+# The rules of an image's code alone, without its tests: `cargo lint` gives
+# them, with the list above, to the packages an image is built of, and CI's
+# chip step does for the chip's target. A package with sites left expects a
+# lint at its crate root, naming the step that removes them.
+[workspace.metadata.open-radio.image-lints.clippy]
 # `clippy.toml` lists the assertion macros, the methods that panic or read
 # past a bound and those only their home calls, and the types an image's
-# code does not name: `ManuallyDrop` (a guard is never forgotten), `RefCell`
-# (one owner) and the hashed containers. A site the rules allow expects the
+# code does not name: `ManuallyDrop` (a guard is never forgotten) and
+# `RefCell` (one owner). A site the rules allow expects the
 # lint with its reason at the method's or the type's own home.
 disallowed_macros = "deny"
 disallowed_methods = "deny"
@@ -638,12 +651,6 @@ print_stderr = "deny"
 # turns an integer into a float that cannot hold it.
 float_arithmetic = "deny"
 cast_precision_loss = "deny"
-# A cast that drops bits, a sign or wraps loses a value in silence:
-# `try_from` with the refusal handled, or a type whose range makes the
-# conversion lossless (tasks/312).
-cast_possible_truncation = "deny"
-cast_sign_loss = "deny"
-cast_possible_wrap = "deny"
 # State stays in its place: an argument of a `Copy` type larger than 256 bytes
 # crosses by reference.
 large_types_passed_by_value = "deny"
