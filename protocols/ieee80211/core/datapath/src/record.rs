@@ -591,7 +591,9 @@ where
         };
         let cost = match &sent {
             Sent::Single { plan, outcome } => single_cost(plan, tally.psdu.octets(), outcome),
-            Sent::Aggregate { outcome, .. } => aggregate_cost(tally.psdu.octets(), outcome),
+            Sent::Aggregate { plan, outcome } => {
+                aggregate_cost(plan.protection, tally.psdu.octets(), outcome)
+            }
         };
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;

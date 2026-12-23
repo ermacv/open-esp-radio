@@ -643,6 +643,12 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         self.bss = bss;
     }
 
+    /// The radio stopped, every link ended: each access category's window is as before the
+    /// first run, at its ECWmin (IEEE Std 802.11-2020, 10.23.2.2).
+    pub(crate) fn rest(&mut self) {
+        self.windows = ByCategory::from_fn(|category| self.bss.edca.least(category));
+    }
+
     /// `peer`, when it is linked.
     pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<L, X>> {
         match peer.index().entry(&self.peers) {
@@ -918,6 +924,15 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         }
     }
 
+    /// The oldest frame of `queue`, of the number `sequence`, was withdrawn while its link
+    /// goes on, none of the queue on the air: the window moves past it, and a BlockAckReq to
+    /// its new head is owed.
+    pub(crate) fn gave_up(&mut self, queue: QueueOf<I, COUNT>, sequence: SequenceNumber) {
+        if let Some(linked) = self.linked_mut(queue.peer()) {
+            linked.passed(queue.tid(), sequence.wrapping_add(1));
+        }
+    }
+
     /// A frame of `queue` that was transmitted went home unsent again, the
     /// port holding nothing of it: the window moves past it to the TID's
     /// next number, and a BlockAckReq to that head is owed.
@@ -1162,9 +1177,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
             Published::Busy => return Attempt::Busy,
             Published::Lost(record) => {
                 report(events, || DataEvent::DataLost(DataLoss::BufferLost));
-                if let Some(linked) = self.linked_mut(queue.peer()) {
-                    linked.passed(queue.tid(), record.sequence.wrapping_add(1));
-                }
+                self.gave_up(queue, record.sequence);
                 return Attempt::Dropped;
             }
             Published::Nothing => {}
@@ -1179,9 +1192,7 @@ impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
         // the one after it is the oldest the window can still wait for.
         if port.withdraw(queue.id()).is_some() {
             report(events, || DataEvent::DataLost(loss));
-            if let Some(linked) = self.linked_mut(queue.peer()) {
-                linked.passed(queue.tid(), sequence.wrapping_add(1));
-            }
+            self.gave_up(queue, sequence);
         }
         Attempt::Dropped
     }
