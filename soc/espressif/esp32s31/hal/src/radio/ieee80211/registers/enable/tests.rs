@@ -20,8 +20,7 @@ fn same(operation: fn(&mut Registers<'_>), expected: fn(&mut Registers<'_>)) {
     for fill in [0, u32::MAX] {
         let over = |log: &mut Log, run: fn(&mut Registers<'_>)| {
             let memories = RadioMemories::new(log, fill);
-            with_mac(&*log, memories, |registers| run(registers))
-                .expect("each memory holds its block's window");
+            with_mac(&*log, memories, run).expect("each memory holds its block's window");
         };
         let parted = compare_runs(
             || AsWritten,
