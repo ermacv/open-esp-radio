@@ -182,9 +182,9 @@ is gone both fail, so every list only shrinks:
 - the rules' lists, each counted by file (or by variant) over production
   code, each entry with what removes it, which a package that removes one
   corrects (`t8c_print`, ignored, prints them from the tree):
-  - `CLAIMS`: places claimed at run time in the entry
-    (`try_take`, `try_init`, `try_uninit`, an option's `take()` answered by
-    a refusal);
+  - `CLAIMS`: what is handed out once and asked for at run time, in `soc/` and
+    the probes (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
+    refusal, a cell's `set(…)` or `install(…)` answered by one);
   - `ERROR_STATES`: error types with a variant that names the caller's
     state (`Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
     `Open`, `Active`);
@@ -192,13 +192,16 @@ is gone both fail, so every list only shrinks:
     `…Poll`, `…Collected`, `…Selection`) with a failure among their
     variants;
   - `DROPPED_RESULTS`: a statement `.ok();`, an `unwrap_or_default()`, an
-    `unwrap_or_else(|_| …)`;
+    `unwrap_or_else(|_| …)`, a refusal let go in an arm (`Err(_) => {}`), in a
+    pattern (`let (Ok(()) | Err(_)) = …;`) or by
+    `if let Err(refused) = … { drop(refused) }`;
   - `NAMED_DISCARDS`: a value bound to one name that begins with `_`
     (`let _name = …;`), unless its initializer ends in `?`. An entry is a
     file and a name with their count, so a rename is a new entry. A binding
     that is correct says what it holds;
   - `KEPT_OUT`: `ManuallyDrop`, `mem::forget`, `Box::leak`, and names
-    `Poison…`, `Quarantin…`, `ResetRequired…`, `Unfinished…`;
+    `Poison…`, `Quarantin…`, `ResetRequired…`, `Unfinished…`. It knows words: a
+    quarantine by meaning has none of them and is found by reading;
   - `COMPATIBILITY`: `#[serde(default)]`, `#[serde(alias)]`,
     `#[deprecated]`, a renamed re-export `pub use … as …`;
   - `RAW_BYTES`: byte conversions (`from_le_bytes`, `from_be_bytes`,
@@ -213,8 +216,9 @@ is gone both fail, so every list only shrinks:
   The packages outside the Wi-Fi path not yet clean, by the list
   `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
   cleans it, expect the lints at their crate root with that step as the
-  reason; the list only shrinks, each package emptied by the step of the
-  plan that writes its code last.
+  reason; the list only shrinks, each package emptied by the step that
+  writes its code last, and a row whose root expects neither lint fails
+  (`every_deferred_package_still_expects_a_bool_lint`).
   The PAC alone, whose generated value forms of a one-bit field
   (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) take the
   bit's value as a `bool` (a literal has the pair without an argument),
@@ -238,7 +242,8 @@ is gone both fail, so every list only shrinks:
     without being it, by `file::function` with their number;
   - `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
     inserts into, assigns or borrows `&mut` (`file::Struct.field`, the
-    field found by its name in the crate).
+    field found by its name in the crate); over all of `soc/` and the probes
+    too.
 
 - `EXTERNAL_ASYNC_CRATES`: empty.
 
@@ -333,6 +338,10 @@ which no longer exist and have no current coordinates.
 Each value has `owner` (the owning package's repository path)
 and nonempty `classes` (the spellings in the architecture's
 [fatal/reset contract](../../../docs/architecture.md#fatal-decisions-and-reset)).
+A site that admits a class our own software causes says in `leaves` at which
+step it goes, a name of the file's `[steps]`; one that admits any other says in
+`stays` why it does not, a name of its `[stays]`; a site of both says both, and
+a name nobody uses fails.
 A shared dispatch mechanism can accept several classes. An entry containing
 `hardware-impossible` references a bounded `HW_PANIC_SOURCE:` statement in
 `[proofs]`; the checker validates the reference, not the hardware
@@ -362,8 +371,8 @@ Site kinds cover:
 - `terminal-reference`: references to fatal/reset APIs and named PHY
   reporters, including generic callback values and simple import aliases;
   qualified `fatal::reset`, fault reporters and panic dispatch are included.
-- `reset-method`: every image `.reset()` call, including executor failure
-  reporters. `[nonterminal]` can contain reviewed parser/frame
+- `reset-method`: every `.reset()` call of an image and of the platform's
+  packages, including executor failure reporters. `[nonterminal]` can contain reviewed parser/frame
   resets which return normally; these use the same stable key format, each
   needs a reason and must still exist.
 - `reset-trigger`: HAL system-reset requests and the typed PAC reset strobe

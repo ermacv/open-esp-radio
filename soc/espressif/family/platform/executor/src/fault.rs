@@ -133,13 +133,19 @@ impl Fault {
 /// `P` is the platform whose fatal path [`Failure::reset`] takes.
 pub struct Failure<P, T> {
     pub fault: Fault,
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept owners: the start of every program without a radio removes them"
+    )]
     owners: core::mem::ManuallyDrop<T>,
     platform: PhantomData<fn() -> P>,
 }
 
 impl<P, T> Failure<P, T> {
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept owners: the start of every program without a radio removes them"
+    )]
     pub(crate) fn new(fault: Fault, owners: T) -> Self {
         Self {
             fault,
@@ -148,7 +154,10 @@ impl<P, T> Failure<P, T> {
         }
     }
 
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept owners: the start of every program without a radio removes them"
+    )]
     pub(crate) fn map_owners<U>(self, map: impl FnOnce(T) -> U) -> Failure<P, U> {
         Failure::new(
             self.fault,

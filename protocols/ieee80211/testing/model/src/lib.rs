@@ -1,6 +1,6 @@
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "the port type and the conformance suite"
+    reason = "the port over the MAC's unit"
 )]
 #![no_std]
 #![forbid(unsafe_code)]

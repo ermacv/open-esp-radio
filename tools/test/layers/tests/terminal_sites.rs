@@ -46,6 +46,17 @@ const REASON_DECODERS: &[(&str, &str)] = &[(
     "report_fault",
 )];
 
+/// The classes our own software causes: a site that admits one leaves at a step
+/// (`leaves`, a name of `[steps]`). Of the others a site says why it stays
+/// (`stays`, a name of `[stays]`).
+const SOFTWARE: &[&str] = &[
+    "software-invariant",
+    "configuration-boot",
+    "exhaustion",
+    "cancellation",
+    "rust-panic",
+];
+
 type Sites = BTreeSet<String>;
 type ScannedSites = BTreeMap<String, Location>;
 
@@ -560,7 +571,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_expr_method_call(&mut self, expr: &'ast syn::ExprMethodCall) {
-        if image_file(self.file) && expr.method == "reset" {
+        if expr.method == "reset" && (image_file(self.file) || platform_file(self.file)) {
             self.add(expr.method.span(), "reset-method", &expr.method);
         }
         if ["request_system_reset", "trigger_sys_ctrl_sys_sw_rst"]
@@ -692,6 +703,22 @@ fn image_file(path: &str) -> bool {
         || path.starts_with("soc/espressif/esp32s31/bootstrap/")
 }
 
+/// The packages below the images that end the chip on their behalf.
+const PLATFORM: [&str; 6] = [
+    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/composition",
+    "soc/espressif/family/platform/runtime",
+    "soc/espressif/family/platform/bootstrap",
+    "soc/espressif/family/platform/executor",
+    "soc/espressif/esp32s31/entry",
+];
+
+/// Whether `path` is of the platform ([`PLATFORM`]).
+fn platform_file(path: &str) -> bool {
+    path.split_once("/src/")
+        .is_some_and(|(home, _)| PLATFORM.contains(&home))
+}
+
 /// The terminal sites of the tree `fs` holds below `root`.
 fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
     let root = fs.canonicalize(root).expect("source root");
@@ -803,6 +830,7 @@ fn registry(text: &str) -> Result<Sites, String> {
         .and_then(toml::Value::as_table)
         .ok_or("missing sites table")?;
     let mut sites = Sites::new();
+    let mut used = BTreeSet::new();
     for (id, value) in entries {
         let entry = value.as_table().ok_or("site must be a table")?;
         let owner = entry
@@ -841,7 +869,52 @@ fn registry(text: &str) -> Result<Sites, String> {
                 "{id}: hardware impossibility needs a bounded {PROOF_MARKER} proof"
             ));
         }
+        let software = |class: &&toml::Value| {
+            class
+                .as_str()
+                .is_some_and(|class| SOFTWARE.contains(&class))
+        };
+        for (field, table, needed) in [
+            (
+                "leaves",
+                "steps",
+                classes.iter().any(|class| software(&class)),
+            ),
+            (
+                "stays",
+                "stays",
+                !classes.iter().all(|class| software(&class)),
+            ),
+        ] {
+            let named = entry.get(field).map(|value| {
+                value.as_str().filter(|name| {
+                    document
+                        .get(table)
+                        .and_then(|names| names.get(name))
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|text| !text.trim().is_empty())
+                })
+            });
+            match (needed, named) {
+                (true, Some(Some(name))) => {
+                    used.insert((table, name.to_owned()));
+                }
+                (false, None) => {}
+                (true, _) => return Err(format!("{id}: `{field}` names no row of [{table}]")),
+                (false, Some(_)) => {
+                    return Err(format!("{id}: `{field}` answers for no class of the site"));
+                }
+            }
+        }
         sites.insert(id.clone());
+    }
+    for table in ["steps", "stays"] {
+        let names = document.get(table).and_then(toml::Value::as_table);
+        for name in names.into_iter().flat_map(toml::Table::keys) {
+            if !used.contains(&(table, name.clone())) {
+                return Err(format!("[{table}] {name}: no site names it"));
+            }
+        }
     }
     if let Some(nonterminal) = document.get("nonterminal").and_then(toml::Value::as_table) {
         for (id, reason) in nonterminal {
@@ -863,21 +936,7 @@ fn registry(text: &str) -> Result<Sites, String> {
 fn admitted_owner(id: &str) -> Option<&str> {
     let (file, _) = id.split_once(':')?;
     let (home, _) = file.split_once("/src/")?;
-    if [
-        "soc/espressif/esp32s31/hal",
-        "soc/espressif/esp32s31/composition",
-        "soc/espressif/family/platform/runtime",
-        "soc/espressif/family/platform/bootstrap",
-        "soc/espressif/family/platform/executor",
-        "soc/espressif/esp32s31/entry",
-    ]
-    .contains(&home)
-        || image_file(home)
-    {
-        Some(home)
-    } else {
-        None
-    }
+    (PLATFORM.contains(&home) || image_file(home)).then_some(home)
 }
 
 fn differences(actual: &ScannedSites, recorded: &Sites) -> Vec<String> {
@@ -1095,7 +1154,60 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
     ] {
         assert!(registry(&format!("version = 1\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {metadata}\n")).is_err());
     }
-    assert!(registry("version = 1\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = { owner = 'hil/probes/esp32s31-boot-smoke', classes = ['rust-panic'] }\n").is_ok());
+}
+
+/// A site says of its software's causes at which step it leaves, and of the
+/// hardware's why it stays.
+#[test]
+fn a_site_says_its_step_and_why_it_stays() {
+    let read = |tables: &str, classes: &str, says: &str| {
+        registry(&format!(
+            "version = 1\n{tables}\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {{ owner = 'hil/probes/esp32s31-boot-smoke', classes = [{classes}]{says} }}\n"
+        ))
+        .map(|_| ())
+    };
+    let (step, stay) = (
+        "[steps]\none = 'the step'",
+        "[stays]\nhardware = 'its cause'",
+    );
+    let both = format!("{step}\n{stay}");
+    let software = "'rust-panic'";
+    let hardware = "'cpu-exception'";
+    let mixed = "'rust-panic', 'cpu-exception'";
+    assert_eq!(read(step, software, ", leaves = 'one'"), Ok(()));
+    assert_eq!(read(stay, hardware, ", stays = 'hardware'"), Ok(()));
+    let says = ", leaves = 'one', stays = 'hardware'";
+    assert_eq!(read(&both, mixed, says), Ok(()));
+    for (tables, classes, says, why) in [
+        (step, software, "", "`leaves` names no row of [steps]"),
+        (
+            step,
+            software,
+            ", leaves = 'two'",
+            "`leaves` names no row of [steps]",
+        ),
+        (
+            step,
+            mixed,
+            ", leaves = 'one'",
+            "`stays` names no row of [stays]",
+        ),
+        (
+            &both,
+            software,
+            says,
+            "`stays` answers for no class of the site",
+        ),
+        (
+            &both,
+            software,
+            ", leaves = 'one'",
+            "[stays] hardware: no site names it",
+        ),
+    ] {
+        let error = read(tables, classes, says).expect_err(says);
+        assert!(error.contains(why), "{error}");
+    }
 }
 
 #[test]

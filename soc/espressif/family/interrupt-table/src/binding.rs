@@ -24,9 +24,15 @@ impl BindFault {
 /// image resets without dropping its router or interrupted task owners.
 pub struct Quarantined<E: Entry> {
     pub fault: BindFault,
-    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept binding: the start of every program without a radio removes it"
+    )]
     _token: core::mem::ManuallyDrop<E>,
-    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept binding: the start of every program without a radio removes it"
+    )]
     _part: core::mem::ManuallyDrop<E::Part>,
 }
 
@@ -37,7 +43,10 @@ impl<E: Entry> core::fmt::Debug for Quarantined<E> {
 }
 
 impl<E: Entry> Quarantined<E> {
-    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "kept binding: the start of every program without a radio removes it"
+    )]
     pub(crate) fn new(fault: BindFault, token: E, part: E::Part) -> Self {
         Self {
             fault,

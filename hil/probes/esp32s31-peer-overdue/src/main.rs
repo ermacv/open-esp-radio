@@ -1,19 +1,13 @@
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::cast_possible_truncation, reason = "hart 1")
 )]
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![forbid(unsafe_code)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::arithmetic_side_effects,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::arithmetic_side_effects, reason = "hart 1")
 )]
 
 //! The negative check of watched peer requests on hardware. The boot hart's

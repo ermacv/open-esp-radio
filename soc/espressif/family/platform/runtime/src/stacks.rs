@@ -275,7 +275,7 @@ pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
 #[cfg(target_arch = "riscv32")]
 #[expect(
     clippy::disallowed_macros,
-    reason = "the platform's step removes it: the sampler's two run-time assertions"
+    reason = "the exception path as one module removes it: the sampler's two run-time assertions"
 )]
 pub fn current_hart_interrupt_stack_free_bytes() -> usize {
     let hart = oer_portable_machine_riscv::hart_id();

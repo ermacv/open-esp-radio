@@ -1,7 +1,7 @@
 #![expect(
     clippy::fn_params_excessive_bools,
     clippy::struct_excessive_bools,
-    reason = "the rows no step rewrites"
+    reason = "each block as a unit"
 )]
 //! Espressif PMU light sleep over a chip's typed register traits.
 //!

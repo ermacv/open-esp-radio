@@ -47,7 +47,10 @@ macro_rules! interrupt_table {
 /// interrupted owner held, through the image's platform `P`. No owner
 /// recovery or retry is issued.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-#[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+#[expect(
+    clippy::disallowed_types,
+    reason = "kept binding: the start of every program without a radio removes it"
+)]
 pub fn reset_binding<
     P: oer_soc_espressif_family_contracts_platform::Platform,
     E: oer_soc_espressif_family_interrupt_table::Entry,

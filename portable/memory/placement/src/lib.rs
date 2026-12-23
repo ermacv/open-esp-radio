@@ -1,5 +1,5 @@
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "transmit")]
+#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 
 //! Where a value lies and who may enter it there.
 //!

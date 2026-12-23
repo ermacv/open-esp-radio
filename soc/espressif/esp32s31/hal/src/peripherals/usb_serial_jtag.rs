@@ -93,7 +93,7 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 /// CPU, rounded up.
 #[expect(
     clippy::disallowed_methods,
-    reason = "R2 (tasks/323) removes it: the divisor is a constant, in a const item"
+    reason = "the small peripherals as units remove it: the divisor is a constant, in a const item"
 )]
 pub const EARLY_PATIENCE: Patience = const {
     let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU.get() as u64).div_ceil(MICROS_PER_SECOND);
@@ -114,7 +114,7 @@ pub const EARLY_PATIENCE: Patience = const {
 /// deadline.
 #[expect(
     clippy::disallowed_methods,
-    reason = "R2 (tasks/323) removes it: the divisor is a constant, in a const item"
+    reason = "the small peripherals as units remove it: the divisor is a constant, in a const item"
 )]
 pub const EARLY_RECORD_LONGEST: Duration = Duration::from_micros(
     (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_CPU.get() as u64),
