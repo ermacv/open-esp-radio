@@ -23,8 +23,8 @@ The crate has no operation of its own.
   constant of its range.
 - **The interrupts.** `registers::Outputs` asks the instance for the source of
   each output; `InterruptEvents` serves `PRIMARY`. A bank divides by kind of
-  access: its enable is its owner's, its raw, status and clear words are one
-  shared division. The second bank serves no output: its source is not known.
+  access: its enable and raw words are its owner's, which zeroes the raw one; its
+  status and clear words are one shared division that reads the raw. The second bank serves no output: its source is not known.
 - **The clocks and the reset**, bound by role in the chip's register model.
 - **The owners.** The chip's policy names a division for each part it gives an
   owner.

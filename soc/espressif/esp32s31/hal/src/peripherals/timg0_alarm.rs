@@ -116,7 +116,14 @@ pub struct Timg0AlarmProgram<P: Placement = TimerPlacement>(Program<P>);
 
 /// The group's RAW, ST and CLR words, of which it strobes T0's CLR alone.
 /// This affine owner stays in the handler for the image's lifetime; it cannot
-/// program or enable.
+/// program or enable, nor clear another timer's:
+///
+/// ```compile_fail,E0599
+/// use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::Timg0AlarmInterrupt;
+/// fn clear(interrupt: &mut Timg0AlarmInterrupt) {
+///     interrupt.trigger_int_clr_timers_t1_int_clr();
+/// }
+/// ```
 #[must_use = "the interrupt table retains this owner for the image's lifetime"]
 pub struct Timg0AlarmInterrupt<P: Placement = TimerPlacement>(InterruptEvents<P>);
 

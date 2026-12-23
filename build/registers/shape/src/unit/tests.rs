@@ -350,6 +350,30 @@ fn a_shared_division_is_reached_through_a_shared_borrow() {
     assert!(!rust.contains("FirstInterruptWords {\ntype Sharing"));
 }
 
+/// The handlers of several outputs reach one shared bank, which names every
+/// source and stands for none alone; a bank one handler owns serves one.
+#[test]
+fn a_shared_division_serves_several_outputs() {
+    let first = "interrupt = \"FIRST\"\n";
+    let second = "interrupt = \"SECOND\"\n";
+    let both = "interrupt = [\"FIRST\", \"SECOND\"]\n";
+    let counter = "registers = [\"CONTROL\", \"RESTART\"]\n";
+    let shared = format!("{counter}{both}shared = true\n");
+    let rust = Unit::load(
+        &files(&[(first, ""), (second, ""), (counter, &shared)]),
+        Path::new(DIRECTORY),
+    )
+    .expect("the unit loads")
+    .render()
+    .expect("the unit renders");
+    assert!(rust.contains("InterruptSources for Counter<"), "{rust}");
+    assert!(rust.contains("&[I::FIRST, I::SECOND]"), "{rust}");
+    assert!(!rust.contains("InterruptSource for Counter<"), "{rust}");
+    let alone = format!("{counter}{both}");
+    let error = refusal(&[(first, ""), (second, ""), (counter, &alone)]);
+    assert!(error.reason.contains("is not shared"), "{error}");
+}
+
 /// A word of write-one-to-clear fields alone: each one-bit field clears by a
 /// one with zero in every other bit, nothing read back.
 #[test]

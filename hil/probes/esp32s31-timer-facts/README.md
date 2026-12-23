@@ -35,7 +35,7 @@ module.
 | hart 0 thread, the executor | comparator 0's words; `CONF`, `INT_ENA` read-modify-written |
 | hart 0 thread, the probe | `TARGET1_CONF`, `TARGET2_CONF`, `CONF`, `INT_ENA` once at boot; `TARGET1_HI`, `TARGET1_LO`, `COMP1_LOAD` |
 | hart 1 | `TARGET2_HI`, `TARGET2_LO`, `COMP2_LOAD` |
-| each `SystimerAlarmN` part | its own `INT_CLR` bit |
+| each `SystimerAlarmN` part | its own `INT_CLR` bit of the bank's shared words, of which the probe holds a copy to read `INT_RAW` |
 
 ## Endpoints
 

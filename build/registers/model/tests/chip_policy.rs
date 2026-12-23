@@ -2275,6 +2275,26 @@ fn shared_word_never_writes_one_to_a_write_one_to_clear_flag() -> TestResult {
     Ok(())
 }
 
+/// A shared part is copied where every word it writes clears interrupts, and
+/// nowhere else: the counter's latch is a strobe others rely on.
+#[test]
+fn a_shared_part_is_copied_only_where_it_writes_nothing_but_clears() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.edit(
+        "policy.toml",
+        "registers = [\"COUNT\", \"UPDATE\"]\nshared = true",
+        "registers = [\"COUNT\", \"UPDATE\"]\nshared = true\ncopy = true",
+    )?;
+    assert!(matches!(kind_of(&fixture)?, ErrorKind::Shared(_)));
+    fixture.edit(
+        "types/counter.toml",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-trigger\"",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-one-to-clear\"",
+    )?;
+    fixture.load()?;
+    Ok(())
+}
+
 fn record_word(register: &str) -> String {
     format!(
         "\n[[record-words]]\nregister = \"{register}\"\nreason = \"A test record keeps it.\"\nsources = [\"SRC_DRIVER\"]\n"
