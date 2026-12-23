@@ -27,6 +27,7 @@ enum Call {
     Store(u8, usize, u32),
     LoadByte(u8, usize),
     StoreByte(u8, usize, u32),
+    Fence(crate::Fence),
 }
 
 struct Last {
@@ -58,6 +59,40 @@ impl Hook for Last {
     fn store_byte(&self, memory: u8, offset: usize, value: u32) {
         self.call.set(Call::StoreByte(memory, offset, value));
     }
+
+    fn fence(&self, fence: crate::Fence) {
+        self.call.set(Call::Fence(fence));
+    }
+}
+
+/// A fence asked of a block, of a part of one or of a copy of a shared one
+/// reaches the hook as it was asked.
+#[test]
+fn a_fence_reaches_the_hook_from_every_holder_of_a_block() {
+    use crate::Fence;
+    struct Events;
+    impl Registers for Events {
+        type Sharing = crate::sharing::Shared;
+        const WORDS: &'static [usize] = &[0];
+    }
+    let hook = Last {
+        bytes: 12,
+        call: Cell::new(Call::None),
+    };
+    let block = Block::<_, Words>::hooked(&hook, 0).unwrap();
+    block.order(Fence::All);
+    assert_eq!(hook.call.get(), Call::Fence(Fence::All));
+    let copies = Block::<_, Events>::hooked(&hook, 1).unwrap().into_copies();
+    copies.order(Fence::MemoryThenDevice);
+    assert_eq!(hook.call.get(), Call::Fence(Fence::MemoryThenDevice));
+    struct Observer;
+    impl crate::Words for Observer {
+        const OWNED: &'static [usize] = &[];
+        const OBSERVED: &'static [usize] = &[0];
+    }
+    let (part, _) = block.split::<Words, Observer>();
+    part.order(Fence::DeviceThenMemory);
+    assert_eq!(hook.call.get(), Call::Fence(Fence::DeviceThenMemory));
 }
 
 #[test]

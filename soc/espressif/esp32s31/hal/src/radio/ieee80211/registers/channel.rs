@@ -1,6 +1,7 @@
 //! The MAC's stop request, its activity and its release.
 
 use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
+use oer_portable_machine_mmio::Fence;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
 use super::{MacCoexPrioritySnapshot, MacPlacement, WifiRadioRegisters};
@@ -68,7 +69,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                         .into(),
                 );
         });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_control.order(Fence::All);
     }
 
     /// Block or unblock the TX queues for station power management.
@@ -80,7 +81,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_control.modify_control(|w| {
             w.set_power_save_tx_block(block);
         });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_control.order(Fence::All);
     }
 
     /// The MAC's activity field, which the vendor's stop polls to zero.
@@ -127,7 +128,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                         .into(),
                 );
         });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_control.order(Fence::All);
     }
 
     /// Select the Wi-Fi no-power-save REGDMA link.
@@ -135,7 +136,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_regdma_control.modify_regdma_control(|w| {
             w.set_active_link(ActiveLink::WifiNoPowerSave);
         });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_regdma_control.order(Fence::All);
     }
 }
 

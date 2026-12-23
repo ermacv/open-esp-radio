@@ -6,6 +6,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     control::{PowerSaveTxBlock, TxBlockStopRequestHigh},
     core_enable_control::Bits4_7Opaque,
 };
+use oer_portable_machine_mmio::Fence;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
@@ -42,12 +43,14 @@ fn the_hold_closes_the_gates_then_asks_for_the_stop() {
                 .modify_core_enable_control(|w| {
                     w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
                 });
+            registers.mac.wifi_mac_core_enable.order(Fence::All);
             registers.mac.wifi_mac_control.modify_control(|w| {
                 w.set_no_retention_stop_request()
                     .set_tx_block_stop_request_low()
                     .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                     .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());
             });
+            registers.mac.wifi_mac_control.order(Fence::All);
         },
     );
 }
@@ -64,6 +67,7 @@ fn the_opening_opens_the_gates_alone() {
                 .modify_core_enable_control(|w| {
                     w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
                 });
+            registers.mac.wifi_mac_core_enable.order(Fence::All);
         },
     );
 }

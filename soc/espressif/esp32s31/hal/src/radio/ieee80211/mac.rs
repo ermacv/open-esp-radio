@@ -447,10 +447,6 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac_mut().mac_rx_buffer_full_count()
     }
 
-    pub fn order_device_accesses(&mut self) {
-        self.pac_mut().order_device_accesses();
-    }
-
     pub fn station_tsf(&mut self) -> u64 {
         self.pac_mut().station_tsf()
     }

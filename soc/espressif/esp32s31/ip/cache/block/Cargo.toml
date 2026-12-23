@@ -10,7 +10,6 @@ description = "ESP32-S31 IP block: the L1 caches' autoload, each core's instruct
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
-oer-portable-machine-riscv = { path = "../../../../../../portable/machine/riscv" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }

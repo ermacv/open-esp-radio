@@ -14,6 +14,7 @@ description = "The one volatile register-access core under the generated registe
 test-support = []
 
 [dependencies]
+oer-portable-machine-riscv = { path = "../riscv" }
 oer-portable-values-bounded = { path = "../../values/bounded" }
 
 [dev-dependencies]

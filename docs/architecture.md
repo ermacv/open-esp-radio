@@ -206,6 +206,13 @@ levels and timers are counted against every radio and both harts.
   asks it something each period, through an exchange, and ends by its own word when no
   answer came in time: the period and the limit are the program's. Hart 0 feeds the RTC
   watchdog, which is the bound of hart 0 alone.
+- **Two harts meet in SRAM, and the radio waits for nobody there.** No task of the radio
+  awaits an answer of another hart: it tells, and is asked, so no wait can run in a
+  circle, and the other hart's load is in no deadline of the radio's. What two harts
+  write lies in SRAM, which no cache serves; and no hart polls a word of cached memory,
+  since on the ESP32-S31 a hart that does so can hold off the other's misses in the data
+  cache they share, up to an access fault at a good address (esp-idf issues 19369 and
+  19682). A hart waits by `wfi` and its line.
 - **Strict code lies in SRAM.** Handlers, the entry of an executor and of a level's task
   up to its poll, and the terminal path run from SRAM or ROM; tasks may run from PSRAM,
   and nothing runs from cached flash. A handler and the terminal path also touch no

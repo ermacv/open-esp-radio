@@ -60,7 +60,8 @@ pub fn end_polling() {
 
 /// Read the word until it is zero: the cycles it took this hart.
 ///
-/// A load and a branch, and nothing more, its address in a register: esp-idf's issue
+/// No program may do this (docs/architecture.md, Harts): what it does to the other hart is
+/// what is measured. A load and a branch, and nothing more, its address in a register: esp-idf's issue
 /// 19682 names this loop. With a pause in it the other hart's misses are served in every
 /// arbitration.
 #[inline(never)]

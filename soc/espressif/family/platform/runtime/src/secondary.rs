@@ -123,6 +123,8 @@ trait HandshakeView {
     fn ready(&self) -> u32;
     fn ready_sp(&self) -> u32;
     fn fault(&self) -> EarlyFault;
+    /// Acknowledge the entry: every access made before the call, a device's
+    /// too, is ordered before the word.
     fn acknowledge(&self);
 }
 
@@ -148,6 +150,9 @@ impl HandshakeView for Handshake {
         }
     }
     fn acknowledge(&self) {
+        // A word in memory: the fence is the processor's and stands by no
+        // register block.
+        oer_portable_machine_riscv::fence();
         self.ack.store(ACK, Ordering::Release);
     }
 }
@@ -354,7 +359,6 @@ where
         |cores| P::release(cores, permit, preconditions, entry),
         |cores, released| P::retire_boot_word(cores, released),
         |released| hand_over(mailbox, P::interrupts(released), parts),
-        oer_portable_machine_riscv::fence,
     )?;
     Ok(Running { released, ready_sp })
 }
@@ -377,7 +381,7 @@ struct Stacks {
 
 /// The ordered launch over a handshake `view`: provisioning and a fresh
 /// handshake, the release, the entry, the boot word's retirement, the
-/// hand-over, a fence, the acknowledgement and the ready report.
+/// hand-over, the acknowledgement behind its fence and the ready report.
 #[expect(clippy::too_many_arguments, reason = "the launch's ordered steps")]
 fn run<V, C, X, R, E>(
     view: &V,
@@ -388,7 +392,6 @@ fn run<V, C, X, R, E>(
     release: impl FnOnce(&mut X) -> Result<R, E>,
     retire: impl FnOnce(&mut X, &mut R) -> Result<(), E>,
     hand_over: impl FnOnce(&mut R) -> Result<(), u32>,
-    fence: impl FnOnce(),
 ) -> Result<(R, u32), LaunchFailure<E>>
 where
     V: HandshakeView,
@@ -423,7 +426,6 @@ where
     hand_over(&mut released).map_err(|code| LaunchFailure::Handover { code })?;
     // The hand-over and the retired word before the acknowledgement, which
     // the entry reads before it takes the mailbox.
-    fence();
     view.acknowledge();
     deadline
         .poll(waits.ready, || match view.ready() {

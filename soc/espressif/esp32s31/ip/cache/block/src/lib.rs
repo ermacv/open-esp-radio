@@ -50,8 +50,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_machine_riscv::{fence, fence_w_o};
+use oer_portable_machine_mmio::{At, Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
 /// The model's names of the data cache's arbitration, and of an instruction bus's
 /// access to its cache.
@@ -822,7 +821,7 @@ impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
         words.modify_sync_size(|w| {
             w.set_sync_size(lines.size);
         });
-        fence_w_o();
+        words.order(Fence::MemoryThenDevice);
         let started = match W::COMMAND {
             Command::WriteBack => words.start_sync_ctrl_writeback_ena(),
             Command::Invalidate => words.start_sync_ctrl_invalidate_ena(),
@@ -855,7 +854,7 @@ impl<W: Work, P: Placement> Running<'_, W, P> {
     /// It runs: the running engine, given back.
     pub fn ended(self) -> Result<W, Self> {
         if self.engine.words.read_sync_ctrl().sync_done() {
-            fence();
+            self.engine.words.order(Fence::All);
             Ok(self.work)
         } else {
             Err(self)

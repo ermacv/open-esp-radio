@@ -7,7 +7,7 @@
 //! interrupt part holds no register: the handler lowers the line through
 //! the line's owner, which the executor or the doorbell publishes.
 
-use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     hp_system, instances,
     ownership::{
@@ -73,12 +73,14 @@ macro_rules! software_interrupt {
         impl<P: Placement> oer_soc_espressif_family_contracts_platform::SoftwareLine for $line<P> {
             #[inline(always)]
             fn raise(&self) {
+                self.0.order(Fence::MemoryThenDevice);
                 Self::raise(self);
             }
 
             #[inline(always)]
             fn lower(&self) {
                 Self::lower(self);
+                self.0.order(Fence::DeviceThenMemory);
             }
         }
 

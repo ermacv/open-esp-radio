@@ -492,7 +492,7 @@ fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placeme
 ) -> Result<(), StopError> {
     match cell.hold(key(hart), |words| {
         driver::prepare_reset(words, hart);
-        oer_portable_machine_riscv::fence();
+        words.order_accesses();
         words.request_system_reset();
     }) {
         Ok(Held { value: (), .. }) => Ok(()),
@@ -516,7 +516,7 @@ fn reset_quarantined_with<
 ) -> Result<(), StopError> {
     cell.seal(|words| {
         driver::clear_boot_addresses(words);
-        oer_portable_machine_riscv::fence();
+        words.order_accesses();
         words.request_system_reset();
     })
     .map_err(|_| StopError::InvalidHart { raw })

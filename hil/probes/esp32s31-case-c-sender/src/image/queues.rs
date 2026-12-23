@@ -15,6 +15,7 @@ use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_portable_machine_mmio::Fence;
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
@@ -302,7 +303,7 @@ impl Blocks {
         };
         let sampled = common.sample_acknowledge_mac_tx_completion();
         common.acknowledge_acknowledge_mac_tx_completion(sampled, Some(completion));
-        oer_portable_machine_riscv::fence();
+        common.order(Fence::All);
     }
 
     /// The MAC's completion interrupt: whether it rose since the last call,
@@ -316,7 +317,7 @@ impl Blocks {
             Interrupt::Silent
         };
         self.events.acknowledge_mac_interrupt(sample);
-        oer_portable_machine_riscv::fence();
+        self.events.order(Fence::All);
         risen
     }
 
@@ -330,7 +331,7 @@ impl Blocks {
         self.common.modify_cca_control(|w| {
             w.set_force(force);
         });
-        oer_portable_machine_riscv::fence();
+        self.common.order(Fence::All);
     }
 
     /// Take `queue`'s chain back after its completion: VALID and ENABLE
@@ -344,7 +345,7 @@ impl Blocks {
                 w.clear_valid().clear_enable();
             }),
         }
-        oer_portable_machine_riscv::fence();
+        self.control.order(Fence::All);
     }
 
     /// Stop `queue`, whose frame did not complete, as the HAL's
@@ -463,11 +464,11 @@ impl Blocks {
         high.modify_tx_queues_7_4_protection(at, |w| {
             w.clear_software_cts().clear_software_rts();
         });
-        oer_portable_machine_riscv::fence();
+        high.order(Fence::All);
         high.modify_tx_queues_7_4_control(at, |w| {
             w.set_valid().set_enable();
         });
-        oer_portable_machine_riscv::fence();
+        high.order(Fence::All);
     }
 }
 

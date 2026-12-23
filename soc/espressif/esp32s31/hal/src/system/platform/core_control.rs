@@ -5,7 +5,7 @@
 //! after a software reset.
 
 use super::{Hart, SecondaryHart};
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0},
@@ -109,6 +109,13 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// the WT, WTC and R/W lanes; ordinary fields keep the value read.
     pub(crate) fn request_system_reset(&mut self) {
         self.system.trigger_sys_ctrl_sys_sw_rst();
+    }
+
+    /// Order the accesses of the core-control words, and memory's, before this
+    /// call against those after it. The words lie in five blocks and one fence
+    /// orders them all, so it is asked of one.
+    pub(crate) fn order_accesses(&self) {
+        self.system.order(Fence::All);
     }
 
     /// Request that `core` stall, keeping the other core's request.
@@ -331,7 +338,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
         *hart.at_mut(stops) = Some(stopped);
     }
     fn fence(&self) {
-        oer_portable_machine_riscv::fence();
+        self.order_accesses();
     }
     fn held(&self, hart: Hart) -> bool {
         self.held(hart)
