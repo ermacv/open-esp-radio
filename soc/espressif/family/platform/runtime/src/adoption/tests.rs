@@ -25,17 +25,18 @@ impl<'a> Binding for Chip<'a> {
         support::arm(watchdogs)
     }
     fn split(hardware: Hardware<'a>) -> (Hardware<'a>, FakeController) {
-        (hardware, FakeController::new(0))
+        (hardware, FakeController::<0>::new())
     }
     fn controller(
         interrupts: FakeController,
-    ) -> Result<FakeController, oer_soc_espressif_family_contracts_platform::ForeignHart> {
-        Ok(interrupts)
+        _hart: oer_portable_machine_riscv::OnHart<{ crate::DEFAULT_HART }>,
+    ) -> FakeController {
+        interrupts
     }
 }
 fn context(controller: FakeController) -> Adopted<FakeController, NoBindings> {
     Adopted {
-        router: Router::install(controller, NoBindings).unwrap(),
+        router: Router::install(controller, NoBindings),
         #[cfg(chip_vectors)]
         admission: crate::PreAdmission::new(),
     }
@@ -56,11 +57,10 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
         },
     )
     .unwrap();
-    let (hardware, mapping, mut adopted) = ready.into_parts();
+    let (hardware, mapping, _adopted) = ready.into_parts();
     assert_eq!(mapping, 23);
     assert_eq!(hardware.resources.id, 15);
     assert!(core::ptr::eq(hardware.resources.log, &log));
-    adopted.router().verify().unwrap();
     let events = log.events.borrow();
     let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
     assert_eq!(
@@ -95,10 +95,7 @@ fn an_unsupported_cpu_clock_never_reaches_mapping_or_the_image_callback() {
 #[test]
 fn context_failure_returns_the_original_observation_without_replaying_initialization() {
     let log = Log::new();
-    let failure = BootError::WrongHart {
-        actual: 1,
-        expected: 0,
-    };
+    let failure = BootError::NoInterruptStack { hart: 1 };
     let result =
         complete::<Chip<'_>, _, NoBindings, ()>(log.owners(), core::convert::identity, |_| {
             log.push(Op::Mapping);
@@ -110,7 +107,7 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
         1
     );
     assert_eq!(log.operations().last(), Some(&Op::Mapping));
-    assert_eq!(Error::Context(failure).name().as_str(), "interrupt-hart");
+    assert_eq!(Error::Context(failure).name().as_str(), "interrupt-stack");
     for (clock, name) in [
         (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
         (
@@ -160,15 +157,12 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
                 output.borrow().as_slice(),
                 b"reset cause hart=00000000 raw=0000000f retained=best-effort\nprevious boot failure"
             );
-            Err(BootError::WrongHart {
-                actual: 1,
-                expected: 0,
-            })
+            Err(BootError::NoInterruptStack { hart: 1 })
         },
     );
     assert!(matches!(
         result,
-        Err(Error::Context(BootError::WrongHart { .. }))
+        Err(Error::Context(BootError::NoInterruptStack { hart: 1 }))
     ));
     assert!(previous.peek().is_err());
     assert!(!output.borrow().is_empty());

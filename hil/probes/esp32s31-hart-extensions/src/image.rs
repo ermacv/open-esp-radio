@@ -167,10 +167,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         writer,
         owner: Owner { client },
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,
@@ -215,10 +212,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         token,
         mut server,
     } = parts;
-    let mut adopted = match handoff.adopt(InterruptTable) {
-        Ok(adopted) => adopted,
-        Err(error) => fail(error.name()),
-    };
+    let mut adopted = handoff.adopt(InterruptTable);
     let _pended = adopted.router().bind(token, irq);
     let pend = Pend(line);
     loop {

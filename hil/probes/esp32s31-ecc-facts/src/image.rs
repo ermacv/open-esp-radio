@@ -125,9 +125,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         fail(name!("settle-limit"; 32));
     };
     // No entry of the table binds the AES interrupt: its blocks are polled.
-    let Ok(silent) = adopted.router().silent::<AesInterrupt>() else {
-        fail(name!("aes-silent"; 32));
-    };
+    let silent = adopted.router().silent::<AesInterrupt>();
     let Some((bench, done)) = Bench::new(
         Crypto {
             ecc,
@@ -172,10 +170,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         owner: Owner(bench),
         sampler,
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,

@@ -25,8 +25,8 @@ The CLIC is context-relative: each hart reaches its own at one address
 root pairs each hart's CLIC parts with that hart's route bank in one
 `InterruptGrant` (hart 0's in `InterruptBlocks`, hart 1's in the
 `LaunchPermit`, which the launch hands to hart 1). A grant reads and writes
-nothing until `into_controller` runs on its own hart (a `ForeignHart`
-refusal otherwise); the controller (`InterruptController`, hart 1's
+nothing until `into_controller`, which takes the proof of its own hart
+(`OnHart`); the controller (`InterruptController`, hart 1's
 `Hart1Controller`) is `!Send`. The staged runtime calls it in each hart's
 handoff. Hart 0's level bits are set when the root splits the partition on
 the boot hart, hart 1's when hart 1 makes its controller. Each hart's

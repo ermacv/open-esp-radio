@@ -328,10 +328,7 @@ hardware.table, hardware.cores,                 hardware.system_timer,
         sp: hart1.ready_sp(),
     });
     let executor = Executor::<Esp32s31, 0>::new(software.line0);
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(router) => router,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     let watchdog = runtime_watchdogs.rtc;
     let peers = Peers {
         exchange,
@@ -372,17 +369,12 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         unwrap,
         liveness,
     } = parts;
-    let mut adopted = match handoff.adopt(InterruptTable) {
-        Ok(adopted) => adopted,
-        Err(error) => fail(error.name()),
-    };
+    let mut adopted = handoff.adopt(InterruptTable);
     let (hart, router) = adopted.parts();
     alarm.bind(hart, router);
     // No entry of the table binds the AES interrupt and hart 1's router
     // silenced its own bank at install: the engine polls.
-    let Ok(silent) = router.silent::<AesInterrupt>() else {
-        fail(oer_portable_records_diagnostics::name!("hart1-aes-silent"; 32));
-    };
+    let silent = router.silent::<AesInterrupt>();
     let aes = Hart1Aes {
         accelerator: aes.into_polled(silent),
         clocks: clocks.set_up(CryptoSource::Reference240(reference_240)),
@@ -397,10 +389,8 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     {
         fail(oer_portable_records_diagnostics::name!("hart1-task-start"; 32));
     }
-    match adopted.enable_interrupts() {
-        Ok(_router_and_hart) => oer_soc_espressif_family_platform_runtime::idle(),
-        Err(error) => fail(error.name()),
-    }
+    let _router_and_hart = adopted.enable_interrupts();
+    oer_soc_espressif_family_platform_runtime::idle()
 }
 
 /// Hart 1's task: answer each request with the square of its value and the

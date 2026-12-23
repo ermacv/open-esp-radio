@@ -1,95 +1,36 @@
-use crate::{Entry, Error, LineExpectation, LineObservation, Router, SourceNumber};
+use crate::{Entry, SourceNumber};
 use oer_portable_machine_riscv::clic::Control;
 
 crate::__fake_table!();
 
-#[test]
-fn install_silences_every_source_and_disables_every_line_before_it_checks() {
-    for hart in [0, 1] {
-        let controller = match hart {
-            0 => {
-                Router::<_, 0, _>::install(FakeController::new(0), InterruptTable)
-                    .unwrap()
-                    .controller
-            }
-            _ => {
-                Router::<_, 1, _>::install(FakeController::new(1), InterruptTable)
-                    .unwrap()
-                    .controller
-            }
-        };
-        assert!(controller.routes.iter().all(Option::is_none));
-        assert!(
-            controller
-                .lines
-                .iter()
-                .all(|line| *line == FakeLine::Disabled)
-        );
-        // Every source silent first: no line is touched while a source
-        // still holds it.
-        let first_line = controller
-            .writes
+/// A router's install writes every source's silence, then every line's disable, and
+/// nothing else.
+fn installs<const H: u8>() {
+    let controller = fake_router::<H>().controller;
+    assert!(controller.routes.iter().all(Option::is_none));
+    assert!(
+        controller
+            .lines
             .iter()
-            .position(|write| matches!(write, Write::Disable { .. }))
-            .unwrap();
-        assert_eq!(first_line, 8);
-        // Nothing but the silences and the disables: a level task's line
-        // too waits for its entry's binding.
-        assert_eq!(controller.writes.len(), 8 + 48, "hart {hart}");
-    }
+            .all(|line| *line == FakeLine::Disabled)
+    );
+    // Every source silent first: no line is touched while a source
+    // still holds it.
+    let first_line = controller
+        .writes
+        .iter()
+        .position(|write| matches!(write, Write::Disable { .. }))
+        .unwrap();
+    assert_eq!(first_line, 8);
+    // Nothing but the silences and the disables: a level task's line
+    // too waits for its entry's binding.
+    assert_eq!(controller.writes.len(), 8 + 48, "hart {H}");
 }
 
 #[test]
-fn verify_expects_a_level_task_line_disabled_or_bound_as_a_task_at_its_level() {
-    let task = LineExpectation::Task(Control::level::<3, 3>());
-    // Disabled before its binding, its task's binding after it.
-    let mut router = fake_router::<0>();
-    assert_eq!(router.verify(), Ok(()));
-    router.controller.lines[34] = FakeLine::Task(Control::level::<3, 3>());
-    assert_eq!(router.verify(), Ok(()));
-    for (held, observed) in [
-        (
-            FakeLine::Bound(Control::level::<3, 3>()),
-            0x100 | u32::from(Control::level::<3, 3>().byte()),
-        ),
-        (
-            FakeLine::Task(Control::level::<2, 3>()),
-            0x200 | u32::from(Control::level::<2, 3>().byte()),
-        ),
-        (FakeLine::Foreign(0x5f03_0100), 0x5f03_0100),
-    ] {
-        let mut router = fake_router::<0>();
-        router.controller.lines[34] = held;
-        assert_eq!(
-            router.verify(),
-            Err(Error::WrongLine {
-                line: 34,
-                observed: LineObservation::of_word(observed),
-                expected: task,
-            })
-        );
-    }
-    // A source routed to the task's line is no entry's there.
-    let mut router = fake_router::<0>();
-    router.controller.routes[3] = Some(34);
-    assert_eq!(
-        router.verify(),
-        Err(Error::ForeignRoute {
-            source: SourceNumber::new(3),
-            line: 34
-        })
-    );
-    // Hart 1 has no task: its line 34 is disabled.
-    let mut router = fake_router::<1>();
-    router.controller.lines[34] = FakeLine::Task(Control::level::<3, 3>());
-    assert_eq!(
-        router.verify(),
-        Err(Error::WrongLine {
-            line: 34,
-            observed: LineObservation::of_word(task.record()),
-            expected: LineExpectation::Disabled,
-        })
-    );
+fn install_silences_every_source_then_disables_every_line_on_each_hart() {
+    installs::<0>();
+    installs::<1>();
 }
 
 #[test]
@@ -108,109 +49,11 @@ fn a_level_task_is_laid_out_in_its_own_table_and_never_in_the_source_table() {
     assert!(keeper.handler.is_some());
     assert_eq!((absent.line, absent.level, absent.hart), (35, 3, 0));
     assert!(absent.handler.is_none());
-    assert_eq!(<InterruptTable as crate::Table>::TASKS.len(), 2);
     // No element of the source table is a task's.
     assert!(
         INTERRUPT_TABLE
             .iter()
             .all(|binding| binding.class != crate::Class::LevelTask && binding.line < 34)
-    );
-}
-
-#[test]
-fn a_task_line_s_record_names_its_kind_apart_from_a_routed_line() {
-    let control = Control::level::<3, 3>();
-    assert_eq!(LineExpectation::Disabled.record(), 0);
-    assert_eq!(
-        LineExpectation::Bound(control).record(),
-        0x100 | u32::from(control.byte())
-    );
-    assert_eq!(
-        LineExpectation::Task(control).record(),
-        0x200 | u32::from(control.byte())
-    );
-    // The highest level's byte is all ones: the record keeps every bit.
-    assert_eq!(
-        LineExpectation::Bound(Control::level::<8, 3>()).record(),
-        0x1ff
-    );
-}
-
-#[test]
-fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
-    let mut router = fake_router::<0>();
-    router.controller.routes[7] = Some(30);
-    assert_eq!(
-        router.verify(),
-        Err(Error::ForeignRoute {
-            source: SourceNumber::new(7),
-            line: 30
-        })
-    );
-
-    let mut router = fake_router::<0>();
-    // The timer's source on its own line, but the line at another level.
-    router.controller.routes[3] = Some(16);
-    router.controller.lines[16] = FakeLine::Bound(Control::level::<2, 3>());
-    assert_eq!(
-        router.verify(),
-        Err(Error::WrongLine {
-            line: 16,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<2, 3>().byte())),
-            expected: LineExpectation::Bound(Control::level::<1, 3>()),
-        })
-    );
-    // An attribute no binding writes, as an edge trigger.
-    router.controller.lines[16] = FakeLine::Foreign(0x5f02_0100);
-    assert!(matches!(
-        router.verify(),
-        Err(Error::WrongLine { line: 16, .. })
-    ));
-
-    // The timer's source on another entry's line of another hart.
-    let mut router = fake_router::<0>();
-    router.controller.routes[3] = Some(17);
-    assert_eq!(
-        router.verify(),
-        Err(Error::ForeignRoute {
-            source: SourceNumber::new(3),
-            line: 17
-        })
-    );
-
-    let mut router = fake_router::<0>();
-    router.controller.lines[40] = FakeLine::Bound(Control::level::<3, 3>());
-    assert_eq!(
-        router.verify(),
-        Err(Error::WrongLine {
-            line: 40,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<3, 3>().byte())),
-            expected: LineExpectation::Disabled,
-        })
-    );
-
-    // The timer's line bound at its level with its source routed nowhere:
-    // a line no routed source holds is disabled, an entry's line too.
-    let mut router = fake_router::<0>();
-    router.controller.lines[16] = FakeLine::Bound(Control::level::<1, 3>());
-    assert_eq!(
-        router.verify(),
-        Err(Error::WrongLine {
-            line: 16,
-            observed: LineObservation::of_word(0x100 | u32::from(Control::level::<1, 3>().byte())),
-            expected: LineExpectation::Disabled,
-        })
-    );
-}
-
-#[test]
-fn a_router_of_one_hart_refuses_the_controller_of_another() {
-    assert_eq!(
-        Router::<_, 0, _>::install(FakeController::new(1), InterruptTable).err(),
-        Some(Error::WrongHart {
-            hart: 0,
-            current: 1
-        })
     );
 }
 
@@ -253,7 +96,6 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
             },
         ]
     );
-    zero.verify().unwrap();
     assert_eq!(
         <TimerToken as Entry>::PROOF
             .cell()
@@ -293,7 +135,6 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
             },
         ]
     );
-    zero.verify().unwrap();
     enter(pair_handler);
     assert_eq!(
         <PairToken as Entry>::PROOF.cell().lend(|part| part.handled),
@@ -317,7 +158,6 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
         }]
     );
     assert_eq!(zero.controller.routes, routes);
-    zero.verify().unwrap();
     enter(keeper_handler);
     enter(keeper_handler);
     assert_eq!(
@@ -334,7 +174,6 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
         one.controller.lines[17],
         FakeLine::Bound(Control::level::<2, 3>())
     );
-    one.verify().unwrap();
 }
 
 #[test]
@@ -379,18 +218,8 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
 }
 
 #[test]
-fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
-    let mut router = fake_router::<0>();
-    // The absent entry's build leaves it out: nothing binds source 6.
-    let _silent: crate::Silent<AbsentIrq> = router.silent().unwrap();
-    // A part an entry binds has no silence: it fails to compile
+fn a_part_no_present_entry_binds_is_silent() {
+    // A part a present entry binds, on any hart, fails to compile
     // (`Router::silent`).
-    router.controller.routes[6] = Some(30);
-    assert_eq!(
-        router.silent::<AbsentIrq>().err(),
-        Some(Error::ForeignRoute {
-            source: SourceNumber::new(6),
-            line: 30
-        })
-    );
+    let _silent: crate::Silent<AbsentIrq> = fake_router::<0>().silent();
 }

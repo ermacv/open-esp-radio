@@ -1,6 +1,5 @@
 //! Executor failures, each with its observations.
 
-use oer_soc_espressif_family_interrupt_table::Error;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
 /// Source observations of an executor or time-driver invariant failure.
@@ -29,10 +28,6 @@ pub enum Fault {
     MissingComparator {
         executor: u8,
         comparator: u8,
-    },
-    Route {
-        executor: u8,
-        error: Error,
     },
     /// A task's waker was woken on another hart than its executor's.
     WakerCrossedHarts {
@@ -98,7 +93,6 @@ impl Fault {
                 FaultReason::MissingComparator,
                 [executor.into(), comparator.into(), 0, 0],
             ),
-            Self::Route { executor, error } => route_diagnostic(executor, error),
         }
     }
 
@@ -115,44 +109,6 @@ impl Fault {
         // Host type checks have no reset hardware or retained boot record.
         #[cfg(not(target_arch = "riscv32"))]
         P::fatal(|_| ())
-    }
-}
-
-fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
-    let executor = executor.into();
-    match error {
-        Error::WrongControlBits { actual, expected } => (
-            FaultReason::RouteWrongControlBits,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongInterruptCount { actual, expected } => (
-            FaultReason::RouteWrongInterruptCount,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongLevelBits { actual, expected } => (
-            FaultReason::RouteWrongLevelBits,
-            [executor, actual.into(), expected.into(), 0],
-        ),
-        Error::WrongHart { hart, current } => (
-            FaultReason::RouteWrongHart,
-            [executor, hart.into(), current.into(), 0],
-        ),
-        Error::ForeignRoute { source, line } => (
-            FaultReason::RouteForeignRoute,
-            [executor, source.get().into(), line.into(), 0],
-        ),
-        Error::WrongLine {
-            line,
-            observed,
-            expected,
-        } => (
-            FaultReason::RouteWrongLine,
-            [executor, line.into(), observed.record(), expected.record()],
-        ),
-        Error::NoSuchLevel { level } => (
-            FaultReason::RouteNoSuchLevel,
-            [executor, level.into(), 0, 0],
-        ),
     }
 }
 
@@ -173,26 +129,7 @@ mod tests {
     }
 
     #[test]
-    fn route_fault_keeps_every_source_observation() {
-        let fault = Fault::Route {
-            executor: 3,
-            error: Error::WrongHart {
-                hart: 0xfe,
-                current: 0xfd,
-            },
-        };
-        assert_eq!(
-            fault.diagnostic(),
-            (FaultReason::RouteWrongHart, [3, 254, 253, 0])
-        );
-        let fault = Fault::Route {
-            executor: 3,
-            error: Error::ForeignRoute {
-                source: oer_soc_espressif_family_interrupt_table::SourceNumber::new(168),
-                line: 20,
-            },
-        };
-        assert_eq!(fault.diagnostic().1, [3, 168, 20, 0]);
+    fn a_fault_keeps_every_source_observation() {
         let fault = Fault::ExecutorClaimed {
             executor: 2,
             core: 1,
@@ -200,24 +137,6 @@ mod tests {
         assert_eq!(
             fault.diagnostic(),
             (FaultReason::ExecutorClaimed, [2, 1, 0, 0])
-        );
-    }
-
-    #[test]
-    fn a_wrong_line_keeps_the_line_s_word_and_the_expectation() {
-        use oer_soc_espressif_family_interrupt_table::{LineExpectation, LineObservation};
-        assert_eq!(
-            route_diagnostic(
-                2,
-                Error::WrongLine {
-                    line: 17,
-                    observed: LineObservation::of_word(0x3f02_0101),
-                    expected: LineExpectation::Bound(
-                        oer_portable_machine_riscv::clic::Control::level::<3, 3>()
-                    ),
-                }
-            ),
-            (FaultReason::RouteWrongLine, [2, 17, 0x3f02_0101, 0x15f])
         );
     }
 }

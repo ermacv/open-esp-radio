@@ -530,8 +530,6 @@ async fn run_net(net: impl NetTask) {
 pub enum Error {
     /// A peripheral's service was started twice.
     AlreadyStarted,
-    /// A peripheral's interrupt could not be held silent.
-    InterruptRouted,
     /// A static storage was taken already.
     Storage,
     /// The entropy source failed its health check.
@@ -552,9 +550,6 @@ impl Error {
         match self {
             Self::AlreadyStarted => {
                 oer_portable_records_diagnostics::name!("sdk-already-started"; 32)
-            }
-            Self::InterruptRouted => {
-                oer_portable_records_diagnostics::name!("sdk-interrupt-routed"; 32)
             }
             Self::Storage => oer_portable_records_diagnostics::name!("sdk-storage"; 32),
             Self::Entropy => oer_portable_records_diagnostics::name!("sdk-entropy"; 32),
@@ -759,10 +754,7 @@ pub fn start<S: Started, H: GroupStarted>(
     };
     let Boot { adopted, .. } = setup;
     let executor = Executor::<Esp32s31, 0>::new(software.line0);
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(enabled) => enabled,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     let starts = Starts {
         watchdog: hardware.watchdog,
     };

@@ -142,10 +142,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         spins,
         sampler: opened,
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,

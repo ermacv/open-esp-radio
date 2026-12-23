@@ -174,9 +174,7 @@ pub fn hart1_main<H: GroupStarted>(
         rights,
     } = parts;
     let group = GroupBoot::new();
-    let mut adopted = handoff
-        .adopt(InterruptTable)
-        .unwrap_or_else(|error| fail(error.name()));
+    let mut adopted = handoff.adopt(InterruptTable);
     {
         let (hart, router) = adopted.parts();
         alarm.bind(hart, router);
@@ -194,9 +192,7 @@ pub fn hart1_main<H: GroupStarted>(
         .into_parts();
     BOOTED.store(true, Ordering::Release);
     let executor = Hart1Executor::new(line);
-    let (mut router, hart) = adopted
-        .enable_interrupts()
-        .unwrap_or_else(|error| fail(error.name()));
+    let (mut router, hart) = adopted.enable_interrupts();
     // The group's futures are built in this frame, which never
     // returns, and stay there.
     let mut net = core::pin::pin!(run_net(net));

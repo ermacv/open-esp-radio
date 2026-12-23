@@ -550,12 +550,11 @@ mod launch {
         // Only hart 1's proof makes its controller: hart 0's would reach
         // its own CLIC through hart 1's parts, and does not type-check
         // (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
-        assert_eq!(grant.hart(), 1);
+        let _: crate::system::platform::interrupt_controller::InterruptGrant<_, 1, _, _> = grant;
     }
 
     #[test]
     fn hart_1_sets_its_own_level_bits_when_it_builds_its_controller() {
-        use oer_soc_espressif_family_interrupt_table::Controller as _;
         let mut memory = held();
         let cell = memory.cell();
         let mut permit = Permit::new(&[]);
@@ -564,8 +563,7 @@ mod launch {
         let controller = released
             .take_interrupts()
             .expect("the grant")
-            .into_controller_with(oer_portable_machine_riscv::OnHart::host());
-        assert_eq!(controller.hart(), 1);
+            .into_controller(oer_portable_machine_riscv::OnHart::host());
         drop(controller);
         drop(released);
         let (_, config) =

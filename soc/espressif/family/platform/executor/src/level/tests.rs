@@ -172,13 +172,12 @@ fn bound() -> (
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (line, resting, log) = shared.take().unwrap_or_else(|| {
-        let controller = FakeController::new(0);
+        let controller = FakeController::<0>::new();
         let log = std::sync::Arc::clone(&controller.task_log);
         let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(
             controller,
             InterruptTable,
-        )
-        .expect("a fresh fake installs");
+        );
         let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
         let (line, resting, _bound) = bind::<TestLevel, _, 0, _>(&mut router, tokens.task);
         (line, resting, log)

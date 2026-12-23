@@ -274,10 +274,7 @@ hardware.table, hardware.cores,                     hardware.system_timer,
             b"OER-RESULT: fail peer-overdue\r\n"
         };
         text(result);
-        let (mut router, hart) = match adopted.enable_interrupts() {
-            Ok(router) => router,
-            Err(error) => fail(error.name()),
-        };
+        let (mut router, hart) = adopted.enable_interrupts();
         match executor
             .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err() {
@@ -304,10 +301,7 @@ hardware.table, hardware.cores,                     hardware.system_timer,
     let mut line = *b"OER-PROBE peer-overdue ready hart=00000000\r\n";
     put_hex(&mut line, 34, u32::from(hart1.hart()));
     text(&line);
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(router) => router,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match executor
         .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
             if Tasks::rtc_watchdog(spawner, watchdog).is_err()
@@ -357,10 +351,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         server,
         liveness,
     } = parts;
-    let mut adopted = match handoff.adopt(InterruptTable) {
-        Ok(adopted) => adopted,
-        Err(error) => fail(error.name()),
-    };
+    let mut adopted = handoff.adopt(InterruptTable);
     let (hart, router) = adopted.parts();
     let spawner = executor
         .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq);
@@ -368,10 +359,8 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     {
         fail(oer_portable_records_diagnostics::name!("hart1-task-start"; 32));
     }
-    match adopted.enable_interrupts() {
-        Ok(_router_and_hart) => oer_soc_espressif_family_platform_runtime::idle(),
-        Err(error) => fail(error.name()),
-    }
+    let _router_and_hart = adopted.enable_interrupts();
+    oer_soc_espressif_family_platform_runtime::idle()
 }
 
 /// Hart 1's task: answer each request in place and count it.

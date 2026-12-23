@@ -76,10 +76,7 @@ pub use task::{
     TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
 };
 mod router;
-pub use router::{
-    Bound, Controller, Error, EventAuthority, Holds, LineExpectation, LineObservation, Router,
-    Silent, WithPend,
-};
+pub use router::{Bound, Controller, EventAuthority, Holds, Router, Silent, WithPend};
 
 pub mod signal;
 
@@ -255,12 +252,6 @@ pub trait Table: __private::SealedTable + Copy + 'static {
     /// Every entry of the table, as its declaration lists it.
     #[doc(hidden)]
     const DECLARED: &'static [__private::Declared];
-    /// Every [`Class::LevelTask`] entry of the table, as the image exports
-    /// them: a task a `cfg` leaves out has no handler.
-    #[doc(hidden)]
-    const TASKS: &'static [TaskBinding];
-    /// The table's bindings, as the image exports them.
-    fn bindings(self) -> &'static [Binding];
 }
 
 /// Which of the program's rights gives its table's tokens: the first. A right of
@@ -279,10 +270,6 @@ impl Table for NoBindings {
         drop(right);
     }
     const DECLARED: &'static [__private::Declared] = &[];
-    const TASKS: &'static [TaskBinding] = &[];
-    fn bindings(self) -> &'static [Binding] {
-        &[]
-    }
 }
 
 /// The token of one table entry: the only way to bind its part.
@@ -294,9 +281,8 @@ impl Table for NoBindings {
 /// `unsafe`, as a token's is; a proof of another entry does not type-check. So
 /// the macro alone, or who makes its promise, says what an entry's `LINE`,
 /// `LEVEL` and `HART` are, which compile-time context checks trust.
-/// [`Router::bind`] checks table metadata, class and the proof's handler/cell
-/// identity before placement. The entry's cell enforces memory safety
-/// independently of token origin; an occupied one is refused in quarantine.
+/// The token is the right to the entry's cell: [`Router::bind`] takes it and fills
+/// the cell, so a cell is filled once.
 pub trait Entry: __private::Single + Sized + 'static {
     /// Type-specific declaration proof, issued only by the table macro.
     #[doc(hidden)]
@@ -840,7 +826,6 @@ macro_rules! interrupt_table {
 
         impl $crate::Table for InterruptTable {
             const DECLARED: &'static [$crate::__private::Declared] = __OER_DECLARED;
-            const TASKS: &'static [$crate::TaskBinding] = __OER_TASKS;
             type Tokens = Interrupts;
             fn tokens(self, right: $crate::__private::Right<$crate::TableRight>) -> Interrupts {
                 drop(right);
@@ -849,9 +834,6 @@ macro_rules! interrupt_table {
                     // token is made here once.
                     $($(#[cfg($cfg)])* $field: $token(unsafe { $crate::__private::Unique::new() }),)*
                 }
-            }
-            fn bindings(self) -> &'static [$crate::Binding] {
-                &__OER_BINDINGS
             }
         }
 
@@ -1692,34 +1674,18 @@ macro_rules! __fake_controller {
             }
         }
 
-        /// A fake line: what it was written, or a word a test puts there as
-        /// a boot or a fault might leave it.
+        /// A fake line: what it was written.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum FakeLine {
             Disabled,
             Bound($crate::__private::clic::Control),
             /// A level task's line.
             Task($crate::__private::clic::Control),
-            /// Enabled, with an attribute or control no binding writes.
-            Foreign(u32),
         }
 
-        impl FakeLine {
-            /// The fake's own word for a record: a written line as the
-            /// expectation it holds records, a foreign one as put there.
-            fn word(self) -> u32 {
-                match self {
-                    Self::Disabled => 0,
-                    Self::Bound(control) => $crate::LineExpectation::Bound(control).record(),
-                    Self::Task(control) => $crate::LineExpectation::Task(control).record(),
-                    Self::Foreign(word) => word,
-                }
-            }
-        }
-
-        /// Eight sources, 48 lines, three level bits; the writes it took.
-        pub struct FakeController {
-            pub hart: u8,
+        /// Hart `H`'s controller: eight sources, 48 lines, three level bits; the
+        /// writes it took.
+        pub struct FakeController<const H: u8 = 0> {
             pub routes: [Option<u8>; 8],
             pub lines: [FakeLine; 48],
             pub writes: ::std::vec::Vec<Write>,
@@ -1727,12 +1693,11 @@ macro_rules! __fake_controller {
             pub task_log: TaskLog,
         }
 
-        impl FakeController {
+        impl<const H: u8> FakeController<H> {
             /// Every source routed to line 20 and every line enabled, as a
             /// boot before the table might leave them.
-            pub fn new(hart: u8) -> Self {
+            pub fn new() -> Self {
                 Self {
-                    hart,
                     routes: [Some(20); 8],
                     lines: [FakeLine::Bound($crate::__private::clic::Control::level::<1, 3>()); 48],
                     writes: ::std::vec::Vec::new(),
@@ -1742,7 +1707,7 @@ macro_rules! __fake_controller {
         }
 
         // SAFETY: the fake line has no vector and enters nothing.
-        unsafe impl<const H: u8> $crate::TaskController<H> for FakeController {
+        unsafe impl<const H: u8> $crate::TaskController<H> for FakeController<H> {
             type TaskPend = FakeTaskPend;
             type TaskControl = FakeTaskControl;
             fn bind_task_line(
@@ -1765,7 +1730,7 @@ macro_rules! __fake_controller {
             }
         }
 
-        impl $crate::Controller for FakeController {
+        impl<const H: u8> $crate::Controller for FakeController<H> {
             type Source = u16;
             type Line = u8;
             const SOURCES: &'static [u16] = &[0, 1, 2, 3, 4, 5, 6, 7];
@@ -1780,12 +1745,7 @@ macro_rules! __fake_controller {
             };
             const LEVEL_BITS: $crate::__private::clic::LevelBits =
                 $crate::__private::clic::LevelBits::constant::<3>();
-            fn hart(&self) -> u8 {
-                self.hart
-            }
-            fn verify_configuration(&self) -> Result<(), $crate::Error> {
-                Ok(())
-            }
+            const HART: u8 = H;
             fn route(&mut self, source: u16, line: u8) {
                 self.routes[usize::from(source)] = Some(line);
                 self.writes.push(Write::Route { source, line });
@@ -1793,9 +1753,6 @@ macro_rules! __fake_controller {
             fn silence(&mut self, source: u16) {
                 self.routes[usize::from(source)] = None;
                 self.writes.push(Write::Silence { source });
-            }
-            fn routed(&self, source: u16) -> Option<u8> {
-                self.routes[usize::from(source)]
             }
             fn bind(&mut self, line: u8, control: $crate::__private::clic::Control) {
                 self.lines[usize::from(line)] = FakeLine::Bound(control);
@@ -1808,23 +1765,6 @@ macro_rules! __fake_controller {
             fn disable(&mut self, line: u8) {
                 self.lines[usize::from(line)] = FakeLine::Disabled;
                 self.writes.push(Write::Disable { line });
-            }
-            fn check(
-                &self,
-                line: u8,
-                expected: $crate::LineExpectation,
-            ) -> Result<(), $crate::LineObservation> {
-                let held = self.lines[usize::from(line)];
-                let holds = match expected {
-                    $crate::LineExpectation::Disabled => held == FakeLine::Disabled,
-                    $crate::LineExpectation::Bound(control) => held == FakeLine::Bound(control),
-                    $crate::LineExpectation::Task(control) => held == FakeLine::Task(control),
-                };
-                if holds {
-                    Ok(())
-                } else {
-                    Err($crate::LineObservation::of_word(held.word()))
-                }
             }
         }
     };
@@ -1921,9 +1861,8 @@ macro_rules! __fake_table {
         }
 
         /// A router of hart `H` over a fresh fake controller and the table.
-        pub fn fake_router<const H: u8>() -> $crate::Router<FakeController, H, InterruptTable> {
-            $crate::Router::install(FakeController::new(H), InterruptTable)
-                .expect("a fresh fake installs")
+        pub fn fake_router<const H: u8>() -> $crate::Router<FakeController<H>, H, InterruptTable> {
+            $crate::Router::install(FakeController::new(), InterruptTable)
         }
     };
 }

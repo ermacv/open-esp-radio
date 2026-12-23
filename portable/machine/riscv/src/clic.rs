@@ -135,12 +135,6 @@ impl Control {
     /// The byte of a line that is disabled: no level, every bit zero.
     pub const DISABLED: Self = Self(0);
 
-    /// The byte the hardware holds for a line, as read: every bit
-    /// observed, the unimplemented ones included (they read as ones).
-    pub const fn observed(byte: u8) -> Self {
-        Self(byte)
-    }
-
     /// The byte the control is: what a write stores in the line's
     /// `clicintctl`, or a record keeps.
     pub const fn byte(self) -> u8 {
@@ -185,15 +179,6 @@ mod tests {
             }
             assert_eq!(previous, Some(u8::MAX));
         }
-    }
-
-    #[test]
-    fn an_observed_byte_is_the_byte_it_was_read_as() {
-        for byte in 0..=u8::MAX {
-            assert_eq!(Control::observed(byte).byte(), byte);
-        }
-        assert_eq!(Control::DISABLED.byte(), 0);
-        assert_eq!(Control::observed(0), Control::DISABLED);
     }
 
     #[test]

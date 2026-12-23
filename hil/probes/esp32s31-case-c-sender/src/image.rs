@@ -251,12 +251,10 @@ fn main(
     power_irq.mask_all_power_interrupts();
     let stale = mac_events.mac_interrupt_raw();
     mac_events.acknowledge_mac_interrupt_raw(stale);
-    let Ok(mac_silent) = adopted
+    let mac_silent = adopted
         .router()
         .silent::<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters>(
-    ) else {
-        fail(name!("wifi-silent"; 32));
-    };
+    );
     let mac_irq = mac_masked.with_events(&mac_silent);
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
@@ -368,10 +366,7 @@ fn main(
             hart: on_hart,
         },
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,

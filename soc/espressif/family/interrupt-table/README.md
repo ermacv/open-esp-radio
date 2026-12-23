@@ -2,11 +2,9 @@
 
 Espressif interrupt-matrix bindings and vector ABI, including the symbols
 consumed by the staged runtime. A chip's controller binds a line at a level
-(`Control`, from `oer_portable_machine_riscv::clic`), disables it, and checks it
-against the table's `LineExpectation`; the trigger, enable and vectoring of a
-bound line are the chip's, and a line it finds otherwise is reported with its
-`LineObservation`, the line's register word, which this crate carries into a
-record and never reads. Chip facts select geometry and MNLBITS. Chip crates
+(`Control`, from `oer_portable_machine_riscv::clic`) and disables it; the trigger,
+enable and vectoring of a bound line are the chip's. It is the one writer of these
+words and reads none back to decide anything. Chip facts select geometry and MNLBITS. Chip crates
 and firmware use this crate directly.
 
 Each image's static table of its interrupt bindings, declared once per image
@@ -160,11 +158,10 @@ entry binds is routed on no bank:
 - `Router<C, H, T>` names its hart and its table in its type (`T` is the
   image's `InterruptTable`, or `NoBindings`, the table of no entry). A table
   whose entry names a source, a line or a level the controller has not fails
-  to compile. `Router::install` refuses a controller of another hart than `H`
-  (`Error::WrongHart`) before any write, checks the controller's
-  implemented geometry and level bits against its chip facts
-  (`Controller::verify_configuration`), silences every source and disables
-  every line of the hart, then verifies;
+  to compile, and so does a controller of another hart than `H`
+  (`Controller::HART`). `Router::install` silences every source and disables
+  every line of the hart, and refuses nothing: the controller's geometry is the
+  chip facts';
 - `Router::bind` consumes an entry's token and its part, moves the part where
   only the entry's handler reaches it, binds the entry's line at its level
   (`Controller::bind` with its control byte, `oer_portable_machine_riscv::clic::Control`:
@@ -175,10 +172,14 @@ entry binds is routed on no bank:
   is routed to it), and returns
   `Bound<Entry>`, carrying `LEVEL`, `HART` and `CONTEXT` from that entry, the proof a driver takes before it enables the peripheral's
   interrupt. An entry of another table or another hart than the router's
-  fails to compile, and nothing else refuses a binding;
-- `Router::silent` returns `Silent<Part>`, the proof that each of the part's
-  sources is routed nowhere (read from the hardware) and no entry of the
-  table binds it (at compile time), which a driver that
+  fails to compile, and nothing else refuses a binding. **A bound entry lives as
+  long as the program**: bindings are made by a hart's start, whose executor takes
+  the router, and an entry whose peripheral is off receives nothing, since the
+  source is silenced where it is raised. A level's task alone has an end: its
+  place holds its line's enable and disables it;
+- `Router::silent` returns `Silent<Part>`, the proof that no entry of the table
+  binds a source of the part (at compile time), so that the router, which silenced
+  it, never routes it, which a driver that
   polls the part's events takes instead of `Bound` (both implement the
   sealed `EventAuthority`);
 - a controller's sources and lines are its own values (`Controller::Source`
@@ -186,19 +187,7 @@ entry binds is routed on no bank:
   which the router takes by an entry's number at compile time: a write names
   only what the controller has and returns nothing. The controller writes a
   line's enable apart from its attributes and control, so a line is never
-  enabled with another level or trigger than its binding's;
-- `Router::verify` checks the controller's configuration again, then that
-  every routed source is an entry of the hart
-  on its line, every routed line holds its entry's level, every level task's
-  line of the hart is disabled or holds its task's binding
-  (`LineExpectation::Task`, its control byte made at compile time from the
-  table), and every other line is disabled.
-
-A wrong line `verify` finds is
-reported with the line's register word as the chip read it
-(`LineObservation`) and what the table expected of it
-(`LineExpectation::record`: 0 disabled, bit 8 and the control byte bound,
-bit 9 and the control byte a level task's).
+  enabled with another level or trigger than its binding's.
 
 An interrupt handler reaches its task only through a static signal
 (`signal`), never through the router or a lock. A signal binds its executor's

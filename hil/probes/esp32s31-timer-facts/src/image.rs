@@ -193,10 +193,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             hart1: Hart1::Idle { last: 0 },
         },
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,
@@ -541,10 +538,7 @@ impl Bench {
 /// counts and the request it answered.
 fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     // Hart 1 takes no interrupt: it adopts its handoff and never enables.
-    let _adopted = match handoff.adopt(InterruptTable) {
-        Ok(adopted) => adopted,
-        Err(error) => fail(error.name()),
-    };
+    let _adopted = handoff.adopt(InterruptTable);
     let Hart1Parts {
         mut two,
         mut alarm,

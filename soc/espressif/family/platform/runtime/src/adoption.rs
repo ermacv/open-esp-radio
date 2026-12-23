@@ -23,15 +23,12 @@ pub trait Binding {
 
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
 
-    /// Make the boot hart's controller from its grant, on the boot hart.
-    ///
-    /// # Errors
-    ///
-    /// [`ForeignHart`](oer_soc_espressif_family_contracts_platform::ForeignHart) on another
-    /// hart; nothing is written.
+    /// Make the boot hart's controller from its grant, for the proof that the code
+    /// runs on it.
     fn controller(
         interrupts: Self::Interrupts,
-    ) -> Result<Self::Controller, oer_soc_espressif_family_contracts_platform::ForeignHart>;
+        hart: oer_portable_machine_riscv::OnHart<{ crate::DEFAULT_HART }>,
+    ) -> Self::Controller;
 }
 
 /// A fully adopted runtime. Only the runner constructs one, after driver

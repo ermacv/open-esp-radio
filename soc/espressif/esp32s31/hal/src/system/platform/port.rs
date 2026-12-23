@@ -101,6 +101,7 @@ impl port::SecondaryStart for Port {
     type Released = cores::Released;
     type StartError = cores::StartError;
     type Interrupts = crate::system::platform::Hart1Grant;
+    type OnHart = oer_portable_machine_riscv::OnHart<1>;
     type Controller = crate::system::platform::Hart1Controller;
 
     #[inline(always)]
@@ -130,19 +131,8 @@ impl port::SecondaryStart for Port {
         released.take_interrupts()
     }
 
-    #[cfg(target_arch = "riscv32")]
-    fn controller(interrupts: Self::Interrupts) -> Result<Self::Controller, port::ForeignHart> {
-        interrupts.into_controller()
-    }
-
-    /// The host has no hart identity: no controller is made off the chip.
-    #[cfg(not(target_arch = "riscv32"))]
-    fn controller(interrupts: Self::Interrupts) -> Result<Self::Controller, port::ForeignHart> {
-        let _unmade = interrupts;
-        Err(port::ForeignHart {
-            actual: usize::MAX,
-            expected: 1,
-        })
+    fn controller(interrupts: Self::Interrupts, hart: Self::OnHart) -> Self::Controller {
+        interrupts.into_controller(hart)
     }
 }
 

@@ -8413,11 +8413,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: the entry alone borrows the end's sender, one entry at a time",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/platform/port.rs::_unmade",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/exception.rs::_committed",
         1,
         BY_EXCEPTION_PATH,

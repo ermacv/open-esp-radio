@@ -4,9 +4,7 @@
 //! [`Router::install`] silences every source and disables every line of the
 //! hart; [`Router::bind`] places an entry's interrupt part where only its
 //! handler reaches it, configures and enables the entry's line, and only
-//! then routes the source to it; [`Router::verify`] checks the hart's
-//! routes and lines against the table before interrupts are enabled;
-//! [`Router::silent`] proves a source no entry binds is routed nowhere, for
+//! then routes the source to it; [`Router::silent`] proves a source no entry binds is routed nowhere, for
 //! a driver that polls its events.
 //!
 //! Each hart has its own router over its own controller (its matrix bank
@@ -19,7 +17,7 @@
 
 use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
-use crate::{__private::Declared, Binding, Entry, Table, TaskBinding};
+use crate::{__private::Declared, Entry, Table};
 
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
 
@@ -44,17 +42,11 @@ pub trait Controller {
     const LEVEL_BITS: LevelBits;
 
     /// The hart whose bank and CLIC this controller writes.
-    fn hart(&self) -> u8;
-    /// Check the controller's implemented geometry and selected configuration
-    /// against its chip facts, before installation and before enabling IRQs.
-    fn verify_configuration(&self) -> Result<(), Error>;
+    const HART: u8;
     /// Route `source` to `line` on this hart.
     fn route(&mut self, source: Self::Source, line: Self::Line);
     /// Route `source` nowhere on this hart.
     fn silence(&mut self, source: Self::Source);
-    /// The number of the line `source` is routed to on this hart, as the
-    /// hardware reads it; `None` when silent.
-    fn routed(&self, source: Self::Source) -> Option<u8>;
     /// Bind `line` at the level of `control`: enabled, hardware-vectored,
     /// with the trigger the chip's lines have, keeping its pending bit. The
     /// line is never enabled with another attribute or control.
@@ -67,88 +59,6 @@ pub trait Controller {
     fn bind_task(&mut self, line: Self::Line, control: Control);
     /// Disable `line`, keeping its pending bit.
     fn disable(&mut self, line: Self::Line);
-    /// Check `line` against what the table left in it: a disabled line is
-    /// not enabled, a bound one holds exactly its binding.
-    ///
-    /// # Errors
-    ///
-    /// The line's observation when it holds something else.
-    fn check(&self, line: Self::Line, expected: LineExpectation) -> Result<(), LineObservation>;
-}
-
-/// What the table leaves in a line: the family's own value, which names no
-/// trigger, enable or vectoring of a chip.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LineExpectation {
-    /// The line is not enabled.
-    Disabled,
-    /// The line is bound at this control byte's level.
-    Bound(Control),
-    /// The line is a level task's, bound at this control byte's level.
-    Task(Control),
-}
-
-impl LineExpectation {
-    /// The expectation's word in a record, encoded here alone: 0 disabled,
-    /// bit 8 and the control byte bound, bit 9 and the control byte a level
-    /// task's.
-    pub const fn record(self) -> u32 {
-        let (kind, control) = match self {
-            Self::Disabled => return 0,
-            Self::Bound(control) => (0x100, control),
-            Self::Task(control) => (0x200, control),
-        };
-        kind | control.byte() as u32
-    }
-}
-
-/// A line as its chip reads it: the line's own register word, which the
-/// family carries into a record and does not look into.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LineObservation(u32);
-
-impl LineObservation {
-    /// The observation of a line whose register reads `word`.
-    pub const fn of_word(word: u32) -> Self {
-        Self(word)
-    }
-
-    /// The observation of a line laid out as four byte registers, as they
-    /// read: byte `n` of the record is the line's byte register `n`.
-    pub const fn of_bytes(bytes: [u8; 4]) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
-
-    /// The word, for a record.
-    pub const fn record(self) -> u32 {
-        self.0
-    }
-}
-
-/// How a hart's controller or its routes and lines disagree with the chip
-/// facts and the table: a typed boot failure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error {
-    /// Implemented CLICINTCTL bits differ from the chip facts.
-    WrongControlBits { actual: u8, expected: u8 },
-    /// Implemented interrupt input count differs from the chip facts.
-    WrongInterruptCount { actual: u16, expected: u16 },
-    /// Selected MNLBITS differ from the chip facts.
-    WrongLevelBits { actual: u8, expected: u8 },
-    /// A router of `hart` was installed over the controller of `current`.
-    WrongHart { hart: u8, current: u8 },
-    /// `source` is routed to `line`, which no entry of this hart binds it to.
-    ForeignRoute { source: SourceNumber, line: u8 },
-    /// `line` is observed as `observed`, not what the table's entries leave
-    /// in it.
-    WrongLine {
-        line: u8,
-        observed: LineObservation,
-        expected: LineExpectation,
-    },
-    /// `level` is no level of the controller's lines
-    /// (`1..=1 << LEVEL_BITS`).
-    NoSuchLevel { level: u8 },
 }
 
 /// The proof that an entry's handler holds its interrupt part and its line
@@ -179,8 +89,8 @@ where
     pub const SOURCE: SourceNumber = <E::Part as InterruptSource>::SOURCE;
 }
 
-/// The proof that every source of `P` is routed nowhere on the router's
-/// hart and that no entry of the table binds one, so the router never routes it:
+/// The proof that no entry of the table binds a source of `P`, so that the router,
+/// which silenced every source, never routes it:
 /// a driver that polls `P`'s events may enable them without a handler.
 /// Neither `Copy` nor `Clone`; only [`Router::silent`] makes one.
 ///
@@ -247,7 +157,7 @@ mod sealed {
 /// cell are the entry's own.
 pub struct Router<C: Controller, const H: u8, T: Table> {
     pub(crate) controller: C,
-    table: T,
+    _table: core::marker::PhantomData<fn() -> T>,
 }
 
 /// Whether `sources` holds a source, and each lies inside a matrix of
@@ -289,41 +199,6 @@ const fn table_inside(table: &[Declared], sources: usize, lines: usize, levels: 
 
 /// Whether an entry `table` declares that the build holds binds one of
 /// `sources`, on any hart: the table at compile time.
-/// The control byte of each line of the controller that a present level task
-/// of hart `hart` holds, line `n` at `n`; the first task outside the
-/// controller's lines or levels refuses.
-const fn task_controls(
-    tasks: &[TaskBinding],
-    hart: u8,
-    lines: usize,
-    bits: LevelBits,
-) -> Result<[Option<Control>; 64], &'static str> {
-    let mut controls = [None; 64];
-    let mut rest = tasks;
-    while let [task, tail @ ..] = rest {
-        rest = tail;
-        if task.handler.is_none() || task.hart != hart {
-            continue;
-        }
-        if task.line as usize >= lines {
-            return Err("a level task's line is no line of the controller");
-        }
-        let Ok(control) = bits.control(task.level as u16) else {
-            return Err("a level task's level is no level of the controller's lines");
-        };
-        let mut slots: &mut [Option<Control>] = &mut controls;
-        let mut at = 0;
-        while let [slot, more @ ..] = slots {
-            if at == task.line as usize {
-                *slot = Some(control);
-            }
-            slots = more;
-            at += 1;
-        }
-    }
-    Ok(controls)
-}
-
 const fn table_binds(table: &[Declared], sources: &[SourceNumber]) -> bool {
     let mut rest = table;
     while let [entry, tail @ ..] = rest {
@@ -361,42 +236,27 @@ const fn nth<V: Copy>(all: &[V], n: usize) -> Option<V> {
     None
 }
 
-/// Each of the controller's sources whose number `numbers` holds, with its
-/// number, in the order of the numbers.
-fn sources_of<C: Controller>(
-    numbers: &'static [SourceNumber],
-) -> impl Iterator<Item = (C::Source, SourceNumber)> {
+/// Each of the controller's sources whose number `numbers` holds, in the order of
+/// the numbers.
+fn sources_of<C: Controller>(numbers: &'static [SourceNumber]) -> impl Iterator<Item = C::Source> {
     C::SOURCES
         .iter()
         .copied()
         .zip((0u16..).map(SourceNumber::new))
         .filter(move |(_, number)| numbers.contains(number))
-}
-
-/// The entries of `table` the build holds, on `hart`.
-fn present(table: &[Binding], hart: u8) -> impl Iterator<Item = &Binding> {
-    table
-        .iter()
-        .filter(move |binding| binding.handler.is_some() && binding.hart == hart)
+        .map(|(source, _)| source)
 }
 
 impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
-    /// The control byte of each line a level task of the hart holds, line
-    /// `n` at `n`: made at compile time from the table, so
-    /// [`verify`](Self::verify) neither looks a task up nor refuses one.
-    const TASKS: [Option<Control>; 64] =
-        match task_controls(T::TASKS, H, C::LINES.len(), C::LEVEL_BITS) {
-            Ok(controls) => controls,
-            Err(why) => panic!("{}", why),
-        };
-
     /// Take `controller`'s hart for `table`, the image's `InterruptTable`:
-    /// silence every source and disable every line of the hart, then
-    /// [`verify`](Self::verify). Interrupts must stay disabled on the hart
-    /// until it returns.
+    /// silence every source and disable every line of the hart. Interrupts must
+    /// stay disabled on the hart until it returns.
+    ///
+    /// Nothing is read back: the router is the one writer of these words, and what
+    /// it wrote they hold.
     ///
     /// A table whose entry names a source, a line or a level the controller
-    /// has not fails to compile, on any hart; a level task's, on its hart:
+    /// has not fails to compile, on any hart:
     ///
     /// ```compile_fail,E0080
     /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
@@ -411,7 +271,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///     contexts { keeper: 3; }
     ///     keeper: KeeperToken = KeeperPart => on_keeper, line 60, context keeper, hart 0, LevelTask;
     /// }
-    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::new(0), InterruptTable);
+    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     /// ```
     ///
     /// ```compile_fail,E0080
@@ -427,7 +287,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///     contexts { radio: 3; }
     ///     timer: TimerToken = TimerIrq => on_timer, line 60, context radio, hart 0, Hardware;
     /// }
-    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::new(0), InterruptTable);
+    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     /// ```
     ///
     /// ```compile_fail,E0080
@@ -445,7 +305,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///     contexts { radio: 3; }
     ///     far: FarToken = FarIrq => on_far, line 20, context radio, hart 1, Hardware;
     /// }
-    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::new(0), InterruptTable);
+    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     /// ```
     ///
     /// ```compile_fail,E0080
@@ -461,16 +321,21 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///     contexts { deep: 12; }
     ///     timer: TimerToken = TimerIrq => on_timer, line 20, context deep, hart 0, Hardware;
     /// }
-    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::new(0), InterruptTable);
+    /// let _ = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     /// ```
     ///
-    /// # Errors
+    /// A controller of another hart than the router's fails to compile too:
     ///
-    /// [`Error::WrongHart`] when `controller` is another hart's than `H`,
-    /// before any write; otherwise as [`verify`](Self::verify): the
-    /// controller did not take a write.
-    pub fn install(mut controller: C, table: T) -> Result<Self, Error> {
+    /// ```compile_fail,E0080
+    /// # oer_soc_espressif_family_interrupt_table::__fake_controller!();
+    /// use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
+    /// let _ = Router::<_, 0, _>::install(FakeController::<1>::new(), NoBindings);
+    /// ```
+    pub fn install(mut controller: C, _table: T) -> Self {
         const {
+            if C::HART != H {
+                panic!("a router is of its controller's hart")
+            }
             if C::LINES.len() > 64 {
                 panic!("a controller has at most 64 lines")
             }
@@ -483,20 +348,16 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
                 panic!("an entry of the table lies outside the controller")
             }
         };
-        let current = controller.hart();
-        if current != H {
-            return Err(Error::WrongHart { hart: H, current });
-        }
-        controller.verify_configuration()?;
         for &source in C::SOURCES {
             controller.silence(source);
         }
         for &line in C::LINES {
             controller.disable(line);
         }
-        let router = Self { controller, table };
-        router.verify()?;
-        Ok(router)
+        Self {
+            controller,
+            _table: core::marker::PhantomData,
+        }
     }
 
     /// Bind `token`'s entry: move `part` where only the entry's handler
@@ -544,7 +405,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     ///     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
     ///     let _ = router.bind(tokens.timer, TimerIrq::default());
     /// }
-    /// # bind(&mut oer_soc_espressif_family_interrupt_table::Router::install(FakeController::new(0), InterruptTable).unwrap());
+    /// # bind(&mut oer_soc_espressif_family_interrupt_table::Router::install(FakeController::<0>::new(), InterruptTable));
     /// ```
     ///
     /// Nothing refuses it: the token is the one right to its entry's cell, and the
@@ -584,7 +445,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
             crate::Class::LevelTask => self.controller.bind_task(line, control),
             _ => self.controller.bind(line, control),
         }
-        for (source, _) in sources_of::<C>(sources) {
+        for source in sources_of::<C>(sources) {
             self.controller.route(source, line);
         }
         Bound {
@@ -632,9 +493,9 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
         (crate::TaskBound::new(), pend, line_control)
     }
 
-    /// Prove that each of `P`'s sources is routed nowhere on this hart and
-    /// that no entry of the table binds one: the router, their one writer,
-    /// never routes them then. A driver that polls `P`'s events takes the
+    /// Prove that `P`'s sources are routed nowhere: the router, their one writer,
+    /// silenced them at its install and routes only what an entry binds, and no
+    /// entry of the table binds one. A driver that polls `P`'s events takes the
     /// proof before it enables them.
     ///
     /// A part a table's entry binds, on any hart, has no silence: it fails
@@ -653,13 +514,9 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// fn silent(router: &oer_soc_espressif_family_interrupt_table::Router<FakeController, 0, InterruptTable>) {
     ///     let _ = router.silent::<TimerIrq>();
     /// }
-    /// # silent(&oer_soc_espressif_family_interrupt_table::Router::install(FakeController::new(0), InterruptTable).unwrap());
+    /// # silent(&oer_soc_espressif_family_interrupt_table::Router::install(FakeController::<0>::new(), InterruptTable));
     /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ForeignRoute`] when a source is routed.
-    pub fn silent<P: InterruptSources>(&self) -> Result<Silent<P>, Error> {
+    pub fn silent<P: InterruptSources>(&self) -> Silent<P> {
         const {
             if !inside_matrix(P::SOURCES, C::SOURCES.len()) {
                 panic!("the part's source is no source of the controller")
@@ -668,83 +525,9 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
                 panic!("an entry of the table binds the part's source")
             }
         };
-        for (source, number) in sources_of::<C>(P::SOURCES) {
-            if let Some(line) = self.controller.routed(source) {
-                return Err(Error::ForeignRoute {
-                    source: number,
-                    line,
-                });
-            }
-        }
-        Ok(Silent {
+        Silent {
             _part: core::marker::PhantomData,
-        })
-    }
-
-    /// Check the hart's routes and lines against the table: every routed
-    /// source is an entry of this hart routed to its line, every line a
-    /// routed entry holds is bound at its level, and every other line is
-    /// disabled.
-    ///
-    /// # Errors
-    ///
-    /// The first disagreement.
-    pub fn verify(&self) -> Result<(), Error> {
-        self.controller.verify_configuration()?;
-        let hart = H;
-        // Bit `line` of the lines a routed source holds; a line past 63
-        // is no line of a controller (`LINES` is at most 64).
-        let mut routed_lines = 0u64;
-        for (typed, source) in C::SOURCES
-            .iter()
-            .copied()
-            .zip((0u16..).map(SourceNumber::new))
-        {
-            let Some(line) = self.controller.routed(typed) else {
-                continue;
-            };
-            if !present(self.table.bindings(), hart)
-                .any(|binding| binding.source == source && binding.line == line)
-            {
-                return Err(Error::ForeignRoute { source, line });
-            }
-            routed_lines |= 1u64.checked_shl(u32::from(line)).unwrap_or(0);
         }
-        for ((typed, line), &task) in C::LINES.iter().copied().zip(0u8..).zip(&Self::TASKS) {
-            let routed = present(self.table.bindings(), hart)
-                .find(|binding| binding.line == line)
-                .filter(|_| routed_lines >> line & 1 == 1);
-            let expected = match (task, routed) {
-                // A task's line holds its task's binding once its entry is
-                // bound, and is disabled before.
-                (Some(control), _) => {
-                    if self
-                        .controller
-                        .check(typed, LineExpectation::Disabled)
-                        .is_ok()
-                    {
-                        continue;
-                    }
-                    LineExpectation::Task(control)
-                }
-                (None, Some(binding)) => LineExpectation::Bound(
-                    C::LEVEL_BITS
-                        .control(u16::from(binding.level))
-                        .map_err(|_| Error::NoSuchLevel {
-                            level: binding.level,
-                        })?,
-                ),
-                (None, None) => LineExpectation::Disabled,
-            };
-            self.controller
-                .check(typed, expected)
-                .map_err(|observed| Error::WrongLine {
-                    line,
-                    observed,
-                    expected,
-                })?;
-        }
-        Ok(())
     }
 
     /// The hart this router writes.
