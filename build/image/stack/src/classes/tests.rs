@@ -80,12 +80,17 @@ fn view() -> (View, BTreeMap<Address<Image>, Offset>) {
         View {
             functions,
             sites: Vec::from([(at(SITE), at(POLL))]),
-            // The vtable in data holds both waker functions.
-            addresses: Vec::from([(at(0x9000), at(WAKE)), (at(0x9004), at(DROP))]),
+            // The vtable in data holds both waker functions, and another word
+            // the function of the other class.
+            addresses: Vec::from([
+                (at(0x9000), at(WAKE)),
+                (at(0x9004), at(DROP)),
+                (at(0x9008), at(OTHER)),
+            ]),
             declared: BTreeSet::new(),
             declared_holders: Vec::new(),
             inside: Vec::new(),
-            unread: Vec::new(),
+            ..View::default()
         },
         sizes,
     )
@@ -231,6 +236,7 @@ fn with_archive(read: ArchiveRead) -> taken::Fact {
     fact.prebuilt = Prebuilt {
         read: Vec::from([read]),
         missing: Vec::new(),
+        methods: Vec::new(),
     };
     fact
 }
@@ -755,7 +761,7 @@ fn the_view_counts_only_the_uses_that_make_a_functions_address() {
             &analysis,
             BTreeSet::new(),
             Vec::new(),
-            &[],
+            &crate::jump_tables::View::default(),
         ))
     })
     .expect("the fixture's facts");
@@ -792,7 +798,10 @@ fn an_address_inside_a_function_is_its_own_or_a_tables() {
             &analysis,
             BTreeSet::new(),
             Vec::new(),
-            &[table],
+            &crate::jump_tables::View {
+                tables: Vec::from([table]),
+                made: Vec::new(),
+            },
         ))
     })
     .expect("the fixture's facts");
@@ -817,4 +826,137 @@ fn an_address_inside_a_function_and_one_nobody_can_read_refuse_the_image() {
     let resolutions = of(&view, &fact());
     let reasons = resolutions.refused_bounds().iter().map(|r| r.reason);
     assert_eq!(reasons.collect::<Vec<_>>(), [Reason::Unexplained]);
+}
+
+#[test]
+fn a_member_whose_address_the_image_does_not_hold_is_no_target() {
+    // `other` joins the waker's class and stays a function of the image, but
+    // no relocation makes its address: no value can lead the call there.
+    let mut fact = fact();
+    fact.targets.push(target("other", waker()));
+    let mut view = view();
+    view.0.addresses.retain(|&(_, value)| value != at(OTHER));
+    let resolutions = of(&view, &fact);
+    let resolution = resolutions.get(at(SITE)).expect("the site is resolved");
+    assert_eq!(resolution.targets, BTreeSet::from([WAKE, DROP].map(at)));
+    assert!(reasons(&resolutions).is_empty());
+}
+
+/// A function of `core` its own vtable holds, as `{:?}` and `unwrap` bring
+/// into an image.
+fn with_method() -> taken::Fact {
+    let mut fact = fact();
+    fact.prebuilt.methods.push(archive::Method {
+        symbol: "outlined".into(),
+        method: "core::fmt::Write::write_str".into(),
+    });
+    fact
+}
+
+fn holding_method() -> (View, BTreeMap<Address<Image>, Offset>) {
+    let mut view = view();
+    view.0
+        .functions
+        .insert(at(OUTLINED), Vec::from(["outlined".to_owned()]));
+    view.1.insert(at(OUTLINED), Offset::new(0x40));
+    view.0.addresses.push((at(0x900c), at(OUTLINED)));
+    view
+}
+
+#[test]
+fn a_method_an_archive_s_vtable_holds_is_explained_in_data() {
+    let resolutions = of(&holding_method(), &with_method());
+    assert!(reasons(&resolutions).is_empty());
+    assert!(resolutions.get(at(SITE)).is_some());
+    // Without the archive's word for it the address stays a refusal.
+    let resolutions = of(&holding_method(), &fact());
+    assert_eq!(reasons(&resolutions), [Reason::Unexplained]);
+}
+
+#[test]
+fn a_call_of_a_trait_method_reaches_the_archive_s_implementation() {
+    // The class spells the trait by another path than the symbol does.
+    let mut fact = with_method();
+    fact.calls.push(Call {
+        instance: "inner".into(),
+        class: Class::Method {
+            method: "core::fmt::public::Write::write_str".into(),
+        },
+    });
+    let resolutions = of(&holding_method(), &fact);
+    let refused = resolutions.refused_site(at(SITE)).expect("refused");
+    assert_eq!(refused.reason, Reason::ClassBeyondWaker);
+    assert!(refused.detail.contains("outlined"), "{}", refused.detail);
+    // Another method of the trait does not reach it.
+    fact.calls.last_mut().unwrap().class = Class::Method {
+        method: "core::fmt::Write::write_char".into(),
+    };
+    assert!(
+        of(&holding_method(), &fact)
+            .refused_site(at(SITE))
+            .is_none()
+    );
+}
+
+#[test]
+fn an_open_jump_no_call_explains_is_the_functions_own_match() {
+    let mut fact = fact();
+    fact.calls.clear();
+    let mut view = view();
+    // Without a table of its own the jump is a site nothing answers for.
+    assert_eq!(reasons(&of(&view, &fact)), [Reason::NoClassMember]);
+    view.0.switches.insert(at(SITE));
+    let resolutions = of(&view, &fact);
+    assert!(reasons(&resolutions).is_empty());
+    assert!(resolutions.stays_inside(at(SITE)));
+    // Where the function calls through a class with members, the jump may be
+    // that call: it takes its targets.
+    let resolutions = of(&view, &self::fact());
+    assert!(!resolutions.stays_inside(at(SITE)));
+    assert!(resolutions.get(at(SITE)).is_some());
+}
+
+#[test]
+fn a_pointer_an_archive_makes_leaves_a_call_without_members_open() {
+    // The function calls a pointer of a class nothing of ours is taken in,
+    // and prebuilt code makes the address of a function of no known class:
+    // the jump may be that call.
+    let mut fact = with_archive(outlined(Vec::new(), Vec::new(), false));
+    fact.edges.clear();
+    fact.calls[0].instance = "poll".into();
+    fact.calls[0].class = pointer("fn(u8)");
+    fact.targets.retain(|target| target.symbol != "other");
+    let mut view = view();
+    view.0.switches.insert(at(SITE));
+    view.0
+        .functions
+        .insert(at(OUTLINED), Vec::from(["outlined".to_owned()]));
+    view.1.insert(at(OUTLINED), Offset::new(0x40));
+    view.0.addresses.retain(|&(_, value)| value != at(OTHER));
+    assert!(of(&view, &fact).stays_inside(at(SITE)));
+    view.0.addresses.push((at(OUTLINED + 4), at(OTHER)));
+    let resolutions = of(&view, &fact);
+    assert!(!resolutions.stays_inside(at(SITE)));
+    assert_eq!(reasons(&resolutions), [Reason::NoClassMember]);
+}
+
+#[test]
+fn a_refusal_names_the_function_held_and_who_reads_its_holder() {
+    // `other` stands in a table no fact explains, the table in a second one,
+    // whose address `poll` makes.
+    let mut fact = fact();
+    fact.targets.retain(|target| target.symbol != "other");
+    let mut view = view();
+    view.0.data = BTreeMap::from([
+        (at(0x9000), Vec::from([at(0xa004)])),
+        (at(0xa000), Vec::from([at(POLL + 8)])),
+    ]);
+    let resolutions = of(&view, &fact);
+    let [refused] = resolutions.refused_bounds() else {
+        panic!("{resolutions:#?}");
+    };
+    assert_eq!(
+        refused.detail,
+        "other at 0x00000400, held at 0x00009008 in data that poll reads"
+    );
 }

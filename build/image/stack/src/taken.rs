@@ -82,7 +82,7 @@ impl Fact {
 }
 
 /// The schema of an image's `taken.json`.
-pub const IMAGE_SCHEMA: u32 = 2;
+pub const IMAGE_SCHEMA: u32 = 3;
 
 /// One link of an image's build: its stage, its binary and its fact.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

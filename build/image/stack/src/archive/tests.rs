@@ -366,3 +366,93 @@ fn a_relocation_is_a_call_a_transfer_or_an_address_by_its_role() {
         assert!(!is_transfer(r_type) && !is_address(r_type));
     }
 }
+
+/// An object with one function, `name`, whose address each of `data`'s
+/// constants holds at `offset` of its words.
+fn holding(name: &str, data: &[(&[u32], u64)]) -> Vec<u8> {
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    declare(&mut writer, DECLARED);
+    let text = writer.section_id(StandardSection::Text);
+    writer.append_section_data(text, &RET.to_le_bytes(), 2);
+    let symbol = writer.add_symbol(WriteSymbol {
+        name: name.as_bytes().to_vec(),
+        value: 0,
+        size: 4,
+        kind: Kind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Section(text),
+        flags: SymbolFlags::None,
+    });
+    for (at, (words, offset)) in data.iter().enumerate() {
+        let section = writer.add_section(
+            Vec::new(),
+            format!(".rodata..Lanon.{at}").into_bytes(),
+            object::SectionKind::ReadOnlyData,
+        );
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        writer.append_section_data(section, &bytes, 4);
+        let relocation = WriteRelocation {
+            offset: *offset,
+            symbol,
+            addend: 0,
+            flags: object::RelocationFlags::Elf {
+                r_type: object::elf::R_RISCV_32,
+            },
+        };
+        writer.add_relocation(section, relocation).unwrap();
+    }
+    writer.write().unwrap()
+}
+
+const WRITE_STR: &str =
+    "_RNvXs0_NtNtCsfv0K07ebYPb_4core3fmt8buildersNtB5_10PadAdapterNtB7_5Write9write_str";
+
+fn methods_of(name: &str, data: &[(&[u32], u64)]) -> Vec<Method> {
+    let archives = [("core".to_owned(), holding(name, data))];
+    read(&archives, &BTreeSet::new()).unwrap().methods
+}
+
+#[test]
+fn a_vtable_names_the_method_it_holds() {
+    // No drop glue, twelve bytes aligned to four, one method.
+    let vtable: (&[u32], u64) = (&[0, 12, 4, 0], 12);
+    let held = Method {
+        symbol: WRITE_STR.to_owned(),
+        method: "core::fmt::Write::write_str".to_owned(),
+    };
+    assert_eq!(methods_of(WRITE_STR, &[vtable]), [held]);
+    // Its drop glue, a word of no vtable (no alignment there), and a function
+    // a vtable and such a word both hold have no class the symbol tells.
+    assert_eq!(methods_of(WRITE_STR, &[(&[0, 12, 4, 0], 0)]), []);
+    let word: (&[u32], u64) = (&[0, 12, 3, 0], 12);
+    assert_eq!(methods_of(WRITE_STR, &[word]), []);
+    assert_eq!(methods_of(WRITE_STR, &[vtable, word]), []);
+    assert_eq!(methods_of(WRITE_STR, &[vtable, (&[0], 0)]), []);
+    // Nor does a function that implements no trait's method.
+    assert_eq!(methods_of("plain", &[vtable]), []);
+}
+
+#[test]
+fn a_symbol_names_the_trait_method_it_implements() {
+    let fmt = "core::fmt::Debug::fmt".to_owned();
+    for symbol in [
+        "<&dyn core::fmt::Debug as core::fmt::Debug>::fmt",
+        "<fn(u32) -> bool as core::fmt::Debug>::fmt",
+        "<<a::B as c::D>::E as core::fmt::Debug>::fmt",
+    ] {
+        assert_eq!(trait_method(symbol), Some(fmt.clone()), "{symbol}");
+    }
+    assert_eq!(
+        trait_method("<a::B as core::convert::From<c::D<u8>>>::from"),
+        Some("core::convert::From::from".to_owned())
+    );
+    for symbol in [
+        "core::fmt::write",
+        "<core::fmt::Formatter>::pad",
+        "<a::B as c::D>::f::{closure#0}",
+        "<a::B as c::D>",
+    ] {
+        assert_eq!(trait_method(symbol), None, "{symbol}");
+    }
+}

@@ -99,8 +99,8 @@ Where one condition fails, each such jump is a hole of its function
 ## The compiler's classes
 
 `classes::resolutions` gives the image's indirect sites their targets from
-a link's taken fact (`Fact::Classes`), beside the facts of the machine code
-and of the image's types, and refuses where the fact cannot answer. Every
+a link's taken fact (`Fact::Classes`), beside the facts of the machine code,
+and refuses where the fact cannot answer. Every
 refusal is a hole that names what it refuses (`Refused`); the stack report
 lists them under "compiler facts' refusals".
 
@@ -108,12 +108,22 @@ lists them under "compiler facts' refusals".
   function with a body of ours (an instance the compiler read), takes the
   classes of the indirect calls of that function's MIR closure (its
   instance and every instance its direct calls reach). Its targets are the
-  image's functions whose address the program takes in one of those
-  classes, the classes closed over the retypings. The graph's edges stay
-  the image's: the closure classes a site and adds no edge.
-- **The fact answers for itself.** A site whose classes have no member in
-  the image is refused (`NoClassMember`), naming the site, its function
+  functions whose address the program takes in one of those classes and the
+  image holds: a relocation makes it. A call through a value reaches no
+  other, so a function the linker or the optimiser left without a held
+  address is no target, whatever class names it. The classes are closed over
+  the retypings. The graph's edges stay the image's: the closure classes a
+  site and adds no edge.
+- **The fact answers for itself.** A site whose classes have no member the
+  image holds is refused (`NoClassMember`), naming the site, its function
   and its classes, whatever another fact gives it.
+- **A function's own `match`.** Such a site is no call where it is an open
+  plain jump of a function that makes the address of a compiler's jump table
+  whose words all lie in it (`jump_tables::switches`): it stays in the
+  function (`Resolutions::stay_inside`), whose whole code the sweep reads.
+  Where a held member exists the jump may be a call and takes the members.
+  Where a pointer class of the function has no member and prebuilt code makes
+  an address of no known class, the site stays refused: it may be that call.
 - **Only the waker vtable.** "Static call graph" admits an indirect call
   through the executor's one waker vtable, the generated interrupt table
   and a compiler jump table, and none through a function pointer or a
@@ -129,14 +139,23 @@ lists them under "compiler facts' refusals".
   or a return through `t0` that fails one of rule 3's three conditions
   (every transfer into it links `t0`; it does not write `t0`; the jump is
   its only way out) is refused where a bound reaches it (`PrebuiltSite`);
-  so is an archive function the image holds with one.
+  so is an archive function the image holds with one. The archives' own
+  vtables (`archive::Prebuilt::methods`) name the functions they hold: a
+  constant whose words are a drop glue or none, a size and an alignment that
+  name nothing, and methods. Each is a member of the class of the trait
+  method its symbol names (`<T as Trait>::method`), compared by the trait's
+  and the method's own names, so a call of that method by our code reaches it.
 - **The census is the cross-check.** Every function entry a relocation of
   the image makes (a use that makes an address: not the low part
-  completing a high part, nor a linker script's absolute symbol) is a
-  member of a class, a declared root or layout bound, a word of the
-  generated vector table (each hart's of the chip), or made by an archive
-  function. Any other address is refused (`Unexplained`), named with what
-  holds it. With missing facts of a crate (`FactsMissing`) and a forging
+  completing a high part) is a member of a class, a method of an archive's
+  vtable, wherever its address lies, a declared root or layout bound, a word
+  of the generated vector table (each hart's of the chip), or made by an
+  archive function. An address inside a function is made by that function or
+  lies in a table of the compiler's. Any other address is refused
+  (`Unexplained`): the refusal names the function held, the word that holds
+  it, and the code that makes that word or reads the data it lies in. A
+  function of `core` held by another word than a vtable's is among them: its
+  symbol does not tell what calls it. With missing facts of a crate (`FactsMissing`) and a forging
   form (`Forged`), it refuses the facts: a hole of every site the machine
   code leaves unresolved, and of no bound that reaches none, which does
   not rest on the facts.
@@ -171,12 +190,11 @@ failed:
 - every relocation that makes an address inside the table (not a hint,
   nor the low part completing a high part) lies in that function;
 - the sweep read every instruction of that function: no encoding it does
-  not decode, none outside the image's set;
-- that function has a dispatch through the table whose base is exactly
-  its address: a constant of the sweep's linear facts
-  (`FunctionFacts::jump_tables`) or the value analysis's exact register at
-  the dispatch (`FunctionFacts::table_bases`). A dispatch whose base
-  neither knows is a hole of its own.
+  not decode, none outside the image's set.
+
+No dispatch is looked for: which instructions a compiler reads a table with
+is its own choice, and a jump the machine code leaves open is a hole unless
+it is the function's own `match` (above).
 
 ## The toolchain's archives
 

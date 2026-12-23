@@ -149,7 +149,13 @@ impl InterruptStacks {
                         .get(&site)
                         .cloned()
                         .unwrap_or_else(|| format!("{site:#010x}"));
-                    sites.push(format!("{label}: {reason} at {site:#010x} in {name}"));
+                    sites.push(match place {
+                        // The refusal says where it is held.
+                        oer_build_image_stack::Place::Held(_) => {
+                            format!("{label}: {reason}: {name}")
+                        }
+                        _ => format!("{label}: {reason} at {site:#010x} in {name}"),
+                    });
                 }
             }
         }
@@ -599,9 +605,6 @@ impl InterruptStacks {
     }
 }
 
-/// Reuse the stack report's containing-function lookup for unresolved sites,
-/// with their source lines, including exception paths; an unmapped address
-/// keeps its numeric label.
 /// The refusals of the image itself, which have no address, with what
 /// each names.
 fn image_refusals(
@@ -614,18 +617,18 @@ fn image_refusals(
         .collect()
 }
 
+/// Reuse the stack report's names of unresolved places, with their source
+/// lines, including exception paths; an unmapped address keeps its numeric
+/// label.
 fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<Address<Space>, String>> {
     let mut names = image.names.labels();
     let lines = oer_build_image_stack::Lines::of(&image.elf)?;
     for hart in harts {
         for level in hart.levels.iter().chain([&hart.exception]) {
-            for site in level
-                .bound
-                .unresolved
-                .iter()
-                .filter_map(|(place, _)| place.address())
-            {
-                names.insert(site, image.site_at(&lines, site)?);
+            for &(place, _) in &level.bound.unresolved {
+                if let Some(address) = place.address() {
+                    names.insert(address, image.place_at(&lines, place)?);
+                }
             }
         }
     }
@@ -1437,8 +1440,6 @@ pub(crate) mod tests {
                 .collect(),
             site_depths: BTreeMap::new(),
             call_arguments: BTreeMap::new(),
-            table_bases: BTreeMap::new(),
-            jump_tables: Vec::new(),
             unresolved_registers: BTreeMap::new(),
             level_drops: Vec::new(),
             trap_state_writes: Vec::new(),

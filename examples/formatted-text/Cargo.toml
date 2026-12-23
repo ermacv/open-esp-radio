@@ -1,0 +1,29 @@
+[package]
+name = "oer-examples-formatted-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish.workspace = true
+description = "An application whose own task formats text on the chip, unwraps and calls through a trait object, its stack's size declared"
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer = { path = "../../oer", features = ["console"] }
+embedded-io-async = "0.7.0"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# The application's task formats text, unwraps and calls through a trait
+# object: no analysis bounds its stack, so its size is declared. The
+# interrupt stack and every other task of the image keep their proven bounds,
+# without which the link stops.
+stack = { boot = 16384 }
+
+[package.metadata.open-radio.panic-budget]
+# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
+# report with a target of 0, never a build gate.
+runtime = {}
+bootstrap = {}

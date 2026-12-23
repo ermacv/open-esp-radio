@@ -529,13 +529,8 @@ impl Image {
         }
         holders.extend(installed_traps.iter().filter_map(|trap| trap.holder));
         let tables = oer_build_image_stack::jump_tables::view(&facts, &mut control)?;
-        let (view, sizes) = oer_build_image_stack::classes::view(
-            &facts,
-            &analysis,
-            declared,
-            holders,
-            &tables.tables,
-        );
+        let (view, sizes) =
+            oer_build_image_stack::classes::view(&facts, &analysis, declared, holders, &tables);
         let mut bodiless = BTreeMap::new();
         for callee in &taken.bodiless {
             if taken.prebuilt.missing.contains(&callee.symbol) {
@@ -604,15 +599,25 @@ impl Image {
         self.names.addresses(|name| name == path).collect()
     }
 
-    /// The name of the function (of the image or a companion) that holds
-    /// `address`.
-    /// An unresolved site's label: the function and offset that hold it,
-    /// and its source line where the DWARF has one.
-    pub(crate) fn site_at(
+    /// An unresolved place's label: the function and offset that hold a site,
+    /// and its source line where the DWARF has one; what the refusal of a
+    /// held address names, the function and who reads its holder.
+    pub(crate) fn place_at(
         &self,
         lines: &oer_build_image_stack::Lines,
-        address: Address<Space>,
+        place: oer_build_image_stack::Place,
     ) -> Result<String> {
+        let Some(address) = place.address() else {
+            return Ok("the image".to_owned());
+        };
+        if let Some(refused) = self
+            .resolutions
+            .refused_bounds()
+            .iter()
+            .find(|refused| refused.at == place)
+        {
+            return Ok(refused.detail.clone());
+        }
         let function = self.function_at(address);
         Ok(match lines.source_line(address)? {
             Some(line) => format!("{function} ({line})"),
@@ -620,6 +625,8 @@ impl Image {
         })
     }
 
+    /// The name of the function (of the image or a companion) that holds
+    /// `address`.
     pub(crate) fn function_at(&self, address: Address<Space>) -> String {
         match self.containing(address) {
             Some((name, 0)) => name,
@@ -783,13 +790,7 @@ impl StackAudit {
                 let mut unresolved = walked
                     .unresolved
                     .iter()
-                    .map(|&(place, reason)| {
-                        let name = match place.address() {
-                            Some(site) => image.site_at(&lines, site)?,
-                            None => "the image".to_owned(),
-                        };
-                        Ok((reason, place, name))
-                    })
+                    .map(|&(place, reason)| Ok((reason, place, image.place_at(&lines, place)?)))
                     .collect::<Result<Vec<_>>>()?;
                 unresolved.sort();
                 bounds.push(StackBound {
