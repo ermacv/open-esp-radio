@@ -42,9 +42,10 @@ impl<I, const COUNT: usize> core::fmt::Debug for PeerOf<I, COUNT> {
     }
 }
 
+#[cfg(test)]
 impl<const CLIENTS: usize> Client<CLIENTS> {
     /// The client at `index`, when the access point has it.
-    pub const fn new(index: u8) -> Option<Self> {
+    pub(crate) const fn new(index: u8) -> Option<Self> {
         match Index::try_from_byte(index) {
             Some(index) => Some(Self(index, PhantomData)),
             None => None,
@@ -78,13 +79,14 @@ impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
         Self(peer.index(), PhantomData)
     }
 
-    /// The peer at `index` of the interface's tables.
-    pub(crate) const fn of_index(index: Index<COUNT>) -> Self {
+    /// The peer at `index` of the interface's tables, its controller's too: an access point's
+    /// machine numbers its clients so.
+    pub const fn of_index(index: Index<COUNT>) -> Self {
         Self(index, PhantomData)
     }
 
     /// Its index in the interface's tables.
-    pub(crate) const fn index(self) -> Index<COUNT> {
+    pub const fn index(self) -> Index<COUNT> {
         self.0
     }
 
@@ -154,10 +156,10 @@ impl<I: InterfaceRole, const COUNT: usize> QueueOf<I, COUNT> {
 /// Whose a peer of a radio is that is a station and an access point of `CLIENTS` clients.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Whose<const CLIENTS: usize> {
-    /// The station's: its access point.
-    AccessPoint,
-    /// The access point's.
-    Client(Client<CLIENTS>),
+    /// The station's.
+    Station(PeerOf<Station, 1>),
+    /// The access point's: a client.
+    AccessPoint(Client<CLIENTS>),
 }
 
 impl<const CLIENTS: usize> Whose<CLIENTS> {
@@ -170,8 +172,8 @@ impl<const CLIENTS: usize> Whose<CLIENTS> {
         }
         // Behind the station's peer lie the clients, `CLIENTS` of them.
         match peer.index().get().checked_sub(1) {
-            None => Self::AccessPoint,
-            Some(client) => Self::Client(PeerOf::of_index(Index::residue(client))),
+            None => Self::Station(PeerOf::ACCESS_POINT),
+            Some(client) => Self::AccessPoint(PeerOf::of_index(Index::residue(client))),
         }
     }
 }
@@ -184,17 +186,18 @@ mod tests {
     fn a_peers_two_names_lead_to_each_other() {
         for peer in Peer::<4>::every() {
             let back = match Whose::<3>::of(peer) {
-                Whose::AccessPoint => PeerOf::<Station, 1>::ACCESS_POINT.peer(),
-                Whose::Client(client) => client.peer(),
+                Whose::Station(own) => own.peer(),
+                Whose::AccessPoint(client) => client.peer(),
             };
             assert_eq!(back, peer);
         }
         assert_eq!(
             Whose::<3>::of(Peer::<4>::every().next().unwrap()),
-            Whose::AccessPoint
+            Whose::Station(PeerOf::ACCESS_POINT)
         );
         for client in Client::<4>::every() {
             assert_eq!(Client::alone(client.peer()), client);
+            assert_eq!(Client::of_index(client.index()), client);
         }
     }
 }

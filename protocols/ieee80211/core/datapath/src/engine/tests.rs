@@ -49,6 +49,7 @@ mod renewal;
 mod search;
 mod search_both;
 mod search_keys;
+mod search_renewal;
 mod search_rx;
 mod stray;
 
@@ -68,10 +69,18 @@ pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     gap: Duration::from_millis(100),
-    agreements: BankShare::new(oer_protocols_ieee80211_testing_model::MODEL_AGREEMENTS as u8),
     ring: RingUnits::constant::<{ oer_protocols_ieee80211_testing_model::MODEL_RING as u8 }>(),
     reassembly: REASSEMBLY,
 };
+
+/// An interface of `bss` whose peers may each have every bank.
+pub(super) fn interface(bss: BssData<ModelCaps>) -> InterfacePolicy<ModelCaps> {
+    InterfacePolicy {
+        bss,
+        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+    }
+}
+
 pub(super) const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
 pub(super) const ACCESS_POINT_ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 2];
 pub(super) const CLIENT_A: [u8; 6] = [2, 0, 0, 0, 0, 0x0a];
@@ -135,6 +144,10 @@ pub(super) struct Net<G> {
     /// Every Ethernet frame it received, in order: a lent unit's place, or
     /// a copy's bytes.
     pub received: Vec<Got>,
+    /// The peer of each.
+    pub from: Vec<u8>,
+    /// The peers whose network takes nothing now.
+    pub shut: Vec<u8>,
     /// The units it may hold at once.
     pub lend_limit: u8,
     /// The frames its storage takes now: a copy takes one, and the test
@@ -187,6 +200,8 @@ impl<G> Net<G> {
             frames: Vec::new(),
             lent: Vec::new(),
             received: Vec::new(),
+            from: Vec::new(),
+            shut: Vec::new(),
             lend_limit: 4,
             copy_room: 4,
             pace: Pace::AtOnce,
@@ -335,18 +350,29 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
     }
 }
 
-impl<G> Receives<ModelLent> for Net<G> {
-    fn room(&self) -> Room {
+impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Net<G> {
+    fn room(&self, peer: Peer<PEERS>) -> Room {
+        if self.shut.contains(&peer.to_u8()) {
+            return Room::new(0, 0);
+        }
         let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
         Room::new(self.lend_limit.saturating_sub(held), self.copy_room)
     }
 
-    fn lent(&mut self, _permit: LendPermit, unit: ModelLent, frame: EthernetSpan) {
+    fn lent(
+        &mut self,
+        peer: Peer<PEERS>,
+        _permit: LendPermit,
+        unit: ModelLent,
+        frame: EthernetSpan,
+    ) {
+        self.from.push(peer.to_u8());
         self.received.push(Got::Lent(unit.place()));
         self.lent.push((unit, frame));
     }
 
-    fn copied(&mut self, _permit: CopyPermit, frame: &[u8]) {
+    fn copied(&mut self, peer: Peer<PEERS>, _permit: CopyPermit, frame: &[u8]) {
+        self.from.push(peer.to_u8());
         self.copy_room = self.copy_room.saturating_sub(1);
         self.received.push(Got::Copied(frame.to_vec()));
     }
@@ -930,7 +956,7 @@ pub(super) fn station_over<
         slot,
         budget,
         POLICY,
-        BssData::unknown(),
+        (station_address(), interface(BssData::unknown())),
         rights,
         gate,
         fragments,
@@ -938,7 +964,7 @@ pub(super) fn station_over<
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(station_address());
+    let mut flowing = data.flows();
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer is free");
@@ -1001,7 +1027,7 @@ fn remove_key<'id, const LENT: usize>(
 /// no write waits.
 fn transmit_key<const LENT: usize>(engine: &StationEngine<'_, LENT>) -> bool {
     match &engine.parts.0.data {
-        Data::Flowing(_) => engine.parts.0.keys[0].is() == KeyIs::Installed,
+        Data::Flowing => engine.parts.0.keys[0].is() == KeyIs::Installed,
         Data::Stopped | Data::Rested => false,
     }
 }
@@ -1871,7 +1897,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
             &mut slot,
             4,
             POLICY,
-            BssData::unknown(),
+            (station_address(), interface(BssData::unknown())),
             rights,
             gate,
             &mut [],
@@ -1880,7 +1906,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("stopped");
         };
-        let _ = data.flows(station_address());
+        let _ = data.flows();
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home(), [1]);
@@ -2133,7 +2159,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         };
         // The second run is as the first: the same places, the gate opened
         // again, a new link, and a frame that goes and comes home.
-        let mut flowing = data.flows(station_address());
+        let mut flowing = data.flows();
         let _ = open_gate!(flowing, around);
         let PeerPlace::Free(free) = flowing.access_point() else {
             panic!("the peer rests free");
@@ -2179,7 +2205,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, 
     let DataPlace::Rested(data) = engine.data() else {
         panic!("the data is stopped");
     };
-    let mut flowing = data.flows(station_address());
+    let mut flowing = data.flows();
     let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer rests free");
@@ -2268,10 +2294,13 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const LENT: usize>(
         slot,
         budget,
         POLICY,
-        BssData {
-            edca: lives(AP_LIFETIME),
-            ..BssData::unknown()
-        },
+        (
+            access_point_address(),
+            interface(BssData {
+                edca: lives(AP_LIFETIME),
+                ..BssData::unknown()
+            }),
+        ),
         rights,
         gate,
         contexts::<2>(),
@@ -2279,7 +2308,7 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const LENT: usize>(
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(access_point_address());
+    let mut flowing = data.flows();
     let _ = open_gate!(flowing, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = flowing.client(Client::new(peer).unwrap()) else {
@@ -2713,7 +2742,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows(access_point_address());
+        let _ = data.flows();
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }

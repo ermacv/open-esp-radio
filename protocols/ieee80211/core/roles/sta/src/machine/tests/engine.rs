@@ -12,8 +12,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     ClientEvent, CopyPermit, DataPlace, EngineOfOne, EthernetSpan, FlowingData, FragmentContext,
-    FrameOf, GroupKeyPlace, KeyPlace, LendPermit, NewKey, NewLink, Part, Peer as At, PeerPlace,
-    Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
+    FrameOf, GroupKeyPlace, InterfacePolicy, KeyPlace, LendPermit, NewKey, NewLink, Part,
+    Peer as At, PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told,
+    Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -104,14 +105,14 @@ impl Net {
     }
 }
 
-impl Receives<ModelLent> for Net {
-    fn room(&self) -> Room {
+impl Receives<ModelLent, 1> for Net {
+    fn room(&self, _peer: At<1>) -> Room {
         Room::new(0, 8)
     }
-    fn lent(&mut self, _permit: LendPermit, _unit: ModelLent, _frame: EthernetSpan) {
+    fn lent(&mut self, _peer: At<1>, _permit: LendPermit, _unit: ModelLent, _frame: EthernetSpan) {
         unreachable!("the network takes copies");
     }
-    fn copied(&mut self, _permit: CopyPermit, frame: &[u8]) {
+    fn copied(&mut self, _peer: At<1>, _permit: CopyPermit, frame: &[u8]) {
         self.received.push(frame.to_vec());
     }
 }
@@ -472,7 +473,6 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let policy = ReceivePolicy {
                 late: Duration::from_millis(10),
                 gap: Duration::from_millis(100),
-                agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                 ring: RingUnits::constant::<{ MODEL_RING as u8 }>(),
                 reassembly: Duration::from_millis(500),
             };
@@ -481,7 +481,13 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 &mut slot,
                 8,
                 policy,
-                BssData::unknown(),
+                (
+                    oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+                    InterfacePolicy {
+                        bss: BssData::unknown(),
+                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                    },
+                ),
                 install.data,
                 install.gate,
                 &mut [] as &mut [FragmentContext; 0],
@@ -489,9 +495,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let DataPlace::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");
             };
-            let _ = data.flows(
-                oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
-            );
+            let _ = data.flows();
             let mut meeting = Meeting {
                 engine,
                 port,

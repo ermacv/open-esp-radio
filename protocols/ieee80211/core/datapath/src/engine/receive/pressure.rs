@@ -13,6 +13,10 @@
 //! decides and a return it is told. The network's room is spent here: spending it
 //! is the rule's decision.
 //!
+//! **An interface has a line of its own**, since each has its own network: the one whose
+//! network takes nothing holds the other's units nowhere but in the places, which are the
+//! port's. "Behind", "waits" and "the head" below are said of a line.
+//!
 //! - A unit is delivered when nothing waits and the network has room: lent
 //!   when it may be, else copied; else it waits behind, in the order of its
 //!   moment.
@@ -26,11 +30,13 @@
 //!   offered: it never waits and keeps no place past the round.
 //! - A unit that waited `late` from its own moment is refused at the head,
 //!   every late head in one round; a held link's unit is refused when it
-//!   reaches the head; a stopping interface's goes back wherever it stands
+//!   reaches the head; a stopping interface's line goes back
 //!   ([`Pressure::withdraw`]).
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
+
+use oer_protocols_ieee80211_contracts_lower_mac::{PLACES, VifRole};
 
 use super::{Copies, CopyPermit, LendPermit, Room, RxRefusal};
 
@@ -52,8 +58,9 @@ pub(super) enum Need<'f, L, T> {
 
 /// Whether a unit's link carries its data, as the controller left it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Link {
-    Carrying,
+pub(super) enum Link<W> {
+    /// It does, for the peer `W`, whose network takes this much now.
+    Carrying(W, Room),
     /// The controller holds it (or the frame is of no link of ours).
     Held,
 }
@@ -62,7 +69,7 @@ pub(super) enum Link {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Places {
     /// Those taken outside the core: the reorder's retained.
-    pub(super) outside: usize,
+    pub(super) outside: Length<PLACES>,
     /// All of them.
     pub(super) staging: usize,
 }
@@ -74,10 +81,11 @@ pub(super) trait Slotted<const N: usize> {
     fn slot(&self) -> Index<N>;
 }
 
-/// One that waits for the network.
+/// One that waits for its network.
 #[derive(Clone, Debug)]
 struct Waiting<H> {
     handle: H,
+    line: VifRole,
     since: Instant,
     /// Its turn among all that wait, of both kinds.
     turn: u64,
@@ -120,32 +128,19 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
         })
     }
 
-    /// The one whose turn is first.
-    fn first(&self) -> Option<&Waiting<H>> {
+    /// The one of `line` whose turn is first.
+    fn first(&self, line: VifRole) -> Option<&Waiting<H>> {
         if self.wait == 0 {
             return None;
         }
-        self.iter().min_by_key(|waiting| waiting.turn)
+        self.iter()
+            .filter(|waiting| waiting.line == line)
+            .min_by_key(|waiting| waiting.turn)
     }
 
-    /// The first slot's that `goes`, taken out of its turn; `None`: none.
-    fn take(&mut self, goes: impl Fn(&H) -> bool) -> Option<H> {
-        let found = self
-            .at
-            .iter_mut()
-            .find(|slot| matches!(slot, Slot::Waits(waiting) if goes(&waiting.handle)))?;
-        match core::mem::replace(found, Slot::Free) {
-            Slot::Waits(waiting) => {
-                self.wait = self.wait.saturating_sub(1);
-                Some(waiting.handle)
-            }
-            Slot::Free => None,
-        }
-    }
-
-    /// The one whose turn is first, taken out; `None`: none waits.
-    fn pop(&mut self) -> Option<Waiting<H>> {
-        let slot = self.first()?.handle.slot().slot(&mut self.at);
+    /// The one of `line` whose turn is first, taken out; `None`: none waits.
+    fn pop(&mut self, line: VifRole) -> Option<Waiting<H>> {
+        let slot = self.first(line)?.handle.slot().slot(&mut self.at);
         self.wait = self.wait.saturating_sub(1);
         match core::mem::replace(slot, Slot::Free) {
             Slot::Waits(waiting) => Some(waiting),
@@ -165,15 +160,15 @@ pub(super) enum Kind<U, A> {
 
 /// What the core decided, the handle with it; or that it keeps it.
 #[derive(Debug)]
-pub(super) enum Decision<'f, U, A, L, T> {
+pub(super) enum Decision<'f, U, A, L, T, W> {
     /// Lend the unit to the network, its one MSDU with it: one unit more the
-    /// network holds.
-    Lend(U, L, &'f T, LendPermit),
+    /// network of the peer `W` holds.
+    Lend(U, L, &'f T, LendPermit, W),
     /// Copy its frames into the network's storage, each with its permit; its
     /// place comes back at the round's close.
-    Copy(U, Copies<'f, T>),
+    Copy(U, Copies<'f, T>, W),
     /// Copy the one frame of what holds no place.
-    CopyAside(A, CopyPermit),
+    CopyAside(A, CopyPermit, W),
     /// Refused, for the reason: back to where it lay, counted.
     Refused(Kind<U, A>, RxRefusal),
     /// The core keeps it: it waits (one offered), or still waits at the head, or
@@ -271,66 +266,70 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         std::format!("{waiting:?}|gaps {gaps:?}|lent {}", self.lent)
     }
 
-    /// The head's bound: its moment and `late`.
+    /// The first bound of what waits: its moment and `late`.
     pub(super) fn bound(&self) -> Option<Instant> {
-        let unit = self.units.first().map(|waiting| waiting.since);
-        let aside = self.asides.first().map(|waiting| waiting.since);
-        // The one whose turn is first began to wait first.
-        unit.into_iter().chain(aside).min()?.checked_add(self.late)
+        let units = self.units.iter().map(|waiting| waiting.since);
+        let asides = self.asides.iter().map(|waiting| waiting.since);
+        units.chain(asides).min()?.checked_add(self.late)
     }
 
-    /// One of what waits, wherever it stands, that `unit` or `aside` says is to go back: an
-    /// interface's, as its data stops. `None` when none is left.
-    pub(super) fn withdraw(
-        &mut self,
-        unit: impl Fn(&U) -> bool,
-        aside: impl Fn(&A) -> bool,
-    ) -> Option<Kind<U, A>> {
-        let found = self.units.take(unit).map(Kind::Unit);
-        found.or_else(|| self.asides.take(aside).map(Kind::Aside))
+    /// One of what waits in `line`, its head first: an interface's go back as its data
+    /// stops. `None` when none is left.
+    pub(super) fn withdraw(&mut self, line: VifRole) -> Option<Kind<U, A>> {
+        let unit = self
+            .units
+            .pop(line)
+            .map(|waiting| Kind::Unit(waiting.handle));
+        unit.or_else(|| {
+            let aside = self.asides.pop(line)?;
+            Some(Kind::Aside(aside.handle))
+        })
     }
 
-    /// The head, decided with what `unit` or `aside` reads of it: a held link's and a late one are refused; else it is
-    /// delivered while the network has room, or still waits.
-    pub(super) fn next<'f, L, T>(
+    /// The head of `line`, decided with what `unit` or `aside` reads of it: a held link's
+    /// and a late one are refused; else it is
+    /// delivered while its network has room, or still waits.
+    pub(super) fn next<'f, L, T, W>(
         &mut self,
-        unit: impl FnOnce(&U) -> (Need<'f, L, T>, Link),
-        aside: impl FnOnce(&A) -> Link,
+        line: VifRole,
+        unit: impl FnOnce(&U) -> (Need<'f, L, T>, Link<W>),
+        aside: impl FnOnce(&A) -> Link<W>,
         now: Instant,
-        room: &mut Room,
-    ) -> Decision<'f, U, A, L, T> {
+    ) -> Decision<'f, U, A, L, T, W> {
         let first = |unit: Option<u64>, aside: Option<u64>| match (unit, aside) {
             (Some(unit), Some(aside)) => unit < aside,
             (_, aside) => aside.is_none(),
         };
         let units_turn = first(
-            self.units.first().map(|waiting| waiting.turn),
-            self.asides.first().map(|waiting| waiting.turn),
+            self.units.first(line).map(|waiting| waiting.turn),
+            self.asides.first(line).map(|waiting| waiting.turn),
         );
         if units_turn {
-            let Some(head) = self.units.pop() else {
+            let Some(head) = self.units.pop(line) else {
                 return Decision::Kept;
             };
             let (need, link) = unit(&head.handle);
-            if let Some(reason) = self.stays(link, head.since, now) {
-                return Decision::Refused(Kind::Unit(head.handle), reason);
-            }
-            match room_for(need, Place::Held, room) {
-                Some(answer) => self.decided(head.handle, answer),
+            let (to, mut room) = match self.goes(link, head.since, now) {
+                Ok(goes) => goes,
+                Err(reason) => return Decision::Refused(Kind::Unit(head.handle), reason),
+            };
+            match room_for(need, Place::Held, &mut room) {
+                Some(answer) => self.decided(head.handle, answer, to),
                 None => {
                     self.units.put(head);
                     Decision::Kept
                 }
             }
         } else {
-            let Some(head) = self.asides.pop() else {
+            let Some(head) = self.asides.pop(line) else {
                 return Decision::Kept;
             };
-            if let Some(reason) = self.stays(aside(&head.handle), head.since, now) {
-                return Decision::Refused(Kind::Aside(head.handle), reason);
-            }
+            let (to, mut room) = match self.goes(aside(&head.handle), head.since, now) {
+                Ok(goes) => goes,
+                Err(reason) => return Decision::Refused(Kind::Aside(head.handle), reason),
+            };
             match room.copy() {
-                Some(permit) => Decision::CopyAside(head.handle, permit),
+                Some(permit) => Decision::CopyAside(head.handle, permit, to),
                 None => {
                     self.asides.put(head);
                     Decision::Kept
@@ -339,15 +338,22 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         }
     }
 
-    /// Why the head, waiting `since`, does not go to the network, whatever room it has.
-    fn stays(&self, link: Link, since: Instant, now: Instant) -> Option<RxRefusal> {
+    /// To whom the head, waiting `since`, goes and into what room.
+    ///
+    /// # Errors
+    ///
+    /// Why it goes to nobody, whatever room there is.
+    fn goes<W>(&self, link: Link<W>, since: Instant, now: Instant) -> Result<(W, Room), RxRefusal> {
+        let Link::Carrying(to, room) = link else {
+            return Err(RxRefusal::LinkHeld);
+        };
         let late = now
             .checked_duration_since(since)
             .is_some_and(|waited| waited >= self.late);
-        match (link, late) {
-            (Link::Held, _) => Some(RxRefusal::LinkHeld),
-            (Link::Carrying, true) => Some(RxRefusal::Late),
-            (Link::Carrying, false) => None,
+        if late {
+            Err(RxRefusal::Late)
+        } else {
+            Ok((to, room))
         }
     }
 
@@ -356,28 +362,28 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     /// one that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
     /// else it is delivered; one in the last free place keeps no place.
-    pub(super) fn offer<'f, L, T>(
+    pub(super) fn offer<'f, L, T, W>(
         &mut self,
         unit: U,
-        (need, link): (Need<'f, L, T>, Link),
+        line: VifRole,
+        (need, link): (Need<'f, L, T>, Link<W>),
         places: Places,
         now: Instant,
-        room: &mut Room,
-    ) -> Decision<'f, U, A, L, T> {
+    ) -> Decision<'f, U, A, L, T, W> {
         // A unit that does not decapsulate is never delivered: refused for
         // its own defect at once, whatever waits, its place and its link.
         let need = match need {
             Need::Unread(reason) => return Decision::Refused(Kind::Unit(unit), reason),
             need @ (Need::Lendable(..) | Need::Copies(_)) => need,
         };
-        if link == Link::Held {
+        let Link::Carrying(to, mut room) = link else {
             return Decision::Refused(Kind::Unit(unit), RxRefusal::LinkHeld);
-        }
+        };
         let place = self.place(places);
-        if self.none_waits()
-            && let Some(answer) = room_for(need, place, room)
+        if self.none_waits(line)
+            && let Some(answer) = room_for(need, place, &mut room)
         {
-            return self.decided(unit, answer);
+            return self.decided(unit, answer, to);
         }
         if place == Place::Last {
             return Decision::Refused(Kind::Unit(unit), RxRefusal::NoPlaceToWait);
@@ -385,6 +391,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
         let turn = self.next_turn();
         self.units.put(Waiting {
             handle: unit,
+            line,
             since: now,
             turn,
         });
@@ -393,32 +400,34 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
 
     /// The same of what holds no place, one frame to copy: it takes none by
     /// waiting.
-    pub(super) fn offer_aside<L, T>(
+    pub(super) fn offer_aside<L, T, W>(
         &mut self,
         aside: A,
-        link: Link,
+        line: VifRole,
+        link: Link<W>,
         now: Instant,
-        room: &mut Room,
-    ) -> Decision<'static, U, A, L, T> {
-        if link == Link::Held {
+    ) -> Decision<'static, U, A, L, T, W> {
+        let Link::Carrying(to, mut room) = link else {
             return Decision::Refused(Kind::Aside(aside), RxRefusal::LinkHeld);
-        }
-        if self.none_waits()
+        };
+        if self.none_waits(line)
             && let Some(permit) = room.copy()
         {
-            return Decision::CopyAside(aside, permit);
+            return Decision::CopyAside(aside, permit, to);
         }
         let turn = self.next_turn();
         self.asides.put(Waiting {
             handle: aside,
+            line,
             since: now,
             turn,
         });
         Decision::Kept
     }
 
-    fn none_waits(&self) -> bool {
-        self.units.wait == 0 && self.asides.wait == 0
+    /// Whether nothing of `line` waits.
+    fn none_waits(&self, line: VifRole) -> bool {
+        self.units.first(line).is_none() && self.asides.first(line).is_none()
     }
 
     /// The turn of one that begins to wait: after every one that did.
@@ -430,13 +439,18 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     }
 
     /// What was decided of a unit, carried to its handle: a loan counted.
-    fn decided<'f, L, T>(&mut self, unit: U, answer: Answer<'f, L, T>) -> Decision<'f, U, A, L, T> {
+    fn decided<'f, L, T, W>(
+        &mut self,
+        unit: U,
+        answer: Answer<'f, L, T>,
+        to: W,
+    ) -> Decision<'f, U, A, L, T, W> {
         match answer {
             Answer::Lend(loan, frame, permit) => {
                 self.lent = self.lent.saturating_add(1);
-                Decision::Lend(unit, loan, frame, permit)
+                Decision::Lend(unit, loan, frame, permit, to)
             }
-            Answer::Copy(copies) => Decision::Copy(unit, copies),
+            Answer::Copy(copies) => Decision::Copy(unit, copies, to),
             Answer::Refuse(reason) => Decision::Refused(Kind::Unit(unit), reason),
         }
     }
@@ -445,6 +459,7 @@ impl<U: Slotted<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: us
     /// take and those taken outside it.
     pub(super) fn place(&self, Places { outside, staging }: Places) -> Place {
         let taken = outside
+            .get()
             .saturating_add(usize::from(self.lent))
             .saturating_add(self.units.wait);
         if taken.saturating_add(1) < staging {

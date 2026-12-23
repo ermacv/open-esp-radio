@@ -25,7 +25,7 @@
 //! refused for want of room ([`RxBlockAckStorage::next_reply`]).
 
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, DELBA_ACTION_BODY_LEN,
@@ -504,11 +504,9 @@ impl<
 
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
-    pub fn retained(&self) -> usize {
-        self.frames
-            .iter()
-            .filter(|cell| !matches!(cell, Cell::Free))
-            .count()
+    pub fn retained(&self) -> Length<FRAMES> {
+        let cells = self.frames.iter();
+        Length::clamped(cells.filter(|cell| !matches!(cell, Cell::Free)).count())
     }
 
     /// The frames the agreements retain, taken out undelivered, in a reorder

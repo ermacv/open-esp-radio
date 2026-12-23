@@ -107,9 +107,7 @@ category together. A changed ACM applies to the next MSDU; a numbered one keeps 
 record of its frame class (probe, control, data), only for a current link's
 completion that carries one. `monitor` selects the frames a monitor keeps
 and revalidates a retained injection request; the channels it visits
-(`monitor/channels.rs`) are outside the build. `vif`
-routes a received MPDU of a same-channel station and SoftAP pair to its
-interface from its public header fields. These owners accept decoded wire
+(`monitor/channels.rs`) are outside the build. These owners accept decoded wire
 values and retain no executor, HAL or chip dependency.
 
 Each TX Block Ack session tracks delivery and expiry in two 64-bit masks,

@@ -1536,4 +1536,4 @@ fn write_front(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

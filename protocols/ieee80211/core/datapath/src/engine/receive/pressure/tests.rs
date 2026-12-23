@@ -58,7 +58,7 @@ struct Bounds {
     retains: usize,
     /// Lent units the network gives back.
     returns: usize,
-    /// Copies the network consumes, each giving its room back.
+    /// Copies the networks consume, each giving its room back.
     frees: usize,
     /// Microseconds the clock may move by one (the head's bound is a move
     /// of its own).
@@ -81,11 +81,34 @@ enum Gone {
     Back,
 }
 
+/// Whether the units are of one interface or of two.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lines {
+    One,
+    /// The access point's have the odd numbers.
+    ByNumber,
+}
+
+/// The place of a line's room in the world's record.
+const fn copies_of(line: VifRole) -> usize {
+    match line {
+        VifRole::Station => 0,
+        VifRole::AccessPoint => 1,
+    }
+}
+
 /// Whether any interface's data flows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Data {
     Flows,
     Stopped,
+}
+
+/// Whether the link carries its data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Goes {
+    Carrying,
+    Held,
 }
 
 /// Whose data stops.
@@ -123,16 +146,17 @@ struct World {
     lent: BTreeSet<u8>,
     /// Units the network gave back since the last round.
     returned: usize,
-    /// What the network may copy.
-    copy: u8,
-    link: Link,
+    /// What the network of each line may copy.
+    copy: [u8; 2],
+    link: Goes,
     data: Data,
+    lines: Lines,
     gone: Vec<(u8, Gone)>,
     /// The units offered to the core, in the order of the reorder (the
     /// order data must keep).
     offered: Vec<u8>,
     /// The place in `offered` of the last unit delivered.
-    delivered: Option<usize>,
+    delivered: [Option<usize>; 2],
     arrived: usize,
     left: Bounds,
     /// What the search reached, for its coverage (not in the key).
@@ -154,7 +178,7 @@ enum Step {
     /// A round: the head first, then what the ring and the reorder give.
     Round(Then),
     Return(u8),
-    Free,
+    Free(VifRole),
     Tick,
     Bound,
     Hold,
@@ -194,12 +218,17 @@ impl World {
             retained: Vec::new(),
             lent: BTreeSet::new(),
             returned: 0,
-            copy: 1,
-            link: Link::Carrying,
+            copy: [1; 2],
+            link: Goes::Carrying,
             data: Data::Flows,
+            lines: if left.halves > 0 {
+                Lines::ByNumber
+            } else {
+                Lines::One
+            },
             gone: Vec::new(),
             offered: Vec::new(),
-            delivered: None,
+            delivered: [None; 2],
             arrived: 0,
             left,
             reached: Reached::default(),
@@ -222,6 +251,28 @@ impl World {
         }
     }
 
+    /// The line of `unit`: where one interface may stop beside the other each has its own,
+    /// with a network of its own; else there is one.
+    fn line(&self, unit: u8) -> VifRole {
+        match self.lines {
+            Lines::One => VifRole::Station,
+            Lines::ByNumber if Stops::Odd.has(unit) => VifRole::AccessPoint,
+            Lines::ByNumber => VifRole::Station,
+        }
+    }
+
+    /// The link of what is in `line`, with what its network takes now.
+    fn goes(&self, line: VifRole) -> Link<VifRole> {
+        match self.link {
+            Goes::Held => Link::Held,
+            Goes::Carrying => {
+                let held = u8::try_from(self.lent.len()).unwrap_or(u8::MAX);
+                let room = Room::new(self.loans.saturating_sub(held), self.copy[copies_of(line)]);
+                Link::Carrying(line, room)
+            }
+        }
+    }
+
     fn places_taken(&self) -> usize {
         let waits = self.waits.iter();
         self.retained.len()
@@ -241,7 +292,7 @@ impl World {
             if matches!(Self::need(next), Need::Copies(_)) {
                 steps.push(Step::Round(Then::Msdu));
             }
-            if self.left.retains > 0 && self.link == Link::Carrying {
+            if self.left.retains > 0 && self.link == Goes::Carrying {
                 steps.push(Step::Round(Then::Retained));
             }
             if !self.retained.is_empty() {
@@ -252,7 +303,10 @@ impl World {
             steps.extend(self.lent.iter().map(|unit| Step::Return(*unit)));
         }
         if self.left.frees > 0 {
-            steps.push(Step::Free);
+            steps.push(Step::Free(VifRole::Station));
+            if self.lines == Lines::ByNumber {
+                steps.push(Step::Free(VifRole::AccessPoint));
+            }
         }
         if self.left.ticks > 0 {
             steps.push(Step::Tick);
@@ -261,9 +315,9 @@ impl World {
             steps.push(Step::Bound);
         }
         match self.link {
-            Link::Carrying if self.left.holds > 0 => steps.push(Step::Hold),
-            Link::Held => steps.push(Step::Release),
-            Link::Carrying => {}
+            Goes::Carrying if self.left.holds > 0 => steps.push(Step::Hold),
+            Goes::Held => steps.push(Step::Release),
+            Goes::Carrying => {}
         }
         if self.left.stops > 0 {
             steps.push(Step::Stop(Stops::All));
@@ -283,9 +337,9 @@ impl World {
                 self.gone.push((unit, Gone::Returned));
                 self.returned += 1;
             }
-            Step::Free => {
+            Step::Free(line) => {
                 self.left.frees -= 1;
-                self.copy = self.copy.saturating_add(1);
+                self.copy[copies_of(line)] += 1;
             }
             Step::Tick => {
                 self.left.ticks -= 1;
@@ -298,9 +352,9 @@ impl World {
             }
             Step::Hold => {
                 self.left.holds -= 1;
-                self.link = Link::Held;
+                self.link = Goes::Held;
             }
-            Step::Release => self.link = Link::Carrying,
+            Step::Release => self.link = Goes::Carrying,
             Step::Stop(stops) => {
                 match stops {
                     Stops::All => {
@@ -325,10 +379,11 @@ impl World {
             }
             !goes
         });
-        while let Some(back) = self
-            .core
-            .withdraw(|unit| stops.has(*unit), |aside| stops.has(*aside))
-        {
+        let lines = match stops {
+            Stops::Odd => &[VifRole::AccessPoint][..],
+            Stops::All => &[VifRole::Station, VifRole::AccessPoint],
+        };
+        while let Some(back) = lines.iter().find_map(|line| self.core.withdraw(*line)) {
             let (unit, aside) = match back {
                 Kind::Unit(unit) => (unit, false),
                 Kind::Aside(aside) => (aside, true),
@@ -352,80 +407,86 @@ impl World {
     /// given, each decision carried out and checked.
     fn round(&mut self, then: Then, problems: &mut Problems) {
         self.core.reclaimed(core::mem::take(&mut self.returned));
-        let lend = self
-            .loans
-            .saturating_sub(u8::try_from(self.lent.len()).unwrap_or(u8::MAX));
-        let mut room = Room::new(lend, self.copy);
-        loop {
-            // The head the core reads, and whether as a unit or an MSDU aside.
-            let read = Cell::new(None);
-            let decision = self.core.next(
-                |unit| {
-                    read.set(Some((*unit, false)));
-                    (Self::need(*unit), self.link)
-                },
-                |aside| {
-                    read.set(Some((*aside, true)));
-                    self.link
-                },
-                self.now,
-                &mut room,
-            );
-            let head = self.waits.first().map(|(unit, _)| *unit);
-            if read.get() != head.map(|head| (head, self.aside.contains(&head))) {
-                problems
-                    .push("P1 the core read another head than the world's, or of the other kind");
+        for line in [VifRole::Station, VifRole::AccessPoint] {
+            loop {
+                // The head the core reads, and whether as a unit or an MSDU aside.
+                let read = Cell::new(None);
+                let goes = self.goes(line);
+                let decision = self.core.next(
+                    line,
+                    |unit| {
+                        read.set(Some((*unit, false)));
+                        (Self::need(*unit), goes)
+                    },
+                    |aside| {
+                        read.set(Some((*aside, true)));
+                        goes
+                    },
+                    self.now,
+                );
+                let head = self.head(line);
+                if read.get() != head.map(|head| (head, self.aside.contains(&head))) {
+                    problems.push(
+                        "P1 the core read another head than the world's, or of the other kind",
+                    );
+                }
+                let Some((head, _)) = read.get() else {
+                    break;
+                };
+                if matches!(decision, Decision::Kept) {
+                    break;
+                }
+                self.carried(head, decision, Origin::Head, problems);
             }
-            let Some((head, _)) = read.get() else {
-                break;
-            };
-            if matches!(decision, Decision::Kept) {
-                break;
-            }
-            self.carried(head, decision, Origin::Head, problems);
         }
         match then {
             Then::Nothing => {}
             Then::Newcomer => {
                 let unit = self.arrive();
-                self.offer(unit, &mut room, problems);
+                self.offer(unit, problems);
             }
             Then::Retained => {
                 let unit = self.arrive();
                 self.left.retains -= 1;
                 let places = Places {
-                    outside: self.retained.len(),
+                    outside: Length::new(self.retained.len()).unwrap(),
                     staging: self.staging,
                 };
                 let place = self.core.place(places);
                 self.retained.push(unit);
                 if place == Place::Last {
-                    self.let_go(&mut room, problems);
+                    self.let_go(problems);
                 }
             }
             Then::Closes => {
                 let unit = self.arrive();
                 self.retained.insert(0, unit);
-                self.let_go(&mut room, problems);
+                self.let_go(problems);
             }
             Then::Msdu => {
                 let unit = self.arrive();
                 self.aside.insert(unit);
-                let decision = self.core.offer_aside(unit, self.link, self.now, &mut room);
+                let line = self.line(unit);
+                let decision = self.core.offer_aside(unit, line, self.goes(line), self.now);
                 self.carried(unit, decision, Origin::Aside, problems);
             }
         }
-        self.copy = room.copy;
-        self.closed(room, problems);
+        self.closed(problems);
     }
 
     /// The reorder lets go of all it retained, in its order, each offered
     /// from the place it is in.
-    fn let_go(&mut self, room: &mut Room, problems: &mut Problems) {
+    fn let_go(&mut self, problems: &mut Problems) {
         while !self.retained.is_empty() {
             let unit = self.retained.remove(0);
-            self.offer(unit, room, problems);
+            self.offer(unit, problems);
         }
+    }
+
+    /// The oldest of `line` that waits.
+    fn head(&self, line: VifRole) -> Option<u8> {
+        let waits = self.waits.iter().map(|(unit, _)| *unit);
+        waits.into_iter().find(|unit| self.line(*unit) == line)
     }
 
     fn arrive(&mut self) -> u8 {
@@ -434,8 +495,8 @@ impl World {
         unit
     }
 
-    fn offer(&mut self, unit: u8, room: &mut Room, problems: &mut Problems) {
-        let outside = self.retained.len();
+    fn offer(&mut self, unit: u8, problems: &mut Problems) {
+        let outside = Length::new(self.retained.len()).unwrap();
         let last = self.places_taken() + 1 >= self.staging;
         if let Need::Unread(_) = Self::need(unit) {
             self.reached.unread_behind += usize::from(!self.waits.is_empty());
@@ -445,9 +506,9 @@ impl World {
             outside,
             staging: self.staging,
         };
-        let decision = self
-            .core
-            .offer(unit, (Self::need(unit), self.link), places, self.now, room);
+        let line = self.line(unit);
+        let asks = (Self::need(unit), self.goes(line));
+        let decision = self.core.offer(unit, line, asks, places, self.now);
         self.carried(unit, decision, Origin::Place { last }, problems);
     }
 
@@ -456,13 +517,18 @@ impl World {
     fn carried(
         &mut self,
         unit: u8,
-        decision: Decision<'_, u8, u8, (), ()>,
+        decision: Decision<'_, u8, u8, (), (), VifRole>,
         origin: Origin,
         problems: &mut Problems,
     ) {
         let head = matches!(origin, Origin::Head);
-        let moment = if head && self.waits.first().map(|(first, _)| *first) == Some(unit) {
-            Some(self.waits.remove(0).1)
+        let line = self.line(unit);
+        let first = self
+            .waits
+            .iter()
+            .position(|(waits, _)| Some(*waits) == self.head(line));
+        let moment = if head && self.head(line) == Some(unit) {
+            first.map(|first| self.waits.remove(first).1)
         } else if head {
             problems.push("P1 the core's head is not the world's oldest waiting unit");
             None
@@ -470,10 +536,10 @@ impl World {
             None
         };
         let handle = match &decision {
-            Decision::Lend(unit, (), (), _)
-            | Decision::Copy(unit, _)
+            Decision::Lend(unit, (), (), _, _)
+            | Decision::Copy(unit, _, _)
             | Decision::Refused(Kind::Unit(unit), _) => Some((*unit, false)),
-            Decision::CopyAside(aside, _) | Decision::Refused(Kind::Aside(aside), _) => {
+            Decision::CopyAside(aside, _, _) | Decision::Refused(Kind::Aside(aside), _) => {
                 Some((*aside, true))
             }
             Decision::Kept => None,
@@ -495,28 +561,34 @@ impl World {
             decision,
             Decision::Lend(..) | Decision::Copy(..) | Decision::CopyAside(..)
         );
-        if delivered && self.link == Link::Held {
+        if delivered && self.link == Goes::Held {
             problems.push("P9 data was delivered while the link is held");
         }
         if delivered {
             let rank = self.offered.iter().position(|offered| *offered == unit);
-            if rank < self.delivered {
+            if rank < self.delivered[copies_of(line)] {
                 problems.push("P3 data left out of its order");
             }
-            self.delivered = rank;
+            self.delivered[copies_of(line)] = rank;
         }
-        if !head && delivered && !self.waits.is_empty() {
+        if !head && delivered && self.head(line).is_some() {
             problems.push("P3 a unit was delivered past one that waits");
         }
         match decision {
-            Decision::Lend(unit, (), (), _) => {
+            Decision::Lend(unit, (), (), _, to) => {
+                self.told_whose(line, to, problems);
                 if let Origin::Place { last: true } = origin {
                     problems.push("P6 a unit was lent at the last place");
                 }
                 self.lent.insert(unit);
             }
-            Decision::CopyAside(aside, _) => self.gone.push((aside, Gone::Copied)),
-            Decision::Copy(unit, copies) => {
+            Decision::CopyAside(aside, _, to) => {
+                self.told_whose(line, to, problems);
+                self.copy[copies_of(line)] -= 1;
+                self.gone.push((aside, Gone::Copied));
+            }
+            Decision::Copy(unit, copies, to) => {
+                self.told_whose(line, to, problems);
                 let frames = match Self::need(unit) {
                     Need::Lendable((), ()) => 1,
                     Need::Copies(frames) => frames.len(),
@@ -525,6 +597,7 @@ impl World {
                         0
                     }
                 };
+                self.copy[copies_of(line)] -= u8::try_from(frames).unwrap();
                 if copies.each().count() != frames {
                     problems.push("P1 a unit was copied with other than its frames' permits");
                 }
@@ -547,7 +620,7 @@ impl World {
                             "P7 a unit was refused late before it waited LATE from its own moment",
                         );
                     }
-                    RxRefusal::LinkHeld if self.link == Link::Carrying => {
+                    RxRefusal::LinkHeld if self.link == Goes::Carrying => {
                         problems.push("P7 a unit was refused for a hold that was not");
                     }
                     RxRefusal::Undecapsulable
@@ -579,8 +652,15 @@ impl World {
         }
     }
 
+    /// A delivery names whom the link it was offered with is of.
+    fn told_whose(&self, line: VifRole, to: VifRole, problems: &mut Problems) {
+        if line != to {
+            problems.push("P15 a unit went to the other interface's network");
+        }
+    }
+
     /// The properties of a round's close, and of every state.
-    fn closed(&self, room: Room, problems: &mut Problems) {
+    fn closed(&self, problems: &mut Problems) {
         if self.places_taken() >= self.staging {
             problems.push("P6 a round closed with no place free");
         }
@@ -591,13 +671,16 @@ impl World {
         }) {
             problems.push("P8 a unit that waited LATE from its own moment still waits");
         }
-        if let Some((head, _)) = self.waits.first() {
-            let can = match self.needs(*head) {
+        for line in [VifRole::Station, VifRole::AccessPoint] {
+            let (Some(head), Link::Carrying(_, room)) = (self.head(line), self.goes(line)) else {
+                continue;
+            };
+            let can = match self.needs(head) {
                 Need::Lendable((), ()) => room.lend > 0 || room.copy > 0,
                 Need::Copies(frames) => usize::from(room.copy) >= frames.len(),
                 Need::Unread(_) => true,
             };
-            if can && self.link == Link::Carrying {
+            if can {
                 problems.push("P14 a unit waits for a network with room to lend or to copy");
             }
         }
@@ -659,7 +742,7 @@ impl World {
         let mut gone: Vec<String> = self.gone.iter().map(|gone| format!("{gone:?}")).collect();
         gone.sort_unstable();
         format!(
-            "{ages:?}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+            "{ages:?}|{:?}|{}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
             self.aside,
             self.core.lent(),
             self.retained,
@@ -841,7 +924,7 @@ fn at_the_last_place(copy: u8) -> World {
     }
     assert_eq!(problems, Problems::new());
     assert_eq!(world.places_taken(), STAGING - 1);
-    world.copy = copy;
+    world.copy = [copy; 2];
     world
 }
 
@@ -850,17 +933,18 @@ fn at_the_last_place(copy: u8) -> World {
 #[test]
 fn what_waits_aside_leaves_its_places_to_units() {
     let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
-    let mut room = Room::new(0, 0);
+    let full = || Link::Carrying((), Room::new(0, 0));
+    let line = VifRole::Station;
     let now = Instant::from_micros(1);
-    let kept = core.offer_aside::<(), ()>(0, Link::Carrying, now, &mut room);
+    let kept = core.offer_aside::<(), (), _>(0, line, full(), now);
     assert!(matches!(kept, Decision::Kept));
     let places = Places {
-        outside: 0,
+        outside: Length::ZERO,
         staging: 2,
     };
     assert_eq!(core.place(places), Place::Held);
-    let unit = (Need::Lendable((), &()), Link::Carrying);
-    let kept = core.offer(1, unit, places, now, &mut room);
+    let unit = (Need::Lendable((), &()), full());
+    let kept = core.offer(1, line, unit, places, now);
     assert!(matches!(kept, Decision::Kept));
     // The unit holds one: the next would be in the last.
     assert_eq!(core.place(places), Place::Last);
@@ -872,32 +956,27 @@ fn what_waits_aside_leaves_its_places_to_units() {
 fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
     for aside_first in [false, true] {
         let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
-        let mut room = Room::new(0, 0);
+        let full = || Link::Carrying((), Room::new(0, 0));
+        let line = VifRole::Station;
         let places = Places {
-            outside: 0,
+            outside: Length::ZERO,
             staging: 4,
         };
         let since = |turn: u64| Instant::from_micros(1 + turn);
         for turn in 0..2 {
             let kept = if (turn == 0) == aside_first {
-                core.offer_aside::<(), ()>(0, Link::Carrying, since(turn), &mut room)
+                core.offer_aside::<(), (), _>(0, line, full(), since(turn))
             } else {
-                let unit = (Need::Lendable((), &()), Link::Carrying);
-                core.offer(1, unit, places, since(turn), &mut room)
+                let unit = (Need::Lendable((), &()), full());
+                core.offer(1, line, unit, places, since(turn))
             };
             assert!(matches!(kept, Decision::Kept));
         }
         for turn in 0..2 {
             let bound = since(turn).checked_add(LATE);
             assert_eq!(core.bound(), bound);
-            let mut next = |now| {
-                core.next(
-                    |_| (Need::Lendable((), &()), Link::Carrying),
-                    |_| Link::Carrying,
-                    now,
-                    &mut room,
-                )
-            };
+            let mut next =
+                |now| core.next(line, |_| (Need::Lendable((), &()), full()), |_| full(), now);
             let late = next(bound.unwrap());
             let aside = (turn == 0) == aside_first;
             assert!(match late {
@@ -909,6 +988,25 @@ fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
         }
         assert_eq!(core.bound(), None);
     }
+}
+
+/// An interface whose network takes nothing holds up nobody of the other's: each has its
+/// line.
+#[test]
+fn a_full_network_holds_its_own_line_alone() {
+    let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
+    let now = Instant::from_micros(1);
+    let places = Places {
+        outside: Length::ZERO,
+        staging: 4,
+    };
+    let to = |line, copies| Link::Carrying(line, Room::new(0, copies));
+    let unit = |link| (Need::<(), ()>::Copies(&[()]), link);
+    let (station, access_point) = (VifRole::Station, VifRole::AccessPoint);
+    let kept = core.offer(0, station, unit(to(station, 0)), places, now);
+    assert!(matches!(kept, Decision::Kept));
+    let went = core.offer(1, access_point, unit(to(access_point, 1)), places, now);
+    assert!(matches!(went, Decision::Copy(1, _, VifRole::AccessPoint)));
 }
 
 /// A copy of several frames spends room for each, or none at all.

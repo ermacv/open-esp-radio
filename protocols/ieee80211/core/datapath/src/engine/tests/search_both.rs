@@ -63,16 +63,16 @@ macro_rules! stop {
 
 /// A path's end: the problems of its last step, the moves it leaves, the state, and what the
 /// path reached.
-struct Visit<M, F> {
-    problems: Vec<&'static str>,
-    moves: Vec<M>,
-    key: String,
-    reached: Vec<F>,
+pub(super) struct Visit<M, F> {
+    pub problems: Vec<&'static str>,
+    pub moves: Vec<M>,
+    pub key: String,
+    pub reached: Vec<F>,
 }
 
 /// Every order of the moves `replay` offers, within `ceiling` states; none finds a problem and
 /// each of `must` is reached.
-fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + PartialEq>(
+pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + PartialEq>(
     name: &str,
     ceiling: usize,
     must: &[F],
@@ -105,7 +105,7 @@ fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + PartialEq>(
             stack.push(child);
         }
     }
-    std::println!("search of both, {name}: {} states, {ways} ways", seen.len());
+    std::println!("search of {name}: {} states, {ways} ways", seen.len());
     assert!(found.is_empty(), "{found:#?}");
     assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }
@@ -426,8 +426,15 @@ mod ring {
     const W: usize = 3;
     /// The numbers that come of an interface, in any order that is inside its window.
     const NUMBERS: [u16; 3] = [1, 0, 2];
+    /// Those of the access point's second client, each ten more than it is sent with.
+    const SECOND: [u16; 3] = [11, 10, 12];
     /// Frames that come, both interfaces' and nobody's: as many as there are places.
     const FRAMES: usize = 4;
+    /// The same behind [`OVER_A_HOLE`], whose own frame is one more.
+    const OVER_A_HOLE_FRAMES: usize = 5;
+    /// The station's frame behind a hole, then its stop: what a stopped interface's agreement
+    /// is to the other, whose two clients fill the places afterwards.
+    pub(super) const OVER_A_HOLE: [Move; 2] = [Move::Lands(Station, 1), Move::Stop(Station)];
     /// Copies the network makes room for, one after another.
     const COPIES: u8 = 2;
 
@@ -479,6 +486,9 @@ mod ring {
     struct World<'w, 'id> {
         engine: &'w mut BothEngine<'id, 8, P, W>,
         around: Around<'id, Layout, P>,
+        /// The frames that may come yet, and the numbers of the access point's.
+        frames: usize,
+        clients: Vec<u16>,
         copies: u8,
         landed: Vec<(Side, u16)>,
         strays: usize,
@@ -532,10 +542,14 @@ mod ring {
             if self.stopped.len() == SIDES.len() {
                 return moves;
             }
-            if self.landed.len() + self.strays < FRAMES {
+            if self.landed.len() + self.strays < self.frames {
                 for side in SIDES {
+                    let numbers = match side {
+                        Station => &NUMBERS[..],
+                        AccessPoint => &self.clients,
+                    };
                     moves.extend(
-                        NUMBERS
+                        numbers
                             .iter()
                             .filter(|number| !self.landed.contains(&(side, **number)))
                             .map(|number| Move::Lands(side, *number)),
@@ -564,10 +578,11 @@ mod ring {
             let holes = SIDES.map(|side| (side, self.retained(side)));
             match action {
                 Move::Lands(side, number) => {
-                    let frame = qos_data(number, u8::try_from(tag(side, number)).unwrap());
+                    let frame = qos_data(number % 10, u8::try_from(tag(side, number)).unwrap());
                     let frame = match side {
                         Station => frame,
-                        AccessPoint => to_own(CLIENT_A, frame),
+                        AccessPoint if number < 10 => to_own(CLIENT_A, frame),
+                        AccessPoint => to_own(CLIENT_B, frame),
                     };
                     self.landed.push((side, number));
                     self.around.port.land(&frame, meta());
@@ -645,9 +660,10 @@ mod ring {
                 if self.got.contains(&tag) {
                     self.problems.push("R1 a frame was delivered twice");
                 }
-                let before = self.got.iter().filter(|of| Side::of(**of) == Side::of(tag));
+                // A peer's tags are a ten of their own.
+                let before = self.got.iter().filter(|of| **of / 10 == tag / 10);
                 if before.max().is_some_and(|last| *last > tag) {
-                    self.problems.push("R1 an interface's data left its order");
+                    self.problems.push("R1 a peer's data left its order");
                 }
                 self.got.push(tag);
             }
@@ -686,8 +702,9 @@ mod ring {
                         && retained
                             .iter()
                             .any(|tag| !self.retained(*side).contains(tag));
-                    let closes =
-                        *side == landed && number < 2 && !retained.contains(&tag(landed, number));
+                    let closes = *side == landed
+                        && number % 10 < 2
+                        && !retained.contains(&tag(landed, number));
                     if !went || closes {
                         continue;
                     }
@@ -733,6 +750,16 @@ mod ring {
     }
 
     pub(super) fn replay(path: &[Move]) -> Visit<Move, Fact> {
+        replay_of(path, FRAMES, &[], false)
+    }
+
+    /// The orders behind [`OVER_A_HOLE`].
+    pub(super) fn replay_over_a_hole(path: &[Move]) -> Visit<Move, Fact> {
+        let path = [&OVER_A_HOLE, path].concat();
+        replay_of(&path, OVER_A_HOLE_FRAMES, &SECOND, true)
+    }
+
+    fn replay_of(path: &[Move], frames: usize, second: &[u16], agrees: bool) -> Visit<Move, Fact> {
         crate::model::running_on::<Layout, P, _>(|run| {
             let mut slot = MaybeUninit::uninit();
             let (engine, mut around, _, _) = both(run, &mut slot);
@@ -744,9 +771,16 @@ mod ring {
             let _ = engine.round(&mut around.turn());
             linked!(engine, up, |mut peer| peer.rx_reply().unwrap().sent());
             linked!(engine, 0, |mut peer| peer.rx_reply().unwrap().sent());
+            if agrees {
+                around.port.land(&to_own(CLIENT_B, addba(0)), meta());
+                let _ = engine.received(&mut around.turn());
+                linked!(engine, 1, |mut peer| peer.rx_reply().unwrap().sent());
+            }
             let mut world = World {
                 engine,
                 around,
+                frames,
+                clients: [&NUMBERS, second].concat(),
                 copies: COPIES,
                 landed: Vec::new(),
                 strays: 0,
@@ -776,12 +810,25 @@ mod ring {
 /// the air and all its frames.
 #[test]
 fn search_both_every_order_shares_the_air() {
-    search("the air", 50_000, &air::MUST, air::replay);
+    search("both, the air", 50_000, &air::MUST, air::replay);
+}
+
+/// The station's data stopped over a hole: whatever its access point receives then, a place
+/// stays free and its clients get what is theirs.
+#[test]
+fn search_both_every_order_over_a_stopped_ones_hole() {
+    let must = [ring::Fact::Foreign];
+    search(
+        "both, over a hole",
+        120_000,
+        &must,
+        ring::replay_over_a_hole,
+    );
 }
 
 /// Whatever one interface receives, retains or stops, the other gets its frames in their
 /// order, and a place stays free.
 #[test]
 fn search_both_every_order_shares_the_places() {
-    search("the ring", 120_000, &ring::MUST, ring::replay);
+    search("both, the ring", 120_000, &ring::MUST, ring::replay);
 }

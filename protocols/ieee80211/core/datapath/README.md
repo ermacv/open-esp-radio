@@ -31,8 +31,9 @@ its own: every instant and every arena is its caller's. It holds today:
   disowned, what the reorder retains goes back, the data's key ends
   (no end is told: the stop is the end of the run's keys, a write that
   waited is dropped, and the port's key stays installed until the rest),
-  and a chain on the air stays the port's. Stopped data reads no receive
-  unit: what lands is the port's until its stop. `StoppedData::rest`
+  and a chain on the air settles as it ends, its frames leaving without a lesson. While the
+  radio lives the engine takes what the port raises, whoever's data flows: what lands for
+  stopped data goes back, counted. `StoppedData::rest`
   rests every place of the interface at the radio's stop, by its `Stopped`, lent: each
   chain the stop ended is settled, its frames lost with their fate
   unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
@@ -217,9 +218,8 @@ When a client was last heard is asked, not told (`LinkedPeer::last_heard`):
 any of these frames, or the link's making. None of this is authenticated:
 CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
 protected, so whoever sends in a client's name can put it to sleep, as at
-every access point. The interface's own address is given as its data begins
-to flow (`RestedData::flows`): with no client linked a stranger's frame would
-otherwise be nobody's.
+every access point. The engine has the interface's own address from its making
+(`Engine::addresses`): with no client linked a stranger's frame would otherwise be nobody's.
 
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
 controller's alone: a frame of that EtherType the network wrote is refused
@@ -297,29 +297,37 @@ and agreements.
   |---|---|
   | data from the DS, to the station's address or to a group | the station's |
   | data to the DS, to the access point's address | the access point's |
-  | management to one address, a PS-Poll, a BlockAckReq | the interface's at the receiver's address |
-  | a Probe Request to a group | the access point's |
-  | any other management frame to a group | the station's |
-  | anything else, and every frame of an interface whose data does not flow | nobody's: back, counted (`RxRefusal::Foreign`) |
+  | a PS-Poll, a BlockAckReq | the interface's at the receiver's address |
+  | management to one address | the interface's there; to somebody else's, the station's to overhear: who scans takes every Probe Response (11.1.4.3.2) |
+  | a Probe Request to a group | the access point's, unless it names another BSS |
+  | a Beacon | the station's |
+  | any other management frame to a group | the access point's when Address 3 names its BSS (9.3.3.1), else the station's |
+  | one that says that we sent it, anything else, and every frame of an interface whose data does not flow | nobody's: back, counted (`RxRefusal::Foreign`) |
 
   A device that is our access point and our client at once is two peers. The two own addresses
-  are different ones (`BothAddresses`). A frame for a controller names its peer, or the
+  are one value of the radio, two different ones (`BothAddresses`), given as the engine is made
+  and changed while the radio is stopped alone (`Engine::addresses`). A frame for a controller names its peer, or the
   interface that a station without a link sent it to (`FrameOf`).
+- **Each interface has its own network**, and what waits for it is a line of its own: one that
+  takes nothing holds the other's units nowhere but in the port's places. Every frame is given
+  with its peer (`Receives`), since the header of a frame to a group does not say which
+  interface it came to.
 - **The air, the buffers and the places are the radio's.** The accounts of both interfaces'
   peers are one set, so a peer waits for its turn among all of them; a buffer is free, and a
   held client gives one up, whoever asks. Both reorders retain in the port's one set of
   places: a unit in the last one makes the oldest hole of both give way.
 - **The stop of one interface's data leaves the other's as it was.** Its links end, what waits
   of it for the network goes back from wherever it stands, and then the other's data has a
-  round and an intake, since what stood behind the first is told of by nobody. A chain of it on
+  round and an intake, so the answer of the stop is its too. A chain of it on
   the air settles as it ends, teaching nothing. Its keys and agreements stay in the port until
-  the radio's stop, at which each interface rests.
+  the radio's stop, at which each interface rests; until then no hole of it gives way for the
+  other, none of its deadlines wakes anybody and none of its keys is written.
 
 **The receive agreements of all peers are one store of the interface**,
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
 an access point's are its clients. An agreement names its peer and its TID
 (`RxLane`), and orders their frames alone. Its banks are the port's slots, a
-count of the composition's, and `ReceivePolicy::agreements` says how many of
+count of the composition's, and `InterfacePolicy::agreements` says how many of
 them one peer may have; a request past that, or with no bank free, is
 declined, and its peer sends without aggregation. Each agreement is granted
 the whole window: the units all of them retain, of both interfaces, are one pool, the
@@ -560,8 +568,8 @@ any window or teaching rate selection. Each frame laid draws from the link's
 `TxNumbers`, which the link's holder keeps.
 
 The data's stop, as a link's end, withdraws every frame that waits, each left
-behind; a chain still on the air is the port's. The
-radio's stop ends each such chain (its outcome `Indeterminate`,
+behind; a chain still on the air settles as it ends. The
+radio's stop ends one that is out then (its outcome `Indeterminate`,
 `Aborted`), and at the radio's stop the engine settles it, its frames
 lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws
 what rests behind it, so every frame laid is accounted for once.

@@ -677,7 +677,7 @@ fn edca_while_on_air(model: Installed<'_>) {
 
 /// The standard's defaults with AC_BE's AIFSN, ECWmin and ECWmax as
 /// given.
-fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCaps> {
+pub(crate) fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCaps> {
     use oer_portable_values_bounded::bits::U8;
     use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
     let standard = WmmParameterSet::STANDARD_DEFAULT;

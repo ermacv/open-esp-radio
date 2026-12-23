@@ -21,8 +21,8 @@
 //!
 //! The stop of an interface's data answers at once: its intake closes, every link of it ends,
 //! and what the port holds of an ended link on a free hardware queue is
-//! withdrawn. A chain still on the air stays the port's: the radio's stop
-//! ends it, and at the radio's stop the places rest in place
+//! withdrawn. A chain still on the air settles as it ends, or as the radio's stop
+//! ends it; at the radio's stop the places rest in place
 //! ([`StoppedData::rest`]), each chain the stop ended settled, its frames
 //! lost with their fate unknown, and every frame left withdrawn.
 //!
@@ -235,7 +235,8 @@ pub trait Told<'id> {
 pub enum FrameOf<const PEERS: usize> {
     /// A linked peer's, to the interface it is linked to.
     Peer(Peer<PEERS>),
-    /// Of a station that has no link, to the interface of this role.
+    /// Of a station that has no link, for the interface of this role: to it, to a group, or
+    /// what a station overhears.
     Stranger(VifRole),
 }
 
@@ -394,18 +395,6 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
 type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
     RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, PEERS, AGREEMENTS, PLACES, WINDOW>;
 
-/// The data's state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Data {
-    /// The data is stopped: nothing is laid or published, and what the run
-    /// wrote stays until the radio's stop.
-    Stopped,
-    /// The places rest, as before the first run.
-    Rested,
-    /// The data flows, of an interface with `R`.
-    Flowing(IndividualAddress),
-}
-
 /// Whether a link's data goes, as its controller says: at the link's making,
 /// and at each hold and release of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -531,15 +520,22 @@ pub struct ReceivePolicy {
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
     pub gap: Duration,
-    /// How many receive agreements one peer may have at once: the banks are
-    /// all the peers'.
-    pub agreements: BankShare,
     /// The most units the port's ring holds, which the composition builds
     /// it of: what a key's renewal reads at most.
     pub ring: RingUnits,
     /// How long an MSDU in fragments may take from its first to its last
     /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2020, 10.5).
     pub reassembly: Duration,
+}
+
+/// An interface's policy values, the composition's.
+pub struct InterfacePolicy<K> {
+    /// What its chains contend, and its MSDUs live, by: an access
+    /// point's own, a station's until it joins one ([`BssData::unknown`]).
+    pub bss: BssData<K>,
+    /// How many receive agreements one of its peers may have at once: its banks are
+    /// all its peers'.
+    pub agreements: BankShare,
 }
 
 /// How many received units a port's ring holds at most, one at least.
@@ -802,9 +798,9 @@ impl<
         let is = self.parts.part().data();
         let reach = Reach(self, PhantomData);
         match is {
-            DataIs::Stopped => DataPlace::Stopped(StoppedData(reach)),
-            DataIs::Rested => DataPlace::Rested(RestedData(reach)),
-            DataIs::Flowing => DataPlace::Flowing(FlowingData(reach)),
+            Data::Stopped => DataPlace::Stopped(StoppedData(reach)),
+            Data::Rested => DataPlace::Rested(RestedData(reach)),
+            Data::Flowing => DataPlace::Flowing(FlowingData(reach)),
         }
     }
 
@@ -836,11 +832,17 @@ where
         S::whose(peer)
     }
 
+    /// The own addresses of the interfaces are `addresses` from now on, one value of the
+    /// radio, given while it is stopped.
+    pub fn addresses(&mut self, _stopped: &Stopped<'id>, addresses: S::Addresses) {
+        self.parts.addresses(addresses);
+    }
+
     /// The received units the engine holds: waiting for the network, and
     /// retained by the reorder, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_held(&self) -> (usize, usize) {
-        (self.receive.waiting(), self.parts.retained())
+        (self.receive.waiting(), self.parts.retained().get())
     }
 
     /// The network has MSDUs.
@@ -902,7 +904,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_flowing(turn);
+        let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         earliest(rest, self.advance_places(turn))
     }
@@ -919,7 +921,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_flowing(turn);
+        let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         earliest(rest, self.advance_places(turn))
     }
@@ -936,7 +938,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.receive_flowing(turn);
+        let rest = self.receive_round(None, turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         earliest(rest, self.advance_places(turn))
     }
@@ -1062,24 +1064,6 @@ where
         )
     }
 
-    /// A receive round of flowing data; stopped data reads nothing, the
-    /// ring's units being the port's until its stop.
-    fn receive_flowing<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        match self.parts.data() {
-            DataIs::Flowing => self.receive_round(None, turn).rest,
-            DataIs::Stopped | DataIs::Rested => Rest::Wake(None),
-        }
-    }
-
     /// What a link's change lets go: a receive round, what waits for the air, the intake.
     fn goes_on<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
@@ -1091,7 +1075,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let received = self.receive_flowing(turn);
+        let received = self.receive_round(None, turn).rest;
         let places = self.advance_places(turn);
         earliest(earliest(received, places), self.intake(turn))
     }
@@ -1130,8 +1114,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        if self.parts.data() == DataIs::Flowing
-            && let GateNow::Closing(closing) = self.gate.now()
+        if let GateNow::Closing(closing) = self.gate.now()
             && closing
                 .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
                 .is_ok()
@@ -1156,16 +1139,13 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
-        if self.parts.data() != DataIs::Flowing {
-            return None;
-        }
         let mut rest: Option<Rest> = None;
         for peer in Peer::every() {
             let Some(written) = self.parts.write_key(peer, turn.port, turn.events) else {
                 continue;
             };
             let after = match written {
-                KeyWritten::Removed => self.receive_flowing(turn),
+                KeyWritten::Removed => self.receive_round(None, turn).rest,
                 KeyWritten::Installed => Rest::Wake(None),
             };
             rest = Some(rest.map_or(after, |before| earliest(before, after)));
@@ -1254,9 +1234,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
         budget: &mut u8,
     ) -> Granting {
-        // Stopped data grants nothing, and the gate's closing stops the
-        // intake.
-        if self.parts.data() != DataIs::Flowing || self.gate.is() == GateIs::Closing {
+        // The gate's closing stops the intake.
+        if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
         let going = self.parts.going();
@@ -1300,9 +1279,6 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        if self.parts.data() != DataIs::Flowing {
-            return Publishing::Nothing;
-        }
         let going = self.parts.going();
         let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
@@ -1336,11 +1312,6 @@ where
         tbtt: Signal,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        // Stopped data reads no end: what was on the air at its stop is the
-        // port's, settled at the radio's stop.
-        if self.parts.data() != DataIs::Flowing {
-            return;
-        }
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
             let mut rates = Planned(&mut *turn.rates);
@@ -1448,7 +1419,7 @@ where
         let radio = &mut *self.0;
         let received = match radio.write_waiting(turn) {
             Some(rest) => rest,
-            None => radio.receive_flowing(turn),
+            None => radio.receive_round(None, turn).rest,
         };
         let places = radio.advance_places(turn);
         earliest(earliest(received, places), radio.intake(turn))
@@ -1477,7 +1448,7 @@ where
         let Engine { receive, parts, .. } = &mut *self.0;
         let all = parts.retained();
         let part = parts.part_mut();
-        let others = all.saturating_sub(part.agreements.retained());
+        let others = all.less(part.agreements.retained());
         part.agreements.give_up_holes(peer.index(), &mut ());
         receive.deliver_released::<_, _, _, _, _, _, PEERS, _, _, _, _>(
             turn.port,
@@ -1521,7 +1492,7 @@ where
     fn forget_fragments(&mut self, peer: PeerOf<I, COUNT>) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part();
-        if let (Some(own), Some(link)) = (part.data.own(), part.plane.link_of(peer)) {
+        if let (Some(own), Some(link)) = (part.flows_at().own(), part.plane.link_of(peer)) {
             receive.forget_fragments(own, link.header.receiver());
         }
     }
@@ -1805,13 +1776,12 @@ where
     /// link of it ends, what is lent for it is nobody's and what the port holds of it
     /// on a free hardware queue is withdrawn, what waits of it for the network
     /// and what its reorder retains go back. Nothing waits for the air: a
-    /// chain on it stays the port's, which settles as it ends while the data of another
-    /// interface flows, and which the radio's stop ends else; the gate
+    /// chain on it settles as it ends, or as the radio's stop ends it; the gate
     /// and a key's change that waits stay as they are. The places rest at
     /// the radio's stop ([`StoppedData::rest`]).
     ///
-    /// Then the other interface's data, when it flows, has its round and its intake: what
-    /// stood behind this one's is told of by nobody else.
+    /// Then the radio has its round and its intake, so the answer is the other interface's
+    /// too: what it owed before stands in it.
     pub fn stop<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -1832,11 +1802,7 @@ where
         let part = parts.part_mut();
         receive.stop(turn.port, part.links(), turn.now);
         part.data = Data::Stopped;
-        let radio = &mut *engine.0;
-        match radio.parts.data() {
-            DataIs::Flowing => radio.goes_on(turn),
-            DataIs::Stopped | DataIs::Rested => Rest::Wake(None),
-        }
+        engine.0.goes_on(turn)
     }
 }
 
@@ -2247,11 +2213,11 @@ impl<
     const WINDOW: usize,
 > RestedData<'a, engine!(), part!()>
 {
-    /// The data of the interface flows at its own address, one of the installation's
-    /// `addresses`: the frames to it are read, at an access point a stranger's too.
-    pub fn flows(self, addresses: S::Addresses) -> FlowingData<'a, engine!(), part!()> {
+    /// The data of the interface flows, at its own address: the frames to it are read, at an
+    /// access point a stranger's too.
+    pub fn flows(self) -> FlowingData<'a, engine!(), part!()> {
         let Self(mut engine) = self;
-        engine.part_mut().data = Data::Flowing(S::own(addresses));
+        engine.part_mut().data = Data::Flowing;
         FlowingData(engine)
     }
 }
@@ -2727,7 +2693,7 @@ where
                 live.remove(turn.port, |_key| {});
             }
         }
-        engine.0.receive_flowing(turn)
+        engine.0.receive_round(None, turn).rest
     }
 }
 
@@ -2750,20 +2716,18 @@ impl<
     /// the installation's life: the plane, the peers' pairwise key places, the
     /// group slots, the receive agreements and the rule. It takes at most
     /// `budget` grants a section (at least one), its receive half under
-    /// `policy`, the composition's.
-    ///
-    /// Its chains contend, and its MSDUs live, by the set of `bss`: an access
-    /// point's own, a station's until it joins one ([`BssData::unknown`]).
+    /// `policy`, the composition's, its interface at `own` until another address is given
+    /// ([`Engine::addresses`]).
     pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
-        bss: BssData<P::Caps>,
+        (own, interface): (IndividualAddress, InterfacePolicy<P::Caps>),
         rights: InterfaceRights<'id, I, PEERS, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
         fragments: &'id mut [FragmentContext; CONTEXTS],
     ) -> &'s mut Self {
-        let parts = (Part::new(bss, rights, policy),);
+        let parts = (Part::new(own, interface, rights, policy.gap),);
         slot.write(Self::with(
             parts,
             budget,
@@ -2832,13 +2796,21 @@ impl<
         EngineFits(())
     };
 
-    /// The engine of both, as [`EngineOfOne::place`]: the station's BSS and rights first, then
-    /// the access point's.
+    /// The engine of both, as [`EngineOfOne::place`]: the station's policy and rights first,
+    /// then the access point's.
+    ///
+    /// Both parts are built beside `slot` and moved there once, some kilobytes as the
+    /// installation is made: a part's arrays are made of the rights, and to write them where
+    /// they will live would take `unsafe`.
     pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
-        (station, access_point): (BssData<P::Caps>, BssData<P::Caps>),
+        (own, station, access_point): (
+            BothAddresses,
+            InterfacePolicy<P::Caps>,
+            InterfacePolicy<P::Caps>,
+        ),
         (station_rights, access_point_rights): (
             InterfaceRights<'id, StationRole, 1, STATION_GROUPS, STATION_AGREEMENTS>,
             InterfaceRights<'id, AccessPointRole, CLIENTS, GROUPS, AGREEMENTS>,
@@ -2847,8 +2819,13 @@ impl<
         fragments: &'id mut [FragmentContext; CONTEXTS],
     ) -> &'s mut Self {
         let parts = (
-            Part::new(station, station_rights, policy),
-            Part::new(access_point, access_point_rights, policy),
+            Part::new(own.station(), station, station_rights, policy.gap),
+            Part::new(
+                own.access_point(),
+                access_point,
+                access_point_rights,
+                policy.gap,
+            ),
         );
         slot.write(Self::with(
             parts,
@@ -3029,7 +3006,7 @@ where
             match part.data {
                 Data::Stopped => "stopped",
                 Data::Rested => "rested",
-                Data::Flowing(_) => "flowing",
+                Data::Flowing => "flowing",
             },
             self.receive.key(&[part.agreements.deadline()]),
             self.gate.is(),
@@ -3101,7 +3078,7 @@ mod receive;
 mod senders;
 pub use keys::NewKey;
 use keys::{Asked, KeyIs};
-use part::{Both, DataIs, Has, Interface, Parts, disown};
+use part::{Both, Data, Has, Interface, Parts, disown};
 pub use part::{BothAddresses, Part};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Receive, Ring, Rounded};

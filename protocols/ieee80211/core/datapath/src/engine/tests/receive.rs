@@ -623,8 +623,9 @@ fn an_a_msdus_msdus_are_copied_each_in_order() {
 }
 
 /// After the data's stop nothing is delivered: what waited for the network
-/// goes back at the stop, what lands after it stays the port's for the
-/// radio's stop, and a lent unit is the machine's to wait for.
+/// goes back at the stop, what lands after it is nobody's and goes back too, so that the
+/// port's signal is answered while the radio lives, and a lent unit is the machine's to wait
+/// for.
 #[test]
 fn a_stop_delivers_nothing_and_sends_back_what_waited() {
     running::<StationModel, _>(|run| {
@@ -641,11 +642,8 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.net.received, [Got::Lent(0)]);
-        assert_eq!(
-            around.port.ring_len(),
-            1,
-            "stopped data reads nothing: 3 is the port's"
-        );
+        assert_eq!(around.port.ring_len(), 0, "3 was taken");
+        assert_eq!(engine.rx_refusals().foreign, 1);
         assert_eq!(around.port.places_held(), 1, "1 is lent");
     });
 }
@@ -736,7 +734,7 @@ fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
 }
 
 /// The access point's BlockAckReq for TID 0 from `starting`.
-fn bar(starting: u16) -> Vec<u8> {
+pub(super) fn bar(starting: u16) -> Vec<u8> {
     oer_protocols_ieee80211_wire::block_ack::frame::encode_block_ack_request(
         Eui48::new(STATION),
         Eui48::new(ACCESS_POINT_ADDRESS),
@@ -1079,12 +1077,12 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
                 };
                 data.rest(stopped, port, seen);
             });
-        assert_eq!(engine.parts.0.agreements.retained(), 0);
+        assert_eq!(engine.parts.0.agreements.retained().get(), 0);
         assert!(engine.parts.0.agreements.is_free());
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows(station_address());
+        let _ = data.flows();
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
@@ -2938,7 +2936,7 @@ fn uplink(control: u16, transmitter: [u8; 6]) -> Vec<u8> {
 }
 
 /// A PS-Poll of `transmitter` by the identifier `association`.
-fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6]) -> Vec<u8> {
+pub(super) fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6]) -> Vec<u8> {
     let mut frame = std::vec![0xa4, 0x10];
     frame.extend_from_slice(&(association | 0xc000).to_le_bytes());
     frame.extend_from_slice(&receiver);

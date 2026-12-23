@@ -6,13 +6,14 @@
 
 use super::keys::{KeyAir, PeerKey};
 use super::receive::{Links, Receive, Section};
-use super::senders::Senders;
+use super::senders::{At, OwnAddresses, Senders};
 use super::{
-    Agreements, BackoffSource, BlockAckAction, BssData, Carriage, Carrying, Data, DataEvent,
-    DataPlane, EnginePort, EngineTx, EventSink, FrontLength, GroupKey, GroupPlace, Hold, Instant,
-    InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection, NotLaid,
-    NotRenumbered, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, ReceivePolicy, Receives,
-    RulePlace, RxBlockAckStorage, Starting, Told, TxTypes, WmmUserPriority, withdraw_queue,
+    Agreements, BackoffSource, BlockAckAction, Carriage, Carrying, DataEvent, DataPlane, Duration,
+    EnginePort, EngineTx, EventSink, FrontLength, GroupKey, GroupPlace, Hold, Instant,
+    InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
+    NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
+    RulePlace, RxBlockAckStorage, Starting, Told, TxTypes, VifRole, WmmUserPriority,
+    withdraw_queue,
 };
 use crate::names::{PeerOf, QueueOf, Whose};
 use crate::plane::{IntakeRefusal, PeerLink, transmissions};
@@ -21,7 +22,7 @@ use crate::record::{Attempt, Ended, settle_one};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, OpenGate, PortBase, Received, Station, UnitHandle,
+    AccessPoint, DataPlanePort, OpenGate, PortBase, Station, UnitHandle,
 };
 
 /// One interface of role `I` on the port `P`: `COUNT` peers, each with a pairwise key's place,
@@ -40,6 +41,9 @@ pub struct Part<
     const AGREEMENTS: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > {
+    /// Its own address, which changes while the radio is stopped alone, all the
+    /// installation's together ([`Parts::addresses`]).
+    own: IndividualAddress,
     pub(super) data: Data,
     /// The data plane: the BSS and each peer, with all that its link is.
     pub(super) plane: DataPlane<P::Caps, P::Link<I>, Kept, I, COUNT>,
@@ -68,12 +72,17 @@ impl<
     const WINDOW: usize,
 > Part<'id, P, I, COUNT, GROUPS, AGREEMENTS, WINDOW>
 {
-    /// The part of its interface's `rights`, at rest, in the BSS `bss`.
+    /// The part of its interface's `rights`, at rest, at `own`.
     pub(super) fn new(
-        bss: BssData<P::Caps>,
+        own: IndividualAddress,
+        interface: InterfacePolicy<P::Caps>,
         rights: InterfaceRights<'id, I, COUNT, GROUPS, AGREEMENTS>,
-        policy: ReceivePolicy,
+        gap: Duration,
     ) -> Self {
+        let InterfacePolicy {
+            bss,
+            agreements: share,
+        } = interface;
         let InterfaceRights {
             pairwise,
             groups,
@@ -81,11 +90,12 @@ impl<
             receive: rule,
         } = rights;
         Self {
+            own,
             data: Data::Rested,
             plane: DataPlane::new(bss),
             keys: pairwise.map(PeerKey::new),
             groups: groups.map(GroupPlace::new),
-            agreements: RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
+            agreements: RxBlockAckStorage::new(agreements, gap, share),
             rule: RulePlace::new(rule),
         }
     }
@@ -111,13 +121,15 @@ impl<
     }
 }
 
-/// What an interface's data is, or a radio's: flowing while any interface's does.
+/// An interface's data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DataIs {
+pub enum Data {
+    /// It flows, of the interface at its own address.
     Flowing,
-    /// It is stopped: its places rest at the radio's stop.
+    /// It is stopped: nothing is laid or published, and what the run
+    /// wrote stays until the radio's stop.
     Stopped,
-    /// Its places rest.
+    /// Its places rest, as before the first run.
     Rested,
 }
 
@@ -134,18 +146,13 @@ pub enum LastPlace {
 pub trait Interface {
     type Peer: Copy;
 
-    fn data(&self) -> DataIs;
+    fn data(&self) -> Data;
 }
 
 /// The parts of a radio that have the part `M`.
 pub trait Has<M> {
-    /// The own addresses of the installation's interfaces.
-    type Addresses;
-
     fn part(&self) -> &M;
     fn part_mut(&mut self) -> &mut M;
-    /// The address of `M` among them.
-    fn own(addresses: Self::Addresses) -> IndividualAddress;
 }
 
 /// The own addresses of a radio's station and access point, two different ones: a frame to
@@ -157,6 +164,14 @@ pub struct BothAddresses {
 }
 
 impl BothAddresses {
+    pub(super) const fn station(self) -> IndividualAddress {
+        self.station
+    }
+
+    pub(super) const fn access_point(self) -> IndividualAddress {
+        self.access_point
+    }
+
     /// The two; `None` when they are one.
     pub fn new(station: IndividualAddress, access_point: IndividualAddress) -> Option<Self> {
         (station != access_point).then_some(Self {
@@ -184,8 +199,11 @@ pub trait Parts<
     /// Whose `peer` is.
     fn whose(peer: Peer<PEERS>) -> Self::Whose;
 
-    /// What the data is.
-    fn data(&self) -> DataIs;
+    /// The own addresses of the installation's interfaces, one value.
+    type Addresses;
+
+    /// They are `addresses` from now on.
+    fn addresses(&mut self, addresses: Self::Addresses);
 
     /// The peers whose data goes: linked, not held, no write of their key
     /// waiting for the air.
@@ -280,13 +298,13 @@ pub trait Parts<
         action: BlockAckAction,
     );
 
-    /// Whether the link that a frame from `transmitter` to `receiver` came on carries; `None`
-    /// for one of no link of ours.
-    fn carrying(&self, receiver: Eui48, transmitter: Eui48) -> Option<Carrying>;
+    /// The peer whose frame from `transmitter` to `receiver` is, and whether its link carries;
+    /// `None` for one of no link of ours.
+    fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)>;
 
     /// Take the staged unit of `handle`: the part it is for does ([`Receive::staged`]), or it
     /// is nobody's ([`Receive::foreign`]).
-    fn staged<N: Receives<P::Lent>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -294,20 +312,20 @@ pub trait Parts<
     ) -> LastPlace;
 
     /// Deliver what the reorder released ([`Receive::ready`]).
-    fn ready<N: Receives<P::Lent>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     );
 
-    /// The agreement whose hole is the oldest of all stops waiting: what it retained behind
-    /// it is released.
+    /// The agreement whose hole is the oldest of all, of the interfaces whose data flows,
+    /// stops waiting: what it retained behind it is released.
     fn hole_gives_way(&mut self, now: Instant);
 
     /// The units the receive agreements retain.
-    fn retained(&self) -> usize;
+    fn retained(&self) -> Length<PLACES>;
 
-    /// The earliest deadline of the receive agreements.
+    /// The earliest deadline of the receive agreements of the interfaces whose data flows.
     fn deadline(&self) -> Option<Instant>;
 }
 
@@ -325,11 +343,11 @@ macro_rules! whose {
     ($parts:expr, $peer:expr, |$part:ident, $own:ident| $answer:expr) => {{
         let (station, access_point) = $parts;
         match Whose::<CLIENTS>::of($peer) {
-            Whose::AccessPoint => {
-                let ($part, $own) = (station, PeerOf::ACCESS_POINT);
+            Whose::Station(own) => {
+                let ($part, $own) = (station, own);
                 $answer
             }
-            Whose::Client(client) => {
+            Whose::AccessPoint(client) => {
                 let ($part, $own) = (access_point, client);
                 $answer
             }
@@ -487,8 +505,10 @@ where
 
     of_one_part!(alone);
 
-    fn data(&self) -> DataIs {
-        self.0.data()
+    type Addresses = IndividualAddress;
+
+    fn addresses(&mut self, own: IndividualAddress) {
+        self.0.own = own;
     }
 
     fn going(&self) -> PeerSet<PEERS> {
@@ -500,45 +520,50 @@ where
     }
 
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
-        self.0.links().tick(section);
+        self.0.tick(section);
     }
 
-    fn carrying(&self, receiver: Eui48, transmitter: Eui48) -> Option<Carrying> {
-        self.0.carrying(receiver, transmitter)
+    fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)> {
+        self.0.sender(receiver, transmitter)
     }
 
-    fn staged<N: Receives<P::Lent>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
-        if self.0.hears(&section.view(&handle)) {
-            receive.staged(section, self.0.links(), 0, handle)
-        } else {
-            receive.foreign(section, handle);
-            LastPlace::Free
+        let part = &mut self.0;
+        let own = OwnAddresses::One(I::ROLE, part.own);
+        match own.whose(&section.view(&handle)) {
+            Some(_) if part.data == Data::Flowing => {
+                receive.staged(section, part.links(), Length::ZERO, handle)
+            }
+            Some(_) | None => {
+                receive.foreign(section, handle);
+                LastPlace::Free
+            }
         }
     }
 
-    fn ready<N: Receives<P::Lent>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) {
-        receive.ready(section, self.0.links(), 0);
+        receive.ready(section, self.0.links(), Length::ZERO);
     }
 
     fn hole_gives_way(&mut self, now: Instant) {
-        self.0.agreements.hole_gives_way(now, &mut ());
+        self.0.hole_gives_way(now);
     }
 
-    fn retained(&self) -> usize {
+    fn retained(&self) -> Length<PLACES> {
         self.0.agreements.retained()
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.0.agreements.deadline()
+        self.0.deadline()
     }
 }
 
@@ -586,13 +611,12 @@ where
 
     of_one_part!(whose);
 
-    fn data(&self) -> DataIs {
+    type Addresses = BothAddresses;
+
+    fn addresses(&mut self, addresses: BothAddresses) {
         let (station, access_point) = self;
-        match (station.data(), access_point.data()) {
-            (DataIs::Flowing, _) | (_, DataIs::Flowing) => DataIs::Flowing,
-            (DataIs::Stopped, _) | (_, DataIs::Stopped) => DataIs::Stopped,
-            (DataIs::Rested, DataIs::Rested) => DataIs::Rested,
-        }
+        station.own = addresses.station;
+        access_point.own = addresses.access_point;
     }
 
     fn going(&self) -> PeerSet<PEERS> {
@@ -608,38 +632,45 @@ where
 
     fn tick<N, C: Told<'id>>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>) {
         let (station, access_point) = self;
-        station.links().tick(section);
-        access_point.links().tick(section);
+        station.tick(section);
+        access_point.tick(section);
     }
 
-    fn carrying(&self, receiver: Eui48, transmitter: Eui48) -> Option<Carrying> {
+    fn sender(&self, receiver: Eui48, transmitter: Eui48) -> Option<(Peer<PEERS>, Carrying)> {
         let (station, access_point) = self;
         station
-            .carrying(receiver, transmitter)
-            .or_else(|| access_point.carrying(receiver, transmitter))
+            .sender(receiver, transmitter)
+            .or_else(|| access_point.sender(receiver, transmitter))
     }
 
-    fn staged<N: Receives<P::Lent>, C: Told<'id>>(
+    fn staged<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         handle: UnitHandle<'id>,
     ) -> LastPlace {
         let (station, access_point) = self;
-        let view = section.view(&handle);
-        if station.hears(&view) {
-            let others = access_point.agreements.retained();
-            receive.staged(section, station.links(), others, handle)
-        } else if access_point.hears(&view) {
-            let others = station.agreements.retained();
-            receive.staged(section, access_point.links(), others, handle)
-        } else {
-            receive.foreign(section, handle);
-            LastPlace::Free
+        let own = OwnAddresses::Both(BothAddresses {
+            station: station.own,
+            access_point: access_point.own,
+        });
+        match own.whose(&section.view(&handle)) {
+            Some(VifRole::Station) if station.data == Data::Flowing => {
+                let others = access_point.agreements.retained();
+                receive.staged(section, station.links(), others, handle)
+            }
+            Some(VifRole::AccessPoint) if access_point.data == Data::Flowing => {
+                let others = station.agreements.retained();
+                receive.staged(section, access_point.links(), others, handle)
+            }
+            Some(_) | None => {
+                receive.foreign(section, handle);
+                LastPlace::Free
+            }
         }
     }
 
-    fn ready<N: Receives<P::Lent>, C: Told<'id>>(
+    fn ready<N: Receives<P::Lent, PEERS>, C: Told<'id>>(
         &mut self,
         receive: &mut Receive<'id>,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
@@ -651,29 +682,25 @@ where
 
     fn hole_gives_way(&mut self, now: Instant) {
         let (station, access_point) = self;
-        match (station.agreements.hole(), access_point.agreements.hole()) {
-            (Some(first), Some(second)) if second < first => {
-                access_point.agreements.hole_gives_way(now, &mut ());
-            }
-            (None, Some(_)) => access_point.agreements.hole_gives_way(now, &mut ()),
-            (Some(_) | None, _) => station.agreements.hole_gives_way(now, &mut ()),
+        match (station.hole(), access_point.hole()) {
+            (Some(first), Some(second)) if second < first => access_point.hole_gives_way(now),
+            (None, Some(_)) => access_point.hole_gives_way(now),
+            (Some(_), _) => station.hole_gives_way(now),
+            (None, None) => {}
         }
     }
 
-    fn retained(&self) -> usize {
+    fn retained(&self) -> Length<PLACES> {
         let (station, access_point) = self;
-        station
-            .agreements
-            .retained()
-            .saturating_add(access_point.agreements.retained())
+        super::receive::both(
+            station.agreements.retained(),
+            access_point.agreements.retained(),
+        )
     }
 
     fn deadline(&self) -> Option<Instant> {
         let (station, access_point) = self;
-        let deadlines = [
-            station.agreements.deadline(),
-            access_point.agreements.deadline(),
-        ];
+        let deadlines = [station.deadline(), access_point.deadline()];
         deadlines.into_iter().flatten().min()
     }
 }
@@ -690,28 +717,18 @@ impl<
 {
     type Peer = PeerOf<I, COUNT>;
 
-    fn data(&self) -> DataIs {
-        match self.data {
-            Data::Flowing(_) => DataIs::Flowing,
-            Data::Stopped => DataIs::Stopped,
-            Data::Rested => DataIs::Rested,
-        }
+    fn data(&self) -> Data {
+        self.data
     }
 }
 
 impl<M> Has<M> for (M,) {
-    type Addresses = IndividualAddress;
-
     fn part(&self) -> &M {
         &self.0
     }
 
     fn part_mut(&mut self) -> &mut M {
         &mut self.0
-    }
-
-    fn own(addresses: IndividualAddress) -> IndividualAddress {
-        addresses
     }
 }
 
@@ -727,8 +744,6 @@ impl<
 > Has<Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW>>
     for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
 {
-    type Addresses = BothAddresses;
-
     fn part(&self) -> &Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
         &self.0
     }
@@ -737,10 +752,6 @@ impl<
         &mut self,
     ) -> &mut Part<'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, WINDOW> {
         &mut self.0
-    }
-
-    fn own(addresses: BothAddresses) -> IndividualAddress {
-        addresses.station
     }
 }
 
@@ -756,18 +767,12 @@ impl<
 > Has<Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW>>
     for Both<'id, P, CLIENTS, STATION_GROUPS, STATION_AGREEMENTS, GROUPS, AGREEMENTS, WINDOW>
 {
-    type Addresses = BothAddresses;
-
     fn part(&self) -> &Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW> {
         &self.1
     }
 
     fn part_mut(&mut self) -> &mut Part<'id, P, AccessPoint, CLIENTS, GROUPS, AGREEMENTS, WINDOW> {
         &mut self.1
-    }
-
-    fn own(addresses: BothAddresses) -> IndividualAddress {
-        addresses.access_point
     }
 }
 
@@ -786,6 +791,7 @@ impl<
         &mut self,
     ) -> Links<'_, 'id, P::Link<I>, I, P::Caps, COUNT, GROUPS, AGREEMENTS, WINDOW> {
         let Self {
+            own,
             data,
             plane,
             keys,
@@ -795,7 +801,10 @@ impl<
         } = self;
         Links {
             senders: Senders {
-                data: *data,
+                at: At {
+                    own: *own,
+                    data: *data,
+                },
                 plane,
                 keys,
                 groups,
@@ -804,19 +813,59 @@ impl<
         }
     }
 
-    /// Whether a received frame is for the interface.
-    fn hears<M>(&self, view: &Received<'_, M>) -> bool {
-        self.data.hears::<I, M>(view)
+    /// Its own address, while its data flows.
+    pub(super) const fn flows_at(&self) -> At {
+        At {
+            own: self.own,
+            data: self.data,
+        }
     }
 
-    /// Whether the link that a frame from `transmitter` to `receiver` came on carries;
-    /// `None` for one of no link of the interface.
-    fn carrying(&self, receiver: Eui48, transmitter: Eui48) -> Option<Carrying> {
-        if !self.data.addressed::<I>(receiver) {
+    /// The peer whose frame from `transmitter` to `receiver` is, and whether its link
+    /// carries; `None` for one of no link of the interface.
+    fn sender<const PEERS: usize>(
+        &self,
+        receiver: Eui48,
+        transmitter: Eui48,
+    ) -> Option<(Peer<PEERS>, Carrying)> {
+        if !self.flows_at().addressed::<I>(receiver) {
             return None;
         }
         let (peer, _) = self.plane.at(transmitter)?;
-        Some(self.plane.linked(peer)?.kept.carriage.is())
+        let carrying = self.plane.linked(peer)?.kept.carriage.is();
+        Some((peer.peer(), carrying))
+    }
+
+    /// Since when the oldest hole of its agreements is open, while its data flows. An
+    /// agreement of a stopped one stands in the port until the radio's stop and orders nothing:
+    /// it has no hole to give up, no time to run out and nobody to reply to.
+    fn hole(&self) -> Option<Instant> {
+        self.agreements
+            .hole()
+            .filter(|_| self.data == Data::Flowing)
+    }
+
+    /// The first deadline of its agreements, while its data flows.
+    fn deadline(&self) -> Option<Instant> {
+        self.agreements
+            .deadline()
+            .filter(|_| self.data == Data::Flowing)
+    }
+
+    /// The oldest hole of its agreements gives way.
+    fn hole_gives_way(&mut self, now: Instant) {
+        self.agreements.hole_gives_way(now, &mut ());
+    }
+
+    /// A round began: its agreements' waits, while its data flows.
+    fn tick<N, C, const PEERS: usize>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>)
+    where
+        P: DataPlanePort<'id>,
+        C: Told<'id>,
+    {
+        if self.data == Data::Flowing {
+            self.links().tick(section);
+        }
     }
 
     /// Since when `peer`'s link is held.
@@ -876,7 +925,7 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         // Stopped data writes no key: the radio's stop ends the run's.
-        if !matches!(self.data, Data::Flowing(_))
+        if self.data != Data::Flowing
             || peer.index().entry(&self.keys).is() != KeyIs::Writing
             || !quiet(port, peer.peer())
         {
@@ -989,7 +1038,7 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        if !matches!(self.data, Data::Flowing(_)) {
+        if self.data != Data::Flowing {
             return;
         }
         for peer in PeerOf::every() {

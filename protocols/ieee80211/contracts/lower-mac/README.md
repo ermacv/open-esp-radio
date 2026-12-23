@@ -119,7 +119,7 @@ right off, no value of a rule.
 its bundle once, where the engine lives, and holds
 them for the installation's life. The stop of an interface's data answers at once: what
 waits in the port of a link is withdrawn, and a
-frame still on the air is the port's, for the radio's stop. At the
+chain still on the air settles as it ends, or at the radio's stop. At the
 radio's stop each place writes its rest in place by the radio's
 `Stopped`, lent (`rest(&Stopped)`, which each place has): a key's, a
 group's, an agreement's and the rule's places empty, the gate shut. A
@@ -319,6 +319,6 @@ request. The access point's receive rules, TSF control and beacon timing
 
 The host model in `oer-protocols-ieee80211-testing-model` implements the
 port (`ModelPort`) for the layouts it serves (`Served`: a station alone, an
-access point alone) and runs the shared conformance suite
+access point alone, both beside each other) and runs the shared conformance suite
 (`oer-protocols-ieee80211-testing-conformance`). No chip implements this
 contract yet: the S31 backend has no port.
