@@ -246,7 +246,10 @@ to hardware-shared memory.
 A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
 `DmaStatic<T>` in the `.dma.bss.<block>` section of the block it names (the
 macro takes the name from the layout's `section!`, so no other section can
-be written), claimed once as a `Placed<T>`. The runtime's script
+be written), claimed once: as a `Placed<T>` where the hardware only reads the
+value, by `take`; as a `SharedPlaced<T>` where it writes it too, by `share`,
+which gives no exclusive reference at any time, since one would promise that
+nobody else writes the place. The runtime's script
 (`runtime.x`, rendered where the link is made)
 places `.dma.bss` in a region whose facts give it the DMA property, and the
 render refuses a DMA output anywhere else. A pointer that keeps only the low
@@ -256,11 +259,11 @@ memory's first address can read so, and the script asserts that each DMA
 output begins past its region's origin. The runtime link
 uses `--orphan-handling=error`, so a mistyped section name cannot leave a
 static unplaced. A storage that publishes its own addresses
-binds from a `Placed` value: the receive ring's descriptor table is
-projected once (`RxTable::place`) and its buffers are an arena over a placed
+binds from a placed value: the receive ring's descriptor table, which the
+walker writes, is projected once (`RxTable::place`) and its buffers are an arena over a placed
 static (`arena!` over `dma_static!`); the transmit installation claims only
-a placed place (`TxInstallation::claim`). Host models use `Placed::host`
-(test support). `DmaSpace` stays. The run-time window checks and the
+a placed place (`TxInstallation::claim`), which the MAC only reads. Host models
+use `Placed::host` and `SharedPlaced::host` (test support). `DmaSpace` stays. The run-time window checks and the
 firmware placement warning's DMA rules are gone: the link proves what they
 checked. `cargo fw` refuses an image that enables `test-support`.
 

@@ -15,11 +15,11 @@ impl DmaWindow for Window {
 struct HostStatic<T, const AT: u32>(ZeroedStatic<T>);
 
 #[expect(unsafe_code, reason = "the tests' placement")]
-// SAFETY: the value is the static's own, claimed once by `try_take`; the
+// SAFETY: the value is the static's own, claimed once by `try_share`; the
 // model address is followed by no hardware.
 unsafe impl<T: DmaLayout, const AT: u32> PlacedStatic<T> for HostStatic<T, AT> {
-    fn claim(&'static self) -> Option<(&'static mut T, DmaRef<T>)> {
-        Some((self.0.try_take()?, DmaRef::model(AT)))
+    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
+        Some((self.0.try_share()?.into_ref(), DmaRef::model(AT)))
     }
 }
 

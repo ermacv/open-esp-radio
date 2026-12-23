@@ -14,7 +14,7 @@ pub struct Placed<T>(pub ZeroedStatic<T>);
 
 // SAFETY: `claim` gives nothing.
 unsafe impl<T: DmaLayout> PlacedStatic<T> for Placed<T> {
-    fn claim(&'static self) -> Option<(&'static mut T, DmaRef<T>)> {
+    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
         None
     }
 }

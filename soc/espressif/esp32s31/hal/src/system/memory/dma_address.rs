@@ -37,8 +37,10 @@ pub enum ProjectionError {
     NonContiguous,
 }
 
-/// Address geometry of one consumed `Placed`, without an aliased Rust borrow.
-/// Only the placement owner constructs this capability and retains the storage.
+/// Address geometry of one claimed placement, without an aliased Rust borrow.
+/// Only a placement gives it ([`Placed`](super::dma_static::Placed),
+/// [`SharedPlaced`](super::dma_static::SharedPlaced)), whose holder keeps the
+/// storage.
 pub(crate) struct PlacementProjection {
     root: usize,
     bytes: usize,
@@ -54,24 +56,13 @@ impl PlacementProjection {
         }
     }
 
-    pub(crate) fn try_with<S: crate::radio::ieee80211::dma::space::DmaSpace, T, R>(
-        placed: crate::system::memory::dma_static::Placed<T>,
-        project: impl FnOnce(&T, &Self) -> Result<R, ProjectionError>,
-    ) -> Result<
-        (&'static mut T, R),
-        (
-            ProjectionError,
-            crate::system::memory::dma_static::Placed<T>,
-        ),
-    > {
-        let Some(base) = S::address(placed.as_ref(), core::ptr::from_ref(placed.as_ref())) else {
-            return Err((ProjectionError::AddressWidth, placed));
-        };
-        let geometry = Self::from_storage(placed.as_ref(), base);
-        match project(placed.as_ref(), &geometry) {
-            Ok(value) => Ok((placed.into_inner(), value)),
-            Err(error) => Err((error, placed)),
-        }
+    /// The geometry of a placement's value in the space `S`.
+    pub(super) fn of<S: crate::radio::ieee80211::dma::space::DmaSpace, T>(
+        storage: &T,
+    ) -> Result<Self, ProjectionError> {
+        let base = S::address(storage, core::ptr::from_ref(storage))
+            .ok_or(ProjectionError::AddressWidth)?;
+        Ok(Self::from_storage(storage, base))
     }
 
     #[cfg(test)]

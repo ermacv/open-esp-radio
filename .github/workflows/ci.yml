@@ -123,7 +123,8 @@ jobs:
 
   # The tests of the packages that hold `unsafe` under Miri, by tree borrows:
   # `BELOW_THE_BOUNDARY` less `OUTSIDE_MIRI` of the layer tests, so a new home
-  # is taken the day it appears.
+  # is taken the day it appears; one of `PARTLY_UNDER_MIRI` by the modules that
+  # hold it.
   miri:
     if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
     runs-on: ubuntu-latest
@@ -151,6 +152,14 @@ jobs:
           printf '%s\n' "${homes[@]}"
           RUSTFLAGS="--cap-lints warn" cargo "+$MIRI_TOOLCHAIN" miri test --locked --no-fail-fast \
             --lib "${homes[@]/#/-p}"
+          # A home run in part: its modules that hold `unsafe`.
+          sed -n 's/^.*miri-part: //p' "$RUNNER_TEMP/homes.txt" > "$RUNNER_TEMP/parts.txt"
+          while read -r home modules; do
+            echo "$home: $modules"
+            # shellcheck disable=SC2086 # each module is a filter of its own
+            RUSTFLAGS="--cap-lints warn" cargo "+$MIRI_TOOLCHAIN" miri test --locked --no-fail-fast \
+              --lib -p "$home" -- $modules < /dev/null
+          done < "$RUNNER_TEMP/parts.txt"
 
   chip:
     # Once a day and by hand: not on a pull request, nor on a push.
