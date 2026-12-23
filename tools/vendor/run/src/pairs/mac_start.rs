@@ -122,7 +122,11 @@ impl Member {
     ];
 
     const fn at(self) -> Address<Space> {
-        Address::new(MEMBERS.get() + self as u32 * MEMBER_BYTES)
+        Address::new(
+            MEMBERS
+                .get()
+                .wrapping_add((self as u32).wrapping_mul(MEMBER_BYTES)),
+        )
     }
 
     fn code(self) -> [u8; MEMBER_BYTES as usize] {
@@ -183,7 +187,7 @@ const CALLED: [(usize, Member); 5] = [
 fn operating_system() -> Vec<Segment> {
     let mut table = vec![0_u8; TABLE_BYTES];
     for (offset, member) in CALLED {
-        if let Some(word) = table.get_mut(offset..offset + 4) {
+        if let Some(word) = table.get_mut(offset..offset.saturating_add(4)) {
             word.copy_from_slice(&member.at().get().to_le_bytes());
         }
     }
@@ -363,7 +367,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
             steps.push(*step);
             continue;
         };
-        let next = vendor.get(at + 1).and_then(access);
+        let next = vendor.get(at.saturating_add(1)).and_then(access);
         // A read is taken by the write of its word after it; the handshake's
         // decides.
         let taken = mac(&made) == Some(words::COLD_HANDSHAKE)
@@ -390,8 +394,12 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     // Interface `n`'s high word stands with its policy's bit withdrawn; the
     // address goes low, high, then valid.
     for (interface, address) in [(0_u32, STATION), (1, ACCESS_POINT)] {
-        let low = Offset::new(word::ADDRESSES.get() + interface * 8);
-        let high = Offset::new(low.get() + 4);
+        let low = Offset::new(
+            word::ADDRESSES
+                .get()
+                .saturating_add(interface.saturating_mul(8)),
+        );
+        let high = Offset::new(low.get().saturating_add(4));
         let [a, b, c, d, e, f] = address;
         let octets = u32::from_le_bytes([e, f, 0, 0]);
         steps.extend(changed(low, FILL, u32::from_le_bytes([a, b, c, d])));
