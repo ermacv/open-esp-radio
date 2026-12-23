@@ -566,8 +566,14 @@ impl Image {
             holders.push((start, end));
         }
         holders.extend(installed_traps.iter().filter_map(|trap| trap.holder));
-        let (view, sizes) =
-            oer_build_image_stack::classes::view(&facts, &analysis, declared, holders);
+        let tables = oer_build_image_stack::jump_tables::view(&facts, &mut control)?;
+        let (view, sizes) = oer_build_image_stack::classes::view(
+            &facts,
+            &analysis,
+            declared,
+            holders,
+            &tables.tables,
+        );
         let mut bodiless = BTreeMap::new();
         for callee in &taken.bodiless {
             if taken.prebuilt.missing.contains(&callee.symbol) {
@@ -583,8 +589,7 @@ impl Image {
         // A compiler's jump tables, placed by their structure; a table that
         // fails it refuses every bound.
         resolutions.extend(oer_build_image_stack::jump_tables::resolutions(
-            &oer_build_image_stack::jump_tables::view(&facts, &mut control)?,
-            &analysis,
+            &tables, &analysis,
         ));
         for trap in &installed_traps {
             resolutions.add_installed_entry(trap.entry);

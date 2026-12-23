@@ -84,6 +84,8 @@ fn view() -> (View, BTreeMap<Address<Image>, Offset>) {
             addresses: Vec::from([(at(0x9000), at(WAKE)), (at(0x9004), at(DROP))]),
             declared: BTreeSet::new(),
             declared_holders: Vec::new(),
+            inside: Vec::new(),
+            unread: Vec::new(),
         },
         sizes,
     )
@@ -440,6 +442,64 @@ fn missing_facts_and_a_forging_form_refuse_the_image() {
     assert!(resolutions.refused_bounds().is_empty());
 }
 
+/// What the driver could not read is missing from the facts, and says so.
+#[test]
+fn an_error_of_the_driver_refuses_the_facts() {
+    let mut fact = fact();
+    fact.errors.push("library: poll: a call's type".into());
+    let resolutions = of(&view(), &fact);
+    let refused = resolutions.refused_facts();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].reason, Reason::FactsMissing);
+    assert!(refused[0].detail.contains("a call's type"));
+}
+
+/// A callee nobody read may call anything. A constructor calls nothing, and the
+/// code of a function the image names is read there.
+#[test]
+fn a_callee_without_a_body_refuses_the_facts() {
+    let bodiless = |symbol: &str, kind| taken::Bodiless {
+        symbol: symbol.into(),
+        kind,
+    };
+    let mut fact = fact();
+    fact.bodiless = Vec::from([
+        bodiless("Variant", BodilessKind::Constructor),
+        bodiless("other", BodilessKind::Foreign),
+    ]);
+    assert!(of(&view(), &fact).refused_facts().is_empty());
+    for kind in [
+        BodilessKind::Item,
+        BodilessKind::Foreign,
+        BodilessKind::Shim,
+    ] {
+        fact.bodiless.push(bodiless("unread", kind));
+        let resolutions = of(&view(), &fact);
+        let refused = resolutions.refused_facts();
+        assert_eq!(refused.len(), 1, "{kind:?}");
+        assert_eq!(refused[0].reason, Reason::FactsMissing);
+        assert!(refused[0].detail.contains("unread"));
+        fact.bodiless.pop();
+    }
+}
+
+/// One body under two names is two instances: the calls of both are its own.
+#[test]
+fn a_body_of_several_names_has_the_classes_of_each() {
+    let mut view = view();
+    let names = view.0.functions.get_mut(&at(POLL)).expect("`poll`");
+    names.insert(0, "twin".into());
+    let mut fact = fact();
+    // The first name's instance calls nothing.
+    fact.instances.push(instance("twin"));
+    let resolutions = of(&view, &fact);
+    assert!(
+        reasons(&resolutions).is_empty(),
+        "{:?}",
+        reasons(&resolutions)
+    );
+}
+
 #[test]
 fn a_return_through_t0_into_a_function_nothing_is_seen_to_enter_is_refused() {
     let read = outlined(Vec::from([t0_return()]), Vec::new(), false);
@@ -546,7 +606,7 @@ fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
 }
 
 /// A linked RV32 executable on bytes: `.text` at `BASE` with `f` (a
-/// function of four words) and `g` (one `ret`); a local label
+/// function of seven words) and `g` (one `ret`); a local label
 /// `.Lpcrel_hi0` at `f`'s entry, where its `auipc` lies; a linker script's
 /// absolute symbol `__bound` equal to `f`'s entry; and in `.rela.text`:
 /// - `PCREL_HI20` at `f` naming `g` (a use that makes `g`'s address),
@@ -554,14 +614,15 @@ fn an_unexplained_address_held_in_a_function_of_ours_is_refused() {
 /// - `RELAX` at `f` naming `f` (a hint),
 /// - `PCREL_HI20` at `f + 8` naming `__bound` (a section's bound),
 /// - `HI20` at `f + 12` naming `g` (a use that makes `g`'s address),
-/// - `LO12_I` at `f + 16` naming `g` (its low part).
+/// - `LO12_I` at `f + 16` naming `g` (its low part),
+/// - `PCREL_HI20` at `f + 20` naming the section, two bytes past `g`'s entry.
 fn relocated() -> Vec<u8> {
     use oer_analysis_riscv_program::rv32::{
         R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_RELAX,
     };
     const BASE: u32 = 0x1000;
     let f = BASE;
-    let g = BASE + 24;
+    let g = BASE + 28;
     let auipc = |rd: u32, from: u32, to: u32| {
         let offset = to.wrapping_sub(from);
         (offset.wrapping_add(0x800) & 0xffff_f000) | rd << 7 | 0x17
@@ -579,6 +640,7 @@ fn relocated() -> Vec<u8> {
         auipc(11, f + 8, f),
         lui(12, g),
         addi(12, 0, g),
+        auipc(13, f + 20, g + 2),
         RET,
         RET,
     ];
@@ -597,21 +659,24 @@ fn relocated() -> Vec<u8> {
     };
     let mut symtab = vec![0u8; 16];
     symtab.extend(symbol(1, f, 0, 0x00, 1)); // 1: local NOTYPE in .text
-    symtab.extend(symbol(13, f, 24, 0x12, 1)); // 2: global FUNC
-    symtab.extend(symbol(15, g, 4, 0x12, 1)); // 3: global FUNC
-    symtab.extend(symbol(17, f, 0, 0x10, 0xfff1)); // 4: global NOTYPE ABS
+    symtab.extend(symbol(0, BASE, 0, 0x03, 1)); // 2: local SECTION of .text
+    symtab.extend(symbol(13, f, 28, 0x12, 1)); // 3: global FUNC
+    symtab.extend(symbol(15, g, 4, 0x12, 1)); // 4: global FUNC
+    symtab.extend(symbol(17, f, 0, 0x10, 0xfff1)); // 5: global NOTYPE ABS
     let mut rela = Vec::new();
-    for (at, kind, index) in [
-        (f, R_RISCV_PCREL_HI20, 3u32),
-        (f + 4, R_RISCV_PCREL_LO12_I, 1),
-        (f, R_RISCV_RELAX, 2),
-        (f + 8, R_RISCV_PCREL_HI20, 4),
-        (f + 12, R_RISCV_HI20, 3),
-        (f + 16, R_RISCV_LO12_I, 3),
+    for (at, kind, index, addend) in [
+        (f, R_RISCV_PCREL_HI20, 4u32, 0),
+        (f + 4, R_RISCV_PCREL_LO12_I, 1, 0),
+        (f, R_RISCV_RELAX, 3, 0),
+        (f + 8, R_RISCV_PCREL_HI20, 5, 0),
+        (f + 12, R_RISCV_HI20, 4, 0),
+        (f + 16, R_RISCV_LO12_I, 4, 0),
+        // The section and an offset: an address inside `g`.
+        (f + 20, R_RISCV_PCREL_HI20, 2, g + 2 - BASE),
     ] {
         rela.extend_from_slice(&at.to_le_bytes());
         rela.extend_from_slice(&(index << 8 | kind.0).to_le_bytes());
-        rela.extend_from_slice(&0u32.to_le_bytes());
+        rela.extend_from_slice(&addend.to_le_bytes());
     }
     let shstrtab = b"\0.text\0.symtab\0.strtab\0.shstrtab\0.rela.text\0.riscv.attributes\0";
     let attributes = crate::tests::attributes(crate::tests::DECLARED);
@@ -637,7 +702,7 @@ fn relocated() -> Vec<u8> {
     let headers: [[u32; 10]; 7] = [
         [0; 10],
         [1, 1, 6, BASE, text_at, text.len() as u32, 0, 0, 4, 0],
-        [7, 2, 0, 0, symtab_at, symtab.len() as u32, 3, 2, 4, 16],
+        [7, 2, 0, 0, symtab_at, symtab.len() as u32, 3, 3, 4, 16],
         [15, 3, 0, 0, strtab_at, names.len() as u32, 0, 0, 1, 0],
         [23, 3, 0, 0, shstrtab_at, shstrtab.len() as u32, 0, 0, 1, 0],
         // SHT_RELA with SHF_INFO_LINK for .text (1), symbols in .symtab (2).
@@ -685,15 +750,71 @@ fn the_view_counts_only_the_uses_that_make_a_functions_address() {
     let elf = relocated();
     let analysis = crate::tests::analyze(&elf, &[]).expect("the fixture is analysed");
     let (view, _) = crate::tests::with_facts(&elf, |facts| {
-        Ok(super::view(facts, &analysis, BTreeSet::new(), Vec::new()))
+        Ok(super::view(
+            facts,
+            &analysis,
+            BTreeSet::new(),
+            Vec::new(),
+            &[],
+        ))
     })
     .expect("the fixture's facts");
-    // `g`'s address made at `f` and at `f + 12` counts; the low part naming
-    // its `auipc`'s label and the linker script's absolute symbol, each
-    // equal to `f`'s entry, do not, nor the absolute low part naming `g`;
-    // the hint is not in the index of uses at all.
+    // `g`'s address made at `f` and at `f + 12` counts, and `f`'s made by the
+    // linker script's absolute symbol; the low part naming its `auipc`'s label,
+    // equal to `f`'s entry, does not, nor the absolute low part naming `g`; the
+    // hint is not in the index of uses at all.
     assert_eq!(
         view.addresses,
-        [(at(0x1000), at(0x1018)), (at(0x100c), at(0x1018))]
+        [
+            (at(0x1000), at(0x101c)),
+            (at(0x1008), at(0x1000)),
+            (at(0x100c), at(0x101c))
+        ]
     );
+    // An address inside `g`, which `f` makes of its section's symbol.
+    assert_eq!(view.inside, [(at(0x1014), at(0x101e), at(0x101c))]);
+    assert!(view.unread.is_empty());
+}
+
+/// A word of a table is no address of another function's inside; the same
+/// use without the table is.
+#[test]
+fn an_address_inside_a_function_is_its_own_or_a_tables() {
+    let elf = relocated();
+    let analysis = crate::tests::analyze(&elf, &[]).expect("the fixture is analysed");
+    let table = crate::jump_tables::Table {
+        start: at(0x1014),
+        words: Some(Vec::from([0])),
+    };
+    let (view, _) = crate::tests::with_facts(&elf, |facts| {
+        Ok(super::view(
+            facts,
+            &analysis,
+            BTreeSet::new(),
+            Vec::new(),
+            &[table],
+        ))
+    })
+    .expect("the fixture's facts");
+    assert!(view.inside.is_empty());
+}
+
+#[test]
+fn an_address_inside_a_function_and_one_nobody_can_read_refuse_the_image() {
+    let mut view = view();
+    view.0.inside.push((at(OUTLINED), at(OTHER + 2), at(OTHER)));
+    let resolutions = of(&view, &fact());
+    assert_eq!(resolutions.refused_bounds().len(), 1);
+    let refused = &resolutions.refused_bounds()[0];
+    assert_eq!(refused.reason, Reason::Unexplained);
+    assert!(
+        refused.detail.contains("inside other"),
+        "{}",
+        refused.detail
+    );
+    view.0.inside.clear();
+    view.0.unread.push(0x9010);
+    let resolutions = of(&view, &fact());
+    let reasons = resolutions.refused_bounds().iter().map(|r| r.reason);
+    assert_eq!(reasons.collect::<Vec<_>>(), [Reason::Unexplained]);
 }

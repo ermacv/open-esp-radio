@@ -31,12 +31,14 @@
 //!
 //! **The census is the cross-check.** Every function entry whose address
 //! the image's relocations make (a use that makes it: not the low part
-//! completing a high part, nor a linker script's absolute symbol, a
-//! section's bound) is a member of a class (a target of the facts,
+//! completing a high part) is a member of a class (a target of the facts,
 //! by any of its names), a declared root or bound, a word of a generated
 //! object whose every word the hardware enters (the vector table), or made
 //! by an archive function (the prebuilt part, whose own sites refuse where
-//! reached). Any other address ([`Reason::Unexplained`]), named with the
+//! reached). An address inside a function is made by that function alone, or
+//! lies in a table of the compiler's, which [`crate::jump_tables`] places.
+//! Any other address ([`Reason::Unexplained`]), and one whose relocation
+//! cannot be read, named with the
 //! code or data that holds it, is a hole of every bound: the hardware may
 //! enter it through a register the image writes, or code not ours given it,
 //! with no site of ours, on whatever stack is current. A forging form in the
@@ -66,6 +68,12 @@ pub struct View {
     /// Every function entry a relocation makes: the relocation's address
     /// and the entry.
     pub addresses: Vec<(Address<Image>, Address<Image>)>,
+    /// Every address inside a function, not its entry, that another place
+    /// than that function or a table of the compiler's makes: the
+    /// relocation's address, the address and the function's entry.
+    pub inside: Vec<(Address<Image>, Address<Image>, Address<Image>)>,
+    /// The relocations that make an address the reader cannot read.
+    pub unread: Vec<u64>,
     /// The entries the pipeline declares and the image was checked to hold
     /// (the roots), and the layout's bounds that equal a function's entry.
     pub declared: BTreeSet<Address<Image>>,
@@ -91,12 +99,15 @@ impl View {
     }
 }
 
-/// The view of `analysis` and `image`, with the `declared` entries.
+/// The view of `analysis` and `image`, with the `declared` entries. `tables`
+/// are the compiler's jump tables, whose words lie inside a function and are
+/// checked as tables ([`crate::jump_tables`]).
 pub fn view(
     image: &oer_analysis_riscv_program::facts::ImageFacts<'_>,
     analysis: &crate::Analysis,
     declared: BTreeSet<Address<Image>>,
     declared_holders: Vec<(Address<Image>, Address<Image>)>,
+    tables: &[crate::jump_tables::Table],
 ) -> (View, BTreeMap<Address<Image>, Offset>) {
     let mut view = View {
         declared,
@@ -126,17 +137,34 @@ pub fn view(
         ) {
             continue;
         }
-        if address_use.symbol.as_ref().is_some_and(names_a_bound) {
+        if address_use.role == oer_analysis_riscv_program::rv32::Role::Hint {
             continue;
         }
-        let Some(value) = crate::relocations::taken_address(address_use) else {
+        // Whatever the relocation names, a function, a section or a linker
+        // script's symbol, is the address it makes.
+        let (Ok(at), Some(value)) = (
+            Address::of_field("relocation offset", address_use.relocation.at),
+            address_use.value.canonical().map(Address::new),
+        ) else {
+            view.unread.push(address_use.relocation.at);
             continue;
         };
-        if !analysis.functions.contains_key(&value) {
-            continue;
-        }
-        if let Ok(at) = Address::of_field("relocation offset", address_use.relocation.at) {
-            view.addresses.push((at, value));
+        let holds = |address: Address<Image>| {
+            analysis
+                .functions
+                .range(..=address)
+                .next_back()
+                .filter(|(_, facts)| crate::inside(&facts.function, address))
+                .map(|(&entry, _)| entry)
+        };
+        match holds(value) {
+            // No code.
+            None => {}
+            Some(entry) if entry == value => view.addresses.push((at, value)),
+            Some(entry) if holds(at) == Some(entry) => {}
+            // A table of the compiler's lies in its own function.
+            Some(_) if tables.iter().any(|table| table.holds(at)) => {}
+            Some(entry) => view.inside.push((at, value, entry)),
         }
     }
     (view, sizes)
@@ -145,8 +173,9 @@ pub fn view(
 /// Whether `symbol` is a linker script's absolute symbol (a section's
 /// bound, typed by nothing and in no section): it names no function or
 /// object, even where its value equals one's address, as a placed
-/// section's copy loop bounds do. The census and the check of an image's
-/// installed traps both leave its uses out.
+/// section's copy loop bounds do. The check of an image's installed traps
+/// leaves its uses out; the census takes the address for what it is, and the
+/// layout's bounds are declared.
 pub fn names_a_bound(symbol: &oer_analysis_elf::LinkedSymbol<'_>) -> bool {
     symbol.kind == oer_analysis_elf::SymbolKind::Unknown && symbol.section.is_none()
 }
@@ -351,7 +380,34 @@ pub fn resolutions(
             ),
         );
     }
+    // What the driver could not read of a crate is not in its facts.
+    for error in &fact.errors {
+        resolutions.refuse_facts(Reason::FactsMissing, error.clone());
+    }
     let index = Index::of(fact);
+    // A callee nobody read: no crate has its body, no archive its code, and
+    // the image no function of its name, whose code would be read there. A
+    // constructor has none and calls nothing.
+    let named: BTreeSet<&str> = view
+        .functions
+        .values()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    for callee in &fact.bodiless {
+        if callee.kind != taken::BodilessKind::Constructor
+            && !index.archive.contains_key(callee.symbol.as_str())
+            && !named.contains(callee.symbol.as_str())
+        {
+            resolutions.refuse_facts(
+                Reason::FactsMissing,
+                format!(
+                    "{} has no body in any crate, archive or the image",
+                    callee.symbol
+                ),
+            );
+        }
+    }
     let instances: BTreeSet<&str> = fact
         .instances
         .iter()
@@ -367,8 +423,19 @@ pub fn resolutions(
     // refusing archive function.
     let mut closures: BTreeMap<Address<Image>, BTreeSet<&Class>> = BTreeMap::new();
     for (&entry, names) in &view.functions {
-        if let Some(symbol) = names.iter().find(|name| instances.contains(name.as_str())) {
-            let (classes, refused) = index.closure(symbol);
+        // One body may have several names, each an instance of its own.
+        let read = names
+            .iter()
+            .filter(|name| instances.contains(name.as_str()))
+            .collect::<Vec<_>>();
+        if !read.is_empty() {
+            let mut classes = BTreeSet::new();
+            let mut refused = None;
+            for symbol in read {
+                let (more, refusal) = index.closure(symbol);
+                classes.extend(more);
+                refused = refused.or(refusal);
+            }
             if let Some((archive, why)) = refused {
                 resolutions.refuse_function(
                     entry,
@@ -467,6 +534,12 @@ pub fn resolutions(
         })
         .map(|(&entry, _)| entry)
         .collect();
+    let held_in = |holder: Option<Address<Image>>| {
+        holder.map_or_else(
+            || " (data)".to_owned(),
+            |holder| format!(" in {}", label(view.functions.get(&holder), holder)),
+        )
+    };
     for &(at, value) in &view.addresses {
         let holder = view.holder(at, sizes);
         if members.contains(&value)
@@ -485,11 +558,25 @@ pub fn resolutions(
             format!(
                 "{} at {value:#010x}, held at {at:#010x}{}",
                 label(view.functions.get(&value), value),
-                holder.map_or_else(
-                    || " (data)".to_owned(),
-                    |holder| format!(" in {}", label(view.functions.get(&holder), holder))
-                )
+                held_in(holder)
             ),
+        );
+    }
+    for &(at, value, entry) in &view.inside {
+        resolutions.refuse_held(
+            at,
+            Reason::Unexplained,
+            format!(
+                "{value:#010x} inside {}, held at {at:#010x}{}",
+                label(view.functions.get(&entry), entry),
+                held_in(view.holder(at, sizes))
+            ),
+        );
+    }
+    for at in &view.unread {
+        resolutions.refuse_every_bound(
+            Reason::Unexplained,
+            format!("the relocation at {at:#010x} makes an address that cannot be read"),
         );
     }
     resolutions

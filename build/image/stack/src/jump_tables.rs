@@ -43,6 +43,15 @@ pub struct Table {
     pub words: Option<Vec<u32>>,
 }
 
+impl Table {
+    /// Whether `address` lies in one of its words.
+    pub fn holds(&self, address: Address<Image>) -> bool {
+        self.words
+            .as_ref()
+            .is_some_and(|words| inside(self, words, address))
+    }
+}
+
 /// What the check reads of an image.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct View {
