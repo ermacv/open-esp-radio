@@ -118,6 +118,7 @@ impl<M: MacPlacement> ResetMac<M> {
         };
         // The handshake is complete, but no receive addresses or ring exist yet.
         // Keep the core held throughout configuration and the first BASE write.
+        crate::radio::ieee80211::client::measure_put(6, &[0x2010_7030, 0x2010_0890, 0x2010_4c44]);
         mac.hold_mac_runtime();
 
         // Direct prefix, all three exact on-chip HE callback paths, then suffix.

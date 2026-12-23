@@ -401,6 +401,7 @@ pub(crate) async fn life<N: QueueNotify>(
                     phy.radio(),
                     powered.observe_power_word(),
                 );
+                crate::phy::measure_into(&mut kept.words.last_down);
                 let went_down = timer.now();
                 kept.turned = None;
                 if let Err(PhyFault) = after {

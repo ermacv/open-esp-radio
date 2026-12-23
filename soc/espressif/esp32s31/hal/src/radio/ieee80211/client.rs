@@ -210,7 +210,19 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         width: PhyChannelWidth,
     ) -> ResetMac<M> {
         let UnresetMac { access } = mac;
+        measure_put(11, &[0x2010_4cac]);
         self.over.radio().reset_wifi_mac_block(width);
+        measure_put(
+            0,
+            &[
+                0x2010_4cac,
+                0x2010_4c44,
+                0x2010_4c30,
+                0x2010_4c00,
+                0x2010_4c40,
+                0x2010_4c48,
+            ],
+        );
         ResetMac { access }
     }
 
@@ -241,6 +253,35 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         let mut mac = ResetMac { access };
         mac.erase_keys();
         mac
+    }
+}
+
+/// MEASURE: the words about a reset, eight starts of twelve.
+pub static MEASURE: [core::sync::atomic::AtomicU32; 100] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 100];
+
+/// MEASURE: a word.
+pub fn measure_word(at: u32) -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    #[expect(unsafe_code, reason = "measure")]
+    // SAFETY: measure: a word of a clocked block.
+    unsafe {
+        (at as *const u32).read_volatile()
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        at
+    }
+}
+
+/// MEASURE: `words` of the start that runs, from `from`.
+pub fn measure_put(from: usize, words: &[u32]) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let start = MEASURE[0].load(Relaxed) as usize;
+    for (offset, word) in words.iter().enumerate() {
+        if let Some(cell) = MEASURE.get(1 + start * 12 + from + offset) {
+            cell.store(measure_word(*word), Relaxed);
+        }
     }
 }
 

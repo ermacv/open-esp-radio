@@ -703,6 +703,10 @@ impl<M: MacPlacement> MacInterruptEnable<M> {
 
     /// Publish one reviewed MAC interrupt mask.
     pub fn publish_mac_interrupt_mask(&mut self, event_mask: MacInterruptMask) {
+        crate::radio::ieee80211::client::measure_put(9, &[0x2010_4c44, 0x2010_4c48]);
+        let start = &crate::radio::ieee80211::client::MEASURE[0];
+        let now = start.load(core::sync::atomic::Ordering::Relaxed);
+        start.store((now + 1).min(7), core::sync::atomic::Ordering::Relaxed);
         self.inner.publish_mac_interrupt_mask(event_mask);
     }
 

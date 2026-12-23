@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
 /// The most power, clock and reset words one reading of them holds.
-pub(crate) const POWER_READINGS: usize = 32;
+pub(crate) const POWER_READINGS: usize = 140;
 
 /// The power, clock and reset words of one point.
 pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
@@ -586,6 +586,23 @@ pub(crate) fn power_words_into(slot: &mut Option<PowerReadings>, radio: &Radio, 
     let observed = radio.observe_power();
     let platform = radio.observe_platform_clocks(&observed.1);
     words_into(readings, observed, sar, platform);
+}
+
+/// MEASURE: the resets' words after the power words.
+pub(crate) fn measure_into(slot: &mut Option<PowerReadings>) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let Some(readings) = slot else { return };
+    for (at, cell) in oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::MEASURE
+        .iter()
+        .enumerate()
+    {
+        push(
+            readings,
+            Item::ResetCause,
+            100 + at,
+            Value::Word(cell.load(Relaxed)),
+        );
+    }
 }
 
 /// The power words after a take-down. The last release leaves the modem's
