@@ -2,14 +2,16 @@
 
 use super::*;
 use crate::cost::{PsduOctets, transmission_air};
+use crate::engine::MSDU;
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed};
+use crate::network::{Grant, Priorities};
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, ChainLength, EdcaParameterSet, FrameSet, SingleOutcome,
-    SingleResponse, Station, SupportedEdca, TxEstimate, TxResponse,
+    SingleResponse, Station, SupportedEdca, TxEstimate, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduLengthTable, AmpduRate, GateNow, PhyFormat, PhyRate, PortRate, Protection, RadioPort,
@@ -20,7 +22,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{
-    Air, MODEL_MAX_MPDU, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
+    Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
 };
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
@@ -211,6 +213,17 @@ fn open_view<'g, 'id>(gate: &'g mut TransmitGate<'id>) -> OpenGate<'g, 'id> {
     }
 }
 
+/// What became of an MSDU a test offers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Intake {
+    /// It was laid as one MPDU of this TID.
+    Taken(WmmUserPriority),
+    /// No buffer is lent for it now.
+    Wait(Waits),
+    /// It was written and not laid.
+    Refused(IntakeRefusal),
+}
+
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
@@ -292,20 +305,29 @@ impl<'id> World<'id> {
     }
 
     /// Offer the Ethernet frame `frame` of `priority` with the link's
-    /// numbers and key.
+    /// numbers and key: a buffer is lent for it when the plane lets one be, the frame is
+    /// written there as the network does, and laid.
     fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
-        let now = self.now();
-        self.plane.intake::<Station, _, _, _>(
-            &mut self.port,
-            |_| true,
-            Offered {
-                peer: ACCESS_POINT_PEER,
-                frame,
-                priority,
-                now,
-            },
-            self.key.as_mut(),
-        )
+        let tid = self.plane.tid(ACCESS_POINT_PEER, priority);
+        let queue = QueueId::of_tid(tid.unwrap_or(priority));
+        let front = match self.plane.may_lend(&self.port, |_| true, queue) {
+            Ok(front) => front,
+            Err(waits) => return Intake::Wait(waits),
+        };
+        let room = self.port.lend(queue, front).expect("a buffer is free");
+        let mut grant = Grant::<_, 1, MSDU>::new(ACCESS_POINT_PEER, Priorities::EMPTY, room);
+        grant.frame()[..frame.len()].copy_from_slice(frame);
+        let (.., room, _) = grant.unused().into_parts();
+        let payload = Length::<MSDU>::new(frame.len() - ETHERNET_HEADER_LEN).unwrap();
+        let (now, key) = (self.now(), self.key.as_mut());
+        let laid =
+            self.plane
+                .lay::<Station, _, _, _, _>(&mut self.port, room, payload, now, |_| key);
+        match laid {
+            Ok(()) => Intake::Taken(queue.tid()),
+            Err(NotLaid::Refused(reason)) => Intake::Refused(reason),
+            Err(NotLaid::Disowned) => panic!("the link holds"),
+        }
     }
 
     fn taken(&mut self, tag: u8, tid: WmmUserPriority) {
@@ -1250,12 +1272,6 @@ fn key_and_link(model: Installed<'_>) {
         DataHeaderTemplate::MAX_PREFIX_LEN + PAYLOAD
     );
     world.settle();
-    // A frame longer than the port sends takes neither number.
-    let long = ethernet(2, MODEL_MAX_MPDU);
-    assert_eq!(
-        world.offer(&long, BE),
-        Intake::Refused(IntakeRefusal::TooLong)
-    );
     world.taken(3, BE);
     assert_eq!(world.next(BE).get(), 2, "past every frame taken");
     world
@@ -1264,7 +1280,7 @@ fn key_and_link(model: Installed<'_>) {
     // The key's numbers are its place's, not the link's.
     let key = world.key.as_ref().unwrap();
     assert_eq!(key.last(), CcmpPacketNumber::new(2).unwrap());
-    assert_eq!(world.take(4, BE), Intake::Refused(IntakeRefusal::NoLink));
+    assert_eq!(world.take(4, BE), Intake::Wait(Waits::Link));
 }
 
 fn round_trip(model: Installed<'_>) {

@@ -567,6 +567,8 @@ struct Landed {
 }
 
 /// One of the model's buffers, lent.
+#[must_use = "a buffer that is let go is lost to its port until the installation's \
+              retirement, which waits for it and never ends"]
 #[derive(Debug)]
 pub struct ModelRoom {
     /// Which lending it is of.
@@ -1254,11 +1256,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// The buffers lent and not come back, disowned ones among them.
-    pub fn rooms_out(&self) -> usize {
-        self.lent.out.len()
-    }
-
     /// The frames laid, on every list.
     fn laid(&self) -> usize {
         self.lists.0.iter().map(|(_, list)| list.len()).sum()
@@ -1636,7 +1633,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.call();
         let returned = self.returns.replace(0);
         self.free(returned);
-        if self.places.iter().any(|place| place.is == PlaceIs::Lent) {
+        let lent = self.places.iter().any(|place| place.is == PlaceIs::Lent);
+        if lent || !self.lent.out.is_empty() {
             Poll::Pending
         } else {
             Poll::Ready(self.key.units_home())
@@ -1801,6 +1799,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
     fn unused(&mut self, room: ModelRoom) {
         self.call();
         let _: Option<Q> = self.lent.back(&room);
+    }
+
+    fn rooms_out(&self) -> Length<MODEL_TX_BUFFERS> {
+        Length::clamped(self.lent.out.len())
     }
 
     fn disown(&mut self, queue: Q) {

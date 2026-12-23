@@ -58,6 +58,7 @@
 //! - a waiting unit of a link the controller holds is refused when it
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
+use crate::network::Receives;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
@@ -75,7 +76,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
-use super::{Agreements, Carrying, Network, Peer, Told};
+use super::{Agreements, Carrying, Peer, Told};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 mod pressure;
@@ -348,9 +349,9 @@ struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C> {
 
 impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C> Section<'s, 'p, 'id, P, N, C> {
     /// Open a round over `port` at `now`.
-    fn open<M>(port: &'p mut P, network: &'s mut N, told: &'s mut C, now: Instant) -> Self
+    fn open(port: &'p mut P, network: &'s mut N, told: &'s mut C, now: Instant) -> Self
     where
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
     {
         Self {
             round: Round::open(port, now),
@@ -453,7 +454,6 @@ impl<'id> Receive<'id> {
 
     /// One round over `port`, the links as `links` names them.
     pub(super) fn round<
-        M,
         P,
         N,
         C,
@@ -474,7 +474,7 @@ impl<'id> Receive<'id> {
     ) -> Rounded
     where
         P: DataPlanePort<'id, Caps = K>,
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
         C: Told<'id>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
@@ -673,7 +673,6 @@ impl<'id> Receive<'id> {
     /// Deliver what the reorder released in a round of its own, which reads
     /// nothing of the ring.
     pub(super) fn deliver_released<
-        M,
         P,
         N,
         C,
@@ -694,7 +693,7 @@ impl<'id> Receive<'id> {
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K>,
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
         C: Told<'id>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
@@ -708,7 +707,6 @@ impl<'id> Receive<'id> {
     /// Deliver what the reorder released, in its order, behind what waits;
     /// a held link's is refused.
     fn ready<
-        M,
         P,
         N,
         C,
@@ -726,7 +724,7 @@ impl<'id> Receive<'id> {
         senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
         C: Told<'id>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
@@ -744,7 +742,7 @@ impl<'id> Receive<'id> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    fn next_in_order<M, P, N, C, L, I, K, const PEERS: usize, const GROUPS: usize>(
+    fn next_in_order<P, N, C, L, I, K, const PEERS: usize, const GROUPS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C>,
         senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
@@ -752,7 +750,7 @@ impl<'id> Receive<'id> {
         outside: usize,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
         C: Told<'id>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
@@ -800,13 +798,13 @@ impl<'id> Receive<'id> {
 
 impl<'id> Delivery<'id> {
     /// Carry out what the core decided.
-    fn carry<M, P, N, C>(
+    fn carry<P, N, C>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C>,
         decision: Decided<'_, 'id>,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<M, P::Lent>,
+        N: Receives<P::Lent>,
     {
         let Section { round, network, .. } = section;
         match decision {

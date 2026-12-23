@@ -10,8 +10,7 @@ pub enum DataEvent {
     DataLost(DataLoss),
     /// A data aggregate's terminal settled its members.
     AggregateSettled(AggregateSettled),
-    /// The engine refused an MSDU before its queue or its place; its memory
-    /// went home.
+    /// The engine did not lay a frame the network had written: it is lost.
     MsduRefused(crate::plane::IntakeRefusal),
 }
 
@@ -47,9 +46,8 @@ pub enum DataLoss {
     RetryLimit,
     /// Its contention budget ran out.
     ContentionLimited,
-    /// A full queue could not hold it; its tokens came back.
-    Overflow,
-    /// Its link ended before it reached the air.
+    /// Its link ended, or its key was removed, before it reached the air: it was laid, or
+    /// being written.
     LeftBehind,
     /// Its link was held longest of those with a frame laid, and another's
     /// data needed its buffer.

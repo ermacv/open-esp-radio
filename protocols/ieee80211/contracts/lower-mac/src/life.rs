@@ -386,7 +386,9 @@ pub trait RadioPort<'id>: PortBase<'id> {
         now: oer_portable_time_values::Instant,
     ) -> StopPoll<'id>;
 
-    /// Whether every unit the network held is home.
+    /// Whether every unit the network held is home, and every transmit buffer that was
+    /// lent. A buffer comes back by the engine, which takes the network's answers in
+    /// every state of the data: whoever polls this lets it take them first.
     fn poll_units_home(
         &mut self,
         cx: &mut core::task::Context<'_>,

@@ -65,6 +65,8 @@ pub type FrontLength = Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }>;
 /// One buffer of a port, lent: whoever holds it writes the payload. It goes back to
 /// its port once, laid or unused, and one that is let go is lost to the port until
 /// its retirement, which waits for it.
+#[must_use = "a buffer that is let go is lost to its port until the installation's \
+              retirement, which waits for it and never ends"]
 pub trait FrameRoom {
     /// The length of the front it was lent with, after which the payload begins.
     fn front(&self) -> FrontLength;
@@ -310,6 +312,9 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
 
     /// `room` came back unused: it is free.
     fn unused(&mut self, room: Self::Room);
+
+    /// The buffers lent and not come back, of every queue, and nobody's among them.
+    fn rooms_out(&self) -> Length<FRAMES>;
 
     /// The buffers lent for `queue` are nobody's from now on: each is free as it comes
     /// back, and its frame is not laid. The queue begins anew, with nothing lent.

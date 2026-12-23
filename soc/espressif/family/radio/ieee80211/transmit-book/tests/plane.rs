@@ -12,15 +12,15 @@ use core::task::{Context, Poll, Waker};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
+use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduCapabilities, AmpduLengthTable, AmpduRate, BackoffDraw,
     BackoffSource, BlockAckReport, ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet,
-    FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer,
-    NotLaid, OpenGate, PhyFormat, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection,
-    Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan,
-    RetryStage, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
+    FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying,
+    NoBuffer, NotLaid, OpenGate, PhyFormat, PhyRate, PortBase, PortPools, PortRate, Ppdu,
+    Protection, Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime,
+    RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd, SingleResponse, StartPoll, Station,
     SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
@@ -28,8 +28,8 @@ use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataPlane, HtLimits, Intake, NewLink, Offered, PeerLink, PlanRates,
-    PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
+    Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::{AggregatePlan, Frame, SinglePlan};
@@ -393,6 +393,17 @@ impl<'id>
         );
     }
 
+    fn rooms_out(&self) -> Length<BUFFERS> {
+        TxPort::<
+            QueueId<1>,
+            Frame,
+            SinglePlan<'id, ModelCaps>,
+            AggregatePlan<'id, ModelCaps>,
+            BYTES,
+            BUFFERS,
+        >::rooms_out(&self.book)
+    }
+
     fn disown(&mut self, queue: QueueId<1>) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::disown(
             &mut self.book,
@@ -508,18 +519,19 @@ struct Bench<'b, 'g, 'id> {
 }
 
 impl Bench<'_, '_, '_> {
-    /// The plane lays MSDU `tag` at `now`.
+    /// The book lends a buffer, MSDU `tag` is written there and the plane lays it at `now`.
     fn lay(&mut self, tag: u8, now: Instant) {
-        let offered = Offered {
-            peer: PEER,
-            frame: &ethernet(tag),
-            priority: BE,
-            now,
-        };
-        let intake = self
+        let front = self.plane.may_lend(&self.tx, |_| true, QUEUE).unwrap();
+        let mut room = self.tx.lend(QUEUE, front).unwrap();
+        assert_eq!(self.tx.rooms_out().get(), 1);
+        let frame = ethernet(tag);
+        room.octets()[front.get() - HEADER_LEN..][..frame.len()].copy_from_slice(&frame);
+        let payload = Length::<PAYLOAD>::new(PAYLOAD).unwrap();
+        let laid = self
             .plane
-            .intake::<Station, _, _, _>(&mut self.tx, |_| true, offered, None);
-        assert_eq!(intake, Intake::Taken(BE));
+            .lay::<Station, _, _, _, _>(&mut self.tx, room, payload, now, |_| None);
+        assert_eq!(laid, Ok(()));
+        assert_eq!(self.tx.rooms_out().get(), 0);
     }
 
     /// The plane publishes at `now`: the frames of the chain that went.

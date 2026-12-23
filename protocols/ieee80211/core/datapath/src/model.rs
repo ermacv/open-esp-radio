@@ -11,10 +11,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TransmitGate, TxQueue,
 };
 use oer_protocols_ieee80211_testing_model::{
-    AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,
+    AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, ModelRoom, Served,
+    StationModel,
 };
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
+use crate::engine::MSDU;
+use crate::network::Grant;
 use crate::queues::QueueId;
 use crate::record::Frame;
 
@@ -26,14 +29,18 @@ pub(crate) type StationPort<'id, const P: usize = MODEL_PLACES> =
 pub(crate) trait Queues: Served {
     /// The engine's logical queues over the layout.
     type Queue: TxQueue + core::fmt::Debug;
+    /// A buffer an engine over the layout grants its network.
+    type Grant;
 }
 
 impl Queues for StationModel {
     type Queue = QueueId<1>;
+    type Grant = Grant<ModelRoom, 1, MSDU>;
 }
 
 impl<const PEERS: usize> Queues for AccessPointModel<PEERS> {
     type Queue = QueueId<PEERS>;
+    type Grant = Grant<ModelRoom, PEERS, MSDU>;
 }
 
 /// A model installation, its radio running and its gate open.

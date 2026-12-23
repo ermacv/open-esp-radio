@@ -1,8 +1,9 @@
 //! Every order of a station engine's sections over the model port, as
 //! `design/engine-model.py` searches its model, at its bounds: two TIDs of
-//! one access category, a window of two, three subframes an aggregate, a
-//! pool of three, a budget of two, two attempts a frame; three MSDUs
-//! offered, one loss, four requests.
+//! one access category, a window of two, three subframes an aggregate, three
+//! buffers out at once, a budget of two, two attempts a frame; three MSDUs
+//! offered, one loss, four requests. The network answers a grant in the turn that made it,
+//! or at any later step.
 //!
 //! The engine holds its places, which are not copied, so a state is not
 //! kept: each is reached again by replaying its path from a fresh
@@ -15,8 +16,8 @@
 //! seen before; a seen state is not explored again. The properties are read
 //! through the engine's public API and the model port's.
 //!
-//! The port's book holds what was laid: an MSDU's memory comes home when
-//! its frame is laid, so the book's frames are read by the MSDU names their
+//! The port's book holds what was laid: an MSDU ends at the network when
+//! its frame is written, so the book's frames are read by the MSDU names their
 //! payloads carry.
 
 use super::*;
@@ -28,7 +29,7 @@ use std::time::Instant as Clock;
 
 const TIDS: [WmmUserPriority; 2] = [WmmUserPriority::UP0, WmmUserPriority::UP3];
 const WINDOW: u16 = 2;
-const POOL: usize = 3;
+const LENT: usize = 3;
 const BUDGET: u8 = 2;
 const ATTEMPTS: u8 = 2;
 /// The longest path: every step spends a bound, ends a chain or answers
@@ -41,6 +42,8 @@ pub(super) struct Bounds {
     pub offers: u32,
     pub losses: u8,
     pub requests: u8,
+    /// When the network answers a grant.
+    pub pace: Pace,
 }
 
 /// The answer the air gives the chain on it.
@@ -103,6 +106,8 @@ enum Move {
     Asked(Ask),
     /// The pump's turn: a round owed, or what waits for the air polled.
     Turn,
+    /// The network answers the oldest grant it holds.
+    Answers,
 }
 
 /// The stop's last answer.
@@ -124,6 +129,8 @@ struct Before {
     single: Option<u32>,
     /// The named TID.
     hold: Option<usize>,
+    /// Whether its number was told.
+    told: bool,
 }
 
 /// Whether the world asked for a write or the gate's closing and was not
@@ -143,7 +150,7 @@ enum KeyTold {
 
 /// The engine and everything around it.
 struct World<'w, 'id> {
-    engine: &'w mut StationEngine<'id, POOL>,
+    engine: &'w mut StationEngine<'id, LENT>,
     around: Around<'id, StationModel>,
     /// The radio runs: a data's stop stops it and starts it again.
     running: Option<oer_protocols_ieee80211_contracts_lower_mac::Running<'id>>,
@@ -173,6 +180,8 @@ struct World<'w, 'id> {
     written: Vec<Option<Vec<u8>>>,
     agreed: [bool; 2],
     hold: Option<usize>,
+    /// Whether the named TID's number was told.
+    told: bool,
     /// Each offered MSDU's TID.
     tids: Vec<usize>,
     /// The link generation each publication went in.
@@ -193,7 +202,7 @@ struct World<'w, 'id> {
 impl<'w, 'id> World<'w, 'id> {
     fn new(
         run: Running<'id, StationModel>,
-        slot: &'w mut MaybeUninit<StationEngine<'id, POOL>>,
+        slot: &'w mut MaybeUninit<StationEngine<'id, LENT>>,
         bounds: Bounds,
     ) -> Self {
         let Running {
@@ -214,7 +223,14 @@ impl<'w, 'id> World<'w, 'id> {
                 gate,
                 &mut [],
             ),
-            around: Around::new(port, live, Net::new()),
+            around: Around::new(
+                port,
+                live,
+                Net {
+                    pace: bounds.pace,
+                    ..Net::new()
+                },
+            ),
             running: Some(running),
             right,
             left: bounds,
@@ -223,6 +239,7 @@ impl<'w, 'id> World<'w, 'id> {
             stop: Stop::NotAsked,
             agreed: [false; 2],
             hold: None,
+            told: false,
             tids: Vec::new(),
             checked: 0,
             link_from: (0, 0),
@@ -315,6 +332,9 @@ impl<'w, 'id> World<'w, 'id> {
         if self.left.offers > 0 {
             moves.extend((0..TIDS.len()).map(Move::Offer));
         }
+        if !self.around.net.held.is_empty() {
+            moves.push(Move::Answers);
+        }
         if self.on_air() {
             moves.push(Move::Ended(Answer::Ack));
             if self.left.losses > 0 {
@@ -384,7 +404,7 @@ impl<'w, 'id> World<'w, 'id> {
         if flowing && self.gate_shut() {
             asks.push(Ask::OpenGate);
         }
-        if !flowing && self.stop == Stop::Stopped {
+        if !flowing {
             asks.push(Ask::Flows);
         }
         if flowing {
@@ -434,6 +454,10 @@ impl<'w, 'id> World<'w, 'id> {
                 self.ask(ask)
             }
             Move::Turn => Some(self.engine.round(&mut self.around.turn())),
+            Move::Answers => {
+                self.around.net.answer_oldest();
+                Some(self.engine.offered(&mut self.around.turn()))
+            }
         };
         self.owed = rest.unwrap_or(Rest::Wake(None));
         if self.around.told.gates != self.gates_told {
@@ -457,6 +481,7 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems
                     .push("a number was told for a TID nobody named");
             }
+            self.told = true;
             self.named.push((tid, number.get()));
             if let Some(carried) = self.carried.get_mut(tid) {
                 *carried = Some(number.get());
@@ -493,6 +518,7 @@ impl<'w, 'id> World<'w, 'id> {
             kept,
             single,
             hold: self.hold,
+            told: self.told,
         }
     }
 
@@ -509,8 +535,10 @@ impl<'w, 'id> World<'w, 'id> {
             .collect();
         let after = laid(&self.around);
         // A named TID's intake waits until its agreement begins or its name
-        // is released.
-        let unholds = matches!(action, Move::Asked(Ask::Agree(_) | Ask::Named));
+        // is released. What was being written for it as it was named is laid, and its
+        // number is told after that.
+        let unholds = matches!(action, Move::Asked(Ask::Agree(_) | Ask::Named))
+            || (action == Move::Answers && !before.told);
         if let Some(tid) = before.hold
             && !unholds
             && after.iter().any(|id| {
@@ -574,8 +602,11 @@ impl<'w, 'id> World<'w, 'id> {
                 }
             }
         }
+        // What was being written as the change was asked is laid under the key that is
+        // still installed.
         if before.keying == Awaited::Yes
             && self.keying == Awaited::Yes
+            && action != Move::Answers
             && after.iter().any(|id| !before.laid.contains(id))
         {
             self.problems
@@ -631,6 +662,7 @@ impl<'w, 'id> World<'w, 'id> {
     fn check_blocked(&mut self, laid: &[u32]) {
         if self.owed == Rest::Round
             || self.on_air()
+            || !self.around.net.held.is_empty()
             || self.awaits_an_end()
             || self.hold.is_some()
             || !self.linked()
@@ -639,17 +671,13 @@ impl<'w, 'id> World<'w, 'id> {
         {
             return;
         }
-        let home = &self.around.net.home();
         let waiting: Vec<u32> = self.around.net.offered();
         for tid in 0..TIDS.len() {
             let mut ids = (1..=self.offered).filter(|id| self.tids[*id as usize - 1] == tid);
-            let queued = ids
-                .clone()
-                .any(|id| !home.contains(&id) && !waiting.contains(&id));
-            let in_book = ids.any(|id| laid.contains(&id));
-            if self.agreed[tid] && queued && !in_book {
+            let waits = ids.clone().any(|id| waiting.contains(&id));
+            if waits && !ids.any(|id| laid.contains(&id)) && laid.is_empty() {
                 self.problems
-                    .push("a TID is blocked by its window and nothing can move it");
+                    .push("an MSDU waits, and nobody has a step that moves it");
             }
         }
     }
@@ -742,6 +770,7 @@ impl<'w, 'id> World<'w, 'id> {
                     Ask::Sequence(tid) => match linked.naming() {
                         NamePlace::Unnamed(unnamed) => {
                             self.hold = Some(tid);
+                            self.told = false;
                             match unnamed.name(TIDS[tid], &mut turn) {
                                 Ok(rest) => Some(rest),
                                 Err(NoSpace) => {
@@ -803,9 +832,10 @@ impl<'w, 'id> World<'w, 'id> {
     fn stop_data(&mut self) {
         let keys = self.around.told.keys.len();
         let lost = self.lost();
-        // The frames of the chain on the air at the stop.
+        // The frames of the chain at the stop, on the air or ended and not settled.
+        let chained = self.around.port.air(BEST_EFFORT) != HardwareIs::Free;
         let aired = match self.around.port.published().last() {
-            Some(went) if self.on_air() => went.frames.len(),
+            Some(went) if chained => went.frames.len(),
             _ => 0,
         };
         let DataPlace::Flowing(flowing) = self.engine.data() else {
@@ -863,17 +893,15 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     /// The MSDUs in each place.
-    fn places(&mut self) -> (Vec<u32>, Vec<u32>, usize) {
-        let laid = laid(&self.around);
-        let waiting = self.around.net.offered();
-        (laid, waiting, self.engine.queued())
+    fn places(&mut self) -> (Vec<u32>, Vec<u32>) {
+        (laid(&self.around), self.around.net.offered())
     }
 
     fn check(&mut self, rest: Option<Rest>) {
-        let (laid, waiting, queued) = self.places();
+        let (laid, waiting) = self.places();
         let home = &self.around.net.home();
-        // Memory comes home once: every offered MSDU is in exactly one place,
-        // and what the book holds came home when it was laid.
+        // Every offered MSDU waits at the network or ended there, once,
+        // and what the book holds ended there as it was written.
         let mut sorted = home.clone();
         sorted.sort_unstable();
         sorted.dedup();
@@ -883,12 +911,12 @@ impl<'w, 'id> World<'w, 'id> {
         if laid.iter().any(|id| !home.contains(id)) {
             self.problems.push("an MSDU is in the book and not home");
         }
-        if home.len() + waiting.len() + queued != self.offered as usize {
+        if home.len() + waiting.len() != self.offered as usize {
             self.problems.push("an MSDU is in two places or in none");
         }
         // A stop from every state.
         if self.stop == Stop::Stopped && !self.flowing() {
-            if queued != 0 || !laid.is_empty() {
+            if !waiting.is_empty() || !laid.is_empty() {
                 self.problems.push("the data stopped with frames left");
             }
             if !self.gate_shut() {
@@ -899,8 +927,13 @@ impl<'w, 'id> World<'w, 'id> {
                 self.problems.push("the data stopped with a link left");
             }
         }
-        if !self.linked() && queued != 0 {
+        if !self.linked() && !waiting.is_empty() {
             self.problems.push("a link ended with its MSDUs waiting");
+        }
+        // Every buffer is free, laid or out with a grant.
+        let out = self.around.port.rooms_out().get();
+        if out != self.around.net.held.len() {
+            self.problems.push("a buffer is out and no grant holds it");
         }
         // A key is written only while nothing protected is on the air: what
         // the port's barrier held is the engine's own wait now.
@@ -1009,9 +1042,9 @@ impl<'w, 'id> World<'w, 'id> {
     fn key(&mut self) -> String {
         let mut home = self.around.net.home().clone();
         home.sort_unstable();
-        let waiting: Vec<u32> = self.around.net.offered();
+        let waiting = self.around.net.key();
         std::format!(
-            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
+            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
             (self.left.offers, self.left.losses, self.left.requests),
             self.offered,
             self.owed,
@@ -1024,7 +1057,7 @@ impl<'w, 'id> World<'w, 'id> {
             self.next,
             (&self.named, self.carried),
             self.link_from,
-            (self.closing, self.keying, self.key),
+            (self.closing, self.keying, self.key, self.told),
             (self.generation, &self.born, &self.aired),
             self.engine.key(),
             self.around.port.state_key(),
@@ -1121,11 +1154,14 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
     found
 }
 
-/// The most nodes a search at the ordinary bounds visits (about 12 000
-/// today) and one at named bounds: ceilings against an explosion, several
+/// The most nodes a search at the ordinary bounds visits and one at named bounds:
+/// ceilings against an explosion, several
 /// times what they take, never a pinned figure.
-const ORDINARY_CEILING: usize = 100_000;
+const ORDINARY_CEILING: usize = 200_000;
 const NAMED_CEILING: usize = 3_000_000;
+/// The fewest a search visits, far below what each takes: one that stops at its first
+/// steps, since the world no longer offers the next, would hold its properties of nothing.
+const FLOOR: usize = 2_000;
 
 /// Run the search at `bounds`, print its size, time and problems.
 fn run(bounds: Bounds, ceiling: usize) {
@@ -1142,6 +1178,11 @@ fn run(bounds: Bounds, ceiling: usize) {
         std::println!("PROBLEM {problem}\n    by {path}");
     }
     assert!(found.problems.is_empty());
+    assert!(
+        found.nodes >= FLOOR,
+        "the search reached {} states",
+        found.nodes
+    );
 }
 
 /// The search at the model's bounds, in the ordinary test run.
@@ -1151,7 +1192,24 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
         Bounds {
             offers: 3,
             losses: 1,
-            requests: 4,
+            requests: 5,
+            pace: Pace::AtOnce,
+        },
+        ORDINARY_CEILING,
+    );
+}
+
+/// The same with a network that answers each grant at a later step, or never: whatever
+/// happens between a grant and its answer (a link's end, a key, a hold, a stop), each buffer
+/// comes back to one place and nothing waits that nobody moves.
+#[test]
+fn every_order_beside_a_network_that_answers_later() {
+    run(
+        Bounds {
+            offers: 2,
+            losses: 0,
+            requests: 5,
+            pace: Pace::Later,
         },
         ORDINARY_CEILING,
     );
@@ -1168,6 +1226,7 @@ fn every_order_at_the_mutants_bounds() {
             offers: 3,
             losses: 1,
             requests: 6,
+            pace: Pace::AtOnce,
         },
         NAMED_CEILING,
     );
@@ -1183,6 +1242,7 @@ fn every_order_at_the_windows_bounds() {
             offers: 4,
             losses: 1,
             requests: 4,
+            pace: Pace::AtOnce,
         },
         NAMED_CEILING,
     );
@@ -1198,6 +1258,7 @@ fn every_order_at_the_attempts_bounds() {
             offers: 3,
             losses: 2,
             requests: 6,
+            pace: Pace::AtOnce,
         },
         NAMED_CEILING,
     );

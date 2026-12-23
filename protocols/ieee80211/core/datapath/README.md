@@ -21,8 +21,8 @@ its own: every instant and every arena is its caller's. It holds today:
   the controller does under it (an opening, the closing's begin, a retune's
   request) and then makes the intake's pass itself. `RestedData::flows`
   starts the data; `FlowingData::stop` answers at once: every link ends,
-  what waits in the port of it is withdrawn, what waits in the queues goes
-  up, what the reorder retains goes back, the data's key ends
+  what waits in the port of it is withdrawn, the buffers lent for it are
+  disowned, what the reorder retains goes back, the data's key ends
   (no end is told: the stop is the end of the run's keys, a write that
   waited is dropped, and the port's key stays installed until the rest),
   and a chain on the air stays the port's. Stopped data reads no receive
@@ -65,8 +65,11 @@ its own: every instant and every arena is its caller's. It holds today:
   the key's place), which the plane holds with the link and draws a data
   MPDU's from, and a frame's of the controller (`DataPlane::number`,
   written by `oer-protocols-ieee80211-core-roles-sta`'s `link::number`);
-- `queues`: the MAC's transmit queues (`TxQueues`), one per radio peer and
-  TID over one bounded pool of the network's MSDUs;
+- `network`: the contract with the network, on another task or hart: what it takes of
+  received frames (`Receives`), and how it is lent the buffers it writes what it sends in
+  (`Sends`, below);
+- `queues`: for whom the network has something to send (a bit a peer and a user
+  priority), and whose turn it is by the air each used (`TxQueues`). It holds no work;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
   its reason, `DataLost`, and how an aggregate settled, `AggregateSettled`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
@@ -100,8 +103,8 @@ EAPOL and a BlockAckReq pass at once, whatever waits for the network. A
 data unit for the network is decapsulated in its place once (its Ethernet
 addresses written before the EtherType of its LLC/SNAP header,
 `Round::write_addresses`), then lent to the network while it has room to
-borrow (`Network::room`, `Network::lent`), else copied into the network's
-storage while it has room for a copy (`Network::copied`; an A-MSDU's
+borrow (`Receives::room`, `Receives::lent`), else copied into the network's
+storage while it has room for a copy (`Receives::copied`; an A-MSDU's
 MSDUs are copied, at most `AMSDU_MSDUS`), else it waits, taken, behind
 what already waits, in the order of the moment each began to wait. A
 unit keeps a place (lent or waiting) only while a place stays free beside
@@ -211,7 +214,7 @@ to flow (`RestedData::flows`): with no client linked a stranger's frame would
 otherwise be nobody's.
 
 **An access point forwards no EAPOL.** What a client is sent of EAPOL is the
-controller's alone: an MSDU of that EtherType from the network is refused
+controller's alone: a frame of that EtherType the network wrote is refused
 (`IntakeRefusal::ForwardedEapol`), whoever it is for (Wi-Fi Alliance WPA3
 Specification 4.0, 14.9). A client's own, received, goes to the controller and
 never to the network.
@@ -352,29 +355,50 @@ limits and retry; a frame given up moves that peer's window alone and owes the
 BlockAckReq to it. The rate policy is asked with the queue
 (`PpduPlan::queue`).
 
-`DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
-frame, its priority and the instant): the port lends a buffer for its queue
-(`TxPort::lend`), the frame is copied into it with its payload where the MPDU's front
-ends, and as it is laid (`TxPort::lay`) the front is written over its Ethernet header
-(the header from the template with
-the next sequence number of its TID, the CCMP header of the key's next
-packet number, LLC/SNAP), by `DataHeaderTemplate::write_before`,
-which cannot fail. Both numbers are drawn there, so a frame that no buffer was free for
-draws none; the network's memory goes home at once. One publication
-of an access category is laid behind the chain it has out, and no more: a
-TID is laid while no other queue of its category whose data goes has a frame
-that waits, and its own that wait, those not in the chain out, are fewer than
-its next publication takes (the port's subframes
-under an operational agreement on an HT link, one without). The frames a
-settlement kept count, and the hardware queue
-may be sending, so that the next chain is laid during this one's air and
-published in the turn of its settlement. The port's one read of a queue
-answers both numbers, the list and the chain out (`TxPort::queue`,
-`QueueNow::waiting`); an MSDU that cannot be laid now waits in the
-network's queue (`Intake::Wait`). A publication that went, one that
-dropped what waited and a link's end lift the
-engine's blocks of its queues, so that what waited is laid in the place
-in the same turn.
+**What waits to be sent lies in the network's storage alone** (`network`). The
+network raises a bit for a peer and the user priority it asks for
+(`Sends::raised`); the engine chooses who goes next, has a buffer of the port lent for
+its queue and grants it (`Grant`: the peer, the priorities, the buffer); the network
+writes there the oldest work it has for them, an Ethernet frame whose payload lies where
+it is sent from, and answers (`Answer`: the payload's length and whether more waits, or
+the buffer unused). So a work is chosen when its buffer is there, and its data is copied
+once.
+
+- **Acceptance.** A work is the network's until its answer says that it was written.
+  From then on the frame is the engine's: it is laid in the same call, or lost and told
+  so (`MsduRefused`, or `DataLost` with `LeftBehind`).
+- **A bit** is set by a raise and by an answer that says more waits, and cleared by the
+  first grant for it or by its link's end. "No more" clears none: a work raised just
+  after it was said would be lost.
+- **A grant names a set of priorities**: those asked for that go to one queue now.
+  Admission control lowers one to another, and a peer without QoS has one queue for all.
+  The mapping is read at each grant.
+- **A buffer lent counts as a frame laid.** `DataPlane::may_lend` says whether one may be
+  lent: the peer has a link, no other queue of the category waits or is written for, the
+  frames of the queue that wait and that are being written are fewer than its next
+  publication takes (the port's subframes under an operational agreement on an HT link,
+  one without), and the frame's sequence number lies inside the window. The engine adds:
+  the peer's data goes, a protected one's key is installed, the TID is not named, fewer
+  than `LENT` buffers are out, and the turn's budget. The frames a settlement kept count,
+  and the hardware queue may be sending, so that the next chain is laid during this one's
+  air and published in the turn of its settlement.
+- **The network may answer in any later turn.** What ends meanwhile disowns what is out
+  (`TxPort::disown`: a link's end, its key's removal, the data's stop) and waits for
+  nobody; such an answer finds its buffer nobody's, and a frame in it is told as left
+  behind. A frame that comes back while its key is renewed is laid under the installed
+  key and rewritten with the others; one of a held link is laid and waits; a named TID's
+  number is told once nothing of it is being written. Answers are taken in every state of
+  the data, stopped too.
+- **Each grant is answered in the call that takes it from its lane**, and a network that
+  stops answers each it holds, unused: a buffer that a dropped future held would be out
+  for good.
+
+`DataPlane::lay` lays the frame a buffer holds (`TxPort::lay`): the front (the header
+from the template with the next sequence number of the TID, the CCMP header of the key's
+next packet number, LLC/SNAP) is written over the Ethernet header, by
+`DataHeaderTemplate::write_before`, which cannot fail. Both numbers are drawn there, so a
+buffer that comes back unused draws none. That `MSDU` octets fit behind the longest front
+is checked at compile time.
 
 `DataPlane::publish` asks the port, for each access category whose air is
 free, to publish one of its lists that wait, the one its caller chooses: the
@@ -456,12 +480,12 @@ its client is held.
 
 What the client sees of it is less data than it was told of, or none. Whether
 data waits for a client (`LinkedPeer::buffered`, for the TIM) is read from the
-lists and the queues at each asking and kept nowhere, so its bit goes out with
+lists, the buffers being written and the network's bits at each asking and kept nowhere, so its bit goes out with
 its last frame; a client that still found the bit set and polls gets what is
 left.
 
 A chain of an ended link settles by releasing every frame, without moving
-any window or teaching rate selection. Each intake draws from the link's
+any window or teaching rate selection. Each frame laid draws from the link's
 `TxNumbers`, which the link's holder keeps.
 
 The data's stop, as a link's end, withdraws every frame that waits, each left

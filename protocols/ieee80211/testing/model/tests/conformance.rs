@@ -4,16 +4,18 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
-    FrameSet, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools, Ppdu, Protection,
-    Publish, Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent,
-    Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll,
-    StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
+    FrameSet, FrontLength, InterfaceRole, Joins, Laying, LayoutRights, PhyRate, PortPools, Ppdu,
+    Protection, Publish, Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running,
+    RxMeta, Sent, Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive,
+    StopFrom, StopPoll, StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
+    TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
     MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelLink,
-    ModelPort, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
+    ModelPort, ModelRoom, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel,
+    StationModel,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
@@ -161,6 +163,8 @@ fn acknowledged<S, A, K, B, D>(sent: &Sent<S, A, K, B, D>) -> suite::Acknowledge
 
 struct Model<'id, L: Served = StationModel> {
     port: Port<'id, L>,
+    /// The transmit buffers a frame's writer holds.
+    lent: Vec<ModelRoom>,
 }
 
 impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
@@ -223,6 +227,15 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
             })
             .map(|leave| (leave.category, leave.acknowledged))
     }
+    fn lend(&mut self) {
+        let lent = self.port.lend(WmmAccessCategory::Voice, FrontLength::ZERO);
+        self.lent.push(lent.expect("a buffer is free"));
+    }
+    fn written(&mut self) {
+        for room in self.lent.drain(..) {
+            self.port.unused(room);
+        }
+    }
     fn chains_on(&self, category: WmmAccessCategory) -> usize {
         self.port.chains_on(category)
     }
@@ -258,6 +271,7 @@ fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Righ
         let install = mint.into_pools();
         let model = Model {
             port: ModelPort::new(install.key, channel(1)),
+            lent: Vec::new(),
         };
         body(
             model,
@@ -301,6 +315,13 @@ fn the_indication_holds_until_the_stop() {
 #[test]
 fn a_unit_is_in_one_place() {
     installed(|mut model, rights| suite::a_unit_is_in_one_place(&mut model, rights));
+}
+
+#[test]
+fn a_buffer_being_written_keeps_the_memory_out() {
+    installed(|mut model, rights| {
+        suite::a_buffer_being_written_keeps_the_memory_out(&mut model, rights);
+    });
 }
 
 #[test]

@@ -138,6 +138,9 @@ radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
 leaves. A stop always ends in `Stopped`, with what the hardware held of
 every interface ended: its pairwise and group keys, its receive agreements
 and its receive rule cleared, the gate shut and what was on the air ended.
+`poll_units_home` answers once every unit the network held is home, and every
+transmit buffer that was lent. The engine takes the network's answers in every state of
+the data, so whoever polls it lets the engine take them first.
 The data's stop writes none of these ends: each place writes its rest by
 the radio's `Stopped`.
 
@@ -198,6 +201,7 @@ engine's. The device writes the values and keeps none.
 | `disown(queue)` | the buffers lent for the queue are nobody's: each is free as it comes back, and its frame is laid nowhere; the queue has nothing lent | nothing: it waits for nobody |
 | `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen), `Busy` (the hardware queue of the list's category has a chain out) or `Lost` (below) |
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
+| `rooms_out()` | reads, at once and changing nothing | how many buffers are lent and not come back, of every queue, the disowned ones among them |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the buffers lent for it, the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
 | `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
@@ -208,7 +212,8 @@ The port knows for which queue each is out, so the engine keeps no list of them.
 link that ends, a key that goes and data that stop disown what is out and wait for
 nobody. The front has one length, the lending's: `write` is given that many octets.
 A link's front stands for its life, and a link that ended has disowned its buffers. A
-buffer that is let go, neither laid nor given back, is out until the retirement.
+buffer that is let go, neither laid nor given back, is out for good, and the
+retirement, which waits for each, never ends.
 
 **A frame without its buffer.** A list holds buffers that are the port's: that is the
 order of the port's own calls, and no type of a list of indices says it. If a buffer of

@@ -11,7 +11,8 @@ portable support alone.
 A backend's test implements `Harness<L>` for each layout it serves (its
 port, a channel, frames landed on the receive ring, the anomalies it can
 raise, a MAC held busy, the air held and released, a role's frame sent on
-a category and its chain settled, the chains a category's queue carries,
+a category and its chain settled, a transmit buffer lent to a writer and
+given back, the chains a category's queue carries,
 what the hardware was asked to program and its state, both also by
 interface (`interface_record`, `interface_state`), and what the
 port's gate was at each retune and opening) and calls each property with an installation's rights
@@ -28,6 +29,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |
+| `a_buffer_being_written_keeps_the_memory_out` | A transmit buffer lent in a run stays its writer's past the radio's stop, which waits for none; the memory is home once it came back |
 | `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |
 | `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring; the round hands the others |
@@ -49,8 +51,8 @@ model, with one hardware queue an access category and with one for all.
 | --- | --- |
 | `a_frame_goes_as_it_was_laid` | A frame goes on the air with the bytes its writer wrote, a single of the head's record; its settlement asks it once and it leaves its queue |
 | `a_lending_refuses_without_a_buffer` | The port lays as many frames as it has buffers; the next lending is refused; a settlement frees the buffers |
-| `a_buffer_lent_comes_back_once` | A buffer lent counts for its queue until it is laid, given back unused or its frame refused; a queue's order is that of its lays; with every buffer out none is lent, and one that came back is |
-| `a_disowned_buffer_is_nobodys` | A queue's buffers are disowned and another's are not; the queue has nothing lent and is lent others; a disowned one is laid nowhere and is free as it comes back; a stop changes nothing of a buffer that is lent |
+| `a_buffer_lent_comes_back_once` | A buffer lent counts for its queue, and among those that are out, until it is laid, given back unused or its frame refused; a queue's order is that of its lays; with every buffer out none is lent, and one that came back is |
+| `a_disowned_buffer_is_nobodys` | A queue's buffers are disowned and another's are not; the queue has nothing lent and is lent others; a disowned one counts among those that are out, is laid nowhere and is free as it comes back; a stop changes nothing of a buffer that is lent |
 | `a_publication_asks_the_head_then_each_next` | An aggregate asks the head's record, then each next in order while it joins; a declined head sends nothing; an empty queue asks nothing |
 | `a_busy_queue_gives_nothing` | While a category's chain is on the air its publication answers busy; another hardware queue publishes; a hardware queue carries one chain; a withdrawal takes the frames behind the chain, whose own stay |
 | `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category |

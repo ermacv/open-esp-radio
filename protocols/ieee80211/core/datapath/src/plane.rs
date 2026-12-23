@@ -11,20 +11,19 @@
 //!
 //! The sequence spaces and the pairwise key's packet numbers are the link's
 //! ([`TxNumbers`]), which its holder numbers the station's own frames from
-//! too (EAPOL, Block Ack negotiation): each intake draws from them.
+//! too (EAPOL, Block Ack negotiation): each frame laid draws from them.
 //!
-//! An MSDU becomes an MPDU once, as the port lays it
-//! ([`DataPlane::intake`]): the plane copies the network's Ethernet frame
-//! into the port's buffer behind the MPDU's front (its header, the CCMP
-//! header, LLC/SNAP), its sequence number and packet number drawn there.
-//! A TID is laid while the frames that wait in its list, those not in the
-//! chain out, are fewer than its next publication takes: the port's
+//! An MSDU becomes an MPDU once, as the port lays it ([`DataPlane::lay`]): the network
+//! wrote its Ethernet frame in a buffer of the port, and the plane writes the MPDU's front
+//! (its header, the CCMP header, LLC/SNAP) over the Ethernet header, its sequence number
+//! and packet number drawn there. A buffer is lent for a TID ([`DataPlane::may_lend`])
+//! while the frames that wait in its list, those not in the
+//! chain out, and those being written are fewer than its next publication takes: the port's
 //! subframes, one for a TID without an operational agreement; the frames a
 //! settlement kept count, and the hardware queue may be sending, so that the
 //! next chain is ready at this one's end. One publication lies so an access
-//! category: a TID waits while another of its category has frames that wait.
-//! An MSDU that cannot be laid now waits in the network's queue
-//! ([`Intake::Wait`]).
+//! category: a TID waits while another of its category has frames that wait or
+//! are being written. What cannot be laid now waits in the network's storage ([`Waits`]).
 //!
 //! [`DataPlane::publish`] asks the port to publish, an access category after
 //! another, the list of one of its TIDs with frames that wait, as its caller
@@ -51,7 +50,7 @@
 //!
 //! The plane reads no clock: every instant is the caller's.
 
-use super::{AggregateRetry, DataProtection, MAX_AGGREGATE};
+use super::{AggregateRetry, MAX_AGGREGATE};
 use crate::aggregate::PpduLimit;
 use crate::cost::aggregate_air;
 use crate::engine::Peer;
@@ -60,20 +59,20 @@ use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
     AggregatePlan, Attempt, Ended, EngineTx, Frame, LinkSerial, NextWindow, Settling, SinglePlan,
-    expired, publish_chosen, settle_one, waiting, withdraw_waiting,
+    engaged, expired, publish_chosen, settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
-    Contention, EdcaParameterSet, Ieee80211Capabilities, InterfaceRole, Joins, Laying, MpduLength,
+    Contention, EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     NotLaid, OpenGate, PortRate, Ppdu, Publish, Published, RemainingLifetime, RetryPlan,
     RxMetadata, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxQueue,
-    TxResponse, TxTypes, Waiting, WindowExponent,
+    TxResponse, TxTypes, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -414,56 +413,40 @@ impl<L, X> Linked<L, X> {
     }
 }
 
-/// Why the plane refused an MSDU; its memory goes back to the network.
+/// Why a frame the network wrote was not laid: it is lost, and its buffer is free.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntakeRefusal {
-    /// The plane holds no link.
+    /// The plane holds no link of its peer, which the engine's order excludes: a link's
+    /// end disowns its buffers.
     NoLink,
-    /// The protected link holds no key.
+    /// The buffer was lent with a front shorter than an Ethernet header, which no link
+    /// has.
+    ShortFront,
+    /// The protected link holds no key: a buffer is lent only while it does, and a key's
+    /// removal disowns them.
     NoKey,
     /// The link's sequence spaces are not those its template's QoS names.
     Numbering,
-    /// Admission control closes the MSDU's access category and every lower
-    /// one.
-    NoAdmittedAccessCategory,
-    /// The frame is shorter than an Ethernet header.
-    ShortFrame,
     /// An EAPOL frame from an access point's network: what a client is sent
     /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
     /// 4.0, 14.9).
     ForwardedEapol,
-    /// The MPDU is longer than the port sends.
-    TooLong,
     /// The key's packet numbers are used up.
     PacketNumberExhausted,
 }
 
-/// What the plane did with an MSDU.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Intake {
-    /// The port laid it as one MPDU of this TID: its memory goes back to
-    /// the network.
-    Taken(WmmUserPriority),
-    /// It cannot be laid now, for the reason given: it waits in its queue,
-    /// unchanged.
-    Wait(Waits),
-    /// The MSDU ends, for the reason given: its memory goes back to the
-    /// network.
-    Refused(IntakeRefusal),
-}
-
-/// Why an MSDU cannot be laid now, and so what frees it.
+/// Why no buffer is lent for a queue's next frame now, and so what frees it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waits {
-    /// Its access category's hardware queue carries a chain, or its list
-    /// holds the next publication's frames: the category's next settlement
+    /// The plane holds no link of its peer.
+    Link,
+    /// Another queue of its access category has the next publication, or what is laid
+    /// and lent for it fills its next publication: the category's next settlement
     /// frees it.
     Queue,
-    /// Its sequence number lies beyond its TID's window: only that TID
+    /// Its next sequence number lies beyond its TID's window: only that TID
     /// waits, until a settlement or a new agreement moves the window.
     Window,
-    /// The port holds no free buffer: any settlement frees one.
-    Buffers,
 }
 
 /// How a publication goes on the air, as the plane planned it; the caller
@@ -618,20 +601,6 @@ pub enum Publishing {
     Dropped,
     /// Nothing: no list had a chain to send.
     Nothing,
-}
-
-/// One MSDU offered to the plane: its Ethernet frame, read where the
-/// network keeps it, its user priority and the instant it is offered.
-#[derive(Clone, Copy, Debug)]
-pub struct Offered<'f, const PEERS: usize> {
-    /// The peer it goes to.
-    pub peer: Peer<PEERS>,
-    /// Its Ethernet frame: its header, then its payload.
-    pub frame: &'f [u8],
-    /// Its user priority.
-    pub priority: WmmUserPriority,
-    /// The instant it is offered.
-    pub now: Instant,
 }
 
 /// An interface's data plane: plain data of its BSS and of its `PEERS`
@@ -942,110 +911,112 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         }
     }
 
-    /// Lay the `offered` MSDU to its peer into the port as one MPDU of the
-    /// port's link: its front written from the link's template, with the
-    /// next sequence number of its TID and, on a protected link,
-    /// the CCMP header of `key`'s next packet number. The port lends a buffer first,
-    /// and both numbers are drawn as the frame is laid in it: none is
-    /// drawn for an MSDU that waits or is refused. A frame that waits behind a chain holds its access
-    /// category's next publication while its peer's data `goes`.
-    pub fn intake<'id, I, P, const BYTES: usize, const FRAMES: usize>(
-        &mut self,
-        port: &mut P,
+    /// Whether a buffer may be lent for the next frame of `queue`, and how long its
+    /// front is: `queue`'s link has it, one publication of an access category is laid
+    /// behind the chain it has out and no more, and the frame's sequence number lies
+    /// inside its TID's window. What is lent counts as what is laid: it comes back as
+    /// frames, in their order. `goes` tells the peers whose data goes.
+    ///
+    /// # Errors
+    ///
+    /// What the queue waits for.
+    pub fn may_lend<'id, P, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
         goes: impl Fn(Peer<PEERS>) -> bool,
-        offered: Offered<'_, PEERS>,
-        key: Option<&mut CcmpTxPacketNumber>,
-    ) -> Intake
+        queue: QueueId<PEERS>,
+    ) -> Result<FrontLength, Waits>
     where
-        I: InterfaceRole,
-        P: EngineTx<'id, PEERS, BYTES, FRAMES> + TxTypes<Link<I> = L>,
+        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let Offered {
-            peer,
-            frame,
-            priority,
-            now,
-        } = offered;
-        // The final priority names the frame's TID, its sequence space and
-        // its access category; a non-QoS link has one queue, best effort.
-        let tid = self.tid(peer, priority);
-        let Linkage::Linked(linked) = peer.slot(&mut self.peers) else {
-            return Intake::Refused(IntakeRefusal::NoLink);
-        };
-        let Some(tid) = tid else {
-            return Intake::Refused(IntakeRefusal::NoAdmittedAccessCategory);
-        };
-        let header = linked.link.header;
-        let protection = match header.protection() {
-            LinkProtection::Open => DataProtection::Open,
-            LinkProtection::Ccmp => DataProtection::Ccmp(()),
-        };
-        if (header.peer_qos() == PeerQos::Qos) != linked.numbers.qos() {
-            return Intake::Refused(IntakeRefusal::Numbering);
-        }
-        if let (DataProtection::Ccmp(()), None) = (protection, &key) {
-            return Intake::Refused(IntakeRefusal::NoKey);
-        }
-        let Ok((_, payload)) = EthernetHeader::parse(frame) else {
-            return Intake::Refused(IntakeRefusal::ShortFrame);
-        };
-        let mic = match protection {
-            DataProtection::Open => 0,
-            DataProtection::Ccmp(()) => CCMP_MIC_LEN,
-        };
-        let prefix = header.prefix_len();
-        let mpdu = prefix.get().checked_add(payload.len());
-        let (Some(_), Some(length), Some(psdu)) = (
-            mpdu.and_then(MpduLength::<P::Caps>::new),
-            mpdu.and_then(|mpdu| Length::<BYTES>::new(mpdu).ok()),
-            mpdu.and_then(|mpdu| mpdu.checked_add(mic)?.checked_add(FCS_LEN))
-                .and_then(|psdu| u16::try_from(psdu).ok()),
-        ) else {
-            return Intake::Refused(IntakeRefusal::TooLong);
-        };
-        let sequence = linked.numbers.next(tid);
-        if (*tid.select(&linked.link.windows)).is_some_and(|window| window.ahead(sequence)) {
-            return Intake::Wait(Waits::Window);
-        }
-        let queue = QueueId::new(peer, tid);
+        let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
+        let tid = queue.tid();
         // A TID is laid while the frames that wait in its list, those not in
         // the chain out, are fewer than its next publication takes: what a
         // settlement kept counts, and the hardware queue may be sending, so
         // that the next chain is ready at the end of this one. Another queue
-        // of its category with frames that wait has the next chain.
-        let mut others = waiting(port, queue.category(), goes);
+        // of its category with frames that wait, or that are being written, has the
+        // next chain.
+        let mut others = engaged(port, queue.category(), goes);
         others.remove(queue);
-        if !others.is_empty() || port.queue(queue).waiting().get() >= linked.publication_size(tid) {
-            return Intake::Wait(Waits::Queue);
+        let now = port.queue(queue);
+        let lent = now.lent.get();
+        if !others.is_empty()
+            || now.waiting().get().saturating_add(lent) >= linked.publication_size(tid)
+        {
+            return Err(Waits::Queue);
         }
-        let Ok(mut room) = port.lend(queue, prefix) else {
-            return Intake::Wait(Waits::Buffers);
-        };
-        crate::mpdu::fill(&mut room, frame);
-        let link = &linked.port;
-        let numbers = &mut linked.numbers;
-        let generation = linked.generation;
-        let laid = port.lay::<I, _>(room, |queue, octets| {
-            // Its Ethernet header lies at the end of the front's octets.
+        let sequence = linked
+            .numbers
+            .next(tid)
+            .wrapping_add(Length::<FRAMES>::clamped(lent).to_u16());
+        if (*tid.select(&linked.link.windows)).is_some_and(|window| window.ahead(sequence)) {
+            return Err(Waits::Window);
+        }
+        Ok(linked.link.header.prefix_len())
+    }
+
+    /// Lay the frame the network wrote in `room`, of `payload` octets behind its
+    /// Ethernet header, as one MPDU of the queue the buffer was lent for: the front goes
+    /// over the header, with the next sequence number of the TID and, on a protected
+    /// link, the CCMP header of the next packet number of the key `keyed` gives of the
+    /// peer. Both are drawn here, so none is drawn for a buffer that comes back unused.
+    ///
+    /// # Errors
+    ///
+    /// [`NotLaid`]: the frame is lost. No number was drawn but the packet number of a
+    /// frame that finds none left.
+    pub fn lay<'id, 'k, I, P, const MSDU: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        room: P::Room,
+        payload: Length<MSDU>,
+        now: Instant,
+        keyed: impl FnOnce(Peer<PEERS>) -> Option<&'k mut CcmpTxPacketNumber>,
+    ) -> Result<(), NotLaid<IntakeRefusal>>
+    where
+        I: InterfaceRole,
+        P: EngineTx<'id, PEERS, BYTES, FRAMES> + TxTypes<Link<I> = L>,
+    {
+        const {
+            match MSDU.checked_add(FRONT) {
+                Some(mpdu) if mpdu <= BYTES && mpdu <= P::Caps::CAPS.max_mpdu_length as usize => {}
+                _ => panic!("the longest front and payload fit a buffer and what the port sends"),
+            }
+        }
+        port.lay::<I, _>(room, move |queue, octets| {
+            let tid = queue.tid();
+            let Linkage::Linked(linked) = queue.peer().slot(&mut self.peers) else {
+                return Err(IntakeRefusal::NoLink);
+            };
+            let header = linked.link.header;
+            if (header.peer_qos() == PeerQos::Qos) != linked.numbers.qos() {
+                return Err(IntakeRefusal::Numbering);
+            }
+            // The Ethernet header lies at the end of the front's octets.
             let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
-                return Err(IntakeRefusal::ShortFrame);
+                return Err(IntakeRefusal::ShortFront);
             };
             let ethernet = EthernetHeader::from_bytes(ethernet);
-            let ccmp = match (protection, key) {
-                (DataProtection::Open, _) => None,
-                (DataProtection::Ccmp(()), Some(key)) => {
+            if I::ROLE == VifRole::AccessPoint && ethernet.ether_type == EtherType::EAPOL {
+                return Err(IntakeRefusal::ForwardedEapol);
+            }
+            let (ccmp, mic) = match header.protection() {
+                LinkProtection::Open => (None, 0),
+                LinkProtection::Ccmp => {
+                    let key = keyed(queue.peer()).ok_or(IntakeRefusal::NoKey)?;
                     let Ok(number) = key.allocate() else {
                         return Err(IntakeRefusal::PacketNumberExhausted);
                     };
-                    Some(CcmpHeader::new(number, CcmpKeyId::PAIRWISE).encode())
+                    let ccmp = CcmpHeader::new(number, CcmpKeyId::PAIRWISE).encode();
+                    (Some(ccmp), CCMP_MIC_LEN)
                 }
-                (DataProtection::Ccmp(()), None) => return Err(IntakeRefusal::NoKey),
             };
-            let sequence = numbers.counter(queue.tid()).take();
+            let sequence = linked.numbers.counter(tid).take();
             let fields = DataHeaderFields {
                 msdu: ethernet.into(),
                 sequence_number: sequence,
-                priority: queue.tid(),
+                priority: tid,
             };
             let mut front = [0_u8; FRONT];
             write_front(&mut front, &header, fields, ccmp);
@@ -1054,25 +1025,23 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
             for (place, octet) in octets.iter_mut().rev().zip(front.into_iter().rev()) {
                 *place = octet;
             }
+            // Within the buffer, and with its MIC and FCS within a PSDU's 16 bits: the build
+            // checked it of the longest of both.
+            let mpdu = octets.len().saturating_add(payload.get());
+            let psdu = mpdu.saturating_add(mic).saturating_add(FCS_LEN);
             Ok(Laying {
-                link,
+                link: &linked.port,
                 record: Frame {
                     sequence,
-                    link: generation,
-                    psdu,
+                    link: linked.generation,
+                    psdu: Length::<{ u16::MAX as usize }>::clamped(psdu).to_u16(),
                     admitted: now,
                     attempts: 0,
                     singles: 0,
                 },
-                length,
+                length: Length::clamped(mpdu),
             })
-        });
-        match laid {
-            Ok(()) => Intake::Taken(tid),
-            Err(NotLaid::Refused(reason)) => Intake::Refused(reason),
-            // Its link ended while the buffer was out.
-            Err(NotLaid::Disowned) => Intake::Refused(IntakeRefusal::NoLink),
-        }
+        })
     }
 
     /// Publish each access category whose hardware queue is free, as

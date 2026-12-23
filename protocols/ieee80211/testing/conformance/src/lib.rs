@@ -87,6 +87,11 @@ pub trait Harness<'id, L: Layout> {
     /// Settle one ended chain, every frame of it leaving: its queue and
     /// whether its frame was acknowledged; `None` with no chain ended.
     fn settle(&mut self) -> Option<(WmmAccessCategory, Acknowledged)>;
+    /// Lend a transmit buffer to a frame's writer, which holds it until
+    /// [`Self::written`].
+    fn lend(&mut self);
+    /// The buffer lent comes back unused.
+    fn written(&mut self);
     /// The chains the hardware queue of `category` carries now.
     fn chains_on(&self, category: WmmAccessCategory) -> usize;
     /// What the hardware was asked to program since the last start.
@@ -1185,6 +1190,26 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     let _ = round.close();
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
     stop(harness, &mut rights, running);
+}
+
+/// **A buffer being written keeps the memory out**: a transmit buffer lent in a run is
+/// its writer's past the radio's stop, which waits for none; the memory is home once it
+/// came back.
+pub fn a_buffer_being_written_keeps_the_memory_out<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let (running, _live) = run(harness, &mut rights);
+    harness.lend();
+    stop(harness, &mut rights, running);
+    assert!(
+        harness.port().poll_units_home(&mut cx()).is_pending(),
+        "a buffer lent keeps the memory out"
+    );
+    harness.written();
+    retire_whole(harness, rights);
 }
 
 /// What the port says of the key the ring's one unit was verified under.
