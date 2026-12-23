@@ -42,7 +42,6 @@ and the runtime's `drive` carries its steps out on the port.
 | `core/upper-mac/src/duplicate.rs` | Peer-scoped receive retry history |
 | `wire/src/qos.rs` | User priorities and access categories |
 | `core/upper-mac/src/qos.rs` | Admission-control downgrade of an access category |
-| `core/upper-mac/src/vif.rs` | Receive routing for one same-channel STA plus SoftAP pair |
 | `core/upper-mac/src/monitor.rs` | The frames a monitor keeps |
 | `core/arbiter/src/interface.rs` | Virtual-interface identities and their channel-context bindings |
 | `core/arbiter/src/configuration.rs` | The requested owner topology against a backend's service description |

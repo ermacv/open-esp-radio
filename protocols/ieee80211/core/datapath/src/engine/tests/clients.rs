@@ -6,7 +6,7 @@ use super::*;
 /// The linked client of `engine` at `$peer`.
 macro_rules! linked {
     ($engine:expr, $peer:expr) => {
-        match ap_flowing(&mut *$engine).peer(Peer::new($peer).unwrap()) {
+        match ap_flowing(&mut *$engine).client(Client::new($peer).unwrap()) {
             PeerPlace::Linked(linked) => linked,
             PeerPlace::Free(_) => panic!("the client is linked"),
         }
@@ -23,7 +23,7 @@ fn agree<'id>(
     size: u16,
 ) {
     let mut data = ap_flowing(engine);
-    let PeerPlace::Linked(mut linked) = data.peer(Peer::new(peer).unwrap()) else {
+    let PeerPlace::Linked(mut linked) = data.client(Client::new(peer).unwrap()) else {
         panic!("the client is linked");
     };
     let NamePlace::Unnamed(unnamed) = linked.naming() else {
@@ -215,7 +215,7 @@ fn a_protected_clients_data_waits_while_it_has_no_key() {
             LinkProtection::Ccmp,
         );
         let mut data = ap_flowing(&mut *engine);
-        let PeerPlace::Free(free) = data.peer(Peer::new(0).unwrap()) else {
+        let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
             panic!("the client left");
         };
         let _ = free.link(protected, Carrying::Carrying, &mut around.turn());

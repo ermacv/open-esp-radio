@@ -172,7 +172,7 @@ impl<'w, 'id> World<'w, 'id> {
         let mut moves = Vec::new();
         let on_air = self.around.port.state().on_air;
         let mut flowing = station_flowing(&mut *self.engine);
-        match flowing.peer(ACCESS_POINT) {
+        match flowing.access_point() {
             PeerPlace::Free(_) => {
                 if self.left.links > 0 {
                     moves.push(Move::Link);
@@ -275,7 +275,7 @@ impl<'w, 'id> World<'w, 'id> {
 
     /// Whether a write of the pairwise key waits.
     fn writing(&mut self) -> bool {
-        match station_flowing(&mut *self.engine).peer(ACCESS_POINT) {
+        match station_flowing(&mut *self.engine).access_point() {
             PeerPlace::Linked(mut linked) => matches!(linked.key(), KeyPlace::Writing(_)),
             PeerPlace::Free(_) => false,
         }
@@ -288,7 +288,7 @@ impl<'w, 'id> World<'w, 'id> {
                 self.link = Some(self.around.port.last_installed());
                 receive::link_protected(&mut *self.engine, &mut self.around);
                 let mut flowing = station_flowing(&mut *self.engine);
-                let PeerPlace::Linked(mut linked) = flowing.peer(ACCESS_POINT) else {
+                let PeerPlace::Linked(mut linked) = flowing.access_point() else {
                     panic!("the access point is linked");
                 };
                 let pairwise = matches!(linked.key(), KeyPlace::Installed(_));
@@ -452,7 +452,7 @@ impl<'w, 'id> World<'w, 'id> {
 /// End the station's link.
 fn linked_gone<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, StationModel>) {
     let mut flowing = station_flowing(engine);
-    let PeerPlace::Linked(linked) = flowing.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(linked) = flowing.access_point() else {
         panic!("the access point is linked");
     };
     let _ = linked.unlink(&mut around.turn());

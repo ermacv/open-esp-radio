@@ -25,6 +25,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
+use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataLink, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
@@ -247,10 +248,10 @@ impl<'id, K: SettleCounter>
 /// What a stream's MSDUs are laid with: the plane that takes them, the
 /// link they go on and its numbers.
 struct Source<'f> {
-    plane: DataPlane<Caps, TxLink<Station>, (), 1>,
+    plane: DataPlane<Caps, TxLink<Station>, (), Station, 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
-    queue: QueueId<1>,
+    queue: QueueOf<Station, 1>,
     key: Option<CcmpTxPacketNumber>,
     cycles: &'f mut service::CycleSpans,
 }
@@ -274,7 +275,7 @@ impl Source<'_> {
         let Ok(front) = self.plane.may_lend(tx, |_| true, self.queue) else {
             return Took::Waits;
         };
-        let Ok(mut room) = tx.lend(self.queue, front) else {
+        let Ok(mut room) = tx.lend(self.queue.id(), front) else {
             return Took::Waits;
         };
         let payload = self
@@ -294,7 +295,7 @@ impl Source<'_> {
         let key = self.key.as_mut();
         let laid = self
             .plane
-            .lay::<Station, _, _, _, _>(tx, room, payload, now, |_| key);
+            .lay(tx, self.queue.peer(), room, payload, now, || key);
         match laid {
             Ok(()) => Took::Laid,
             Err(_) => Took::Refused,
@@ -554,7 +555,7 @@ impl<'id> Sender<'_, 'id> {
             start,
             window,
         } = link;
-        let queue = QueueId::of_tid(tid);
+        let queue = QueueOf::<Station, 1>::of_tid(tid);
         // The MSDU, every one the same octets: to the receiver, from the
         // transmitter, each octet after the header its offset's low byte.
         let header = [to.receiver, to.transmitter]
@@ -616,7 +617,7 @@ impl<'id> Sender<'_, 'id> {
             };
             self.lay(access, timer, &mut seen, &mut laying, most)?;
             let waiting = self.with_transmit(access, timer, &mut seen, |tx| {
-                tx.queue(queue).waiting().get()
+                tx.queue(queue.id()).waiting().get()
             });
             if waiting == 0 {
                 if seen.tally.laid >= request.frames {
@@ -656,7 +657,7 @@ impl<'id> Sender<'_, 'id> {
                 // an aggregate fills the buffers, so the next frame is laid
                 // into the one the withdrawal gave.
                 self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
-                self.with_transmit(access, timer, &mut seen, |tx| tx.withdraw(queue))
+                self.with_transmit(access, timer, &mut seen, |tx| tx.withdraw(queue.id()))
                     .ok_or((tx_phase::STREAM, 3))?;
                 seen.tally.withdrawn = seen.tally.withdrawn.saturating_add(1);
                 self.lay(access, timer, &mut seen, &mut laying, request.frames)?;

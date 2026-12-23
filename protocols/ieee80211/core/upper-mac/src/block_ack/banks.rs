@@ -11,9 +11,11 @@
 //! vendor programs an agreement in the ADDBA Request's handler.
 //!
 //! Every agreement is granted the whole window; the frames all of them
-//! retain are one pool. A frame that takes the pool's last place is kept,
-//! and the agreement whose hole is the oldest stops waiting for it
-//! ([`RetainRoom::Full`]): what its gap's timeout would do later.
+//! retain are one pool. The pool's places are the caller's: where a frame
+//! that is kept took the last one ([`RxDisposition::Retained`]), its caller
+//! makes the agreement whose hole is the oldest ([`RxBlockAckStorage::hole`]) stop
+//! waiting for it ([`RxBlockAckStorage::hole_gives_way`]): what its gap's
+//! timeout would do later.
 //!
 //! The owner keeps the handles of the frames it retains, never their bytes,
 //! and reads no frame: its caller says whose and which it is
@@ -23,7 +25,7 @@
 //! refused for want of room ([`RxBlockAckStorage::next_reply`]).
 
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, DELBA_ACTION_BODY_LEN,
@@ -291,16 +293,6 @@ fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: u
     }
 }
 
-/// Whether the caller's pool has a place for one more retained frame and
-/// one free after it, for the frame that closes a hole.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetainRoom {
-    Free,
-    /// The received frame lies in the last place: if it is retained, the
-    /// agreement whose hole is the oldest stops waiting.
-    Full,
-}
-
 /// Placed backing selected by an image: `BANKS` agreement slots for the
 /// agreements of `PEERS` peers, `FRAMES` retained frames and the receive
 /// window `WINDOW`. Frame storage holds the frames' handles, never their
@@ -361,8 +353,11 @@ impl RxBlockAckReply {
 pub enum RxDisposition<T: RxBlockAckTypes> {
     /// Deliver it now, in order.
     Deliver(T::Frame),
-    /// The reorder retains it.
+    /// The reorder retains it, and let nothing go for it.
     Retained,
+    /// The reorder took it and let frames go, it among them or not
+    /// ([`RxBlockAckStorage::pop_ready`]).
+    Released,
     /// Give its owner back without delivery.
     Recycle(T::Frame),
 }
@@ -509,11 +504,9 @@ impl<
 
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
-    pub fn retained(&self) -> usize {
-        self.frames
-            .iter()
-            .filter(|cell| !matches!(cell, Cell::Free))
-            .count()
+    pub fn retained(&self) -> Length<FRAMES> {
+        let cells = self.frames.iter();
+        Length::clamped(cells.filter(|cell| !matches!(cell, Cell::Free)).count())
     }
 
     /// The frames the agreements retain, taken out undelivered, in a reorder
@@ -827,8 +820,7 @@ impl<
     }
 
     /// Take a whole MPDU, which its caller checked and which came as
-    /// `arrival` says; `room` says whether one that is retained leaves a place
-    /// free. An agreement whose window it shows wrong begins anew at it,
+    /// `arrival` says. An agreement whose window it shows wrong begins anew at it,
     /// through `port`.
     #[inline(never)]
     pub fn receive(
@@ -837,7 +829,6 @@ impl<
         now: Instant,
         RxArrival { lane, arrival }: RxArrival<PEERS>,
         frame: T::Frame,
-        room: RetainRoom,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
     ) -> RxDisposition<T> {
         let Some(index) = self.bank(lane) else {
@@ -908,16 +899,26 @@ impl<
         };
         *cell.slot(&mut self.frames) = Cell::Retained(frame);
         self.released(&release, lane, ReorderCause::Receive, events);
-        // It took the last place and let nothing go.
-        if room == RetainRoom::Full && release.iter().next().is_none() {
-            self.oldest_hole_gives_way(now, events);
+        if release.iter().next().is_none() {
+            RxDisposition::Retained
+        } else {
+            RxDisposition::Released
         }
-        RxDisposition::Retained
+    }
+
+    /// Since when the oldest hole of the agreements is open; `None` without
+    /// one.
+    pub fn hole(&self) -> Option<Instant> {
+        self.banks
+            .iter()
+            .filter_map(|bank| active(bank)?.session.hole())
+            .min()
     }
 
     /// The agreement whose hole is the oldest stops waiting: its window
-    /// moves past the hole, and what it retained behind it is released.
-    fn oldest_hole_gives_way(
+    /// moves past the hole, and what it retained behind it is released
+    /// ([`Self::pop_ready`]).
+    pub fn hole_gives_way(
         &mut self,
         now: Instant,
         events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,

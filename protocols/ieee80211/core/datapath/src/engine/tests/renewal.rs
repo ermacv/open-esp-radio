@@ -48,7 +48,7 @@ fn hears<'id>(
 
 /// A sent frame: its Sequence Number, its packet number, whether it is a
 /// retry, and its MSDU's name.
-fn sent(frame: &[u8]) -> (u16, u8, bool, Option<u32>) {
+pub(super) fn sent(frame: &[u8]) -> (u16, u8, bool, Option<u32>) {
     let control = FrameControlFields::from_bytes([frame[0], frame[1]]);
     assert!(control.protected());
     let sequence = SequenceNumber::from_sequence_control(

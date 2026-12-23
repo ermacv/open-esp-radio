@@ -40,6 +40,7 @@ pub use aggregate::{AggregateRetry, MAX_AGGREGATE};
 pub mod cost;
 pub mod engine;
 pub mod events;
+pub mod names;
 pub mod network;
 pub mod numbers;
 pub mod plane;

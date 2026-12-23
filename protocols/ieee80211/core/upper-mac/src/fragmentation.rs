@@ -64,10 +64,13 @@ const PAYLOAD: usize = 1500;
 /// Octets of a context: an Ethernet frame of the longest payload.
 const CAPACITY: usize = ADDRESSES + 2 + PAYLOAD;
 
-/// The sequence of MSDUs a fragment belongs to: a transmitter's of one TID,
-/// or its frames without one.
+/// The sequence of MSDUs a fragment belongs to: a transmitter's to one
+/// receiver, of one TID, or its frames without one. The receiver is one of our
+/// own addresses, of which a radio has one an interface: a device may be the peer of
+/// two of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Lane {
+    pub receiver: Eui48,
     pub transmitter: Eui48,
     pub tid: Option<Tid>,
 }
@@ -120,9 +123,9 @@ pub enum FragmentRefused {
 pub struct WholeMsdu<'m>(&'m mut FragmentContext);
 
 impl WholeMsdu<'_> {
-    /// The station that sent it.
-    pub const fn transmitter(&self) -> Eui48 {
-        self.0.msdu.lane.transmitter
+    /// The lane it came in.
+    pub const fn lane(&self) -> Lane {
+        self.0.msdu.lane
     }
 
     /// The Ethernet frame.
@@ -372,12 +375,15 @@ impl<'m> Fragments<'m> {
         *shelf.slot(&mut self.contexts) = Shelf::Free(context);
     }
 
-    /// Give up what `transmitter` began: its link ended, or its key is
-    /// removed. A whole MSDU stays its reader's.
-    pub fn forget(&mut self, transmitter: Eui48) {
+    /// Give up what `transmitter` began to send to `receiver`: its link ended, or
+    /// its key is removed. A whole MSDU stays its reader's.
+    pub fn forget(&mut self, receiver: Eui48, transmitter: Eui48) {
         for shelf in &mut self.contexts {
             *shelf = match core::mem::replace(shelf, Shelf::Away) {
-                Shelf::Begun(context) if context.msdu.lane.transmitter == transmitter => {
+                Shelf::Begun(context)
+                    if (context.msdu.lane.receiver, context.msdu.lane.transmitter)
+                        == (receiver, transmitter) =>
+                {
                     Shelf::Free(context)
                 }
                 other => other,
@@ -398,6 +404,7 @@ impl Begun {
     /// a begun one is read of a context on a [`Shelf::Begun`], or whole.
     const VACANT: Self = Self {
         lane: Lane {
+            receiver: Eui48::ZERO,
             transmitter: Eui48::ZERO,
             tid: None,
         },

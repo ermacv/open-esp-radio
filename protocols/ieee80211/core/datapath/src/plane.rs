@@ -55,6 +55,7 @@ use crate::aggregate::PpduLimit;
 use crate::cost::aggregate_air;
 use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss};
+use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
@@ -603,11 +604,12 @@ pub enum Publishing {
     Nothing,
 }
 
-/// An interface's data plane: plain data of its BSS and of its `PEERS`
-/// peers, of a port whose capabilities are `K` and whose links are `L`; `X`
-/// is what its holder keeps of a linked peer. The one table of the peers. The
+/// An interface's data plane: plain data of its BSS and of its `COUNT`
+/// peers, of role `I` on a port whose capabilities are `K` and whose links are `L`; `X`
+/// is what its holder keeps of a linked peer. The one table of the peers, by the
+/// interface's own names ([`PeerOf`]); a radio may have more of them. The
 /// port holds the frames.
-pub struct DataPlane<K, L, X, const PEERS: usize> {
+pub struct DataPlane<K, L, X, I, const COUNT: usize> {
     bss: BssData<K>,
     /// Each access category's contention window, the exponent its next start
     /// draws in (IEEE Std 802.11-2020, 10.23.2.2): of the interface, whoever
@@ -615,10 +617,13 @@ pub struct DataPlane<K, L, X, const PEERS: usize> {
     windows: ByCategory<WindowExponent<K>>,
     /// The generation of the last link made.
     generation: LinkSerial,
-    peers: [Linkage<L, X>; PEERS],
+    peers: [Linkage<L, X>; COUNT],
+    role: PhantomData<fn() -> I>,
 }
 
-impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEERS> {
+impl<K: Ieee80211Capabilities, L, X, I: InterfaceRole, const COUNT: usize>
+    DataPlane<K, L, X, I, COUNT>
+{
     /// The plane of `bss`, no peer linked. Each access category's window
     /// starts at its ECWmin.
     pub fn new(bss: BssData<K>) -> Self {
@@ -626,7 +631,8 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
             windows: ByCategory::from_fn(|category| bss.edca.least(category)),
             bss,
             generation: LinkSerial::BEFORE_ANY,
-            peers: [const { Linkage::Unlinked }; PEERS],
+            peers: [const { Linkage::Unlinked }; COUNT],
+            role: PhantomData,
         }
     }
 
@@ -638,36 +644,39 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     }
 
     /// `peer`, when it is linked.
-    pub(crate) fn linked(&self, peer: Peer<PEERS>) -> Option<&Linked<L, X>> {
-        match peer.entry(&self.peers) {
+    pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<L, X>> {
+        match peer.index().entry(&self.peers) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
         }
     }
 
     /// The same, lent.
-    pub(crate) fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<L, X>> {
-        match peer.slot(&mut self.peers) {
+    pub(crate) fn linked_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Linked<L, X>> {
+        match peer.index().slot(&mut self.peers) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
         }
     }
 
     /// `peer`'s link, when it has one.
-    pub fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink> {
+    pub fn link_of(&self, peer: PeerOf<I, COUNT>) -> Option<&PeerLink> {
         self.linked(peer).map(|linked| &linked.link)
     }
 
     /// The linked peer at `address`, with its link.
-    pub(crate) fn at(&self, address: Eui48) -> Option<(Peer<PEERS>, &PeerLink)> {
-        Peer::every().find_map(|peer| {
+    pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &PeerLink)> {
+        PeerOf::every().find_map(|peer| {
             let link = self.link_of(peer)?;
             (link.header.receiver() == address).then_some((peer, link))
         })
     }
 
     /// The same peer, lent.
-    pub(crate) fn at_mut(&mut self, address: Eui48) -> Option<(Peer<PEERS>, &mut Linked<L, X>)> {
+    pub(crate) fn at_mut(
+        &mut self,
+        address: Eui48,
+    ) -> Option<(PeerOf<I, COUNT>, &mut Linked<L, X>)> {
         let (peer, _) = self.at(address)?;
         Some((peer, self.linked_mut(peer)?))
     }
@@ -675,7 +684,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// Take the next number of `space` of `peer`'s link, for a frame of its
     /// controller; `None` without the link, or for a TID of a link without
     /// QoS.
-    pub fn number(&mut self, peer: Peer<PEERS>, space: LinkSpace) -> Option<SequenceNumber> {
+    pub fn number(&mut self, peer: PeerOf<I, COUNT>, space: LinkSpace) -> Option<SequenceNumber> {
         self.linked_mut(peer)?.numbers.take(space)
     }
 
@@ -707,7 +716,11 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// The TID an MSDU of user priority `priority` goes in to `peer`: its
     /// admitted user priority on a QoS link, UP0 otherwise; `None` without a
     /// link or an admitted access category.
-    pub fn tid(&self, peer: Peer<PEERS>, priority: WmmUserPriority) -> Option<WmmUserPriority> {
+    pub fn tid(
+        &self,
+        peer: PeerOf<I, COUNT>,
+        priority: WmmUserPriority,
+    ) -> Option<WmmUserPriority> {
         match self.link_of(peer)?.header.peer_qos() {
             PeerQos::Qos => {
                 AcAdmission::from_edca(self.bss.edca.get().wmm()).admitted_user_priority(priority)
@@ -717,13 +730,13 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     }
 
     /// The operational window of `queue`.
-    pub fn window(&self, queue: QueueId<PEERS>) -> Option<TxWindow> {
+    pub fn window(&self, queue: QueueOf<I, COUNT>) -> Option<TxWindow> {
         *queue.tid().select(&self.link_of(queue.peer())?.windows)
     }
 
     /// The head of `queue`'s window, when its recipient is owed a
     /// BlockAckReq to it.
-    pub fn bar_owed(&self, queue: QueueId<PEERS>) -> Option<SequenceNumber> {
+    pub fn bar_owed(&self, queue: QueueOf<I, COUNT>) -> Option<SequenceNumber> {
         self.window(queue)
             .filter(|window| window.request == BlockAckReq::Owed)
             .map(|window| window.head)
@@ -731,7 +744,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
 
     /// The BlockAckReq owed `queue`'s recipient went, to the window's head:
     /// it is owed no more.
-    pub fn bar_sent(&mut self, queue: QueueId<PEERS>) {
+    pub fn bar_sent(&mut self, queue: QueueOf<I, COUNT>) {
         if let Some(linked) = self.linked_mut(queue.peer())
             && let Some(window) = queue.tid().select_mut(&mut linked.link.windows)
         {
@@ -743,14 +756,20 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// holder keeping `kept` of it: every
     /// frame laid for it before is of an ended link. Its caller links a peer
     /// that is free, and ends the link ([`Self::stop`]) before it frees it.
-    pub fn link(&mut self, peer: Peer<PEERS>, link: NewLink<L>, ampdu: AmpduCapabilities, kept: X) {
+    pub fn link(
+        &mut self,
+        peer: PeerOf<I, COUNT>,
+        link: NewLink<L>,
+        ampdu: AmpduCapabilities,
+        kept: X,
+    ) {
         let NewLink {
             data,
             port,
             numbers,
         } = link;
         self.generation = self.generation.next();
-        *peer.slot(&mut self.peers) = Linkage::Linked(Linked {
+        *peer.index().slot(&mut self.peers) = Linkage::Linked(Linked {
             link: data,
             port,
             numbers,
@@ -784,18 +803,18 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// withdrawn, left behind, and the link's place, its agreements' windows
     /// with it, is free again. A chain on the air settles at its end, its
     /// frames leaving without a lesson.
-    pub fn stop<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+    pub fn stop<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         port: &mut P,
         events: &mut E,
     ) where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
         E: EventSink<DataEvent>,
     {
-        *peer.slot(&mut self.peers) = Linkage::Unlinked;
+        *peer.index().slot(&mut self.peers) = Linkage::Unlinked;
         for tid in WmmUserPriority::ALL {
-            withdraw_waiting(port, QueueId::new(peer, tid), events, |_| {});
+            withdraw_waiting(port, peer.queue(tid).id(), events, |_| {});
         }
     }
 
@@ -804,9 +823,16 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// replaces it carry that key's packet numbers. Each is left behind. What
     /// went, a TID each, in [`WmmUserPriority::select`]'s order. Its caller
     /// waited for every chain written under the key to end.
-    pub fn withdraw_unpublished<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+    pub fn withdraw_unpublished<
+        'id,
+        P,
+        E,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &self,
-        peer: Peer<PEERS>,
+        peer: PeerOf<I, COUNT>,
         port: &mut P,
         events: &mut E,
     ) -> [Withdrawn; 8]
@@ -815,7 +841,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         E: EventSink<DataEvent>,
     {
         // `ALL` is in `select`'s order: the array is each TID's.
-        WmmUserPriority::ALL.map(|tid| withdraw_queue(QueueId::new(peer, tid), port, events))
+        WmmUserPriority::ALL.map(|tid| withdraw_queue(peer.queue(tid).id(), port, events))
     }
 
     /// The frames that wait in `queue`, written under the key its link had, go
@@ -834,9 +860,9 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     ///
     /// [`NotRenumbered`]: some may still have a number of the old key, and none
     /// of the queue may go.
-    pub(crate) fn renumber<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+    pub(crate) fn renumber<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
-        queue: QueueId<PEERS>,
+        queue: QueueOf<I, COUNT>,
         port: &mut P,
         numbers: &mut CcmpTxPacketNumber,
         events: &mut E,
@@ -854,7 +880,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         // The oldest that still waits, and whether one was lost.
         let mut oldest = None;
         let mut lost = false;
-        port.rewrite(queue, |record, found| match found {
+        port.rewrite(queue.id(), |record, found| match found {
             Waiting::Mpdu(mpdu) => {
                 oldest = oldest.or(Some(record.sequence));
                 match numbers.allocate() {
@@ -882,7 +908,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// numbers stay.
     pub(crate) fn rewind(
         &mut self,
-        queue: QueueId<PEERS>,
+        queue: QueueOf<I, COUNT>,
         back: impl FnOnce(SequenceNumber) -> Option<SequenceNumber>,
     ) {
         if let Some(linked) = self.linked_mut(queue.peer())
@@ -895,7 +921,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// A frame of `queue` that was transmitted went home unsent again, the
     /// port holding nothing of it: the window moves past it to the TID's
     /// next number, and a BlockAckReq to that head is owed.
-    pub(crate) fn rehead(&mut self, queue: QueueId<PEERS>) {
+    pub(crate) fn rehead(&mut self, queue: QueueOf<I, COUNT>) {
         if let Some(linked) = self.linked_mut(queue.peer()) {
             let next = linked.numbers.next(queue.tid());
             linked.passed(queue.tid(), next);
@@ -905,7 +931,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// `queue`'s transmit agreement became operational with `window`, or
     /// ended (`None`). Frames of a TID without agreement go as single
     /// MPDUs.
-    pub fn agreement(&mut self, queue: QueueId<PEERS>, window: Option<TxWindow>) {
+    pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: Option<TxWindow>) {
         if let Some(linked) = self.linked_mut(queue.peer()) {
             *queue.tid().select_mut(&mut linked.link.windows) = window;
         }
@@ -921,11 +947,11 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// # Errors
     ///
     /// What the queue waits for.
-    pub fn may_lend<'id, P, const BYTES: usize, const FRAMES: usize>(
+    pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
         bars: impl Fn(QueueId<PEERS>) -> bool,
-        queue: QueueId<PEERS>,
+        queue: QueueOf<I, COUNT>,
     ) -> Result<FrontLength, Waits>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -939,8 +965,8 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         // of its category with frames that wait, or that are being written, has the
         // next chain.
         let mut others = engaged(port, queue.category());
-        others.remove(queue);
-        let now = port.queue(queue);
+        others.remove(queue.id());
+        let now = port.queue(queue.id());
         let lent = now.lent.get();
         if others.each().any(bars)
             || now.waiting().get().saturating_add(lent) >= linked.publication_size(tid)
@@ -961,22 +987,30 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// Ethernet header, as one MPDU of the queue the buffer was lent for: the front goes
     /// over the header, with the next sequence number of the TID and, on a protected
     /// link, the CCMP header of the next packet number of the key `keyed` gives of the
-    /// peer. Both are drawn here, so none is drawn for a buffer that comes back unused.
+    /// link. Both are drawn here, so none is drawn for a buffer that comes back unused.
     ///
     /// # Errors
     ///
     /// [`NotLaid`]: the frame is lost. No number was drawn but the packet number of a
     /// frame that finds none left.
-    pub fn lay<'id, 'k, I, P, const MSDU: usize, const BYTES: usize, const FRAMES: usize>(
+    pub fn lay<
+        'id,
+        'k,
+        P,
+        const MSDU: usize,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &mut self,
         port: &mut P,
+        peer: PeerOf<I, COUNT>,
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-        keyed: impl FnOnce(Peer<PEERS>) -> Option<&'k mut CcmpTxPacketNumber>,
+        keyed: impl FnOnce() -> Option<&'k mut CcmpTxPacketNumber>,
     ) -> Result<(), NotLaid<IntakeRefusal>>
     where
-        I: InterfaceRole,
         P: EngineTx<'id, PEERS, BYTES, FRAMES> + TxTypes<Link<I> = L>,
     {
         const {
@@ -987,7 +1021,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         }
         port.lay::<I, _>(room, move |queue, octets| {
             let tid = queue.tid();
-            let Linkage::Linked(linked) = queue.peer().slot(&mut self.peers) else {
+            let Linkage::Linked(linked) = peer.index().slot(&mut self.peers) else {
                 return Err(IntakeRefusal::NoLink);
             };
             let header = linked.link.header;
@@ -1005,7 +1039,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
             let (ccmp, mic) = match header.protection() {
                 LinkProtection::Open => (None, 0),
                 LinkProtection::Ccmp => {
-                    let key = keyed(queue.peer()).ok_or(IntakeRefusal::NoKey)?;
+                    let key = keyed().ok_or(IntakeRefusal::NoKey)?;
                     let Ok(number) = key.allocate() else {
                         return Err(IntakeRefusal::PacketNumberExhausted);
                     };
@@ -1055,34 +1089,44 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// TXOP limit and window, its backoff drawn as it starts.
     /// Of a category's queues with frames that wait, of the peers whose data
     /// `goes`, `choose` names the one that goes. Whether a chain went
-    /// ([`Publishing`]).
+    /// ([`Publishing`]). The interface is its radio's only one: of several, the engine
+    /// chooses.
     pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        goes: impl Fn(Peer<PEERS>) -> bool,
-        choose: impl Fn(QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
+        goes: impl Fn(Peer<COUNT>) -> bool,
+        choose: impl Fn(QueueSet<COUNT>) -> Option<QueueId<COUNT>>,
         mut starting: Starting<'_, R, D>,
         events: &mut E,
     ) -> Publishing
     where
-        P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
-        R: PlanRates<'id, K, PEERS>,
+        P: EngineTx<'id, COUNT, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'id, K, COUNT>,
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
         publish_chosen(port, goes, choose, |port, queue| {
-            self.attempt(port, gate, queue, &mut starting, events)
+            self.attempt(port, gate, QueueOf::alone(queue), &mut starting, events)
         })
     }
 
     /// Publish the frames at the head of `queue`, behind the open gate, or withdraw a head
     /// that is not to go any more.
-    pub(crate) fn attempt<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
+    pub(crate) fn attempt<
+        'id,
+        P,
+        R,
+        E,
+        D,
+        const PEERS: usize,
+        const BYTES: usize,
+        const FRAMES: usize,
+    >(
         &mut self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
-        queue: QueueId<PEERS>,
+        queue: QueueOf<I, COUNT>,
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -1101,7 +1145,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         let mut publication = Publication {
             bss: &self.bss,
             linked,
-            queue,
+            queue: queue.id(),
             rates,
             now,
             head: Head::Asked,
@@ -1113,7 +1157,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
             draws,
             brand: PhantomData,
         };
-        match port.publish(queue, &mut publication) {
+        match port.publish(queue.id(), &mut publication) {
             Published::Sent => return Attempt::Went,
             Published::Busy => return Attempt::Busy,
             Published::Lost(record) => {
@@ -1133,7 +1177,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
         // the one after it is the oldest the window can still wait for.
-        if port.withdraw(queue).is_some() {
+        if port.withdraw(queue.id()).is_some() {
             report(events, || DataEvent::DataLost(loss));
             if let Some(linked) = self.linked_mut(queue.peer()) {
                 linked.passed(queue.tid(), sequence.wrapping_add(1));
@@ -1146,62 +1190,87 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     /// window moved, and a BlockAckReq owed when it dropped a frame under
     /// the TID's agreement. `None` while no chain ended.
     /// A kept single's end is the plan `rates` gives now: lost once its
-    /// attempts reach the plan's transmissions.
+    /// attempts reach the plan's transmissions. The interface is its radio's only one.
     pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
         rates: &mut R,
         events: &mut E,
-    ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, PEERS>>
+    ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, COUNT>>
     where
-        P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
+        P: EngineTx<'id, COUNT, BYTES, FRAMES, Caps = K>,
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
-        R: PlanRates<'id, K, PEERS>,
+        R: PlanRates<'id, K, COUNT>,
         E: EventSink<DataEvent>,
     {
-        let settling = Settling::Running {
+        let ended = settle_one(
+            port,
+            |_| self.settling(now),
+            |queue, record| self.current(PeerOf::alone(queue.peer()), record),
+            |queue| transmissions(rates, queue),
+            events,
+        )?;
+        self.settled(QueueOf::alone(ended.queue), &ended);
+        Some(ended)
+    }
+
+    /// How a chain of the interface that ended is settled at `now`.
+    pub(crate) const fn settling(&self, now: Instant) -> Settling<'_, K> {
+        Settling::Running {
             now,
             edca: &self.bss.edca,
-        };
-        let budget = |queue: QueueId<PEERS>| {
-            rates
-                .single(PpduPlan {
-                    queue,
-                    kind: PpduKind::Single,
-                })
-                .transmissions()
-        };
-        let current = |queue: QueueId<PEERS>, record: &Frame| {
-            self.linked(queue.peer())
-                .filter(|linked| linked.generation == record.link)
-                .map(|linked| linked.link.retry)
-        };
-        let ended = settle_one(port, settling, &current, budget, events)?;
+        }
+    }
+
+    /// `peer`'s link, when `record` is of it and it still holds.
+    pub(crate) fn current(&self, peer: PeerOf<I, COUNT>, record: &Frame) -> Option<&PeerLink> {
+        self.linked(peer)
+            .filter(|linked| linked.generation == record.link)
+            .map(|linked| &linked.link)
+    }
+
+    /// A chain of `queue` ended so: the category's window and the TID's move.
+    pub(crate) fn settled<A, B, D, const PEERS: usize>(
+        &mut self,
+        queue: QueueOf<I, COUNT>,
+        ended: &Ended<A, B, D, PEERS>,
+    ) {
         // The category's window moves at its chain's end, from the set the
         // link holds now.
-        self.contended(ended.queue.category(), ended.window);
+        self.contended(queue.category(), ended.window);
         if let Some(head) = ended.window_to
-            && let Some(linked) = self.linked_mut(ended.queue.peer())
+            && let Some(linked) = self.linked_mut(queue.peer())
         {
-            let tid = ended.queue.tid();
+            let tid = queue.tid();
             if ended.dropped == 0 {
                 linked.advance(tid, head);
             } else {
                 linked.passed(tid, head);
             }
         }
-        Some(ended)
     }
+}
+
+/// The transmissions of the plan `rates` gives a single MPDU of `queue` now.
+pub(crate) fn transmissions<'id, K, R: PlanRates<'id, K, PEERS>, const PEERS: usize>(
+    rates: &mut R,
+    queue: QueueId<PEERS>,
+) -> u16 {
+    rates
+        .single(PpduPlan {
+            queue,
+            kind: PpduKind::Single,
+        })
+        .transmissions()
 }
 
 /// The radio stopped, every chain on the air ended by its stop: each is
 /// settled, one a hardware queue, every frame of it lost with its fate
-/// unknown, and every frame left is withdrawn, left behind, so the port
-/// holds no frame after.
-pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+/// unknown.
+pub(crate) fn rest_chains<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
     events: &mut E,
 ) where
@@ -1215,18 +1284,13 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
         // At rest every frame leaves: no plan is read.
         let ended = settle_one(
             port,
-            Settling::Resting,
-            &|_: QueueId<PEERS>, _: &Frame| Some(None),
+            |_| Settling::Resting,
+            |_: QueueId<PEERS>, _: &Frame| None,
             |_: QueueId<PEERS>| 0,
             events,
         );
         if ended.is_none() {
             break;
-        }
-    }
-    for peer in Peer::every() {
-        for tid in WmmUserPriority::ALL {
-            withdraw_waiting(port, QueueId::new(peer, tid), events, |_| {});
         }
     }
 }
@@ -1472,4 +1536,4 @@ fn write_front(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

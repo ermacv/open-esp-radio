@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, Station};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, DataPlace, EngineOfOne, PeerPlace,
+    DataPlace, EngineOfOne, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, AccessPointModel, ModelPort, StationModel};
 
@@ -26,7 +26,7 @@ pub type AccessPointEngine<'id> = EngineOfOne<
 // A linked peer offers no link: its free place does.
 pub fn linked(engine: &mut StationEngine<'_>) {
     if let DataPlace::Flowing(mut data) = engine.data()
-        && let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT)
+        && let PeerPlace::Linked(peer) = data.access_point()
     {
         let _ = &peer;
         #[cfg(ui_reject)]
