@@ -104,7 +104,7 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
     #[cfg(oer_trace)]
     let observer = T::observer();
     #[cfg(oer_trace)]
-    oer_portable_records_trace::observe!(
+    oer_portable_records_contracts_observer::observe!(
         observer,
         crate::observation::Activity::new(
             crate::chip::now::<B>() as u32,
@@ -116,7 +116,7 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
     );
     hart.at(&RUNNING).enter(swi, interrupt_level(), poll);
     #[cfg(oer_trace)]
-    oer_portable_records_trace::observe!(
+    oer_portable_records_contracts_observer::observe!(
         observer,
         crate::observation::Activity::new(
             crate::chip::now::<B>() as u32,

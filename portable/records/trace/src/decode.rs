@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::{Kind, Record};
+use crate::Record;
 
 /// A set of event types a host describes records with; declare one with
 /// [`event_set!`](crate::event_set).
@@ -38,19 +38,8 @@ impl fmt::Display for Described<'_> {
     }
 }
 
-impl fmt::Display for Kind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let domain = match self.domain {
-            crate::Domain::Platform => "platform",
-            crate::Domain::Phy => "phy",
-            crate::Domain::Ieee80211 => "ieee80211",
-        };
-        write!(f, "{domain}.{}", self.event)
-    }
-}
-
 /// Declare a unit type implementing [`EventSet`] over event types that
-/// implement [`Event`](crate::Event) and `Display`:
+/// implement [`Event`](oer_portable_records_contracts_observer::Event) and `Display`:
 ///
 /// ```ignore
 /// oer_portable_records_trace::event_set!(pub StationTrace: BeaconDispatch, ControlMailbox);

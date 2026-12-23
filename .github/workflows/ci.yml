@@ -1,8 +1,8 @@
 # The host checks run on every pull request, whatever its base, and on the
 # result of every merge into `main`, and beside them the tests of the packages
 # that hold `unsafe` under Miri. The mutants of
-# a pull request's diff in the sans-IO crates it changes run beside them,
-# a report. The chip target, the image builds and their reports, and the
+# a pull request's diff in the crates tested as a machine or on the register
+# journal run beside them, a report. The chip target, the image builds and their reports, and the
 # comparisons with the vendor's pinned code (`cargo vendor-run`), run once a
 # day on `main` and by hand. A red result tells whoever broke it to fix it;
 # it holds nothing.
@@ -66,6 +66,8 @@ jobs:
           # The workspace run unifies features: sta and the S31 driver are built
           # with test-support. This list records the other sets.
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
+          # The waker's cell over the schedules that loom makes.
+          cargo test --locked --release -p oer-portable-memory-waker --features loom
       - name: Tests under each instrumentation cfg
         # The default members whose sources hold code under an
         # instrumentation class's cfg, tested once with it, each cfg in a
@@ -494,7 +496,8 @@ jobs:
 
   mutants:
     # Mutation testing (tools/README.md, "Mutation testing"): on a pull
-    # request, the mutants of its diff in each sans-IO crate it changes; by
+    # request, the mutants of its diff in each crate it changes that is
+    # sans-IO or tested on the register journal; by
     # hand, a package's mutants in the files its globs name. A report, never
     # a gate: a missed mutant fails nothing, and the job fails only where a
     # run could not be made.
@@ -538,12 +541,15 @@ jobs:
           jq -r --arg root "$PWD/" '.packages[]
             | (.manifest_path | rtrimstr("/Cargo.toml") | ltrimstr($root)) + " " + .name' \
             <<<"$meta" > target/mutants/workspace
-          # The sans-IO packages: each says so in its manifest,
-          # `[package.metadata.open-radio] layer = "sans-io"`.
+          # The packages whose tests hold what each step does, as each manifest
+          # says: the sans-IO ones (`[package.metadata.open-radio] layer =
+          # "sans-io"`) and those tested on the register journal
+          # (`oer-portable-machine-model`, a development dependency).
           jq -r --arg root "$PWD/" '.packages[]
-            | select(.metadata."open-radio".layer == "sans-io")
+            | select(.metadata."open-radio".layer == "sans-io"
+                or any(.dependencies[]; .name == "oer-portable-machine-model" and .kind == "dev"))
             | (.manifest_path | rtrimstr("/Cargo.toml") | ltrimstr($root)) + " " + .name' \
-            <<<"$meta" > target/mutants/sans-io
+            <<<"$meta" > target/mutants/mutated
           if [ "$EVENT" != pull_request ]; then
             # By hand: the package named, which must be one of the workspace.
             awk -v name="$PACKAGE" '$2 == name { print $2 }' target/mutants/workspace \
@@ -561,8 +567,8 @@ jobs:
             if grep -q "^$directory/" <<<"$changed"; then
               echo "$name" >> target/mutants/packages
             fi
-          done < target/mutants/sans-io
-          echo "mutants: $(wc -l < target/mutants/packages) sans-IO package(s) changed"
+          done < target/mutants/mutated
+          echo "mutants: $(wc -l < target/mutants/packages) package(s) changed"
           cat target/mutants/packages
       - name: Mutants
         # Two stages, as .cargo/mutants.toml gives the first: the library's
@@ -570,13 +576,22 @@ jobs:
         # missed or timed out (`--iterate` keeps what was caught). 4 GiB a
         # process and one job bound a run; a mutant's build has 20 minutes.
         # Exit 2 (missed) and 3 (timed out) are a report; another code is a
-        # run not made, which fails the job after every package is tried.
+        # run not made, which fails the job after every package is tried. The
+        # runner ends a job after six hours and nothing of it is kept, so the
+        # runs end after five: exit 124, and the summary says how far it came.
         env:
           EVENT: ${{ github.event_name }}
           FILES: ${{ inputs.mutants-files }}
         run: |
           mkdir -p target/mutants/tmp
           status=0
+          end=$(( $(date +%s) + 5 * 3600 ))
+          run() {
+            local left=$(( end - $(date +%s) ))
+            (ulimit -v 4194304
+             export CARGO_BUILD_JOBS=4 TMPDIR=$PWD/target/mutants/tmp
+             timeout --signal=INT --kill-after=60 "$(( left > 0 ? left : 1 ))" cargo mutants "$@")
+          }
           while read -r package; do
             arguments=(-p "$package" --output "target/mutants/$package" --jobs 1 --build-timeout 1200)
             if [ "$EVENT" = pull_request ]; then
@@ -589,18 +604,14 @@ jobs:
             start=$(date +%s)
             # The shell stops at a failed command: each exit is taken here.
             first=0
-            (ulimit -v 4194304
-             export CARGO_BUILD_JOBS=4 TMPDIR=$PWD/target/mutants/tmp
-             cargo mutants "${arguments[@]}") || first=$?
+            run "${arguments[@]}" || first=$?
             second=none
             case "$first" in
-              0) ;;
+              0 | 124) ;;
               2 | 3)
                 second=0
-                (ulimit -v 4194304
-                 export CARGO_BUILD_JOBS=4 TMPDIR=$PWD/target/mutants/tmp
-                 cargo mutants "${arguments[@]}" --no-config --cap-lints true --iterate) || second=$?
-                case "$second" in 0 | 2 | 3) ;; *) status=1 ;; esac ;;
+                run "${arguments[@]}" --no-config --cap-lints true --iterate || second=$?
+                case "$second" in 0 | 2 | 3 | 124) ;; *) status=1 ;; esac ;;
               *) status=1 ;;
             esac
             echo "$package $first $second $(( $(date +%s) - start ))" >> target/mutants/runs
@@ -613,7 +624,7 @@ jobs:
             echo "## Mutants"
             if [ ! -s target/mutants/runs ]; then
               echo
-              echo "No sans-IO package changed: no mutant ran."
+              echo "No package with mutants changed: none ran."
             fi
             while read -r package first second seconds; do
               final="target/mutants/$package/mutants.out"
@@ -626,6 +637,11 @@ jobs:
               echo "| Caught | Missed | Unviable | Timed out | Exits | Wall |"
               echo "| ---: | ---: | ---: | ---: | --- | ---: |"
               echo "| $(lines "$final/caught.txt" "$earlier/caught.txt") | $(lines "$final/missed.txt") | $(lines "$final/unviable.txt" "$earlier/unviable.txt") | $(lines "$final/timeout.txt") | $first, $second | ${seconds} s |"
+              if [ "$first" = 124 ] || [ "$second" = 124 ]; then
+                tried=$(lines "$final"/{caught,missed,unviable,timeout}.txt)
+                echo
+                echo "The time ran out: $tried of $(jq length "$final/mutants.json" 2>/dev/null || echo "?") mutants of the last stage were tried."
+              fi
               if [ -s "$final/missed.txt" ]; then
                 echo
                 echo "Missed, by file and line:"

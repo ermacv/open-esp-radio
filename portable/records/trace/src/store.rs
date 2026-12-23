@@ -1,6 +1,6 @@
 //! Record values and ordering a caller-provided record buffer.
 
-use crate::{Event, Kind};
+use oer_portable_records_contracts_observer::{Event, Kind};
 
 const TAG_PERIOD: u32 = 0xffff;
 

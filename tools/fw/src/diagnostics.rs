@@ -3,11 +3,11 @@
 
 use std::borrow::Cow;
 
+use oer_portable_records_contracts_observer::Event;
 use oer_portable_records_diagnostics::render::{Gap, Next};
 use oer_portable_records_diagnostics::{
     BootSmokePassed, HartAes, HartExchange, HartLiveness, MAX_PAYLOAD, Record, SecondaryReady,
 };
-use oer_portable_records_trace::Event;
 
 #[derive(Default)]
 pub(crate) struct Decoder {

@@ -1,6 +1,6 @@
 [package]
 name = "oer-soc-espressif-esp32s31-platform-board"
-description = "ESP32-S31-Function-CoreBoard-1: its antenna gain and conducted-power limits"
+description = "ESP32-S31-Function-CoreBoard-1: its conducted-power limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ publish.workspace = true
 
 [dependencies]
 oer-protocols-radio-regulatory = { path = "../../../../../protocols/radio/regulatory" }
+
+[build-dependencies]
+oer-build-chip-facts = { path = "../../../../../build/chip/facts" }
+oer-build-chip-render = { path = "../../../../../build/chip/render" }
 
 [lints]
 workspace = true

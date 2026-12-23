@@ -2,7 +2,7 @@
 //! Times wrap modulo 2^32, like the trace record's microsecond field. Collectors
 //! sample more often than half that period (about 35 minutes). Work spans include
 //! preemption; only idle spans (bracketed with interrupts masked) measure CPU idle.
-use oer_portable_records_trace::{Channel, Domain, Event, Kind};
+use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
 pub mod timer;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -83,7 +83,7 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](../lab/records/README.md) |
 | Run a HIL scenario | [`cargo hil`](../hil/host/cli/README.md), [scenarios](../hil/README.md) |
 | Install Linux fixture software | [Fixture contract](../lab/fixture/README.md) |
-| Read the mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
+| Read the mutants of a pull request | [Mutation testing](#mutation-testing) |
 
 ## Mutation testing
 
@@ -91,14 +91,17 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 the package's tests against each change. It runs in CI's `mutants` job
 (`.github/workflows/ci.yml`) alone; nobody runs it locally.
 
-On a pull request the job takes the diff against the base and, for each
-sans-IO crate whose `.rs` files the diff changes, runs
-`cargo mutants -p <package> --in-diff` over it. A crate is sans-IO when its
-manifest says so, `layer = "sans-io"` in `[package.metadata.open-radio]`
-([docs/architecture.md](../docs/architecture.md)); the job reads the key from
-`cargo metadata`, as the layer tests read it from the manifests. The HAL and the hardware crates are not
-mutated: their host tests are thin. A pull request of tests alone has no
-mutant in its diff; a run over code a diff does not touch is started by hand
+On a pull request the job takes the diff against the base and runs
+`cargo mutants -p <package> --in-diff` over it for each crate whose `.rs` files
+the diff changes and whose manifest says one of two things:
+
+- it is sans-IO, `layer = "sans-io"` in `[package.metadata.open-radio]`
+  ([docs/architecture.md](../docs/architecture.md));
+- its code is tested on the register journal, `oer-portable-machine-model` among its
+  development dependencies: the HAL, the units' blocks, the drivers, the PHY.
+
+The job reads both from `cargo metadata`, so there is no list to keep. A pull request of
+tests alone has no mutant in its diff; a run over code a diff does not touch is started by hand
 (`workflow_dispatch` with `mutants-package` and, optionally, `mutants-files`,
 globs of its files), and then the host, chip and vendor-run jobs do not run.
 
@@ -116,7 +119,10 @@ unused value) is tested, not unviable.
 A mutant can make a test that collects endless, and the machine's memory is
 gone long before the mutant's time is: 4 GiB a process (`ulimit -v`) and one
 job bound the run, and an allocation past the limit aborts the test, which
-catches the mutant. A mutant's build has 20 minutes (`--build-timeout`). An
+catches the mutant. A mutant's build has 20 minutes (`--build-timeout`), and all the
+runs of a job five hours: a move of code puts every moved line into the diff, and a
+mutant of the HAL costs the HAL's build. A run that the time ended is reported so, with
+how many of its mutants were tried. An
 allocation failure of the compiler, in an `unviable` log, is a mutant not
 tested.
 

@@ -666,7 +666,8 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   layer tests alone, and a review runs what nobody ran. Everything else is
   CI's: the workspace, another configuration (a feature set, a `--cfg`), Miri,
   the comparison with the vendor, images, their checks and sizes, and the
-  mutants of a sans-IO diff, a report and never a gate
+  mutants of a diff in the sans-IO crates and in those tested on the register
+  journal, a report and never a gate
   ([mutation testing](tools/README.md#mutation-testing)). Judge a check only by
   its own exit code, never through a pipe (redirect to a file and print
   `exit=$?`).
@@ -704,7 +705,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   owner or the architect merges, after reviewing the exact revision; an
   executor never merges. CI runs the host
   checks on every pull request and on every push to `main`, the mutants of
-  a pull request's sans-IO diff, and everything once a day on `main` and by
+  a pull request's diff in those crates, and everything once a day on `main` and by
   hand. Nobody waits for it or watches it, a merge included: a PR is ready when
   its host checks pass. A red run that somebody sees is mended first by whoever
   broke it, and holds no merge and no next task. Rebase only on a conflict or
