@@ -3337,6 +3337,7 @@ dependencies = [
  "embedded-io-async",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-embassy",

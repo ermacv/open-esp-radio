@@ -37,12 +37,6 @@ const EXCEPTIONS: &[(&str, usize)] = &[
         "soc/espressif/family/platform/executor/src/level/place.rs",
         1,
     ),
-    // The handler cell, moved from the memory core to the interrupt
-    // table: the cell hands its value to the handler's context.
-    (
-        "soc/espressif/family/interrupt-table/src/handler_cell.rs",
-        2,
-    ),
 ];
 
 fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {

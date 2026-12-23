@@ -6,9 +6,8 @@
 //! statics once, with [`bind!`](crate::bind): the storage, the one waker
 //! vtable. The image declares the Embassy time driver and its symbols.
 
-use oer_portable_memory_placement::OnceValue;
+use oer_portable_memory_placement::{ClaimCell, OnceValue};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
-use oer_soc_espressif_family_interrupt_table::HandlerCell;
 
 use static_cell::StaticCell;
 
@@ -47,8 +46,7 @@ pub struct Storage<P: ExecutorPlatform> {
     /// The boot context hands the bank to its one writer executor. Each
     /// alarm handler holds its own comparator's alarm part and never
     /// borrows the bank.
-    pub(crate) bank_storage: StaticCell<ComparatorWriter<P>>,
-    pub(crate) bank: HandlerCell<ComparatorWriter<P>>,
+    pub(crate) bank: ClaimCell<ComparatorWriter<P>>,
 }
 
 impl<P: ExecutorPlatform> Storage<P> {
@@ -65,8 +63,7 @@ impl<P: ExecutorPlatform> Storage<P> {
             line2: StaticCell::new(),
             line3: StaticCell::new(),
             lines: [const { OnceValue::new() }; SOFTWARE_INTERRUPT_COUNT],
-            bank_storage: StaticCell::new(),
-            bank: HandlerCell::new(),
+            bank: ClaimCell::new(),
         }
     }
 }

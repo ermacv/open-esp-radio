@@ -11019,12 +11019,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
     ),
     (
-        "soc/espressif/family/interrupt-table/src/handler_cell.rs",
-        "unsafe_code",
-        3,
-        "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
-    ),
-    (
         "portable/memory/dma/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,

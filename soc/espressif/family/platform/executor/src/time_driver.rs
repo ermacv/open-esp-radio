@@ -269,12 +269,7 @@ where
             }));
         }
     };
-    let storage = B::storage();
-    let cell = match storage.bank_storage.try_uninit() {
-        Some(cell) => cell,
-        None => Fault::TimerInstalled { writer }.reset::<PortOf<B>>(),
-    };
-    if storage.bank.install(cell.write(bank)).is_err() {
+    if B::storage().bank.install(bank).is_err() {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
     // ORDERING: AcqRel on success, Acquire on failure, stronger than they
@@ -450,7 +445,7 @@ where
         }
         .reset::<PortOf<B>>();
     }
-    if B::storage().bank.with(|bank| bank.bind(part)).is_none() {
+    if B::storage().bank.lend(|bank| bank.bind(part)).is_err() {
         Fault::TimerBankUnavailable {
             comparator: comparator as u8,
         }
@@ -488,8 +483,8 @@ fn program<B: Binding>(comparator: Comparator, deadline: u64) {
     });
     if B::storage()
         .bank
-        .with(|bank| bank.program(comparator, ticks))
-        .is_none()
+        .lend(|bank| bank.program(comparator, ticks))
+        .is_err()
     {
         Fault::TimerBankUnavailable {
             comparator: comparator as u8,

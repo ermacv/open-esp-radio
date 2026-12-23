@@ -201,10 +201,9 @@ those two, review alone sees a new one. `portable/memory/hot` holds none: it for
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the cell written once, the claimed cell, the turn of a future in
+written twice: the turn of a future in
 its slot, the handle of a filled place, a static's section, the placed DMA
-address. `HandlerCell`, which three packages read, lies in the interrupt table and
-not in `portable/memory`. Most unsafe attributes say nothing of why they are
+address. Most unsafe attributes say nothing of why they are
 sound. These are debt.
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
@@ -720,20 +719,13 @@ must keep its declared name/type consistent with every foreign reader; exports
 cannot establish that external contract on the owner's behalf.
 Calls remain direct for stack analysis.
 
-The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
-to an interrupt handler. Its state (`EMPTY`, `INSTALLING`, `READY`, `BUSY`)
-admits one reference at a time: `install` consumes the reference and
-publishes its pointer with a Release store of `READY`; `with` creates the
-only `&mut T` after its Acquire exchange from `READY` to `BUSY` and returns
-the state to `READY` once that borrow ended. A call that does not find
-`READY` gets `None` without waiting, so the cell is not a lock and a nested
-call cannot alias. It is `Sync` only for `T: Send` and never reclaims its
-value.
-
 `ClaimCell` holds one value by value, installed once, and lends it to one
 holder at a time until one keeps it for good: the chip's root installs the
 USB Serial/JTAG console's parts there for the early writer, the fatal note
-and the console's driver. Its state (`EMPTY`, `INSTALLING`, `FREE`, `LENT`,
+and the console's driver, and an interrupt handler's part or state lies in one:
+the context that sets the handler up installs it, and each call of the handler
+borrows it. A call that finds it lent is refused without waiting, so the cell is
+no lock and a nested call cannot alias. Its state (`EMPTY`, `INSTALLING`, `FREE`, `LENT`,
 `TAKEN`, `SEALED`) admits one reference at a time: `install` writes the
 value before a Release store of `FREE`; `lend`, `take` and `seal` each win
 one Acquire exchange from `FREE` before they reach the value. `lend` creates

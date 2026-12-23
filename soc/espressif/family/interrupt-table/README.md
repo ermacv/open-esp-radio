@@ -264,18 +264,11 @@ a waker; the owner services them explicitly. Raising through the local
 `Host` owner retains immediate local service; `Deferred` waits for a take
 or service. No transferable handle exposes the owner or context proof.
 
-## The handler cell
+## The handler's cell
 
-`HandlerCell` is the place an interrupt handler's part lives in: the
-context that installs it hands one `&'static mut T` to the handler, which
-borrows it one call at a time (`docs/unsafe.md`). The table's own vectors
-hold every bound entry's part in one. Two readers outside the table hold
-their own cell beside a handler they drive:
-
-- the executor's binding (`soc/espressif/family/platform/executor`, `binding.rs`):
-  the comparator bank (`ComparatorWriter`), which the timer interrupt's
-  handler writes through;
-- the S31 runtime's program-counter sampler
-  (`soc/espressif/esp32s31/composition`, `sampler.rs`): the sampler's state,
-  which its TIMG1 handler advances.
+A bound entry's part lies in a static, and its `&'static mut` in a `ClaimCell`
+of `portable/memory/placement`: the router installs it at the bind, and each
+call of the entry's vector borrows it (`docs/unsafe.md`). The executor's
+comparator bank and the program-counter sampler's state lie in such a cell too,
+each beside the handler that writes it.
 
