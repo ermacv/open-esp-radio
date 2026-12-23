@@ -71,6 +71,7 @@ fails it, and so does a stale entry.
 | | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | Runtime panics | The panic lints of the list of all code without its tests, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
+| | `clippy.toml` bans what panics in a library: the core methods of its catalogue, and `embassy_futures::join`, whose `take_output` does | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Mutation testing of a pull request's sans-IO diff: CI's `mutants` job (`tools/README.md`, "Mutation testing"); a missed mutant is answered in the next pull request of that code | report |

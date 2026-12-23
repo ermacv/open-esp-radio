@@ -30,6 +30,13 @@ disallowed-methods = [
     # Typed register blocks are claimed once, by the chip PAC's root from
     # the single reset root (docs/unsafe.md, Generated access).
     { path = "oer_portable_machine_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },
+    # The joins of `embassy_futures` take each output by `take_output`, which
+    # panics in its source: an image with a network had three panic sites of it.
+    { path = "embassy_futures::join::join", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join3", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join4", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join5", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join_array", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
     # The catalogue of methods that panic or read past a bound: what a
     # sans-IO crate never calls, and every product crate with it. The
     "slice::split_at",
