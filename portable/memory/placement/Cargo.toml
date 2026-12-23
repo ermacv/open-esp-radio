@@ -10,10 +10,6 @@ description = "Where a value lies and who may enter it there: statics the boot z
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["const_zeroed", "derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 
-[features]
-default = []
-test-support = []
-
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 

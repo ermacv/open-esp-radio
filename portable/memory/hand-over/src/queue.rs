@@ -66,7 +66,7 @@ pub enum AffineSpscTryReceiveError {
 /// ```
 ///
 /// `W` is what the two cursors lie in ([`Word`]): an atomic word for ends that
-/// preempt each other, or a cell for two tasks of one executor.
+/// preempt each other, or a cell for two that are in one context.
 pub struct AffineSpscQueue<T, const DEPTH: usize, W: Word = AtomicUsize> {
     values: [UnsafeCell<MaybeUninit<T>>; DEPTH],
     producer: W,

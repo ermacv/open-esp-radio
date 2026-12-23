@@ -39,7 +39,9 @@
 //! there.
 
 mod binding;
+mod cell;
 pub use binding::{FromHandler, FromOwnTask, FromPeerHart, FromTask, Raisers, executor_context};
+pub use cell::{AccessRefused, Raiser, SignalCore, SignalList};
 
 use core::{
     marker::PhantomData,
@@ -47,10 +49,8 @@ use core::{
 };
 
 use oer_portable_machine_mmio::SourceNumber;
-use oer_portable_memory_placement::{
-    Entered, ExecutionContext,
-    signal::{SignalCore, SignalList},
-};
+
+use crate::{Entered, ExecutionContext};
 
 /// The interrupt-mode executor a signal belongs to.
 ///
@@ -371,14 +371,14 @@ pub fn service<E: SignalExecutor>() {
 pub mod host {
     extern crate std;
     use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor, SourceNumber};
+    use crate::signal::{Raiser, SignalList};
     use core::{cell::Cell, task::Context};
-    use oer_portable_memory_placement::signal::{Raiser, SignalList};
     use std::{boxed::Box, task::Waker, vec::Vec};
 
     std::thread_local! {
-        static HOST_LIST: &'static SignalList<HostTask, oer_portable_memory_placement::HostContext> = Box::leak(Box::new(SignalList::new()));
-        static DEFERRED_LIST: &'static SignalList<HostTask, oer_portable_memory_placement::HostContext> = Box::leak(Box::new(SignalList::new()));
-        static FOREIGN_LIST: &'static SignalList<HostTask, oer_portable_memory_placement::Never> = Box::leak(Box::new(SignalList::new()));
+        static HOST_LIST: &'static SignalList<HostTask, crate::HostContext> = Box::leak(Box::new(SignalList::new()));
+        static DEFERRED_LIST: &'static SignalList<HostTask, crate::HostContext> = Box::leak(Box::new(SignalList::new()));
+        static FOREIGN_LIST: &'static SignalList<HostTask, crate::Never> = Box::leak(Box::new(SignalList::new()));
         static TASKS: Cell<Vec<&'static Waker>> = const { Cell::new(Vec::new()) };
     }
 
@@ -433,7 +433,7 @@ pub mod host {
     pub enum Foreign {}
 
     impl SignalExecutor for Host {
-        type Context = oer_portable_memory_placement::HostContext;
+        type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
@@ -455,7 +455,7 @@ pub mod host {
     }
 
     impl SignalExecutor for Deferred {
-        type Context = oer_portable_memory_placement::HostContext;
+        type Context = crate::HostContext;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
@@ -475,7 +475,7 @@ pub mod host {
     }
 
     impl SignalExecutor for Foreign {
-        type Context = oer_portable_memory_placement::Never;
+        type Context = crate::Never;
         type Task = HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(6);
         const INTERRUPT_MODE: bool = false;

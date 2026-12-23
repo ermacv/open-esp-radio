@@ -1,9 +1,10 @@
-//! The queue between two tasks of one executor: neither preempts the other, so
-//! its words are cells and its wakes a waker in a cell. Nothing of it is
-//! atomic, and an end that would leave the executor does not build:
+//! The queue whose two ends are in one context: neither preempts the other, as
+//! two tasks of one executor, so its words are cells and its wakes a waker in a
+//! cell. Nothing of it is atomic, and an end that would leave the context does
+//! not build:
 //!
 //! ```compile_fail,E0277
-//! use oer_portable_memory_hand_over::one_executor::Queue;
+//! use oer_portable_memory_hand_over::one_context::Queue;
 //! fn carried(_: impl Send) {}
 //! let mut queue = Queue::<u8, 1>::empty();
 //! let (sender, _receiver) = queue.split();
@@ -24,7 +25,7 @@
 //! any other: a claim of it needs `Send`, and this has it.
 //!
 //! ```
-//! use oer_portable_memory_hand_over::one_executor::Queue;
+//! use oer_portable_memory_hand_over::one_context::Queue;
 //! fn carried(_: impl Send) {}
 //! carried(Queue::<u8, 1>::empty());
 //! ```
@@ -38,7 +39,7 @@ use crate::waking::{
     WakingSpscSender,
 };
 
-/// A [`WakingSpscQueue`] whose ends are two tasks of one executor, or one task.
+/// A [`WakingSpscQueue`] whose ends are in one context, or one task's.
 pub type Queue<T, const DEPTH: usize> =
     WakingSpscQueue<T, DEPTH, TaskWaker, TaskWaker, Cell<usize>>;
 /// Its sender.
@@ -51,8 +52,8 @@ pub type Receiver<'a, T, const DEPTH: usize> =
 pub type SendPermit<'a, T, const DEPTH: usize> =
     WakingSpscSendPermit<'a, T, DEPTH, TaskWaker, Cell<usize>>;
 
-/// The waker of the one task that waits, registered and woken by tasks of its
-/// own executor.
+/// The waker of the one task that waits, registered and woken in its own
+/// context.
 pub struct TaskWaker {
     waker: Cell<Option<Waker>>,
 }

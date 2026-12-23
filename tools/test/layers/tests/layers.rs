@@ -7075,6 +7075,10 @@ const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Count::on", "predicate: the switchable diagnostics are on"),
+    (
+        "ContextProof::is_current",
+        "predicate: the proof's context runs now; `Entered` is the proof itself",
+    ),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
         "Diagnostics::on",
@@ -7084,6 +7088,10 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("EndpointRegisters::has_data", SAMPLED_BIT),
     ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
+    (
+        "ExecutionContext::running",
+        "predicate: the context runs now; `Entered::enter` answers with the proof",
+    ),
     (
         "MacColdHandshakeHardware::sample_cold_handshake_ready",
         SAMPLED_BIT,
@@ -8286,7 +8294,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "portable/memory/placement/src/context_cell.rs::_borrow",
+        "soc/espressif/family/interrupt-table/src/context_cell.rs::_borrow",
         1,
         "correct: a guard held to the end of its scope: it clears the borrow flag",
     ),
@@ -11077,7 +11085,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the cell lends or moves its value under one winning exchange",
     ),
     (
-        "portable/memory/placement/src/context_cell.rs",
+        "soc/espressif/family/interrupt-table/src/context_cell.rs",
         "unsafe_code",
         3,
         "the owner proves serialization of each cell / the private proof confines access to one context / the proof and borrow flag admit one reference",
@@ -11089,7 +11097,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the caller promises a placed address / the caller promises a placed layout",
     ),
     (
-        "portable/memory/placement/src/execution_context.rs",
+        "soc/espressif/family/interrupt-table/src/execution_context.rs",
         "unsafe_code",
         4,
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",

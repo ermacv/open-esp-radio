@@ -1,10 +1,10 @@
 use crate::SoftwareInterrupt;
 use core::{marker::PhantomData, task::Context};
-use oer_portable_memory_placement::signal::SignalList;
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
+use oer_soc_espressif_family_interrupt_table::signal::SignalList;
 
 use crate::{Failure, Fault};
-use oer_portable_memory_placement::ExecutionContext;
+use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, Here, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},

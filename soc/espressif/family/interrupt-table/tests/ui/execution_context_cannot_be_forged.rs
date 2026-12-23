@@ -1,4 +1,4 @@
-use oer_portable_memory_placement::{Entered, Never};
+use oer_soc_espressif_family_interrupt_table::{Entered, Never};
 
 #[cfg(not(ui_reject))]
 pub fn proof() -> Option<Entered<Never>> {

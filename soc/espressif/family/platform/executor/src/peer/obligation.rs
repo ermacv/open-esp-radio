@@ -31,9 +31,11 @@ use core::{
     task::Context,
 };
 
-use oer_portable_memory_placement::{ContextCell, Entered};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_family_interrupt_table::signal::{ContextToken, SignalExecutor};
+use oer_soc_espressif_family_interrupt_table::{
+    ContextCell, Entered,
+    signal::{ContextToken, SignalExecutor},
+};
 
 use crate::deadline_cell::DeadlineCell;
 
