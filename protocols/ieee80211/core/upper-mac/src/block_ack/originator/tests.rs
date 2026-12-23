@@ -80,34 +80,27 @@ fn the_policy_s_tids_share_one_token_sequence_and_route_responses() {
     assert_eq!(originator.alarm(WmmUserPriority::UP7), Some(tid7.alarm));
     assert_eq!(
         originator.on_response_action(response(tid7.dialog_token.value(), 7, 0, 16)),
-        Ok(TxBlockAckResponseDisposition::Matched(
-            TxBlockAckOriginatorResponse {
+        TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
+            tid: WmmUserPriority::UP7,
+            response: TxBlockAckResponse::Operational(OperationalTxBlockAck {
                 tid: WmmUserPriority::UP7,
-                response: TxBlockAckResponse::Operational(OperationalTxBlockAck {
-                    tid: WmmUserPriority::UP7,
-                    window:
-                        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<16>(
-                        ),
-                    timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(7),
-                    starting_sequence: sequence(0x200),
-                    amsdu: false,
-                }),
-            }
-        ))
+                window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<
+                    16,
+                >(),
+                timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(7),
+                starting_sequence: sequence(0x200),
+                amsdu: false,
+            }),
+        })
     );
     assert_eq!(originator.alarm(WmmUserPriority::UP7), None);
     // TID 0 may carry A-MSDUs, as the configuration allows.
     assert!(matches!(
         originator.on_response_action(response(tid0.dialog_token.value(), 0, 0, 16)),
-        Ok(TxBlockAckResponseDisposition::Matched(
-            TxBlockAckOriginatorResponse {
-                response: TxBlockAckResponse::Operational(OperationalTxBlockAck {
-                    amsdu: true,
-                    ..
-                }),
-                ..
-            }
-        ))
+        TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
+            response: TxBlockAckResponse::Operational(OperationalTxBlockAck { amsdu: true, .. }),
+            ..
+        })
     ));
     assert_eq!(
         originator.expire_next(Instant::from_micros(100_000)),
@@ -163,12 +156,10 @@ fn an_unowned_tid_and_a_stale_token_change_nothing() {
             DialogToken::new(42)
         ))
     );
-    for ended in [
+    assert_eq!(
         originator.stop(WmmUserPriority::UP3),
-        originator.close(WmmUserPriority::UP3),
-    ] {
-        assert_eq!(ended, TxBlockAckEnded::NotOwned);
-    }
+        TxBlockAckEnded::NotOwned
+    );
 }
 
 #[test]
@@ -205,14 +196,12 @@ fn attempts_requeue_until_the_peer_answers_or_they_run_out() {
         .unwrap();
     assert_eq!(
         originator.on_response_action(response(tid7.dialog_token.value(), 7, 37, 0)),
-        Ok(TxBlockAckResponseDisposition::Matched(
-            TxBlockAckOriginatorResponse {
-                tid: WmmUserPriority::UP7,
-                response: TxBlockAckResponse::Rejected(
-                    oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED
-                ),
-            }
-        ))
+        TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse {
+            tid: WmmUserPriority::UP7,
+            response: TxBlockAckResponse::Rejected(
+                oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED
+            ),
+        })
     );
     assert!(!originator.has_pending());
 
@@ -371,8 +360,7 @@ fn active_originator(start: u16) -> TxBlockAckOriginator<TX_BLOCK_ACK_MAX_TIDS> 
     let request = core
         .begin(WmmUserPriority::UP0, sequence(start), Instant::EPOCH)
         .unwrap();
-    core.on_response_action(response(request.dialog_token.value(), 0, 0, 32))
-        .unwrap();
+    core.on_response_action(response(request.dialog_token.value(), 0, 0, 32));
     core
 }
 
@@ -726,9 +714,7 @@ fn queue_offers_one_idle_tid_and_never_a_live_one() {
         Err(TxNotQueued::Negotiating),
         "its request is out"
     );
-    originator
-        .on_response_action(response(request.dialog_token.value(), 7, 0, 32))
-        .unwrap();
+    originator.on_response_action(response(request.dialog_token.value(), 7, 0, 32));
     let agreement = originator.operational(WmmUserPriority::UP7).unwrap();
     assert_eq!(
         originator.queue(WmmUserPriority::UP7, RETRY),
@@ -745,29 +731,31 @@ fn queue_offers_one_idle_tid_and_never_a_live_one() {
     );
 }
 
-/// A TID that is closed says what ended with it, once, and is offered no
-/// more.
+/// A response that grants what cannot be used ends the negotiation it names
+/// and closes that TID, and no other: a window past the one asked for,
+/// another TID's.
 #[test]
-fn a_closed_tid_says_what_ended_and_is_not_queued() {
-    let mut originator = originator(32, &[]);
-    let (tid, at) = (WmmUserPriority::UP7, Instant::from_micros(0));
-    let request = originator.begin(tid, sequence(9), at).unwrap();
-    originator
-        .on_response_action(response(request.dialog_token.value(), 7, 0, 32))
-        .unwrap();
-    let agreement = originator.operational(tid).unwrap();
-    assert_eq!(originator.close(tid), TxBlockAckEnded::Agreement(agreement));
-    assert_eq!(originator.operational(tid), None);
-    assert_eq!(originator.close(tid), TxBlockAckEnded::Nothing);
-    assert_eq!(originator.queue(tid, RETRY), Err(TxNotQueued::Closed));
-    originator
-        .begin(WmmUserPriority::UP5, sequence(1), at)
-        .unwrap();
-    assert_eq!(
-        originator.close(WmmUserPriority::UP5),
-        TxBlockAckEnded::Negotiation
-    );
-    assert_eq!(originator.earliest_alarm_deadline(), None);
+fn an_unusable_response_ends_its_negotiation_and_closes_the_tid() {
+    let tid = WmmUserPriority::UP7;
+    let at = Instant::from_micros(0);
+    for unusable in [
+        |token| response(token, 7, 0, 64),
+        |token| response(token, 5, 0, 32),
+    ] {
+        let mut originator = originator(32, &[]);
+        let request = originator.begin(tid, sequence(9), at).unwrap();
+        let other = WmmUserPriority::UP0;
+        originator.begin(other, sequence(1), at).unwrap();
+        let answer = originator.on_response_action(unusable(request.dialog_token.value()));
+        assert!(
+            matches!(answer, TxBlockAckResponseDisposition::Unusable { tid: of, .. } if of == tid),
+            "{answer:?}"
+        );
+        assert_eq!(originator.operational(tid), None);
+        assert_eq!(originator.stop(tid), TxBlockAckEnded::Nothing);
+        assert_eq!(originator.queue(tid, RETRY), Err(TxNotQueued::Closed));
+        assert_eq!(originator.stop(other), TxBlockAckEnded::Negotiation);
+    }
 }
 
 #[test]
@@ -779,9 +767,7 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     let request = originator
         .begin(WmmUserPriority::UP0, sequence(1), at)
         .unwrap();
-    originator
-        .on_response_action(response(request.dialog_token.value(), 0, 37, 32))
-        .unwrap();
+    originator.on_response_action(response(request.dialog_token.value(), 0, 37, 32));
     assert!(originator.is_closed(WmmUserPriority::UP0));
     assert_eq!(
         originator.queue(WmmUserPriority::UP0, RETRY),
@@ -806,14 +792,6 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
         Err(TxNotQueued::Closed)
     );
 
-    assert_eq!(
-        originator.close(WmmUserPriority::UP7),
-        TxBlockAckEnded::Nothing
-    );
-    assert_eq!(
-        originator.queue(WmmUserPriority::UP7, RETRY),
-        Err(TxNotQueued::Closed)
-    );
     originator.stop_all();
     for tid in [WmmUserPriority::UP0, WmmUserPriority::UP5] {
         assert_eq!(originator.queue(tid, RETRY), Ok(()));

@@ -17,9 +17,14 @@ Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, `ReturnLane`, 
 `ConnectionStorage`) is made where it stays, by its `place`. It will hold ends of its
 own lanes, which never leave their executor, so it is no value to move into a
 static: its place is a `ZeroedStatic<MaybeUninit<_>>`, which asks nothing of its type and
-leaves nothing in the flash, or the frame of the task that has it. Its type names the
-network's brand, and `with_local_network` gives a brand that no static can name: under
-that brand its place is a frame.
+leaves nothing in the flash. Its type names the network's brand, and an image's is
+one a static can name (`ImageNetwork`, the core's README).
+
+`Service::place` makes a service in such a place too, from the parts of an `Opening`, so
+that its state is built nowhere else: an image's, whose task runs it for good. It is made
+in the boot, before any task, and its reference is given to its task once; the types
+refuse to take it to another executor. Who will retire a service makes it by value
+(`new`, `with_streams`, `with_producer`), since `retire` takes it so.
 
 `run` only drives the service, which keeps every owner, so cancelling it loses
 nothing: `run` may start again, or the owner calls `retire`. Dropping a `Service`

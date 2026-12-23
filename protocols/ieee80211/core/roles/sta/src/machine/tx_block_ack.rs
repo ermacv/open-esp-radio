@@ -385,24 +385,21 @@ impl StaTxBlockAck {
 
     fn take_action(&mut self, action: BlockAckAction, now: Instant) -> bool {
         match action {
-            BlockAckAction::AddbaResponse { parameters, .. } => {
-                let tid = parameters.tid();
+            BlockAckAction::AddbaResponse { .. } => {
                 match self.originator.on_response_action(action) {
-                    Ok(TxBlockAckResponseDisposition::Matched(matched)) => {
+                    TxBlockAckResponseDisposition::Matched(matched) => {
                         if let TxBlockAckResponse::Operational(agreement) = matched.response {
                             // The agreement is idle from its start.
                             *agreement.tid.select_mut(&mut self.traffic) = Some(now);
                         }
                     }
                     // A token that owns no live negotiation is stale.
-                    Ok(TxBlockAckResponseDisposition::StaleDialogToken(_)) => {}
-                    Err(TxBlockAckOriginatorError::Session { tid: session, .. }) => {
-                        self.refuse(session);
-                    }
-                    Err(_) => {
-                        if let Some(tid) = tid.user_priority() {
-                            self.refuse(tid);
-                        }
+                    TxBlockAckResponseDisposition::StaleDialogToken(_)
+                    | TxBlockAckResponseDisposition::NotAResponse => {}
+                    // The access point may keep an agreement the station does
+                    // not.
+                    TxBlockAckResponseDisposition::Unusable { tid, .. } => {
+                        self.delba |= bit(tid);
                     }
                 }
                 true
@@ -440,17 +437,6 @@ impl StaTxBlockAck {
         self.originator.operational(tid)?;
         let last = (*tid.select(&self.traffic))?;
         Some(last.saturating_add(self.inactivity))
-    }
-
-    /// End and close `tid` after a response the station cannot accept.
-    fn refuse(&mut self, tid: WmmUserPriority) {
-        match self.originator.close(tid) {
-            // The access point may keep an agreement the station does not.
-            TxBlockAckEnded::Nothing
-            | TxBlockAckEnded::Negotiation
-            | TxBlockAckEnded::Agreement(_) => self.delba |= bit(tid),
-            TxBlockAckEnded::NotOwned => {}
-        }
     }
 }
 

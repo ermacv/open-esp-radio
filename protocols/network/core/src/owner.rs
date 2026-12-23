@@ -122,7 +122,7 @@ pub enum Unsent<R> {
     Stale,
     /// The port refused; the work stays ready.
     Port(R),
-    /// The port refused this frame for good ([`FramePort::is_final`]), so its
+    /// The port refused this frame for good ([`WorkLeft::Ends`]), so its
     /// work ended: a datagram's outcome is
     /// [`Outcome::Rejected`](crate::Outcome::Rejected).
     Rejected(R),
@@ -149,7 +149,7 @@ pub enum Unsent<R> {
     /// Every later `transmit` answers this too, for ARP as well, until the
     /// owner retires the core and takes the port back.
     PortContract,
-    /// The port failed after the fill ([`FramePort::is_fault`]): the frame
+    /// The port failed after the fill ([`WorkLeft::EndsWithPort`]): the frame
     /// did not go, so the work ended [`Outcome::Rejected`](crate::Outcome::Rejected),
     /// and it is not tried again. Every later `transmit` answers
     /// [`Self::PortContract`] until the owner retires the core and takes the
@@ -198,7 +198,7 @@ pub struct NetworkOwner<
 pub enum Broken {
     /// Its answer contradicted its fill.
     Contract,
-    /// It failed after a fill ([`FramePort::is_fault`]).
+    /// It failed after a fill ([`WorkLeft::EndsWithPort`]).
     Fault,
 }
 

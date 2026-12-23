@@ -1,7 +1,6 @@
 //! The service's side of its seats: it hears them, gives them what the core
 //! has for them, and ends with them.
 
-use core::array::from_fn;
 use core::mem::{MaybeUninit, replace};
 use core::pin::pin;
 use core::task::{Context, Poll};
@@ -18,7 +17,7 @@ use oer_protocols_network_core::{
 use super::lanes::{
     Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, split, up_lane,
 };
-use super::plan::{Plan, Share, Waiting, largest};
+use super::plan::{Kept, Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
 use crate::boundary::put;
 
@@ -281,7 +280,8 @@ pub struct SeatStorage<
     const DOWN: usize,
     const READ: usize,
 > {
-    lanes: [StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
+    /// Each made where it lies, when the service takes them.
+    lanes: [MaybeUninit<StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>>; SEATS],
     places: [SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
     listeners: [Option<Listener<B>>; SEATS],
 }
@@ -298,9 +298,9 @@ impl<
     /// Made in `place`, where it stays: no service has it yet.
     pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
         place.write(Self {
-            lanes: from_fn(|_| StreamLanes::empty()),
-            places: from_fn(|_| SeatPlace::Empty),
-            listeners: from_fn(|_| None),
+            lanes: [const { MaybeUninit::uninit() }; SEATS],
+            places: [const { SeatPlace::Empty }; SEATS],
+            listeners: [const { None }; SEATS],
         })
     }
 }
@@ -571,9 +571,12 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
 impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
     Seats<'a, 'm, B, SIZE, UP, DOWN, READ>
 {
-    /// The ends of `storage`, each with its share of plan `W`, and the seats
-    /// for the applications.
-    pub(crate) fn new<W: Plan<SEATS>, const SEATS: usize>(
+    /// The ends of `storage`, each with its share of plan `W`, whose blocks
+    /// `kept` proves the pool keeps, and the seats for the applications. That the
+    /// plan is within the lanes is known when this compiles, as that it is
+    /// within the table was before ([`Kept::of`]).
+    pub fn open<W: Plan<SEATS>, const SEATS: usize>(
+        kept: Kept<B, W, SEATS>,
         storage: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
     ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
         const {
@@ -585,6 +588,8 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
                 panic!("a lane has a slot for all that can enter it");
             }
         };
+        // The proof is used up: the blocks it kept are these seats'.
+        let Kept { .. } = kept;
         let SeatStorage {
             lanes,
             places,
@@ -592,7 +597,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         } = storage;
         let mut shares = places.iter_mut().zip(W::SEATS);
         let seats = lanes.each_mut().map(|lanes| {
-            let (seat, ears, mouth) = split(lanes);
+            let (seat, ears, mouth) = split(lanes.write(StreamLanes::empty()));
             // As many places and shares as there are lanes.
             if let Some((place, share)) = shares.next() {
                 *place = SeatPlace::Here(SeatEnd {

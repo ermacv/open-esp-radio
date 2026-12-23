@@ -2,6 +2,7 @@
 //! whose every segment the test says.
 
 mod ends;
+mod image;
 mod memory;
 mod peer;
 mod waits;

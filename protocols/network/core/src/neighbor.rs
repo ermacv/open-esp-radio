@@ -514,6 +514,27 @@ mod tests {
         Instant::from_micros(seconds * 1_000_000)
     }
 
+    /// An expired neighbor is asked for in the entry it had: the others stay
+    /// as they are.
+    #[test]
+    fn an_expired_neighbor_is_asked_for_in_its_own_entry() {
+        let (peer, other) = (Ipv4Address::new(PEER), Ipv4Address::new([192, 0, 2, 3]));
+        let mut table = Neighbors::<2>::new();
+        for (address, hardware) in [(peer, FIRST), (other, MOVED)] {
+            let learned = table.learn(at(0), address, Eui48::new(hardware), ArpTarget::Us);
+            assert_eq!(learned, Learned::Neighbor);
+        }
+        // The first is heard again, so the second expires alone.
+        table.learn(at(30), peer, Eui48::new(FIRST), ArpTarget::Us);
+        let now = at(60);
+        let mut expired = table.expired(now).into_iter().flatten();
+        let entry = expired.next().unwrap();
+        assert_eq!((entry.address, expired.next()), (other, None));
+        table.reask(now, entry, crate::serial::Serials::new().next());
+        assert_eq!(table.look(now, peer, |_| true), Look::Known);
+        assert_eq!(table.look(now, other, |_| true), Look::Asking);
+    }
+
     /// A finding taken at a count of 0, then the count driven to its end
     /// and the peer moved: with a wrapping count the move would bring it
     /// back to 0 and the old finding would hold for the old station. It
