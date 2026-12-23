@@ -1,11 +1,14 @@
 //! Renders the synthetic chip of `oer-build-registers-model`
 //! (`synthetic`) in every variant the tests compile and run, and the hart
-//! geometry of one and three harts, into `OUT_DIR/<variant>.rs`. Nothing
-//! rendered is committed.
-use std::path::PathBuf;
+//! geometry of one and three harts, into `OUT_DIR/<variant>.rs`, and a
+//! synthetic unit with memory layouts of its own into `unit_layouts.rs`.
+//! Nothing rendered is committed.
+use std::path::{Path, PathBuf};
 
 use oer_build_chip_render::hart_geometry;
 use oer_build_registers_model::synthetic;
+use oer_build_registers_shape::unit::Unit;
+use oer_os_files::Memory;
 
 /// An edit `(path, from, to)` of the synthetic chip.
 type Edit = (&'static str, String, String);
@@ -16,6 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let rust = synthetic::render(&edits).map_err(|error| format!("{name}: {error}"))?;
         std::fs::write(out.join(format!("{name}.rs")), rust)?;
     }
+    std::fs::write(out.join("unit_layouts.rs"), unit_with_layouts()?)?;
     for (harts, more) in [(1_u32, 2_u32), (3, 4)] {
         let rust = hart_geometry(harts, 0)?;
         let declared = format!("HARTS: usize = {harts}");
@@ -28,6 +32,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::write(out.join(format!("harts_{harts}_mismatched.rs")), mismatched)?;
     }
     Ok(())
+}
+
+/// A unit whose registers hold a word and a byte range of its own layouts.
+fn unit_with_layouts() -> Result<String, Box<dyn std::error::Error>> {
+    let fs = Memory::new();
+    let directory = Path::new("/ip/vendor/pulse");
+    let sources = "[[sources]]\nid = \"SRC_HEADER\"\ndescription = \"A manual.\"\n";
+    for (file, text) in [
+        ("type.toml", UNIT_TYPE),
+        ("unit.toml", UNIT_DIVISION),
+        ("sources.toml", sources),
+        ("layouts/pair.toml", PAIR),
+        ("layouts/record.toml", RECORD),
+    ] {
+        fs.put(&directory.join("facts").join(file), text.as_bytes())?;
+    }
+    Ok(Unit::load(&fs, directory)?.render()?)
 }
 
 /// Every variant by its name: the synthetic chip with its edits.
@@ -645,4 +666,81 @@ naming = "descriptive"
 [layout.array]
 element = "PAIR"
 count = 4
+"#;
+
+const UNIT_TYPE: &str = r#"schema = 3
+
+[type]
+name = "PULSE"
+description = "A synthetic pulse counter."
+sources = ["SRC_HEADER"]
+
+[review]
+sources = ["SRC_HEADER"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[registers]]
+name = "RECORD"
+offset = 0x0
+
+[[registers.fields]]
+name = "VALUE"
+bits = "31:0"
+class = "plain"
+carries = ["PULSE_RECORD.CONTROL"]
+
+[[registers]]
+name = "TAG"
+offset = 0x4
+
+[[registers.fields]]
+name = "BEFORE"
+bits = "7:0"
+class = "plain"
+
+[[registers.fields]]
+name = "LOW"
+bits = "15:8"
+class = "plain"
+carries = ["PAIR.LOW"]
+"#;
+
+const UNIT_DIVISION: &str = r#"[inputs]
+sources = ["SRC_HEADER"]
+
+[[divisions]]
+name = "Driver"
+description = "The record's words."
+registers = ["RECORD", "TAG"]
+sources = ["SRC_HEADER"]
+"#;
+
+const RECORD: &str = r#"schema = 1
+
+[layout]
+name = "PULSE_RECORD"
+description = "What the counter leaves of a pulse."
+size = 4
+align = 4
+
+[layout.review]
+sources = ["SRC_HEADER"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[layout.words]]
+name = "CONTROL"
+offset = 0
+access = "shared"
+
+[[layout.words.fields]]
+name = "COUNT"
+bits = "19:12"
+writer = "cpu"
+description = "The count."
 "#;

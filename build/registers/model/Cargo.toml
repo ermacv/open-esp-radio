@@ -13,7 +13,6 @@ description = "The register model of a chip: block types, the chip root, layouts
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-build-registers-evidence = { path = "../evidence" }
 # The shape bound to no chip: byte registers, their render, a device's type.
 oer-build-registers-shape = { path = "../shape" }
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
@@ -32,6 +31,7 @@ syn = { workspace = true, features = ["full"] }
 test-support = ["oer-os-files/test-support"]
 
 [dev-dependencies]
+oer-build-registers-evidence = { path = "../evidence" }
 oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]

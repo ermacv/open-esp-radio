@@ -38,7 +38,7 @@
 use std::{collections::BTreeMap, fmt::Write as _};
 
 use oer_build_registers_shape::{
-    Error,
+    Error, layouts,
     mmio::{
         Space, VendorNarrowing,
         render::{Region, TypePlan, clean, render_chip_definitions, render_type},
@@ -118,7 +118,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
             base: region.base,
         })
         .collect::<Vec<_>>();
-    let ranges = crate::layouts::carried(model.layouts());
+    let ranges = layouts::carried(model.layouts(), "super::super::layouts");
     let mut plans = BTreeMap::new();
     for (name, block) in model.types() {
         // A unit's type is its own crate's.
@@ -211,7 +211,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
             )
         })
         .collect();
-    let layouts = crate::layouts::render(model.layouts(), &regions)
+    let layouts = layouts::render(model.layouts(), &regions)
         .map_err(|error| Error::new("layouts", error.to_string()))?;
     unique::check(&output)?;
     unique::check(&layouts)?;

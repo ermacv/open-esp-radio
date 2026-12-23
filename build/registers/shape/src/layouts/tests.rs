@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, path::Path};
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_os_files::Memory;
 
-use crate::{LayoutKind, MemoryLayout};
+use super::{LayoutKind, MemoryLayout};
 
 /// A reviewed two-word node: a control word with a flag, an opaque bit and
 /// a length, and a link to the next node.
@@ -190,7 +190,7 @@ impl Loaded {
 }
 
 /// Load the layouts `files` (name, text) from their own directory.
-fn load(files: &[(&str, &str)]) -> crate::Result<Loaded> {
+fn load(files: &[(&str, &str)]) -> super::Result<Loaded> {
     let fs = Memory::new();
     let directory = Path::new("/registers");
     for (name, text) in files {
@@ -201,7 +201,7 @@ fn load(files: &[(&str, &str)]) -> crate::Result<Loaded> {
         .iter()
         .map(|(name, _)| format!("layouts/{name}"))
         .collect::<Vec<_>>();
-    let layouts = super::parse_layouts(&fs, directory, &names, &mut BTreeMap::new())?;
+    let layouts = super::parse_layouts(&fs, directory, &names)?;
     super::validate_layout_set(&layouts)?;
     Ok(Loaded(layouts))
 }
@@ -268,37 +268,12 @@ fn a_positional_review_keeps_a_field_opaque_without_claiming_its_meaning() {
 }
 
 #[test]
-fn the_parsed_layout_files_are_listed_as_inputs() {
-    // The layouts' directory is a link: an input is listed by its
-    // canonical path, with the text read.
+fn a_layout_file_that_is_not_there_is_an_error() {
     let fs = Memory::new();
-    let directory = Path::new("/registers");
-    fs.put(&directory.join("shared/node.toml"), NODE.as_bytes())
-        .unwrap();
-    fs.create_symlink(Path::new("shared"), &directory.join("layouts"))
-        .unwrap();
-    let mut inputs = BTreeMap::new();
-    super::parse_layouts(
-        &fs,
-        directory,
-        &["layouts/node.toml".to_owned()],
-        &mut inputs,
-    )
-    .unwrap();
-    assert_eq!(
-        inputs,
-        BTreeMap::from([(directory.join("shared/node.toml"), NODE.to_owned())])
-    );
-    // A file that cannot be read is an error.
-    assert!(
-        super::parse_layouts(
-            &fs,
-            directory,
-            &["layouts/missing.toml".to_owned()],
-            &mut inputs
-        )
-        .is_err()
-    );
+    let missing = ["layouts/missing.toml".to_owned()];
+    let error = super::parse_layouts(&fs, Path::new("/registers"), &missing)
+        .expect_err("the file is missing");
+    assert_eq!(error.entity, "/registers/layouts/missing.toml");
 }
 
 #[test]
