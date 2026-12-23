@@ -1,4 +1,12 @@
-//! Grep gate for the notification audit in docs/execution-wakes.md.
+//! Where production code names an ordinary waker's cell. Its type does not say who
+//! may interrupt whom, so each file is listed with its mentions, and a new one is
+//! looked at: an end that may interrupt the one that tells it takes no such cell
+//! (`QueueNotify` of `portable/memory/hand-over`).
+//!
+//! It counts words in the chip's roots and `hil/`, tests aside. It does not see a
+//! cell that a default type parameter names (a `WakingSpscQueue`, an `Exchange` or a
+//! `Line` without its notifies), an alias, a task moved to another level, or a crate
+//! from outside.
 use std::{collections::BTreeMap, path::Path};
 
 fn visit(directory: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Result<()> {
@@ -62,10 +70,12 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
             })
         })
         .collect::<BTreeMap<_, _>>();
-    // Each exception has a direction and a reason in the audit. Counting uses
+    // The link (`link.rs`), the pair's hand-over (`radio.rs`) and the network image's
+    // channel say who tells whom; the other files name the type alone. Counting uses
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("hil/images/network/src/channel.rs", 2),
+        ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (
@@ -85,6 +95,6 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     .collect::<BTreeMap<_, _>>();
     assert_eq!(
         actual, expected,
-        "review raw waker additions against docs/execution-wakes.md"
+        "look at the cell: an end that may interrupt the one that tells it takes none"
     );
 }

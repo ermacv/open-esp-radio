@@ -19,8 +19,7 @@
 //!
 //! The ends wake through their notifies: `N` the answering end's (a question
 //! arrived), `M` the asking end's (its answer arrived). [`AtomicWaker`] is the
-//! default; an end woken from a level below its own names a
-//! [`PriorityWaker`](crate::PriorityWaker) instead.
+//! default; which one an end takes says [`QueueNotify`].
 
 use core::future::poll_fn;
 use core::task::{Context, Poll};

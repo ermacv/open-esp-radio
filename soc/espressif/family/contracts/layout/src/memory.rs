@@ -233,8 +233,8 @@ impl Layout {
                 > self.retained.end() as u64 - self.retained_reserved_tail as u64
         {
             LayoutFault::BootStageWord
-        // Per-hart guards belong to chip.toml and are checked by the image
-        // linker; this chip-neutral layout only constrains the placeholder.
+        // Per-hart guards belong to the chip's stack policy (`stack.toml`) and
+        // are checked by the image linker; this chip-neutral layout only constrains the placeholder.
         } else if self.analysis_isr_stack_bytes < 16
             || !self.analysis_isr_stack_bytes.is_multiple_of(16)
         {

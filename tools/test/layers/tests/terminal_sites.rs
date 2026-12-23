@@ -259,6 +259,8 @@ fn terminal_api(name: &str) -> bool {
         "reset_claimed",
         "reset_platform_once",
         "boot_failure",
+        "program_fault",
+        "restart_chip",
         "reset_recording_with",
         "reset_fault",
         "fatal_halt",

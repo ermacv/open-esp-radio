@@ -31,8 +31,8 @@ observed-functions = [
 # The interrupt contract the interrupt-stack check reads: the staged runtime
 # (soc/espressif/family/platform/runtime) installs these vectors and stacks; the
 # symbols are the interrupt table's (soc/espressif/family/interrupt-table) and the staged
-# runtime's (soc/espressif/family/platform/runtime stacks.rs). A chip adds its harts
-# and their guards.
+# runtime's (soc/espressif/family/platform/runtime stacks.rs). A chip adds its harts;
+# their guards are its stack policy's (`stack.toml`).
 [interrupts]
 table-symbol = "__OER_INTERRUPT_TABLE"
 # `oer_soc_espressif_family_interrupt_table::Binding`: source u16 at 0, CPU line u8 at 2, level
@@ -180,7 +180,13 @@ id = "retained_records"
 bounds = ["__runtime_retained_records_start", "__runtime_retained_records_end"]
 at-boot = "kept"
 
-# The boot's stage word, at the chip's fixed address: both images write it.
+# The count of the starts, which the bootstrap writes and the runtime reads, and the
+# boot's stage word, which both write, at the chip's fixed addresses.
+[[sections]]
+image = "runtime"
+id = "start_words"
+at-boot = "kept"
+
 [[sections]]
 image = "runtime"
 id = "boot_stage"
@@ -233,6 +239,11 @@ at-boot = "kept"
 image = "bootstrap"
 id = "flash_tuning_reference"
 bounds = ["__bootstrap_flash_tuning_reference_start", "__bootstrap_flash_tuning_reference_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "start_words"
 at-boot = "kept"
 
 [[sections]]
@@ -438,7 +449,7 @@ reason = "the RISC-V ELF psABI's attributes"
 # a `[[link.requirements]]` row; `align` names the owners' alignments of its
 # address (`vector-table`, `image-segment`, `entry-loop-step`); `inputs`
 # lists its input sections, a list a line, and `{ mark = … }` a symbol
-# among them. `place` is `origin`, `boot-stage-word` (the chip's word) or
+# among them. `place` is `origin`, `boot-stage-word` (the chip's word), `start-words` or
 # `segment-page` (a page of the image segment after its header); otherwise
 # the section follows the latest in its region. A `kept` span's section
 # that no loader loads says `bytes = "reserved"`. `body` names what the
@@ -483,8 +494,19 @@ requires = "retained"
 bytes = "reserved"
 inputs = [[".retained.records", ".retained.records.*"]]
 
-# The boot's stage word, at the chip's fixed address: the bootstrap writes
-# it stage by stage, the runtime after it has entered.
+# The count of the starts, which the bootstrap alone writes, and the boot's stage
+# word, which it writes stage by stage and the runtime after it has entered: both at
+# the chip's fixed addresses.
+[[link.outputs]]
+image = "runtime"
+name = ".retained.start_words"
+span = "start_words"
+region = "retained"
+requires = "retained"
+place = "start-words"
+bytes = "reserved"
+inputs = [[".retained.start_words"]]
+
 [[link.outputs]]
 image = "runtime"
 name = ".retained.boot_stage"
@@ -761,6 +783,16 @@ requires = "retained"
 place = "origin"
 bytes = "reserved"
 inputs = [[".retained.records", ".retained.records.*"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".retained.start_words"
+span = "start_words"
+region = "retained"
+requires = "retained"
+place = "start-words"
+bytes = "reserved"
+inputs = [[".retained.start_words"]]
 
 [[link.outputs]]
 image = "bootstrap"

@@ -75,8 +75,6 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run radio-pair`'s.
 console = "hil"
-# The PHY engine's poll (`#[hot(1)]`) runs from SRAM.
-hot = 1
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

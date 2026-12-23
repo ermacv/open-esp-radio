@@ -191,7 +191,7 @@ pub fn first_link_stacks(
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Vec<HartStacks>> {
     let policy = "the stack policy's analysis placeholder";
-    let policy_file = "platform/stack.toml";
+    let policy_file = "facts/stack.toml";
     (0..harts)
         .map(|hart| {
             // Without the image's allocation the boot hart takes the

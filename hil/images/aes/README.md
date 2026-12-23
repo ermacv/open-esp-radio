@@ -9,7 +9,7 @@ transmits nothing on air, and runs on hart 0.
 
 | Service | Handler |
 | --- | --- |
-| HIL base module | The [agent](../../agent/README.md); the boot evidence is what the start read before it took the chip over: hart 0's reset cause, the previous boot's panic, and its CPU exception as the post-mortem (`Fault::Exception`) |
+| HIL base module | The [agent](../../agent/README.md); the boot evidence is what the start was told: hart 0's reset cause, how the last start ended, and how many came in a row |
 | [AES](../../services/aes/README.md) | The engine answers the requests in order, each unwrapped to completion in its call (`oer_hil_services_aes::Engine` over `AesEngine`); a request while one waits is refused as `Busy` |
 
 ## Faults

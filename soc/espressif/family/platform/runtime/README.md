@@ -79,7 +79,8 @@ nothing the adoption wrote: it consumes pre-admission authority and returns the 
 with that same hart. [Interrupt-table](../../interrupt-table/README.md) owns
 binding and its `Bound`/`Silent` event authority.
 
-Stage-two code, ordinary data and task stacks use PSRAM. Interrupt entries,
+Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
+`[memory] stacks` names (the S31's: PSRAM). Interrupt entries,
 hot code, critical state, DMA and interrupt stacks use internal SRAM; image
 checks enforce placement. Each interrupt stack is painted on first install.
 `stacks::current_hart_interrupt_stack_free_bytes` accepts only initialized
@@ -152,10 +153,11 @@ claim and every slot it commits remain held until reset. The same terminal
 may commit supplemental hook observations in separate slots of the same format.
 A losing terminal requests reset without invoking another recorder.
 
-Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 1:
-eight numeric header words (completion, version, payload length, registry class,
-domain, reason, captured hart or an unavailable sentinel, and context), 280
-payload bytes and a checksum, 316 bytes in total. Commit publishes completion last; unsupported versions, oversized payloads and corrupt
+Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 2:
+nine numeric header words (completion, version, payload length, registry class,
+domain, reason, captured hart or an unavailable sentinel, context, and the number of the
+start it was made in), 280
+payload bytes and a checksum, 320 bytes in total. Commit publishes completion last; unsupported versions, oversized payloads and corrupt
 records return typed errors. There is no previous-layout decoder.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
@@ -169,7 +171,34 @@ written report keeps the record for a later boot.
 The HIL console serves the panic and the exception the boot read before its
 report printed and cleared them. Output refusal retains diagnostic bytes. A new boot's
 first terminal may replace an unreported older record. Retention is best effort;
-checksums are not a power-loss or `ResetRtc` retention guarantee.
+checksums are no guarantee over a loss of power.
+
+## How the last start ended
+
+The starts are counted, not their ends, since a watchdog, a brown-out and a lock-up leave
+no word. Each word is checked by itself and has one writer:
+
+| Word | Writer | Where |
+| --- | --- | --- |
+| this start's number, and the stage found | the bootstrap, as its first act | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
+| the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
+| the last start that was well | the runtime (`starts`) | its retained records |
+
+- **The number** goes up by one a start, whatever it ends by. Where memory holds none it
+  begins at one, and the runtime lets go every record: they name starts of a count that is
+  gone.
+- **How many in a row** (`starts::count`) is the distance to the last well start. A
+  program says when it is well (`starts::well`); no library does. A power-on and a
+  program's own restart begin a new row.
+- **How the last one ended** (`last::end`) is one value. A start that ended in the
+  bootstrap is told first, by the stage found: only one whose runtime entered can have
+  left a record. A record tells the end only if it names the start just before this one:
+  an older one, never printed whole, tells nothing, and the end is `Unrecorded`.
+- **What a program ends by itself** (`fatal`): `boot_failure`, a start that refused;
+  `program_fault`, a running program's own fault; `restart_chip`, its own word, which is no
+  failure. The first two are counted.
+
+Every record printed is followed by the number of its start (`fatal start`).
 
 ## What the terminal path guarantees
 
@@ -192,7 +221,8 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
   one with parameters without rendering it.
 - `NOLOAD` prevents an initialization at startup and promises no retention.
   `HW1_S31_RESET_20261026` (the register evidence) observes a probe's record surviving
-  `SYS_SW_RST`; nothing is established for the watchdog's `ResetRtc`, the super watchdog,
+  `SYS_SW_RST`, and `HW_S31_LP_RAM_OUTLIVES_RTC_WATCHDOG_20261223` the count of the starts
+  surviving the watchdog's `ResetRtc`; nothing is established for the super watchdog,
   a brownout or a loss of power. A checksum validates stored words, not their atomicity
   when the power fails.
 

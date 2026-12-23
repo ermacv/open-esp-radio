@@ -18,11 +18,12 @@
 //!
 //! fn start(chip: Chip) -> Result<Infallible, StartFault> {
 //!     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
+//!     let Interrupts { alarm, wake } = irq;
 //!     let timer = chip.system_timer;
-//!     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
+//!     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
 //!     let mut app = pin!(app(time.timer()));
 //!     let lines = chip.software_interrupts;
-//!     hart.run(&time, chip.watchdogs.rtc, lines.line0, irq.wake, lines.irq0, Root::new(app))
+//!     hart.run(&time, chip.watchdogs.rtc, lines.line0, wake, lines.irq0, Root::new(app))
 //! }
 //! ```
 //!
@@ -38,13 +39,14 @@ use oer_soc_espressif_esp32s31_drivers_watchdog::{
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
+        reset_cause::ResetCauses,
         software_interrupt::{FromCpu0, FromCpu0Irq},
         system_timer::{SystimerComparators, SystimerCounter},
         usb_serial_jtag::{early_text, fatal_note},
     },
     system::{
-        cores::{StopError, StopTheWorld},
-        platform::{InterruptController, Port},
+        cores::{Cores, StopError, StopTheWorld},
+        platform::{BOOT_HART, InterruptController, Port},
         root::{Hardware, Root as ChipRoot},
     },
 };
@@ -55,16 +57,21 @@ use oer_soc_espressif_family_platform_executor::{
     task::{PollToken, Thread},
 };
 use oer_soc_espressif_family_platform_runtime::{
-    Adopted, Entered, Handoff, adoption, diagnostics, fatal, panic, trap,
+    Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, starts,
 };
 
 pub use oer_soc_espressif_family_platform_runtime::{
+    last::{End, Reason},
     panic::{PanicDetails, PanicRecord},
     retained_fault::Claim,
     trap::{PreviousException, TrapFrame},
 };
 
-use crate::{Esp32s31, console, exception, secondary::Hart1Failure};
+use crate::{
+    Esp32s31, console, exception,
+    reset_causes::{self, HpcoreResetCause, ResetCause},
+    secondary::Hart1Failure,
+};
 
 /// The program's first right to a place of its own.
 pub type First = oer_soc_espressif_esp32s31_hal::system::root::ProgramRight;
@@ -81,6 +88,8 @@ pub type SystemClock = executor::SystemClock<Esp32s31>;
 pub struct Chip<O = Nothing> {
     entered: Entered<Port>,
     root: ChipRoot,
+    causes: ResetCauses,
+    starts: u32,
     _observes: PhantomData<fn() -> O>,
 }
 
@@ -110,14 +119,58 @@ impl Observe for Controller {
     }
 }
 
-/// How the last boot ended, as its records hold it.
-#[derive(Clone, Copy)]
-pub struct Previous {
-    /// Its panic.
-    pub panic: Option<PanicRecord>,
-    /// Its CPU exception, with what the hook read after the trap where its record is
-    /// of this trap.
-    pub exception: Option<(PreviousException, Option<exception::Observed>)>,
+/// A CPU exception's trap, with what the hook read after it where its record is of this
+/// trap.
+pub type Trapped = (PreviousException, Option<exception::Observed>);
+
+/// How the last start ended, and how many ended so in a row: what a program decides by
+/// what it does with a start that fails, and when to give up the way it goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Last {
+    /// Why each hart left reset.
+    pub causes: ResetCauses,
+    /// How the start before this one ended.
+    pub end: End<Trapped>,
+    /// The starts since the last well one, this one among them: 1 is the first after a
+    /// start that was well ([`Well`]), after a program's own restart or after a power-on.
+    pub starts: u32,
+}
+
+impl Last {
+    /// The last start, for a program that takes its chip by hand. It is asked once,
+    /// before any record is printed.
+    pub fn of(causes: ResetCauses) -> Self {
+        Self {
+            causes,
+            end: end(),
+            starts: count(causes),
+        }
+    }
+
+    /// Why the boot hart left reset.
+    pub const fn cause(&self) -> ResetCause {
+        self.causes.of(BOOT_HART)
+    }
+}
+
+/// How the start before this one ended, with the hook's observations of an exception.
+fn end() -> End<Trapped> {
+    last::end().with(|trap| {
+        // An earlier trap's record may outlive it: only this trap's is given.
+        let seen = exception::peek_previous().filter(|seen| seen.follows(&trap));
+        (trap, seen)
+    })
+}
+
+/// The starts in a row. A power-on begins a new row whatever memory holds.
+fn count(causes: ResetCauses) -> u32 {
+    let supply = match causes.of(BOOT_HART) {
+        ResetCause::Named(HpcoreResetCause::ChipPowerOn) => starts::Supply::Lost,
+        ResetCause::Named(_) | ResetCause::Other(_) => starts::Supply::Kept,
+    };
+    let starts = starts::count(supply);
+    exception::forget();
+    starts
 }
 
 impl<O> Chip<O> {
@@ -125,23 +178,24 @@ impl<O> Chip<O> {
     #[doc(hidden)]
     pub fn received(handoff: Handoff<Port>) -> Self {
         let (rights, entered) = handoff.into_parts();
+        let root = ChipRoot::take(rights);
+        let causes = root.reset_causes();
         Self {
             entered,
-            root: ChipRoot::take(rights),
+            root,
+            causes,
+            starts: count(causes),
             _observes: PhantomData,
         }
     }
 
-    /// How the last boot ended, for a program that serves it. It is asked of the chip
+    /// How the last start ended, and how many in a row did. It is asked of the chip
     /// before [`Self::adopt`], which prints the records and clears them.
-    pub fn previous(&self) -> Previous {
-        Previous {
-            panic: panic::peek_previous(),
-            // An earlier trap's record may outlive it: only this trap's is given.
-            exception: trap::peek_previous_exception().map(|trap| {
-                let observed = exception::peek_previous().filter(|seen| seen.follows(&trap));
-                (trap, observed)
-            }),
+    pub fn last(&self) -> Last {
+        Last {
+            causes: self.causes,
+            end: end(),
+            starts: self.starts,
         }
     }
 
@@ -161,6 +215,7 @@ impl<O> Chip<O> {
             self.root.into_runtime(),
             table,
             |parts| {
+                reset_causes::say(self.causes);
                 exception::report_previous();
                 if let Some(record) = panic::peek_previous() {
                     // A record that was not written whole stays for the next boot.
@@ -189,6 +244,12 @@ impl<T: Table> Hart0<T> {
     /// The proof that this code runs on hart 0, for the owner of a level's task.
     pub fn on_hart(&mut self) -> OnHart<0> {
         self.adopted.parts().0.on_hart()
+    }
+
+    /// What the program says it is well by, whenever it finds that it is: the next start
+    /// is then the first of a new row. The start gives it to the program alone.
+    pub const fn well(&self) -> Well {
+        Well(())
     }
 
     /// Start the time: the system timer's counter, and its `alarm`, which wakes this
@@ -248,6 +309,44 @@ impl<T: Table> Hart0<T> {
     }
 }
 
+/// The program's word that it is well ([`Hart0::well`]). No library has one: what a
+/// program has to have done to be well is its own to know.
+#[must_use = "a program that never says it is well counts every start"]
+pub struct Well(());
+
+impl Well {
+    /// This start is well. To say it again changes nothing.
+    pub fn said(&self) {
+        starts::well();
+    }
+}
+
+/// Restart the chip, by the program's own word: the next start is told
+/// [`End::Restart`], and is the first of a new row. It takes the owner of the cores,
+/// which the start gives to the program alone, so no library can call it.
+///
+/// The program ended its levels before it; what is not its own, this does: the other
+/// hart stopped and reset, the watchdog left armed over it, both harts reset. PSRAM is
+/// not written back, since the next boot copies its image anew: what is to outlive a
+/// restart lies in retained memory. Whether a transfer still under way ends without harm
+/// to memory is not known, so the masters of the bus are the program's to stop.
+pub fn restart_chip(_: Cores) -> ! {
+    fatal::restart_chip::<Port>()
+}
+
+/// End the running program by a fault of its own, `reason`, and reset the chip: the next
+/// start is told [`End::Program`], and counts. Like [`restart_chip`] it is the program's
+/// alone.
+pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
+    fatal::program_fault::<Port>(reason.as_str(), || say(reason))
+}
+
+/// Say `reason` on the console, if nobody holds it: the next start says it from the
+/// record.
+fn say(reason: Name<32>) {
+    let _note = fatal_note(&Note::runtime_fail(reason));
+}
+
 /// Hart 0's set of static tasks: none, since a program's tasks are its roots. A row of
 /// the interrupt table names it where it names the executor's handler.
 pub struct Hart0Tasks;
@@ -281,9 +380,7 @@ impl StartFault {
     /// and the console, and the chip is reset. The next boot says it.
     pub fn record_and_reset(self) -> ! {
         match self {
-            Self::Named(reason) => fatal::boot_failure::<Port>(reason.as_str(), || {
-                let _note = fatal_note(&Note::runtime_fail(reason));
-            }),
+            Self::Named(reason) => fatal::boot_failure::<Port>(reason.as_str(), || say(reason)),
             Self::Platform(fault) => fault.reset::<Port>(),
             Self::Hart1(failure) => failure.reset(),
         }

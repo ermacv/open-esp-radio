@@ -12,10 +12,11 @@ program's own `start`, whose steps are written out in it:
 
 | Step | Takes | Gives |
 |---|---|---|
-| `chip.previous()` | the chip, lent | how the last boot ended |
-| `chip.adopt(table, board)` | the chip | the devices, the table's tokens, `Hart0` |
+| `chip.last()` | the chip, lent | how the last start ended, and how many came in a row |
+| `chip.adopt(table)` | the chip | the devices, the table's tokens, `Hart0` |
 | `hart.start_timer(counter, comparators, token, alarm)` | each by value | `Time` |
 | `hart.router()` | hart 0, lent | the router, for a driver's entry |
+| `hart.well()` | hart 0, lent | what the program says it is well by |
 | `hart.run(&time, watchdog, line, wake, irq, roots)` | hart 0, and the time lent | nothing: it runs for good |
 
 A step takes what the one before gave, so none comes too early or twice: a chip is
@@ -24,6 +25,14 @@ is bound after `run`. A step refuses, with a `StartFault`, only for what no buil
 know: the clock the bootstrap left, a counter that does not latch, the generator's
 health, hart 1's start. Until the executor runs nothing could handle that, so it ends
 in `main`: the reason is recorded, the chip is reset, and the next boot prints it.
+
+What a program does with a start that fails is its own: `Last` tells it how the last one
+ended (a panic, an exception, a refused start, a fault of the program, its own restart, a
+start that ended in the bootstrap, or nothing that says) and how many came in a row. A
+program that is well says so, once it does what it is for. Two operations end a running
+program, and both take the owner of the cores, which the start gives to the program alone:
+`restart_chip`, its own word, and `program_fault`, a fault of its own with its reason. A
+start takes the table's tokens apart by name, so that an entry nobody binds does not build.
 
 A task is a root of the executor and borrows its state from `start`'s frame. It waits
 by a timer lent by the time (`time.timer()`); a level's task and whoever only reads
@@ -38,15 +47,14 @@ first of which is `start::First`).
 the other hart; the hook adds only what it reads afterwards: the trapping
 hart's pending sources, `mtvec` and `mtvt`, and, for an interrupt of a line
 without a handler, the routes to that line and its state, which it reads
-only when the stop held. The record also copies the claim's terminal
-number, which the runtime's frame record holds too, and the frame's
+only when the stop held. The record names its start, as the runtime's frame record does, and copies the frame's
 identifying registers (`mcause`, `mepc`, `mtval`, `ra`, `sp`): the two
 records are committed and cleared independently, and a later trap at the
 same place may leave the same registers, so an image pairs the observations
-with a retained trap only when `Observed::follows` it, by terminal and
-registers. The printed notes start with their trap's terminal, `mepc` and
+with a retained trap only when `Observed::follows` it, by start and
+registers. The printed notes start with their trap's start, `mepc` and
 the trap vector registers (`fatal_trap_vectors`), also for an exception,
-which names no line; the frame's `fatal_terminal` names the same terminal. It
+which names no line; the frame's `fatal_start` names the same start. It
 allocates, waits and panics nowhere.
 `exception::report_previous` prints the record at the next boot and clears
 it only after every note was written whole; `peek_previous` reads it first

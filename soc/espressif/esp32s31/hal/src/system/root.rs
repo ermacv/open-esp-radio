@@ -44,7 +44,7 @@ use crate::{
         cache_counters::CacheCounters,
         efuse::EfuseRegisters,
         entropy::EntropyRegisters,
-        reset_cause::ResetCauseRegisters,
+        reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::SoftwareInterrupts,
         system_timer::{BootstrapTimer, SystemTimer},
         timg0_alarm::Timg0AlarmParts,
@@ -138,6 +138,12 @@ impl Root {
             route_observer,
             rights: program,
         }
+    }
+
+    /// Why each hart last left reset. The words hold until the next reset, and whoever
+    /// splits the root has their owner still.
+    pub fn reset_causes(&self) -> ResetCauses {
+        ResetCauses::held(&self.partitions.reset_cause.lp_aon_reset_cause)
     }
 
     /// Split the reset claim into bootstrap owners without installing the

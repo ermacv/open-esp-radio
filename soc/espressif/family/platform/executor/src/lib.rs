@@ -17,8 +17,8 @@
 //! - `Executor<B, SWI>` runs its tasks in thread mode, woken by its software
 //!   interrupt, whose entry names `wake_handler::<B, SWI, _>`.
 //! - `InterruptExecutor<B, SWI>` polls its tasks in its software interrupt's
-//!   handler, whose table entry names the type `Round<Tasks>`, at that interrupt's level: the
-//!   radio executor (P2). Signal declarations check
+//!   handler, whose table entry names the type `Round<Tasks>`, at that interrupt's level.
+//!   Signal declarations check
 //!   their direction against the entries' levels and harts when the image compiles.
 //! - [`peer`]: a request from a task on one hart to a task on another over
 //!   one in-place request slot, both directions notified by raising the

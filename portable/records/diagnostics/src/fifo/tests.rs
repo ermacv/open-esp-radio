@@ -104,14 +104,14 @@ fn a_note_that_fits_is_written_whole_and_flushed_once() {
 fn a_full_fifo_drops_the_note_and_counts_every_byte() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_start(1, 42));
     let counted = lost.pending();
     assert!(counted > 0);
     assert!(fifo.drain(0).is_empty());
 
     // The same note into a roomy FIFO is as long as the count says.
     let roomy = Fake::with_room(4096);
-    FifoWriter::new(roomy.clone(), &Lost::new(), Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(roomy.clone(), &Lost::new(), Patience::NONE).note(&Note::fatal_start(1, 42));
     assert_eq!(roomy.drain(0).len(), counted as usize);
 }
 
@@ -129,7 +129,7 @@ fn a_note_is_written_in_parts_until_the_room_ends() {
 fn the_loss_is_reported_before_the_next_note_and_then_cleared() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_start(1, 42));
     let counted = lost.pending();
 
     fifo.drain(4096);
@@ -147,12 +147,12 @@ fn the_loss_is_reported_before_the_next_note_and_then_cleared() {
 fn a_report_that_did_not_fit_keeps_the_count() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_start(1, 42));
     let counted = lost.pending();
 
     // Room for the start of the report only.
     fifo.drain(10);
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_start(1, 42));
     assert!(lost.pending() >= counted);
 }
 
@@ -170,11 +170,10 @@ fn a_writer_with_patience_gets_the_whole_note_when_room_appears_in_time() {
     let fifo = Fake::with_room(0);
     fifo.0.borrow_mut().drains_at = Some(500);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::cycles(1_000))
-        .note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::cycles(1_000)).note(&Note::fatal_start(1, 42));
     assert_eq!(lost.pending(), 0);
     let written = fifo.drain(0);
-    assert_eq!(decoded(&lines(&written)[0]).0, Topic::FatalTerminal);
+    assert_eq!(decoded(&lines(&written)[0]).0, Topic::FatalStart);
 }
 
 #[test]
@@ -247,7 +246,7 @@ fn a_record_reports_the_bytes_it_dropped_and_only_none_is_whole() {
     assert!(!super::Written::of_dropped(dropped).is_whole());
     let _ = lost.take();
     let roomy = Fake::with_room(64);
-    let dropped = FifoWriter::new(roomy, &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
+    let dropped = FifoWriter::new(roomy, &lost, Patience::NONE).note(&Note::fatal_start(1, 42));
     assert_eq!(dropped, 0);
     assert!(super::Written::of_dropped(dropped).is_whole());
     for refused in [

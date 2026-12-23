@@ -183,7 +183,6 @@ fn base_frame<'f>(
         Answer::Hello(hello) => frame.write(hello),
         Answer::ImageKeys(first) => frame.write(&image_keys.page(*first)),
         Answer::Boot => frame.write(&platform.boot_evidence()),
-        Answer::PostMortem(first) => frame.write(&platform.post_mortem_checkpoints(*first)),
         Answer::Link(link) => frame.write(link),
         Answer::Rejected(reason) => frame.write(&Rejected(*reason)),
     }

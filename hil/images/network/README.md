@@ -19,7 +19,8 @@ socket, one TCP seat and one stranger who may wait for it. The address comes by 
 the host. Every number of it is compared when the image is built.
 
 Nobody stops this network: its service ends by a fault of its port alone, and that ends the
-image under the name `network`, in one function beside the start. The seed of its transaction
+image as its own fault, under the cause's name (`network-port-fault`,
+`network-port-contract`), where the service's future ends. The seed of its transaction
 and sequence numbers is a constant, as its wire has one host, which is no stranger.
 
 Everything but the start runs in the image's tests too, with the

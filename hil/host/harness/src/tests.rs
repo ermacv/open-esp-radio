@@ -14,8 +14,8 @@ use oer_hil_services_profile::sampler;
 use oer_protocols_hil_protocol::{
     Endpoint, Key, Message, WireKind,
     base::{
-        BootEvidence, GetBootStatus, GetImageKeys, Hello, ImageKeyPage, RejectReason, Rejected,
-        ResetReason, digest, sorted_keys,
+        BootEvidence, End, GetBootStatus, GetImageKeys, Hello, ImageKeyPage, RejectReason,
+        Rejected, ResetReason, digest, sorted_keys,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -109,8 +109,8 @@ fn answer(mut device: Device) {
                 BootEvidence {
                     reset_reason: ResetReason::Software,
                     raw_reset_reason: 12,
-                    post_mortem: None,
-                    platform_panic: None,
+                    end: End::Unrecorded,
+                    starts: 1,
                 },
             );
         } else if let Some(Ask(value)) = request.decode() {
@@ -216,7 +216,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(
-        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), post-mortem None"),
+        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded; starts in a row: 1"),
         "{out}"
     );
     drop(dut);
@@ -1128,6 +1128,9 @@ impl crate::dut::Device for Counting<'_> {
     }
     fn reset(&mut self) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test resets nothing".to_owned())
+    }
+    fn power_cycle(&mut self) -> Result<oer_hil_host_link::Boot, String> {
+        Err("the test cuts no power".to_owned())
     }
     fn follow_restart(&mut self) -> Result<oer_hil_host_link::Boot, String> {
         Err("the test restarts nothing".to_owned())

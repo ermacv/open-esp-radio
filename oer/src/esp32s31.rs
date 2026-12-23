@@ -3,8 +3,11 @@
 
 /// The generator's words.
 pub use oer_soc_espressif_esp32s31_composition::platform::Entropy;
-/// Why each hart left reset.
-pub use oer_soc_espressif_esp32s31_composition::reset_causes;
+/// How the last start ended and how many ended so in a row, and the program's own word
+/// of this one: that it is well, that it ends by a fault, that the chip restarts.
+pub use oer_soc_espressif_esp32s31_composition::start::{
+    End, Last, Well, program_fault, restart_chip,
+};
 /// What `main` is given, and the steps of a start.
 pub use oer_soc_espressif_esp32s31_composition::{
     entry,
@@ -12,7 +15,6 @@ pub use oer_soc_espressif_esp32s31_composition::{
 };
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_entry::{InterruptTable, Interrupts};
-pub use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
 /// One of the futures the executor runs.
 pub use oer_soc_espressif_family_platform_executor::Root;
 

@@ -1,0 +1,136 @@
+//! The number of this start, and how many came in a row without a well one.
+//!
+//! The bootstrap counts the starts
+//! ([`starts`](oer_soc_espressif_family_contracts_layout::starts)): one that ends
+//! before this runtime counts as any other. The runtime reads the number once, as it
+//! enters, and has one word of its own: the last start that was well. A program says
+//! when it is ([`well`]); no library says it for one. What lies between the two is how
+//! many starts came in a row, this one among them.
+
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use oer_portable_memory_placement::retained::RetainedCell;
+pub use oer_soc_espressif_family_contracts_layout::starts::Start;
+use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
+
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    static WORDS: start words;
+}
+oer_soc_espressif_family_contracts_layout::retained_static! {
+    /// The last start that was well, checked; zero before any was.
+    static WELL: [u32; 2];
+}
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// This start's number, zero before the runtime entered. A fatal path reads it
+    /// here, where nothing holds it.
+    static THIS: AtomicU32 = zeroed in critical_bss "start_number";
+}
+
+/// Whether the retained memory had its supply since the last start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Supply {
+    Kept,
+    /// A power-on: whatever came before it, the count begins with this start.
+    Lost,
+}
+
+/// Read the bootstrap's words, as the runtime enters.
+pub(crate) fn entered() {
+    let held = held();
+    let this = starts::number(held).map_or(0, Start::get);
+    THIS.store(this, Ordering::SeqCst);
+}
+
+fn held() -> starts::StartWords {
+    WORDS.try_lock().map_or([0; 3], |words| {
+        oer_portable_machine_mmio::read_volatile(&*words)
+    })
+}
+
+/// This start's number; none where the bootstrap left none.
+pub fn this() -> Option<Start> {
+    Start::new(THIS.load(Ordering::SeqCst))
+}
+
+/// The stage the start before this one reached last; none where memory held none.
+pub(crate) fn found() -> Option<BootStage> {
+    starts::found(held())
+}
+
+/// How many starts came in a row without a well one, this one among them. It is asked
+/// once a start.
+///
+/// The count begins anew at a power-on, where retained memory holds no word of it, and
+/// at the first number of all. There the records go too: they name starts of a count
+/// that is gone, and a small number would meet one of them again.
+pub fn count(supply: Supply) -> u32 {
+    let this = this().unwrap_or(Start::FIRST);
+    let count = counted(this, supply, &WELL);
+    if this == Start::FIRST {
+        crate::panic::forget();
+    }
+    count
+}
+
+fn counted(this: Start, supply: Supply, well: &RetainedCell<[u32; 2]>) -> u32 {
+    let last = well
+        .try_lock()
+        .and_then(|held| starts::read(oer_portable_machine_mmio::read_volatile(&*held)));
+    match (supply, last.and_then(|last| this.get().checked_sub(last))) {
+        (Supply::Kept, Some(rest)) if rest != 0 => rest,
+        _ => {
+            write(well, this.before().map_or(0, Start::get));
+            1
+        }
+    }
+}
+
+/// This start is well: the next is the first of a new row.
+pub fn well() {
+    write(&WELL, THIS.load(Ordering::SeqCst));
+}
+
+fn write(well: &RetainedCell<[u32; 2]>, start: u32) {
+    if let Some(mut held) = well.try_lock() {
+        // Volatile: the word is read after a reset, never later in this start.
+        oer_portable_machine_mmio::write_volatile(&mut *held, starts::checked(start));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(number: u32) -> Start {
+        Start::new(number).unwrap()
+    }
+
+    #[test]
+    fn starts_count_from_the_last_well_one_and_a_power_on_begins_a_row() {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
+            static KEPT: [u32; 2];
+        }
+        // Memory without a word of the count, whatever the number.
+        assert_eq!(counted(start(9), Supply::Kept, &KEPT), 1);
+        assert_eq!(counted(start(10), Supply::Kept, &KEPT), 2);
+        // One that ended before its runtime is counted too: nobody asked in it.
+        assert_eq!(counted(start(12), Supply::Kept, &KEPT), 4);
+        write(&KEPT, 12);
+        assert_eq!(counted(start(13), Supply::Kept, &KEPT), 1);
+        assert_eq!(counted(start(14), Supply::Kept, &KEPT), 2);
+        assert_eq!(counted(start(15), Supply::Lost, &KEPT), 1, "a power-on");
+        assert_eq!(counted(start(16), Supply::Kept, &KEPT), 2);
+    }
+
+    #[test]
+    fn a_count_that_began_anew_meets_no_word_of_the_old_one() {
+        oer_soc_espressif_family_contracts_layout::retained_static! {
+            static KEPT: [u32; 2];
+        }
+        write(&KEPT, 500);
+        assert_eq!(counted(Start::FIRST, Supply::Kept, &KEPT), 1);
+        assert_eq!(counted(start(2), Supply::Kept, &KEPT), 2);
+        KEPT.try_lock().unwrap()[1] ^= 1;
+        assert_eq!(counted(start(3), Supply::Kept, &KEPT), 1, "a torn word");
+    }
+}

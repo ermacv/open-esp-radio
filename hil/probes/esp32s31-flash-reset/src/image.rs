@@ -14,15 +14,13 @@ use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     platform::Entropy,
-    reset_causes,
-    start::{self, Chip, Hart0Tasks, StartFault},
+    start::{self, Chip, Hart0Tasks, Last, StartFault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
@@ -48,24 +46,23 @@ fn main(chip: Chip) -> ! {
 
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
-    let previous = chip.previous();
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
-    let causes = reset_causes::read(chip.reset_cause);
+    let Interrupts {
+        alarm,
+        console_usb,
+        wake,
+    } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) =
-        usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,
         boot,
-        records: oer_hil_agent::Records {
-            reset_cause: causes.of(BOOT_HART),
-            previous_panic: previous.panic,
-            previous_exception: previous.exception,
-        },
+        last,
         writer: WRITER.take(writer),
         owner: Owner {
             flash: Controllers::AtRest(chip.flash),
@@ -80,7 +77,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &time,
         chip.watchdogs.rtc,
         lines.line0,
-        irq.wake,
+        wake,
         lines.irq0,
         Root::new(host),
     )
@@ -233,7 +230,7 @@ impl service::Commander for Owner {
 struct Host {
     console: usb::Console,
     boot: u64,
-    records: oer_hil_agent::Records,
+    last: Last,
     writer: &'static mut oer_hil_agent::Writer,
     owner: Owner,
 }
@@ -244,7 +241,7 @@ async fn serve(host: &mut Host) {
     oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
-        &host.records,
+        &host.last,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

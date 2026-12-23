@@ -1,11 +1,11 @@
 //! Panic metadata and numeric runtime faults in the common retained format.
 mod fault;
-use crate::retained_fault;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use crate::retained_fault::Claim;
+use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
 const INVALID_HART: u32 = 2;
-use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
+use oer_portable_records_diagnostics::fault::{Class, Domain, Record, View};
 /// Bytes of the location's file path kept: its end, which names the file.
 pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
@@ -26,6 +26,8 @@ pub struct PanicDetails<'a> {
 /// One panic, as the next boot reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanicRecord {
+    /// The start it ended; none where its number was not known.
+    pub start: Option<Start>,
     pub hart: u8,
     /// The panic ran on the hart's interrupt stack.
     pub in_interrupt: bool,
@@ -128,19 +130,24 @@ impl Payload {
 }
 oer_soc_espressif_family_contracts_layout::retained_static! { pub(crate) static SLOT: Record; }
 
-/// Read the previous boot's panic, if the retained slot holds one, without
-/// writing or clearing anything. Output acknowledgement, through
-/// diagnostics, clears it; a refused output leaves its retained bytes
-/// intact. Any other retained fault stays for the runtime's report once the
-/// console exists (`adoption::run`).
-pub fn peek_previous() -> Option<PanicRecord> {
-    let slot = retained_fault::peek(&SLOT)?;
-    let view = slot.peek().ok()?;
-    if view.domain != Domain::Panic as u32 {
-        return None;
+/// Let go every record: they name starts of a count that is gone.
+pub(crate) fn forget() {
+    if let Some(mut slot) = retained_fault::peek(&SLOT) {
+        *slot = Record::EMPTY;
     }
-    let payload: Payload = view.decode(Domain::Panic).ok()?;
-    decode_panic(payload)
+}
+
+/// The panic a record holds; none for any other record.
+pub(crate) fn previous_panic(view: &View<'_>) -> Option<PanicRecord> {
+    decode_panic(Start::new(view.start), view.decode(Domain::Panic).ok()?)
+}
+
+/// The panic that lies in the retained slot, of whatever start, without writing or
+/// clearing anything: what is printed of it, and then cleared
+/// ([`diagnostics`](crate::diagnostics)). How the last start ended says
+/// [`last::end`](crate::last::end).
+pub fn peek_previous() -> Option<PanicRecord> {
+    previous_panic(&retained_fault::peek(&SLOT)?.peek().ok()?)
 }
 
 /// A named runtime fault the previous boot retained.
@@ -157,8 +164,11 @@ pub struct PreviousFault {
 /// one, without writing or clearing anything: the runtime still reports it
 /// once the console exists (`adoption::run`).
 pub fn peek_previous_fault() -> Option<PreviousFault> {
-    let slot = retained_fault::peek(&SLOT)?;
-    let view = slot.peek().ok()?;
+    previous_fault(&retained_fault::peek(&SLOT)?.peek().ok()?)
+}
+
+/// The named fault a record holds; none for any other record.
+pub(crate) fn previous_fault(view: &View<'_>) -> Option<PreviousFault> {
     let observations = view.decode::<[u32; 4]>(Domain::Runtime).ok()?;
     Some(PreviousFault {
         reason: FaultReason::from_code(view.reason)?,
@@ -167,7 +177,7 @@ pub fn peek_previous_fault() -> Option<PreviousFault> {
     })
 }
 
-fn decode_panic(p: Payload) -> Option<PanicRecord> {
+fn decode_panic(start: Option<Start>, p: Payload) -> Option<PanicRecord> {
     if p.in_interrupt > 1
         || p.file_length > FILE_BYTES as u32
         || p.message_length > MESSAGE_BYTES as u32 + 1
@@ -175,6 +185,7 @@ fn decode_panic(p: Payload) -> Option<PanicRecord> {
         return None;
     }
     Some(PanicRecord {
+        start,
         hart: u8::try_from(p.hart).ok()?,
         in_interrupt: p.in_interrupt != 0,
         interrupted_pc: (p.in_interrupt != 0).then_some(p.interrupted_pc),
@@ -193,8 +204,7 @@ fn decode_panic(p: Payload) -> Option<PanicRecord> {
 pub fn clear_previous(record: &PanicRecord) {
     if let Some(mut slot) = retained_fault::peek(&SLOT) {
         let _reported = slot.report(|view| {
-            let payload = view.decode::<Payload>(Domain::Panic).map_err(|_| ())?;
-            (decode_panic(payload).as_ref() == Some(record))
+            (previous_panic(&view).as_ref() == Some(record))
                 .then_some(())
                 .ok_or(())
         });
@@ -210,41 +220,54 @@ pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_contracts_platfo
 fn report_fault_early<P: oer_soc_espressif_family_contracts_platform::EarlyText>(
     slot: &mut Record,
 ) {
+    let whole = |bytes: &[u8]| P::text(bytes).then_some(()).ok_or(());
     let _reported = slot.report(|view| {
-        if view.domain == Domain::InvalidHart as u32 {
-            if view.reason != INVALID_HART || !view.payload.is_empty() {
-                return Err(());
-            }
-            return oer_portable_records_diagnostics::emit_note(
-                &oer_portable_records_diagnostics::Note::fatal_fail(
-                    view.hart,
-                    oer_portable_records_diagnostics::name!("InvalidHart"),
-                ),
-                |bytes| P::text(bytes).then_some(()).ok_or(()),
-            )
-            .map_err(|_| ());
-        }
-        if view.domain == Domain::CpuException as u32 {
-            return crate::trap::report_exception(view, |bytes| {
-                P::text(bytes).then_some(()).ok_or(())
-            });
-        }
-        if view.domain == Domain::Boot as u32 {
-            if view.class != Class::ConfigurationBoot || view.reason != 1 {
-                return Err(());
-            }
-            P::text(b"previous boot failure: ")
-                .then_some(())
-                .ok_or(())?;
-            P::text(view.payload).then_some(()).ok_or(())?;
-            return P::text(b"\n").then_some(()).ok_or(());
-        }
-        let observations = view.decode::<[u32; 4]>(Domain::Runtime).map_err(|_| ())?;
-        let reason = FaultReason::from_code(view.reason).ok_or(())?;
-        write_named_fault(reason.name(), observations, |bytes| {
-            P::text(bytes).then_some(()).ok_or(())
-        })
+        report_end(view, whole)?;
+        // Which start it ended: one that is not the last is of an older one, whose
+        // record was never printed whole.
+        oer_portable_records_diagnostics::emit_note(
+            &oer_portable_records_diagnostics::Note::fatal_start(view.hart, view.start),
+            whole,
+        )
     });
+}
+
+/// Print what a record holds, but its start. A panic is not printed here: its frame is
+/// the image's to number ([`diagnostics`](crate::diagnostics)).
+fn report_end(view: View<'_>, whole: impl Fn(&[u8]) -> Result<(), ()>) -> Result<(), ()> {
+    let is = |domain: Domain| view.domain == domain as u32;
+    if is(Domain::InvalidHart) {
+        if view.reason != INVALID_HART || !view.payload.is_empty() {
+            return Err(());
+        }
+        return oer_portable_records_diagnostics::emit_note(
+            &oer_portable_records_diagnostics::Note::fatal_fail(
+                view.hart,
+                oer_portable_records_diagnostics::name!("InvalidHart"),
+            ),
+            whole,
+        );
+    }
+    if is(Domain::CpuException) {
+        return crate::trap::report_exception(view, whole);
+    }
+    let said: Option<&[u8]> = if is(Domain::Boot) {
+        Some(b"previous boot failure: ")
+    } else if is(Domain::Program) {
+        Some(b"previous program fault: ")
+    } else if is(Domain::Restart) {
+        Some(b"previous restart, asked by the program")
+    } else {
+        None
+    };
+    if let Some(said) = said {
+        whole(said)?;
+        whole(view.payload)?;
+        return whole(b"\n");
+    }
+    let observations = view.decode::<[u32; 4]>(Domain::Runtime).map_err(|_| ())?;
+    let reason = FaultReason::from_code(view.reason).ok_or(())?;
+    write_named_fault(reason.name(), observations, whole)
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
@@ -314,7 +337,7 @@ fn write_named_fault<E>(
     emit(b"\n")
 }
 
-fn encode_panic(
+pub(crate) fn encode_panic(
     hart: u32,
     in_interrupt: bool,
     mepc: u32,
@@ -539,7 +562,7 @@ mod tests {
             message: Some("first panic"),
         };
         let mut record = encode_panic(0, true, 0x1234, &details).unwrap();
-        let decoded = decode_panic(record.peek().unwrap().decode(Domain::Panic).unwrap()).unwrap();
+        let decoded = previous_panic(&record.peek().unwrap()).unwrap();
         assert_eq!(decoded.file(), details.file);
         assert_eq!(decoded.message(), details.message);
         assert_eq!(decoded.interrupted_pc, Some(0x1234));
@@ -560,7 +583,7 @@ mod tests {
             message: Some(&message),
         };
         let record = encode_panic(0, false, 0, &details).unwrap();
-        let decoded = decode_panic(record.peek().unwrap().decode(Domain::Panic).unwrap()).unwrap();
+        let decoded = previous_panic(&record.peek().unwrap()).unwrap();
         assert!(decoded.file().ends_with("/lib.rs"));
         assert_eq!(decoded.message(), message.get(..MESSAGE_BYTES - 1));
     }

@@ -20,7 +20,7 @@ it.
   runtime's PSRAM as the model's `Memory::runtime_psram`. `LAYOUT` is
   rendered from it, and the links read it;
 - `script`: a chip's linker scripts, each stage's entry (`runtime.x`,
-  `bootstrap.x`) and its module's part (`module.x`: the module's PSRAM, and
+  `bootstrap.x`) and its module's part (`module.x`: the PSRAM of the part it carries, and
   no ROM symbol), from the facts' regions and the family's link rows (`[link]`
   of `soc/espressif/family/facts/layers/family.toml`), rendered by the engine
   (`oer-build-link-script`). Every line names the fact and the file it
@@ -36,7 +36,7 @@ it.
   `[[link.inserts]]` rows. The image linker writes them before each link;
 - `link`: the links of a chip's staged images. `configure_runtime` and
   `configure_bootstrap` are the one line of a build script that links a
-  binary: they hand the linker the stage's committed entry and the
+  binary: they hand the linker the stage's rendered entry and the
   module's part (no `--defsym`), refuse orphan sections
   (`--orphan-handling=error`), keep the link's relocations
   (`--emit-relocs`) for the stack analysis and print Cargo's directives.

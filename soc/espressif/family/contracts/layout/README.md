@@ -25,6 +25,7 @@ through its header failure path.
 | --- | --- |
 | `memory` | `Region` and `Layout`: SRAM, Flash XIP, PSRAM and retained regions, the second-stage loader bound, the bootstrap PSRAM probe page, the MMU page, the image headers before the bootstrap's text, the handoff SRAM margin, the stage-two PSRAM window, stack sizes and hart count |
 | `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the place of the payload's CRC-32 (`CRC_OFFSET`), which `oer-portable-values-checksum`'s `RecordCrc32` computes with that field read as zero |
+| `starts` | The count of the chip's starts, which the bootstrap raises and keeps with the stage it found, right below the boot's stage word, and the runtime reads |
 | `handoff` | `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
 | `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
 | `statics` | `zeroed_static!` and `retained_static!`: a static in a section that every boot zeroes or that a reset keeps, by a name of a closed set |
@@ -65,7 +66,8 @@ before it copies or clears anything in SRAM. The runtime script includes
 `oer-staged-runtime-vectors.x`, every line's default handler, which the
 staged runtime's build generates from the chip facts into its build
 directory, a library search path of every image that links it. Stage two has
-one placement: code, data and task stacks in PSRAM; interrupt entries,
+one placement: code and data in PSRAM; the task stacks in the region the chip's
+`[memory] stacks` names (the S31's: PSRAM); interrupt entries,
 per-hart interrupt stacks, hot code, critical state and DMA state in
 internal SRAM. The shared panic handler and compiler panic entry helpers
 also stay in SRAM, since an exception or interrupt may reach them with

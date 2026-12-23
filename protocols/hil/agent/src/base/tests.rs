@@ -13,10 +13,9 @@ use super::*;
 
 const BOOT: u64 = 42;
 
-const SERVED: [Key; 5] = sorted_keys([
+const SERVED: [Key; 4] = sorted_keys([
     GetImageKeys::KEY,
     GetBootStatus::KEY,
-    GetPostMortemCheckpoints::KEY,
     GetLinkHealth::KEY,
     Probe::KEY,
 ]);
@@ -83,7 +82,7 @@ fn the_base_module_answers_its_requests() {
     )) {
         Answer::ImageKeys(first) => {
             let ImageKeyPage { total, keys, .. } = intake.intake.image_keys().page(first);
-            assert_eq!(total, 5);
+            assert_eq!(total, 4);
             assert_eq!(keys.as_slice(), &SERVED);
         }
         other => panic!("{other:?}"),

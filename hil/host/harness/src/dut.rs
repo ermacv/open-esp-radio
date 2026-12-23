@@ -265,6 +265,8 @@ pub(crate) trait Device {
     fn link(&self) -> Option<&Link>;
     /// Reset the device and return its new boot of the built image.
     fn reset(&mut self) -> Result<Boot, String>;
+    /// Cycle the board's power and return the new boot of the built image.
+    fn power_cycle(&mut self) -> Result<Boot, String>;
     /// Return the new boot of the built image the device started by itself,
     /// without a reset of the board.
     fn follow_restart(&mut self) -> Result<Boot, String>;
@@ -318,6 +320,17 @@ impl Device for Dut<'_> {
         self.let_go_running();
         self.board.reset()?;
         self.reconnect(previous, "the reset")
+    }
+
+    fn power_cycle(&mut self) -> Result<Boot, String> {
+        let previous = self.last_boot();
+        self.seen = previous;
+        self.let_go_running();
+        self.board.power_cycle()?;
+        // The board enumerates anew, as after its own restart.
+        let what = "the power cycle";
+        let (link, answered, _) = self.reopen(what)?;
+        self.take(link, answered, previous, what)
     }
 
     fn follow_restart(&mut self) -> Result<Boot, String> {

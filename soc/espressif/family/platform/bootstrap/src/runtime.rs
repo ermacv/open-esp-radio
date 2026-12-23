@@ -41,23 +41,39 @@ macro_rules! panic_handler {
 /// is not installed yet, so the previous stage is returned for
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
-pub fn start<C: EarlyText>() -> crate::stage_word::Previous {
+pub fn start<C: EarlyText>() -> Found {
     let hart = oer_portable_machine_riscv::hart_id();
     if !oer_soc_espressif_family_contracts_layout::boot::may_boot(hart) {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=not-boot-hart\r\n");
     }
     // The previous boot's word is read before this boot's first write.
     let previous = crate::stage_word::previous();
+    let start = crate::stage_word::count(previous);
     crate::stage_word::reached(BootStage::Start);
-    previous
+    Found { previous, start }
 }
 
-/// Print `OER_BOOT bootstrap=START previous=<stage>`, the stage the previous
+/// What a boot finds and counts before its console is installed.
+#[cfg(target_arch = "riscv32")]
+#[derive(Clone, Copy)]
+pub struct Found {
+    previous: crate::stage_word::Previous,
+    start: Option<oer_soc_espressif_family_contracts_layout::starts::Start>,
+}
+
+/// Print `OER_BOOT bootstrap=START previous=<stage> start=<number>`, the stage the previous
 /// boot reached last as [`start`] read it, once the console is installed.
 #[cfg(target_arch = "riscv32")]
-pub fn started<C: EarlyText>(previous: crate::stage_word::Previous) {
+pub fn started<C: EarlyText>(found: Found) {
     print::<C>("OER_BOOT bootstrap=START previous=");
-    print::<C>(previous.name());
+    print::<C>(found.previous.name());
+    print::<C>(" start=");
+    decimal(
+        found.start.map_or(0, |start| start.get() as usize),
+        &mut |digits| {
+            C::text(digits);
+        },
+    );
     print::<C>("\r\n");
 }
 

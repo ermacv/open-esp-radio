@@ -3,14 +3,15 @@
 use core::{convert::Infallible, pin::pin};
 
 use oer::esp32s31::{
-    BOOT_HART, Chip, Controller, Cycles, Entropy, First, InterruptTable, Root, StartFault, console,
-    reset_causes,
+    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault,
+    console, program_fault,
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
-use oer_hil_agent::{Mount, Records, Writer};
+use oer::network::runtime::EndCause;
+use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_ethernet::{Carrier, Frame, Request, Work, Worked};
 use oer_portable_memory_placement::{Next, Place, zeroed::zeroed};
-use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_records_diagnostics::name;
 
 use crate::channel::{Channel, Notify};
 use crate::place::{self, Ends, Made, NotPlaced, Places};
@@ -44,11 +45,15 @@ fn main(chip: Chip<Controller>) -> ! {
 }
 
 fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
-    let previous = chip.previous();
+    let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
-    let causes = reset_causes::read(chip.reset_cause);
+    let Interrupts {
+        alarm,
+        console_usb,
+        wake,
+    } = irq;
     let timer = chip.system_timer;
-    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm1)?;
+    let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
 
     let (writer, rights) = chip.rights.next();
@@ -71,20 +76,20 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     })?;
 
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(hart.router(), irq.console_usb)?;
-    let records = Records {
-        reset_cause: causes.of(BOOT_HART),
-        previous_panic: previous.panic,
-        previous_exception: previous.exception,
-    };
+    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
     let mut carrier = Carrier::new(services::Host(host));
     let mut asks = services::Asks(asks);
 
     let timer = time.timer();
     let network = pin!(async {
-        // It ends by a fault of its port alone: nobody stops it.
-        let _cause = service.run(&timer, &mut ()).await;
-        ends_by(name!("network"; 32))
+        // It ends by a fault of its port alone: nobody stops it. The image has nothing
+        // to do without its network, so that is its own end.
+        let reason = match service.run(&timer, &mut ()).await {
+            EndCause::PortContract => name!("network-port-contract"; 32),
+            EndCause::PortFault => name!("network-port-fault"; 32),
+            EndCause::Stopped => name!("network-stopped"; 32),
+        };
+        program_fault(chip.cores, reason)
     });
     let users = pin!(async {
         let Ends { udp, tcp, counts } = ends;
@@ -94,12 +99,11 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
             pin!(echo::work(asked, counts)),
         )
         .await;
-        ends_by(name!("network"; 32))
     });
     let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
         &mut console,
         boot,
-        &records,
+        &last,
         services::IMAGE,
         Mount {
             writer: WRITER.take(writer),
@@ -117,14 +121,8 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         &time,
         chip.watchdogs.rtc,
         lines.line0,
-        irq.wake,
+        wake,
         lines.irq0,
         (Root::new(network), (Root::new(users), Root::new(host))),
     )
-}
-
-/// How the running image ends by its own fault: the reason is recorded, the chip reset,
-/// and the next boot says it.
-fn ends_by(reason: Name<32>) -> ! {
-    StartFault::from(reason).record_and_reset()
 }

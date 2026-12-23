@@ -4,7 +4,7 @@
 
 /// The octets of observation one record holds.
 pub const PAYLOAD_BYTES: usize = 280;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// No hart sample was supplied by a pure payload encoder. InvalidHart records
 /// instead retain their exact observed value, including this bit pattern.
 pub const UNKNOWN_HART: u32 = u32::MAX;
@@ -55,10 +55,15 @@ pub enum Domain {
     RxChain = 10,
     Postmortem = 11,
     CpuException = 12,
+    /// A start that refused, by its reason.
     Boot = 13,
     /// What a CPU exception's hook read after the trap, beside the runtime's
     /// trap-time record.
     ExceptionObservation = 14,
+    /// A running program that ended by a fault of its own, by its reason.
+    Program = 15,
+    /// A program that restarted the chip by its own word.
+    Restart = 16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,13 +89,15 @@ pub struct Record {
     reason: u32,
     hart: u32,
     context: u32,
+    /// The number of the start it was made in; zero where none was known.
+    start: u32,
     payload: [u8; PAYLOAD_BYTES],
     checksum: u32,
 }
 
 const _: () = const {
-    if core::mem::size_of::<Record>() != 316 {
-        panic!("fault envelope layout must match version one");
+    if core::mem::size_of::<Record>() != 320 {
+        panic!("fault envelope layout must match version two");
     }
 };
 
@@ -104,6 +111,7 @@ impl Record {
         reason: 0,
         hart: 0,
         context: 0,
+        start: 0,
         payload: [0; PAYLOAD_BYTES],
         checksum: 0,
     };
@@ -165,6 +173,16 @@ impl Record {
         Ok(record)
     }
 
+    /// The record as one of start `start`: a boot that finds it tells by the number
+    /// whether it is of the start just before, or of an older one whose record was
+    /// never printed whole.
+    #[must_use]
+    pub fn of_start(mut self, start: u32) -> Self {
+        self.start = start;
+        self.checksum = self.sum();
+        self
+    }
+
     fn sum(&self) -> u32 {
         let mut sum = 0x811c_9dc5_u32;
         for byte in [
@@ -175,6 +193,7 @@ impl Record {
             self.reason,
             self.hart,
             self.context,
+            self.start,
         ]
         .into_iter()
         .flat_map(u32::to_le_bytes)
@@ -207,6 +226,7 @@ impl Record {
             reason: self.reason,
             hart: self.hart,
             context: self.context,
+            start: self.start,
             payload,
         })
     }
@@ -247,6 +267,8 @@ pub struct View<'a> {
     pub reason: u32,
     pub hart: u32,
     pub context: u32,
+    /// The number of the start it was made in; zero where none was known.
+    pub start: u32,
     pub payload: &'a [u8],
 }
 
@@ -305,6 +327,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(reboot.peek().unwrap_err(), Error::Incomplete);
+    }
+    #[test]
+    fn a_record_names_its_start_and_its_checksum_covers_the_number() {
+        let made = Record::new(Class::RustPanic, Domain::Panic, 1, 0, 0, &[7]).unwrap();
+        assert_eq!(made.peek().unwrap().start, 0);
+        let mut kept = Record::EMPTY;
+        kept.commit(made.of_start(41)).unwrap();
+        assert_eq!(kept.peek().unwrap().start, 41);
+        kept.start = 42;
+        assert_eq!(kept.peek().unwrap_err(), Error::Corrupt);
     }
     #[test]
     fn corruption_version_and_overflow_are_typed() {

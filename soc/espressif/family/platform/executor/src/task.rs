@@ -16,7 +16,7 @@
 //!   the task's bit and pends its executor.
 //!
 //! A start may run in a lower context than the executor that polls the task
-//! (the radio executor's tasks start from the application). The starter
+//! (an interrupt-mode executor's tasks start from the application). The starter
 //! claims the slot, writes the task's start and only then publishes it and
 //! sets the
 //! task's bit, so a poll that preempts the start finds no task to poll. The
@@ -780,7 +780,7 @@ use tests::ready;
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::tasks! {
-///     /// The radio executor's tasks (P2).
+///     /// The tasks of an executor polled in its interrupt.
 ///     pub(crate) RadioTasks: InterruptExecutor<Esp32s31, 2> {
 ///         /// The radio system's actor.
 ///         radio_actor: &'static mut Actor = radio_actor;

@@ -27,7 +27,7 @@ fn interrupts() -> [Observed; 2] {
 fn interrupt() -> Observed {
     Observed {
         hart: 0,
-        terminal: Terminal::from_word(5),
+        start: None,
         trap: TrapIdentity {
             mcause: 0x8000_0017,
             ..TRAP
@@ -48,7 +48,7 @@ fn interrupt() -> Observed {
 fn exception() -> Observed {
     Observed {
         hart: 1,
-        terminal: Terminal::from_word(7),
+        start: Start::new(7),
         trap: TRAP,
         stopped: true,
         mtvec: 0x4000_0003,
@@ -77,7 +77,8 @@ fn reported(record: &mut Record) -> Result<Vec<&'static str>, ()> {
 #[test]
 fn the_observations_survive_their_record_unchanged() {
     for observed in interrupts().into_iter().chain([exception()]) {
-        let record = observed.record().unwrap();
+        let start = observed.start.map_or(0, Start::get);
+        let record = observed.record().unwrap().of_start(start);
         assert_eq!(
             Observed::from_record(&record.peek().unwrap()),
             Some(observed)
@@ -113,7 +114,7 @@ fn an_exception_names_no_line_and_reports_its_vector_registers_and_pending_sourc
 fn previous(
     hart: u32,
     trap: TrapIdentity,
-    terminal: u32,
+    start: u32,
 ) -> oer_soc_espressif_family_platform_runtime::trap::PreviousException {
     oer_soc_espressif_family_platform_runtime::trap::PreviousException {
         hart,
@@ -123,7 +124,7 @@ fn previous(
         ra: trap.ra,
         sp: trap.sp,
         mscratch: 0x5019_f080,
-        terminal: Terminal::from_word(terminal),
+        start: Start::new(start),
     }
 }
 
@@ -155,16 +156,16 @@ fn observations_follow_only_the_trap_whose_registers_they_copied() {
 
 #[test]
 fn an_earlier_trap_s_observations_follow_no_later_trap_with_the_same_registers() {
-    // Terminal 7 trapped and its hook committed; the next boot printed and
-    // cleared only the trap. Terminal 8 then trapped at the same place, and
+    // Start 7 trapped and its hook committed; the next boot printed and
+    // cleared only the trap. Start 8 then trapped at the same place, and
     // its hook faulted before its commit: both records name the same hart
-    // and registers, and only the terminal tells them apart.
+    // and registers, and only the start tells them apart.
     let earlier = exception();
-    let mut record = earlier.record().unwrap();
+    let mut record = earlier.record().unwrap().of_start(7);
     let left = Observed::from_record(&record.peek().unwrap()).unwrap();
     assert!(left.follows(&previous(1, TRAP, 7)));
     assert!(!left.follows(&previous(1, TRAP, 8)));
-    // Its notes name terminal 7, not the trap that follows it.
+    // Its notes name start 7, not the trap that follows it.
     let mut vectors = Vec::new();
     report(&mut record, |note| {
         if note.topic == Topic::FatalTrapVectors {
@@ -175,14 +176,14 @@ fn an_earlier_trap_s_observations_follow_no_later_trap_with_the_same_registers()
     .unwrap();
     assert_eq!(vectors.first(), Some(&7));
     assert_eq!(vectors.get(1), Some(&TRAP.mepc));
-    // A trap or a record that numbered no terminal pairs with nothing.
+    // A trap or a record that names no start pairs with nothing.
     assert!(!earlier.follows(&previous(1, TRAP, 0)));
     let unnumbered = Observed {
-        terminal: None,
+        start: None,
         ..earlier
     };
     let unnumbered = Observed::from_record(&unnumbered.record().unwrap().peek().unwrap()).unwrap();
-    assert_eq!(unnumbered.terminal, None);
+    assert_eq!(unnumbered.start, None);
     assert!(!unnumbered.follows(&previous(1, TRAP, 0)));
 }
 

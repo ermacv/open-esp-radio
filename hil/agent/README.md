@@ -4,8 +4,8 @@ The HIL agent: what every image that speaks the HIL protocol serves
 besides the handlers of its services, a probe and a test image on `oer` alike. A probe
 differs from a scenario only in what it is allowed to use; the work between the device and
 the host is done through this agent. It stands over the chip's composition, so an image
-hands it what it has: its console, its boot's identity and what it read before it took the
-chip over (`Records`).
+hands it what it has: its console, its boot's identity and how the last start ended
+(`Last`).
 
 ```rust
 let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
@@ -13,7 +13,7 @@ let host = pin!(async {
     oer_hil_agent::serve::<Request, _, _>(
         &mut console,
         boot,
-        &records,
+        &last,
         IMAGE,
         Mount { writer, observer: &mut (), commander: &mut commander },
     )
@@ -28,12 +28,11 @@ let host = pin!(async {
 | `Writer`, `Mount` | The console's state, the image's place in ordinary memory since only the console's task touches it, and what observes and what commands, two values split once at the image's composition, handed to `serve` together (`Mount`). |
 | `After::Trap` | For a service set that serves the fault service: its command returns `(answer, After::Trap(Trap))`, after whose write `serve` traps on an illegal instruction (`oer_portable_machine_riscv::illegal_instruction`). An answer that is not written whole gives no trap. |
 
-The records are what the image's start read: hart 0's reset cause, with its raw code, the
-previous boot's panic, and the previous boot's CPU exception as the post-mortem
-(`Fault::Exception`, one boot, no checkpoints): the trap's registers as the runtime retained
-them before the stop, apart from what the exception hook read after it. Taking the chip over
-prints and clears each record, so a start asks for them before (`Chip::previous`);
-checkpoint pages are empty.
+How the last start ended is what the image's start was told (`Chip::last`), before it took
+the chip over, which prints and clears the records: hart 0's reset cause with its raw code,
+the end as one value, and how many starts came in a row. Of an exception it has the trap's
+registers as the runtime retained them before the stop, apart from what the exception hook
+read after it.
 
 What the early USB writer dropped
 before the console took the peripheral is reported once the console runs.

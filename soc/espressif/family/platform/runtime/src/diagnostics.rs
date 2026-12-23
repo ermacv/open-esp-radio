@@ -21,6 +21,9 @@ where
         file: record.file(),
         message: record.message(),
     })?;
+    console
+        .note(&started(record))
+        .map_err(oer_portable_records_diagnostics::record::EncodeError::Sink)?;
     crate::panic::clear_previous(record);
     Ok(())
 }
@@ -28,7 +31,7 @@ where
 /// Writes the retained panic as one frame of the shared note sequence, for an
 /// image that writes its other diagnostics with [`oer_portable_records_diagnostics::emit_note`].
 pub fn emit_previous_panic<F, E>(
-    write: F,
+    mut write: F,
     record: &crate::panic::PanicRecord,
 ) -> Result<(), oer_portable_records_diagnostics::record::EncodeError<E>>
 where
@@ -44,10 +47,20 @@ where
             file: record.file(),
             message: record.message(),
         },
-        write,
+        &mut write,
     )?;
+    oer_portable_records_diagnostics::emit_note(&started(record), write)
+        .map_err(oer_portable_records_diagnostics::record::EncodeError::Sink)?;
     crate::panic::clear_previous(record);
     Ok(())
+}
+
+/// Which start the panic ended: one that is not the last is of an older one.
+fn started(record: &crate::panic::PanicRecord) -> oer_portable_records_diagnostics::Note<'static> {
+    oer_portable_records_diagnostics::Note::fatal_start(
+        record.hart.into(),
+        record.start.map_or(0, crate::starts::Start::get),
+    )
 }
 
 /// Raw reset cause beside best-effort retained diagnostics. A valid retained

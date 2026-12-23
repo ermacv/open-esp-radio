@@ -6,8 +6,8 @@
 //! does not serve — or as one of the image's own requests to serve.
 
 use oer_protocols_hil_protocol::base::{
-    BootEvidence, GetBootStatus, GetHello, GetImageKeys, GetLinkHealth, GetPostMortemCheckpoints,
-    Hello, ImageKeySet, LinkHealth, PostMortemCheckpoints, RejectReason, Rejected,
+    BootEvidence, GetBootStatus, GetHello, GetImageKeys, GetLinkHealth, Hello, ImageKeySet,
+    LinkHealth, RejectReason, Rejected,
 };
 use oer_protocols_hil_protocol::{
     DecodeCounters, DecodeError, Endpoint, Frame, FrameDecoder, Key, Message, RequestIdentity,
@@ -20,7 +20,6 @@ pub trait Platform {
     /// Acknowledge only after the complete boot-evidence frame and newline
     /// have been written. Enqueuing or a refused write is not success.
     fn boot_evidence_written(&self);
-    fn post_mortem_checkpoints(&self, first: u8) -> PostMortemCheckpoints;
 }
 
 /// The image's own requests, beyond the base module.
@@ -39,7 +38,7 @@ pub trait Requests: Sized {
 }
 
 /// The base module the intake serves for every image: discovery, image
-/// keys, boot status, post-mortem checkpoints, link health and refusal.
+/// keys, boot status, link health and refusal.
 pub enum Base {}
 
 impl Service for Base {
@@ -50,8 +49,6 @@ impl Service for Base {
         <GetImageKeys as Endpoint>::Response::KEY,
         GetBootStatus::KEY,
         <GetBootStatus as Endpoint>::Response::KEY,
-        GetPostMortemCheckpoints::KEY,
-        <GetPostMortemCheckpoints as Endpoint>::Response::KEY,
         GetLinkHealth::KEY,
         <GetLinkHealth as Endpoint>::Response::KEY,
         Rejected::KEY,
@@ -60,7 +57,6 @@ impl Service for Base {
         GetHello::KEY,
         GetImageKeys::KEY,
         GetBootStatus::KEY,
-        GetPostMortemCheckpoints::KEY,
         GetLinkHealth::KEY,
     ];
 }
@@ -85,8 +81,6 @@ pub enum Answer {
     ImageKeys(u16),
     /// The platform's boot evidence.
     Boot,
-    /// The platform's post-mortem checkpoints from this one on.
-    PostMortem(u8),
     Link(LinkHealth),
     Rejected(RejectReason),
 }
@@ -221,7 +215,6 @@ fn serve(frame: &Frame<'_>, boot_id: u64, hello: Hello) -> Option<Served> {
         GetHello::KEY,
         GetImageKeys::KEY,
         GetBootStatus::KEY,
-        GetPostMortemCheckpoints::KEY,
         GetLinkHealth::KEY,
     ];
     if base.contains(&frame.key) && frame.session_id != 0 {
@@ -233,8 +226,6 @@ fn serve(frame: &Frame<'_>, boot_id: u64, hello: Hello) -> Option<Served> {
         request.map(|request| Answer::ImageKeys(request.body.first))
     } else if let Some(request) = frame.decode::<GetBootStatus>() {
         request.map(|_| Answer::Boot)
-    } else if let Some(request) = frame.decode::<GetPostMortemCheckpoints>() {
-        request.map(|request| Answer::PostMortem(request.body.first))
     } else {
         frame
             .decode::<GetLinkHealth>()?

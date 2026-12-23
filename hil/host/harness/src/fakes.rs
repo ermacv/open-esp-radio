@@ -165,6 +165,9 @@ impl Board for FakeBoard {
             .map(drop)
             .map_err(|error| error.to_string())
     }
+    fn power_cycle(&self) -> Result<(), String> {
+        self.reset()
+    }
     fn connect(&self) -> Result<Link, String> {
         if self.absent.get() > 0 {
             self.absent.set(self.absent.get() - 1);

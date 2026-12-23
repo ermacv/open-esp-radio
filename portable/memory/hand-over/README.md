@@ -59,8 +59,8 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   in one place. The server works on the request where it lies, under a borrow that ends
   before the answer is published; the slot stores no waker. An end let go keeps its
   seat; both idle ends give it back.
-- `PriorityWaker`: the notify of a consumer that may preempt the one that tells it
-  ([notifications](../../../docs/execution-wakes.md)).
+- `PriorityWaker`: the notify of a consumer that may preempt the one that tells it.
+  Which notify an end takes says `QueueNotify`.
 
 ## One layout of the cursors
 
