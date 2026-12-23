@@ -87,7 +87,8 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
     raced(cx, KeyKind::Pairwise, "key-after-an-erasure")
 }
 
-/// An hour of frames and passes, the watchdog's word asked each minute.
+/// Half an hour of frames and passes, the watchdog's word asked and kept each
+/// minute: a lease of the stand ends at an hour.
 pub(crate) fn hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -101,8 +102,8 @@ pub(crate) fn hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     let begun = cx.device(RECEIVER)?.call(service::ResetWords, STEP)?;
     keep(cx, RECEIVER, "hour-begins", &(turned, begun));
-    let mut minutes = Vec::new();
-    for minute in 0..60 {
+    let mut told = 0_u32;
+    for minute in 0..27 {
         let began = std::time::Instant::now();
         let mut frames = 0_u32;
         while began.elapsed() < Duration::from_secs(60) {
@@ -135,15 +136,22 @@ pub(crate) fn hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let service::ResetWordsRead::Read { measured, .. } = words else {
             return Err(Failure::Fail(format!("minute {minute}: {words:?}")));
         };
-        minutes.push(serde_json::json!({
-            "frames": frames,
-            "searches": searches,
-            "enable": measured.f[1],
-            "control": measured.f[2],
-        }));
+        told += u32::from(measured.f[1] != 0);
+        keep(
+            cx,
+            RECEIVER,
+            "hour-minute",
+            &serde_json::json!({
+                "minute": minute,
+                "frames": frames,
+                "searches": searches,
+                "enable": measured.f[1],
+                "control": measured.f[2],
+            }),
+        );
     }
     stop_receiver(cx)?;
-    keep(cx, RECEIVER, "hour", &minutes);
+    keep(cx, RECEIVER, "hour-told", &told);
     Ok(())
 }
 
