@@ -181,8 +181,8 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// hart's entry fails at compile time; duplicate startup records a fault.
     pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
-        _hart: &Hart<H>,
-        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
+        hart: &Hart<H>,
+        router: &oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
         mut roots: R,
@@ -191,9 +191,10 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     where
         Self: SignalExecutor,
         T: Tasks<Binding = B>,
-        W: Entry<Table = IT>,
+        W: Entry<Table = IT, Byte = C::Byte>,
         W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
         C: oer_soc_espressif_family_interrupt_table::Controller,
+        C::Byte: oer_soc_espressif_family_interrupt_table::LineByte<H>,
         IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         const {
@@ -208,7 +209,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         };
         crate::hart_binding::check::<H, W>();
         let _ = (self.not_send, self.binding);
-        crate::hart_binding::unasked(router.bind(wake, part));
+        router.bind(wake, part).open_for_good(&hart.on_hart());
         claim_core::<B>(const { SoftwareInterrupt::constant::<SWI>() });
         init(&Spawner::new());
         let ready = const { SoftwareInterrupt::constant::<SWI>() }.at(&READY);
@@ -320,7 +321,7 @@ pub fn wake_handler<
     P: oer_soc_espressif_family_interrupt_table::InterruptSource,
 >(
     _: &mut P,
-) {
+) -> oer_soc_espressif_family_interrupt_table::Leaves {
     const {
         if !P::SOURCE.is(software_interrupt_source::<PortOf<B>>(
             SoftwareInterrupt::constant::<SWI>(),
@@ -329,6 +330,7 @@ pub fn wake_handler<
         }
     };
     serve_interrupt::<B, _>(const { SoftwareInterrupt::constant::<SWI>() }, || ());
+    oer_soc_espressif_family_interrupt_table::Leaves::Over
 }
 
 /// Make executor `swi` run again: it sees its work flag at its next wake. On another

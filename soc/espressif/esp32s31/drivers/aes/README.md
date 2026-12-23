@@ -23,7 +23,7 @@ working stops it as `AesStop::InvalidState`. The engine's callers see only
 `EngineStopped` (`oer_portable_crypto_contracts_engine::block`): what the stop observed stays
 in the engine's record, which its holder reads with `last_stop` (the HIL
 `aes` service answers it). No AES IRQ55 is bound: the HAL retains its DMA
-interrupt part with `Silent`, and the engine disables DMA and AES interrupts
+interrupt part, and the engine disables DMA and AES interrupts
 explicitly.
 
 The HAL owns the entire crypto clock/reset word and preserves sibling and

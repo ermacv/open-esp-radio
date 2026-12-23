@@ -58,7 +58,7 @@ port's published lines, counter latch and comparator writer, the one
 `static` waker vtable. An image whose tasks still wait through `embassy-time` declares its time driver with `time_driver!`,
 which exports the Embassy time driver's `_embassy_time_now` and
 `_embassy_time_schedule_wake` symbols. The signal lists and memory contexts
-(`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an
+(`ThreadContext<SWI>`) name no binding, since an
 image links one.
 
 ## A level's task
@@ -71,8 +71,7 @@ stage (`Empty`, `Started`, `Running`, `Ended`), the start's slot, the storage of
 the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
 the output.
 
-- `bind` takes the entry's token: the router binds the line disabled and
-  gives its pend, which goes to the slot once, and its control (enable,
+- `bind` takes the entry's token: the router gives the closed line's pend, which goes to the slot once, and its control (enable,
   disable, clear). The owner's handle, `LevelLine`, holds the place's owner
   side, the control and a pend, and stays in its owner's place: every
   transition takes it by `&mut`, the order kept by two zero-sized proofs,
@@ -194,7 +193,7 @@ requires the family driver's latch atoms on the platform port's counter owner;
 HAL performs no retry. S31 selects 16 ticks per microsecond. Alarm
 interrupts never borrow the comparator writer or a task's timer queue.
 Successful `init` returns the affine, hart-local `Time<B>`;
-each additional `bind` borrows it. A timer binding cannot precede initialization.
+each `grant` borrows it. A timer binding cannot precede initialization.
 `Time::timer` lends the hart's tasks a `Timer<'_, B>` (`Copy`, not `Send`), which
 waits in the queue of the task that polls it, and `Time::clock` gives a
 `SystemClock<B>` (`Copy`, `Send`, `'static`), which only reads. A wait polled with a
@@ -205,7 +204,8 @@ borrows the same authority on the writer's hart, publishes the assignment
 and binds the comparator in the writer's bank, and returns an affine,
 `Send` `AlarmGrant<B, SWI, Entry>`; on the alarm entry's hart,
 `AlarmGrant::bind(&Hart<H>, router)` checks the entry's hart against `H` at
-compile time, routes the alarm with that hart's router and gives the timer of its tasks. The alarm's
+compile time, binds the alarm by that hart's router, opens its line for good and gives the
+timer of its tasks. The alarm's
 handler there acknowledges only its own bit; the writer remains the one
 writer of the SYSTIMER configuration. That executor's timer latency past a
 deadline adds, as stated parts and not measured numbers, the cross-hart
@@ -236,7 +236,7 @@ claims hardware.
 `init` and `ComparatorWriter::adopt` refuse a counter whose latch does not settle, with
 `Fault::CounterLatchStuck`; the image calls the fault's never-returning `reset`, which
 records it through the staged runtime's `fatal::reset_recording` on platform `P`. A binding
-refuses nothing, so `bind`, `AlarmGrant::bind` and `InterruptExecutor::start` do not, and
+refuses nothing, so `AlarmGrant::bind` does not, and
 `Executor::run` never returns.
 
 Duplicate publication and missing comparator ownership are named faults. No task, handler, comparator or

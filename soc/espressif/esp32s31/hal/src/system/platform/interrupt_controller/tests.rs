@@ -10,7 +10,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer},
 };
-use oer_soc_espressif_family_interrupt_table::{Controller, Router};
+use oer_soc_espressif_family_interrupt_table::{Controller, Leaves, LineByte, Router};
 
 use oer_portable_machine_riscv::OnHart;
 
@@ -305,21 +305,20 @@ fn a_silenced_source_is_routed_nowhere_and_writes_its_word_alone() {
 }
 
 #[test]
-fn a_bound_and_a_disabled_line_are_as_written_and_keep_their_pending_byte_and_mode() {
+fn a_wired_and_a_disabled_line_are_as_written_and_keep_their_pending_byte_and_mode() {
     let mut memory = Memory::filled(u32::MAX);
     let mut controller = memory.controller();
-    controller.bind(clic_line(30), Control::level::<3, LEVEL_BITS>());
+    controller.wire(clic_line(30), Control::level::<3, LEVEL_BITS>());
     let level = Control::level::<3, LEVEL_BITS>();
     drop(controller);
     let clic = memory.clic();
     let attributes = clic.read_attr(line(30));
-    assert!(clic.read_ie(line(30)).ie());
     assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveLevel);
     assert_eq!(clic.read_ctl(line(30)).ctl(), level.byte());
     assert!(
         clic.read_ip(line(30)).ip(),
-        "the pending byte set before the bind stays"
+        "the pending byte set before the wiring stays"
     );
     assert_eq!(attributes.mode().get(), 3, "the privilege mode stays");
     drop(clic);
@@ -347,7 +346,7 @@ fn a_bound_and_a_disabled_line_are_as_written_and_keep_their_pending_byte_and_mo
             .all(|(index, &word)| index == clic::ip::OFFSET / 4 + 30 || word == u32::MAX),
         "no other line's word changed"
     );
-    // Neither the bind nor the take-down stored a pending byte.
+    // Neither the wiring nor the take-down stored a pending byte.
     assert!(
         memory.pending.iter().all(|&word| word == u32::MAX),
         "no pending byte stored"
@@ -364,17 +363,31 @@ impl InterruptSource for WakeIrq {
         <oer_soc_espressif_esp32s31_pac::hp_system::FromCpu0 as InterruptSource>::SOURCE;
 }
 
-pub fn on_wake(_: &mut WakeIrq) {}
+pub fn on_wake(_: &mut WakeIrq) -> Leaves {
+    Leaves::Over
+}
+
+/// The byte of a line of a host test's controller, which borrows its memory: a right
+/// outlives the borrow, so it stores nothing. The store itself is
+/// [`EnableByte`](super::EnableByte)'s.
+#[derive(Clone)]
+pub struct HostByte<const H: u8>;
+
+impl<const H: u8> LineByte<H> for HostByte<H> {
+    fn open(&self, _: &OnHart<H>) {}
+    fn close(&self, _: &OnHart<H>) {}
+}
 
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: LINES,
     handler_attributes: [];
+    byte: [HostByte];
     contexts { radio: 3; }
     wake: WakeToken = WakeIrq => on_wake, line 20, context radio, hart 0, Hardware;
 }
 
 #[test]
-fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
+fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_closed() {
     // Every source routed to line 20 and every line enabled, as a boot
     // before the table might leave them.
     let mut memory = Memory::filled(0);
@@ -384,12 +397,14 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
             controller.route(source, clic_line(20));
         }
         for &line in Ours::LINES {
-            controller.bind(line, Control::level::<1, LEVEL_BITS>());
+            controller.wire(line, Control::level::<1, LEVEL_BITS>());
         }
     }
-    memory.settle();
+    for number in 0..LINES.count {
+        memory.set_enabled(number, true);
+    }
     {
-        let mut router = Router::<_, 0, _>::install(memory.controller(), InterruptTable);
+        let router = Router::<_, 0, _>::install(memory.controller(), InterruptTable);
         let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
         let _bound = router.bind(tokens.wake, WakeIrq);
     }
@@ -399,11 +414,10 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
         let expected = (number == WakeIrq::SOURCE.get()).then_some(20);
         assert_eq!(memory.routed(number), expected, "source {number}");
     }
-    for number in (0..LINES.count).filter(|&number| number != 20) {
+    for number in 0..LINES.count {
         let (enabled, level) = memory.line_state(number);
-        assert!(!enabled && level == 0, "line {number}");
+        assert!(!enabled && (level == 0 || number == 20), "line {number}");
     }
-    assert!(memory.clic().read_ie(line(20)).ie());
     let clic = memory.clic();
     let attributes = clic.read_attr(line(20));
     assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
@@ -462,14 +476,14 @@ fn each_banks_controller_names_its_own_hart() {
     assert_eq!(<Hart1Controller as Controller>::HART, 1);
 }
 
-/// The bind writes the enable last, after the attributes and the level; the
-/// take-down writes it first: the line is never enabled with another level
-/// or trigger than its binding's. No step is of the pending byte.
+/// The wiring leaves the enable alone, and the take-down stores it off first: the line is
+/// never enabled with another level or trigger than its row's. No step is of the pending
+/// byte.
 #[test]
-fn a_bind_enables_last_and_a_take_down_disables_first() {
+fn a_wiring_enables_nothing_and_a_take_down_disables_first() {
     use super::{LineStep, LineWrite, line_steps};
     let level = Control::level::<3, LEVEL_BITS>();
-    let bound = LineStep::AttributesAndLevel {
+    let wired = LineStep::AttributesAndLevel {
         vectoring: clic::attr::Shv::Vectored,
         trigger: clic::attr::Trig::PositiveLevel,
         control: level,
@@ -479,27 +493,18 @@ fn a_bind_enables_last_and_a_take_down_disables_first() {
         trigger: clic::attr::Trig::PositiveLevel,
         control: Control::DISABLED,
     };
-    assert_eq!(
-        line_steps(LineWrite::Bind(level)),
-        [
-            Some(LineStep::EnableOff),
-            Some(bound),
-            Some(LineStep::EnableOn),
-            None
-        ]
-    );
+    assert_eq!(line_steps(LineWrite::Routed(level)), [Some(wired), None]);
     assert_eq!(
         line_steps(LineWrite::Disable),
-        [Some(LineStep::EnableOff), Some(disabled), None, None]
+        [Some(LineStep::EnableOff), Some(disabled)]
     );
 }
 
-/// A level task's line is bound edge-triggered, and its pending byte is
-/// cleared once the trigger is an edge and before the enable: the line
-/// enters for its raisers' pends alone. Only a task's bind writes the
-/// pending byte.
+/// A level task's line is wired edge-triggered, and its pending byte is
+/// cleared once the trigger is an edge: the line enters for its raisers' pends alone.
+/// Only a task's wiring writes the pending byte.
 #[test]
-fn a_task_line_clears_its_pending_byte_between_its_edge_and_its_enable() {
+fn a_task_line_clears_its_pending_byte_after_its_edge() {
     use super::{LineStep, LineWrite, line_steps};
     let level = Control::level::<3, LEVEL_BITS>();
     let edge = LineStep::AttributesAndLevel {
@@ -509,33 +514,12 @@ fn a_task_line_clears_its_pending_byte_between_its_edge_and_its_enable() {
     };
     assert_eq!(
         line_steps(LineWrite::Task(level)),
-        [
-            Some(LineStep::EnableOff),
-            Some(edge),
-            Some(LineStep::PendingClear),
-            Some(LineStep::EnableOn)
-        ]
+        [Some(edge), Some(LineStep::PendingClear)]
     );
-    // Bound and left disabled for its holder: the same without the enable.
-    assert_eq!(
-        line_steps(LineWrite::TaskLine(level)),
-        [
-            Some(LineStep::EnableOff),
-            Some(edge),
-            Some(LineStep::PendingClear),
-            None
-        ]
-    );
-    for write in [LineWrite::Bind(level), LineWrite::Disable] {
-        assert!(
-            !line_steps(write).contains(&Some(LineStep::PendingClear)),
-            "{write:?}"
-        );
-    }
 }
 
 #[test]
-fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_clear() {
+fn a_task_line_is_wired_vectored_positive_edge_at_its_level_with_its_pending_byte_clear() {
     let level = Control::level::<3, LEVEL_BITS>();
     let mut memory = Memory::filled(0);
     // As a boot might leave it: enabled, pending, level-triggered, another
@@ -552,8 +536,9 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
         ),
     );
     let mut controller = memory.controller();
-    controller.bind_task(clic_line(34), level);
-    controller.bind(clic_line(35), level);
+    controller.disable(clic_line(34));
+    controller.wire_task(clic_line(34), level);
+    controller.wire(clic_line(35), level);
     drop(controller);
     assert!(
         !memory.stored_pending(34),
@@ -563,8 +548,8 @@ fn a_task_line_binds_vectored_positive_edge_at_its_level_with_its_pending_byte_c
         memory.stored_pending(33) == memory.stored_pending(35) && !memory.stored_pending(35),
         "and no other line's"
     );
+    assert!(!memory.stored_enabled(34), "the line stays closed");
     let clic = memory.clic();
-    assert!(clic.read_ie(line(34)).ie());
     let attributes = clic.read_attr(line(34));
     assert_eq!(attributes.shv(), clic::attr::Shv::Vectored);
     assert_eq!(attributes.trig(), clic::attr::Trig::PositiveEdge);
@@ -599,11 +584,12 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
     assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
 }
 
-/// The controller enables and disables a line by the whole stored images of
+/// The right to a line opens and closes it by the whole stored images of
 /// its enable byte, `0x01` and `0x00`, in that line's byte alone: not its
-/// neighbours' and not the other three bytes of its word.
+/// neighbours' and not the other three bytes of its word. The controller's take-down
+/// stores the second too.
 #[test]
-fn a_bind_and_a_disable_store_the_enable_images_in_their_line_s_byte_alone() {
+fn a_right_and_a_take_down_store_the_enable_images_in_their_line_s_byte_alone() {
     let mut memory = Memory::filled(0);
     // Every enable byte 0xa4: bit 0 clear, the other bits set.
     memory.enables.fill(0xa4a4_a4a4);
@@ -618,16 +604,19 @@ fn a_bind_and_a_disable_store_the_enable_images_in_their_line_s_byte_alone() {
             .map(|(after, _)| after)
             .collect::<Vec<_>>()
     };
-    memory
-        .controller()
-        .bind(clic_line(20), Control::level::<3, LEVEL_BITS>());
-    assert_eq!(changed(&memory), [0x01], "one byte, to the enabled image");
-    assert!(memory.stored_enabled(20) && !memory.stored_enabled(21));
+    let hart = OnHart::<0>::host();
+    for (open, image) in [(true, 0x01), (false, 0x00)] {
+        let enables = ClicEnables::<0, _>::host(&mut memory.enables).expect("the enable bytes");
+        let byte = super::EnableByte::new(&enables, line(20));
+        if open {
+            byte.store_open(&hart);
+        } else {
+            byte.store_closed(&hart);
+        }
+        assert_eq!(changed(&memory), [image], "one byte, to the image");
+        assert_eq!(memory.stored_enabled(20), open);
+    }
+    memory.enables.fill(0xa4a4_a4a4);
     memory.controller().disable(clic_line(20));
-    assert_eq!(
-        changed(&memory),
-        [0x00],
-        "the same byte, to the disabled image"
-    );
-    assert!(!memory.stored_enabled(20));
+    assert_eq!(changed(&memory), [0x00], "the same byte by the take-down");
 }

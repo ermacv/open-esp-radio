@@ -7,8 +7,8 @@
 //!   the one-slot hand-over of the end, which carries the output. Its
 //!   operations, each with who may call it, are its home's; this module
 //!   makes one call of each.
-//! - **The bind** ([`bind`]) takes the entry's token: the router binds the
-//!   line disabled and gives its pend and its control, once; the pend goes
+//! - **The bind** ([`bind`]) takes the entry's token: the router gives the closed
+//!   line's pend and its control, once; the pend goes
 //!   to the place's slot. The owner's handle ([`LevelLine`]) holds the
 //!   place's owner side, the control and a pend, and stays in its owner's
 //!   place: every transition takes it by `&mut`, and the order is kept by
@@ -110,10 +110,10 @@ type Bound<H, K> = (
     oer_soc_espressif_family_interrupt_table::TaskBound<<H as LevelHost>::Entry>,
 );
 
-/// Bind level task `H`'s line: the router binds it disabled and gives its
-/// pend and control, once (the token); the pend goes to the place's slot.
+/// Bind level task `H`'s line: the router gives its pend and its control, the line
+/// closed, once (the token); the pend goes to the place's slot.
 pub fn bind<H, C, const HART: u8, T>(
-    router: &mut Router<C, HART, T>,
+    router: &Router<C, HART, T>,
     token: H::Entry,
 ) -> Bound<H, C::TaskControl>
 where

@@ -31,6 +31,7 @@ use crate::usb;
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
+    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
@@ -57,7 +58,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) =
+        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,

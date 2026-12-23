@@ -20,7 +20,7 @@
 //!   executor's software interrupt, the one way from hart to hart. So a task asks
 //!   one on another hart as one on its own, through a hand-over of
 //!   `oer-portable-memory-hand-over`.
-//! - The time driver (`init`, `bind`, and `grant` for an executor on
+//! - The time driver (`init`, and `grant` for an executor on
 //!   another hart than the writer's) gives each executor its own timer
 //!   queue and SYSTIMER comparator, whose alarm (`alarm_interrupt::<B, N, _>`) only
 //!   acknowledges and pends; one executor writes the SYSTIMER registers. No
@@ -100,7 +100,7 @@ pub use executor::{Executor, ThreadContext, wake_handler};
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, Time, alarm_interrupt, bind, grant, init};
+pub use time_driver::{AlarmGrant, Time, alarm_interrupt, grant, init};
 #[cfg(any(feature = "chip", test))]
 pub use timer::{SystemClock, Timer};
 

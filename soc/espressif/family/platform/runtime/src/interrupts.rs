@@ -13,6 +13,7 @@ pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vector
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::interrupt_table! {
+///     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
 ///     contexts { radio: 3; }
 ///     /// The IEEE 802.15.4 MAC's events.
 ///     ieee802154: Ieee802154Token = Ieee802154MacIrq => crate::radio::on_event,
@@ -22,9 +23,9 @@ pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vector
 ///
 /// Each entry names the token field, the token type, the interrupt part its
 /// handler holds (its type names the source:
-/// [`oer_portable_machine_mmio::InterruptSource`]), the handler (`fn(&mut Part)`), the CPU
+/// [`oer_portable_machine_mmio::InterruptSource`]), the handler (`fn(&mut Part) -> Leaves`), the CPU
 /// line ([`LINES`]: 16 to 47), a named context, the hart and the handler's class
-/// (`oer_soc_espressif_family_interrupt_table::Class`: `Hardware`, `Executor` or
+/// (`oer_soc_espressif_family_interrupt_table::Class`: `Hardware` or
 /// `Task`), which the image gate checks. The macro
 /// checks the declared low-to-high line order at each level against the
 /// facts' tie-break rule and defines the line's handler symbol, which the line's vector calls, the

@@ -1,36 +1,76 @@
 use crate::{Entry, SourceNumber};
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_machine_riscv::clic::Control;
+use std::vec;
 
 crate::__fake_table!();
 
-/// A router's install writes every source's silence, then every line's disable, and
-/// nothing else.
-fn installs<const H: u8>() {
+/// The part of the entry that every build leaves out: nothing else makes one.
+const _: AbsentIrq = AbsentIrq;
+
+/// A router's install writes every source's silence, every line's disable, then the
+/// table's rows of its hart, and nothing else.
+fn installs<const H: u8>(rows: &[Write]) {
     let controller = fake_router::<H>().controller;
-    assert!(controller.routes.iter().all(Option::is_none));
+    // Every source silent first: no line is touched while a source still holds it.
+    let [silences @ .., _] = &controller.writes[..=8] else {
+        panic!("the silences and the first disable");
+    };
     assert!(
-        controller
-            .lines
+        silences
             .iter()
-            .all(|line| *line == FakeLine::Disabled)
+            .all(|write| matches!(write, Write::Silence { .. }))
     );
-    // Every source silent first: no line is touched while a source
-    // still holds it.
-    let first_line = controller
-        .writes
-        .iter()
-        .position(|write| matches!(write, Write::Disable { .. }))
-        .unwrap();
-    assert_eq!(first_line, 8);
-    // Nothing but the silences and the disables: a level task's line
-    // too waits for its entry's binding.
-    assert_eq!(controller.writes.len(), 8 + 48, "hart {H}");
+    // Every line closed before a row is written.
+    assert!(
+        controller.writes[8..8 + 48]
+            .iter()
+            .all(|write| matches!(write, Write::Disable { .. }))
+    );
+    assert_eq!(&controller.writes[8 + 48..], rows, "hart {H}");
+    // The rows' lines are written closed: no enable byte is stored.
+    assert!(controller.bytes.log.lock().unwrap().is_empty());
 }
 
 #[test]
-fn install_silences_every_source_then_disables_every_line_on_each_hart() {
-    installs::<0>();
-    installs::<1>();
+fn install_closes_every_line_then_writes_the_rows_of_its_hart_once() {
+    let one = Control::level::<1, 3>();
+    installs::<0>(&[
+        Write::Wire {
+            line: 16,
+            control: one,
+        },
+        Write::Route {
+            source: 3,
+            line: 16,
+        },
+        Write::Wire {
+            line: 18,
+            control: one,
+        },
+        Write::Route {
+            source: 4,
+            line: 18,
+        },
+        Write::Route {
+            source: 7,
+            line: 18,
+        },
+        Write::WireTask {
+            line: 34,
+            control: Control::level::<3, 3>(),
+        },
+    ]);
+    installs::<1>(&[
+        Write::Wire {
+            line: 17,
+            control: Control::level::<2, 3>(),
+        },
+        Write::Route {
+            source: 5,
+            line: 17,
+        },
+    ]);
 }
 
 #[test]
@@ -67,112 +107,92 @@ fn enter(vector: crate::Vector) {
 
 // The only test that takes the tokens and binds: both are once per image.
 #[test]
-fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
+fn a_binding_places_the_part_and_gives_the_right_to_the_line() {
     let timer_handler = INTERRUPT_TABLE[0].handler.unwrap();
     let tokens = crate::__tokens!();
+    let hart = OnHart::<0>::host();
+    let handled = || {
+        <TimerToken as Entry>::PROOF
+            .cell()
+            .lend(|placed| placed.part.handled)
+    };
 
     // The radio's entry is hart one's: binding it on hart zero's router
     // fails to compile (`Router::bind`).
-    let mut zero = fake_router::<0>();
-    let before = zero.controller.writes.len();
-    let (token, radio_part) = (tokens.radio, RadioIrq);
+    let zero = fake_router::<0>();
+    let written = zero.controller.writes.len();
+    let bytes = || zero.controller.bytes.log.lock().unwrap().clone();
 
     // Before its binding the timer's handler finds no part and runs nothing.
-    assert!(<TimerToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
+    assert!(handled().is_err());
     enter(timer_handler);
 
-    let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default());
-    assert_eq!(crate::Bound::<TimerToken>::SOURCE, SourceNumber::new(3));
-    assert_eq!(
-        zero.controller.writes[before..],
-        [
-            Write::Bind {
-                line: 16,
-                control: Control::level::<1, 3>()
-            },
-            Write::Route {
-                source: 3,
-                line: 16
-            },
-        ]
-    );
-    assert_eq!(
-        <TimerToken as Entry>::PROOF
-            .cell()
-            .lend(|part| part.handled),
-        Ok(0)
-    );
-    enter(timer_handler);
-    enter(timer_handler);
-    // Each call of the line's symbol ran the entry's handler on the bound
-    // part once.
-    assert_eq!(
-        <TimerToken as Entry>::PROOF
-            .cell()
-            .lend(|part| part.handled),
-        Ok(2)
-    );
+    // The bind writes nothing to the controller, and the line stays closed.
+    let mut timer: crate::Line<TimerToken> = zero.bind(tokens.timer, TimerIrq::default());
+    assert_eq!((zero.controller.writes.len(), bytes()), (written, vec![]));
+    assert_eq!(handled(), Ok(0));
 
-    // The pair's entry writes its line once, then routes both sources to
-    // it; its line's symbol runs its handler on the bound part.
+    // Its line is open for as long as the guard lives.
+    {
+        let open = timer.open(&hart);
+        assert_eq!(bytes(), [(16, true)]);
+        enter(timer_handler);
+        enter(timer_handler);
+        assert_eq!((handled(), bytes().len()), (Ok(2), 1));
+        // What the third entry leaves stands: the entry closes its own line, and the
+        // right's holder opens it again.
+        enter(timer_handler);
+        assert_eq!(bytes(), [(16, true), (16, false)]);
+        open.again();
+        assert_eq!(open.held(|| bytes().last().copied()), Some((16, false)));
+        assert_eq!(bytes().last(), Some(&(16, true)));
+    }
+    assert_eq!(bytes().last(), Some(&(16, false)));
+
+    // A guard that was forgotten leaves the line open; the device's next step closes it.
+    #[expect(
+        clippy::mem_forget,
+        reason = "what a forgotten guard leaves is the subject"
+    )]
+    core::mem::forget(timer.open(&hart));
+    assert_eq!(bytes().last(), Some(&(16, true)));
+    timer.close(&hart);
+    assert_eq!(bytes().last(), Some(&(16, false)));
+
+    // The pair's handler runs on its part; an entry is bound at any time.
     let pair_handler = INTERRUPT_TABLE[2].handler.unwrap();
-    let before = zero.controller.writes.len();
-    let _bound: crate::Bound<PairToken> = zero.bind(tokens.pair, PairIrq::default());
-    assert_eq!(
-        zero.controller.writes[before..],
-        [
-            Write::Bind {
-                line: 18,
-                control: Control::level::<1, 3>()
-            },
-            Write::Route {
-                source: 4,
-                line: 18
-            },
-            Write::Route {
-                source: 7,
-                line: 18
-            },
-        ]
-    );
+    let _pair: crate::Line<PairToken> = zero.bind(tokens.pair, PairIrq::default());
     enter(pair_handler);
     assert_eq!(
-        <PairToken as Entry>::PROOF.cell().lend(|part| part.handled),
+        <PairToken as Entry>::PROOF
+            .cell()
+            .lend(|placed| placed.part.handled),
         Ok(1)
     );
 
-    // The keeper's level task: its part placed, its line bound as a task's
-    // and nothing routed; before its binding its handler runs nothing.
+    // The keeper's level task: before its binding its handler runs nothing.
     let keeper_handler = LEVEL_TASK_TABLE[0].handler.unwrap();
     enter(keeper_handler);
     assert!(<KeeperToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
-    let before = zero.controller.writes.len();
-    let routes = zero.controller.routes;
-    let _bound: crate::Bound<KeeperToken> = zero.bind(tokens.keeper, KeeperPart::default());
-    assert_eq!(crate::Bound::<KeeperToken>::LEVEL, 3);
-    assert_eq!(
-        zero.controller.writes[before..],
-        [Write::BindTask {
-            line: 34,
-            control: Control::level::<3, 3>()
-        }]
-    );
-    assert_eq!(zero.controller.routes, routes);
+    let _keeper: crate::Line<KeeperToken> = zero.bind(tokens.keeper, KeeperPart::default());
+    assert_eq!(crate::Line::<KeeperToken>::LEVEL, 3);
     enter(keeper_handler);
     enter(keeper_handler);
     assert_eq!(
         <KeeperToken as Entry>::PROOF
             .cell()
-            .lend(|part| part.handled),
+            .lend(|placed| placed.part.handled),
         Ok(2)
     );
+    assert_eq!(zero.controller.writes.len(), written);
 
-    let mut one = fake_router::<1>();
-    let _bound = one.bind(token, radio_part);
-    assert_eq!(one.controller.routes[5], Some(17));
+    // A wake is opened for good.
+    let one = fake_router::<1>();
+    one.bind(tokens.radio, RadioIrq)
+        .open_for_good(&OnHart::<1>::host());
     assert_eq!(
-        one.controller.lines[17],
-        FakeLine::Bound(Control::level::<2, 3>())
+        one.controller.bytes.log.lock().unwrap().as_slice(),
+        [(17, true)]
     );
 }
 
@@ -215,11 +235,4 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
     };
     assert!(core::ptr::fn_addr_eq(first.0, second.0));
     assert!(absent.handler.is_none());
-}
-
-#[test]
-fn a_part_no_present_entry_binds_is_silent() {
-    // A part a present entry binds, on any hart, fails to compile
-    // (`Router::silent`).
-    let _silent: crate::Silent<AbsentIrq> = fake_router::<0>().silent();
 }

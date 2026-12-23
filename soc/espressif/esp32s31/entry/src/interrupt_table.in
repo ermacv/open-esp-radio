@@ -2,6 +2,7 @@
 // `[interrupt-layout]` in `soc/espressif/esp32s31/facts/chip.toml`; this file holds
 // what the facts cannot state: each entry's part, handler and class.
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
+    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     @contexts
     /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, @layout(wake), Hardware;

@@ -277,17 +277,17 @@ impl<
     /// Borrow the local execution identity and router together before admission.
     #[cfg(chip_vectors)]
     pub fn parts(
-        &mut self,
+        &self,
     ) -> (
         &Hart<H>,
-        &mut oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
+        &oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
     ) {
-        (self.admission.hart(), &mut self.router)
+        (self.admission.hart(), &self.router)
     }
 
-    /// The hart's router: bind entries before interrupts are enabled.
-    pub fn router(&mut self) -> &mut oer_soc_espressif_family_interrupt_table::Router<C, H, T> {
-        &mut self.router
+    /// The hart's router, by which an entry is bound.
+    pub fn router(&self) -> &oer_soc_espressif_family_interrupt_table::Router<C, H, T> {
+        &self.router
     }
 
     /// Hand global interrupt enable (`mstatus.MIE`) to this hart's executor; the

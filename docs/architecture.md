@@ -162,7 +162,7 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 | Level (S31) | Runs |
 | --- | --- |
 | P5 `profile` | what samples the program counter, above all it sees |
-| P4 `radio` | a source's handler: it reads and acknowledges its hardware, latches what it read and pends the task below. It shares no state and no lock |
+| P4 `radio` | a source's handler: it reads its hardware, clears exactly what it read, latches it and pends the task below, and says what it leaves: what stands closes its own line. It shares no state and no lock |
 | P3 `keeper` | a level's task, where an image declares one, whose deadline is shorter than the radio task's longest run |
 | P2 `radio_executor` | the radio's task: the port, which owns the MAC while it runs |
 | P1 and thread | the application's executor: the owners, the services and the application, which never preempt one another |
@@ -416,7 +416,9 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   not in the chip's model, and its code is generic over the place of its instance.
 - **A device is lent.** A peripheral has two types, off and on, the second made from
   the first and switching it off at its end. The composition owns the device and lends
-  it; its user keeps no record that it is on. A field of a shared word has one writer:
+  it; its user keeps no record that it is on. A block has every word of its own interrupts, and the
+  right to its handler is the enable byte of its line, one value
+  ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). A field of a shared word has one writer:
   there is no owner of common power, and what the radio's modules share is written by
   the modem clock's accounting at its first hold and its last release
   ([modem clock](../soc/espressif/family/radio/modem-clock/README.md)).

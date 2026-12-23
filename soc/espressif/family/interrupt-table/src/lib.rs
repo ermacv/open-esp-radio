@@ -7,10 +7,9 @@
 //! handler and nothing else. The sources come from the bound part's type
 //! ([`InterruptSources`]: one source, or several a handler serves
 //! together), never from the entry's text. Every source starts
-//! silent ([`Router::install`]); [`Router::bind`] consumes the entry's token
-//! and the part, moves the part where only the handler reaches it, writes
-//! the line and the route, and returns the [`Bound`] proof a driver asks for
-//! before it enables the peripheral's interrupt.
+//! silent and every line closed ([`Router::install`]); [`Router::bind`] consumes the
+//! entry's token and the part, moves the part where only the handler reaches it, and
+//! returns the right to the entry's line ([`Line`]), by which alone the line opens.
 //!
 //! ```compile_fail,E0308
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
@@ -32,9 +31,40 @@
 //!
 //! ```compile_fail,E0451
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
-//! fn enable_timer_interrupt(_bound: &oer_soc_espressif_family_interrupt_table::Bound<TimerToken>) {}
-//! // Only a binding makes the proof the interrupt's enable takes.
-//! enable_timer_interrupt(&oer_soc_espressif_family_interrupt_table::Bound { _part: core::marker::PhantomData });
+//! // Only a binding makes the right to a line.
+//! let _: oer_soc_espressif_family_interrupt_table::Line<TimerToken> = oer_soc_espressif_family_interrupt_table::Line { byte: todo!() };
+//! ```
+//!
+//! ```compile_fail,E0308
+//! # oer_soc_espressif_family_interrupt_table::__fake_table!();
+//! // Another hart's proof opens no line of this one.
+//! fn opens(line: &mut oer_soc_espressif_family_interrupt_table::Line<TimerToken>, other: &oer_portable_machine_riscv::OnHart<1>) {
+//!     let _ = oer_soc_espressif_family_interrupt_table::Line::open::<0>(line, other);
+//! }
+//! ```
+//!
+//! ```compile_fail,E0505
+//! # oer_soc_espressif_family_interrupt_table::__fake_table!();
+//! // A right is not given away while its line is open.
+//! fn gives(line: oer_soc_espressif_family_interrupt_table::Line<TimerToken>, hart: &oer_portable_machine_riscv::OnHart<0>) {
+//!     let mut line = line;
+//!     let open = line.open(hart);
+//!     drop(line);
+//!     open.again();
+//! }
+//! ```
+//!
+//! ```compile_fail,E0308
+//! # oer_soc_espressif_family_interrupt_table::__fake_parts!();
+//! // A handler says what it leaves behind.
+//! pub fn on_timer(_: &mut TimerIrq) {}
+//! oer_soc_espressif_family_interrupt_table::interrupt_table! {
+//!     lines: FAKE_LINES,
+//!     handler_attributes: [];
+//!     byte: [FakeByte];
+//!     contexts { radio: 3; }
+//!     timer: TimerToken = TimerIrq => on_timer, line 20, context radio, hart 0, Hardware;
+//! }
 //! ```
 //!
 //! ```compile_fail,E0382
@@ -51,9 +81,9 @@
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
 //! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
-//! let bound = router.bind(tokens.timer, TimerIrq::default());
-//! fn enable_timer_interrupt(_bound: &oer_soc_espressif_family_interrupt_table::Bound<TimerToken>) {}
-//! enable_timer_interrupt(&bound);
+//! let mut line = router.bind(tokens.timer, TimerIrq::default());
+//! let hart = oer_portable_machine_riscv::OnHart::<0>::host();
+//! drop(line.open(&hart));
 //! ```
 #![no_std]
 
@@ -69,12 +99,14 @@ mod here;
 pub use here::Here;
 mod pend;
 pub use pend::{Pend, PendLine};
+mod line;
+pub use line::{Leaves, Line, LineByte, Open, Placed};
 mod task;
 pub use task::{
     TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
 };
 mod router;
-pub use router::{Bound, Controller, EventAuthority, Holds, Router, Silent, WithPend};
+pub use router::{Controller, Holds, Router, WithPend};
 
 pub mod signal;
 
@@ -245,6 +277,9 @@ pub trait Table: __private::SealedTable + Copy + 'static {
     /// Every entry of the table, as its declaration lists it.
     #[doc(hidden)]
     const DECLARED: &'static [__private::Declared];
+    /// Write every row of hart `H` to its controller, once, at the hart's start.
+    #[doc(hidden)]
+    fn wire<C: Controller, const H: u8>(controller: &mut C);
 }
 
 /// Which of the program's rights gives its table's tokens: the second, after the
@@ -263,6 +298,7 @@ impl Table for NoBindings {
         drop(right);
     }
     const DECLARED: &'static [__private::Declared] = &[];
+    fn wire<C: Controller, const H: u8>(_: &mut C) {}
 }
 
 /// The token of one table entry: the only way to bind its part.
@@ -275,13 +311,15 @@ impl Table for NoBindings {
 /// the macro alone, or who makes its promise, says what an entry's `LINE`,
 /// `LEVEL` and `HART` are, which compile-time context checks trust.
 /// The token is the right to the entry's cell: [`Router::bind`] takes it and fills
-/// the cell, so a cell is filled once.
+/// the cell, so a cell is filled once. What the bind gives lives on: [`Line`].
 pub trait Entry: __private::Single + Sized + 'static {
     /// Type-specific declaration proof, issued only by the table macro.
     #[doc(hidden)]
     const PROOF: __private::EntryProof<Self>;
     /// The interrupt part the entry's handler holds.
     type Part: InterruptSources + Send + 'static;
+    /// The enable byte of the entry's line, as the chip gives it.
+    type Byte: Clone + Send + Sync + 'static;
     /// The table that declares the entry: a router binds it only over that
     /// table.
     type Table: Table;
@@ -332,19 +370,20 @@ pub struct Lines {
 ///
 /// A chip's platform wraps it with its [`Lines`]; each entry reads
 /// `field: Token = Part => handler, line LINE, context NAME, hart HART, CLASS;`
-/// after `contexts { NAME: LEVEL; ... }`.
+/// after `byte: [TYPE];`, the chip's enable byte of a line ([`LineByte`]) by its path
+/// without its hart, and `contexts { NAME: LEVEL; ... }`.
 /// The levels are declared once; same-level entries on a hart are written
 /// from lowest to highest arbitration priority and checked against `Lines::tie_break`. `Part` implements [`InterruptSources`] (each
 /// [`InterruptSource`] does), `handler`
-/// is a `fn(&mut Part)`, and the macro defines the token type `Token`, while
+/// is a `fn(&mut Part) -> Leaves` ([`Leaves`]), and the macro defines the token type `Token`, while
 /// [`Table::tokens`] gives every token once. `CLASS` is a [`Class`]:
 /// `Hardware` or `Task` (a level's task).
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
 /// source ([`InterruptSources::SOURCES`] empty): the same token, proof,
-/// cell and [`Router::bind`], its handler a `fn(&mut Part)`. Its
-/// line is a software line its raisers pend; the router binds it as a
-/// task's ([`Controller::bind_task`]) and routes nothing to it. The image
+/// cell and [`Router::bind`], its handler a `fn(&mut Part) -> Leaves`. Its
+/// line is a software line its raisers pend; the hart's start writes it as a
+/// task's ([`Controller::wire_task`]) and routes nothing to it. The image
 /// exports it in `LEVEL_TASK_TABLE` (`__OER_LEVEL_TASK_TABLE`), one
 /// [`TaskBinding`] each, and never in the source table.
 ///
@@ -360,15 +399,16 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// # pub fn on_other(_: &mut OtherPart) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_other(_: &mut OtherPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// # #[derive(Default)] pub struct OtherPart;
 /// # impl oer_soc_espressif_family_interrupt_table::InterruptSources for OtherPart { const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[]; }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     // One task a level and hart.
 ///     contexts { keeper: 3; }
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
@@ -378,12 +418,13 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     // A task's level runs the task and nothing else: no source there.
 ///     contexts { keeper: 3; }
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context keeper, hart 0, Hardware;
@@ -393,12 +434,13 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     // A task's part lists no source: hardware reaches it through a handler.
 ///     contexts { keeper: 3; }
 ///     timer: TimerToken = TimerIrq => on_timer, line 34, context keeper, hart 0, LevelTask;
@@ -407,12 +449,13 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     // Every other entry's part lists a source.
 ///     contexts { radio: 4; }
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context radio, hart 0, Hardware;
@@ -424,15 +467,16 @@ pub struct Lines {
 ///
 /// ```
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// # pub fn on_keeper1(_: &mut Keeper1Part) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_keeper1(_: &mut Keeper1Part) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// # pub struct Keeper1Part;
 /// # impl oer_soc_espressif_family_interrupt_table::InterruptSources for Keeper1Part { const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[]; }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
 ///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
@@ -446,11 +490,12 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // One line, one source: a line's vector calls one handler.
 ///     radio: RadioToken = RadioIrq => on_radio, line 16, context radio, hart 0, Hardware;
@@ -460,11 +505,12 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_again(_: &mut TimerIrq) {}
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_again(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // One source, one binding: the same part type binds once.
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio, hart 0, Hardware;
@@ -478,8 +524,8 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_pair(_: &mut PairIrq) {}
-/// # pub fn on_seven(_: &mut SevenIrq) {}
+/// # pub fn on_pair(_: &mut PairIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_seven(_: &mut SevenIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// pub struct SevenIrq;
 /// impl oer_soc_espressif_family_interrupt_table::InterruptSource for SevenIrq {
 ///     const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber = oer_soc_espressif_family_interrupt_table::SourceNumber::new(7);
@@ -487,6 +533,7 @@ pub struct Lines {
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // The pair's handler serves source 7 already.
 ///     pair: PairToken = PairIrq => on_pair, line 16, context radio, hart 0, Hardware;
@@ -496,7 +543,7 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_twice(_: &mut TwiceIrq) {}
+/// # pub fn on_twice(_: &mut TwiceIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// pub struct TwiceIrq;
 /// impl oer_soc_espressif_family_interrupt_table::InterruptSources for TwiceIrq {
 ///     const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[oer_soc_espressif_family_interrupt_table::SourceNumber::new(4), oer_soc_espressif_family_interrupt_table::SourceNumber::new(4)];
@@ -504,6 +551,7 @@ pub struct Lines {
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // One part lists source 4 twice.
 ///     twice: TwiceToken = TwiceIrq => on_twice, line 16, context radio, hart 0, Hardware;
@@ -512,10 +560,11 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // Lines below the first external one are the core's own.
 ///     timer: TimerToken = TimerIrq => on_timer, line 7, context radio, hart 0, Hardware;
@@ -524,10 +573,11 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; unused: 9; }
 ///     // Even an unused context must fit the facts' eight levels.
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio, hart 0, Hardware;
@@ -536,10 +586,11 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // The fake has two harts.
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio, hart 2, Hardware;
@@ -553,10 +604,11 @@ pub struct Lines {
 ///     const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
 ///         oer_soc_espressif_family_interrupt_table::SourceNumber::new(3);
 /// }
-/// pub fn on_wide(_: &mut Wide) {}
+/// pub fn on_wide(_: &mut Wide) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // A part moves by value: more than two words are named, `words 3`.
 ///     wide: WideToken = Wide => on_wide, line 16, context radio, hart 0, Hardware;
@@ -565,10 +617,11 @@ pub struct Lines {
 ///
 /// ```compile_fail,E0308
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_radio(_: &mut RadioIrq) {}
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio: 3; }
 ///     // A handler gets exactly its entry's part.
 ///     timer: TimerToken = TimerIrq => on_radio, line 16, context radio, hart 0, Hardware;
@@ -585,14 +638,15 @@ pub struct Lines {
 /// #     const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
 /// #         oer_soc_espressif_family_interrupt_table::SourceNumber::new(1);
 /// # }
-/// # pub fn on_wide(_: &mut Wide) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// # pub fn on_absent(_: &mut AbsentIrq) {}
-/// # pub fn on_pair(_: &mut PairIrq) {}
+/// # pub fn on_wide(_: &mut Wide) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_radio(_: &mut RadioIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_absent(_: &mut AbsentIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_pair(_: &mut PairIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio_executor: 2; radio: 3; }
 ///     radio: RadioToken = RadioIrq => on_executor, line 16, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 1, Hardware;
@@ -606,6 +660,7 @@ macro_rules! interrupt_table {
     (
         lines: $lines:expr,
         handler_attributes: $handler_attributes:tt;
+        byte: $byte:tt;
         contexts { $($context_name:ident: $context_level:literal;)* }
         $(
             $(#[cfg($cfg:meta)])*
@@ -635,9 +690,10 @@ macro_rules! interrupt_table {
             $(#[cfg($cfg)])*
             impl $crate::Entry for $token {
                 type Part = $part;
+                type Byte = $crate::__byte!($byte, $hart);
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::__private::ClaimCell<$part, $token> =
+                    static CELL: $crate::__private::ClaimCell<$crate::Placed<$token>, $token> =
                         $crate::__private::ClaimCell::new();
                     $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
                     // SAFETY: the vector is this entry's, made above for its
@@ -716,6 +772,9 @@ macro_rules! interrupt_table {
 
         impl $crate::Table for InterruptTable {
             const DECLARED: &'static [$crate::__private::Declared] = __OER_DECLARED;
+            fn wire<C: $crate::Controller, const H: u8>(controller: &mut C) {
+                $($(#[cfg($cfg)])* $crate::__private::wire::<$token, C, H>(controller);)*
+            }
             type Tokens = Interrupts;
             fn tokens(self, right: $crate::__private::Right<$crate::TableRight>) -> Interrupts {
                 drop(right);
@@ -822,9 +881,9 @@ macro_rules! __interrupt_handler {
             /// The line's dispatch alone calls it.
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
-                let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) = $handler;
+                let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) -> $crate::Leaves = $handler;
                 // SAFETY: the vector of the entry's line makes this call.
-                unsafe { $crate::__private::vector::<$token>(handler) };
+                unsafe { $crate::__private::vector::<$token, $hart>(handler) };
             }
         }
     };
@@ -839,8 +898,8 @@ macro_rules! __interrupt_handler {
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 // SAFETY: the vector of the entry's line makes this call.
-                unsafe { $crate::__private::vector::<$token>(|part, _here| {
-                    let handler: fn(&mut <$token as $crate::Entry>::Part) = $handler;
+                unsafe { $crate::__private::vector::<$token, $hart>(|part, _here| {
+                    let handler: fn(&mut <$token as $crate::Entry>::Part) -> $crate::Leaves = $handler;
                     handler(part)
                 }) };
             }
@@ -856,6 +915,16 @@ macro_rules! __task_entry {
         impl $crate::TaskEntry for $token {}
     };
     ($class:ident, $token:ident) => {};
+}
+
+/// The type of the enable byte of a line of a hart: the chip's, which the table names
+/// in brackets.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __byte {
+    ([$($byte:tt)+], $hart:literal) => {
+        $($byte)+<$hart>
+    };
 }
 
 /// The words an entry's part may have: two, or what the entry names.
@@ -892,6 +961,11 @@ pub mod __private {
     pub use oer_portable_machine_riscv::{OnHart, clic};
     pub use oer_portable_memory_placement::{ClaimCell, Right, Rights, Single};
 
+    /// One row of a table, written by its hart's install.
+    pub fn wire<E: crate::Entry, C: crate::Controller, const H: u8>(controller: &mut C) {
+        crate::router::wire::<E, C, H>(controller);
+    }
+
     /// The entry point of a level task's vector: the witness of the call
     /// ([`Here`](crate::Here)) to its host.
     ///
@@ -906,7 +980,8 @@ pub mod __private {
     }
 
     /// The entry point of every other entry's vector: lend the entry's part
-    /// and the witness of the call ([`Here`](crate::Here)) to `handler`.
+    /// and the witness of the call ([`Here`](crate::Here)) to `handler`, and close the
+    /// entry's own line under what the handler leaves standing.
     /// Before the binding placed the part the line is disabled and silent,
     /// so the cell always holds it; a cell found empty or lent runs nothing
     /// and never panics.
@@ -916,18 +991,18 @@ pub mod __private {
     /// The caller is the vector of `E`'s line, on its hart.
     #[inline(always)]
     #[expect(unsafe_code, reason = "the call is its vector's by contract")]
-    pub unsafe fn vector<E: crate::Entry>(
-        handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>),
-    ) {
-        E::PROOF
-            .cell()
-            .visit(|part| handler(part, crate::Here::new()));
+    pub unsafe fn vector<E: crate::Entry, const H: u8>(
+        handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>) -> crate::Leaves,
+    ) where
+        E::Byte: crate::LineByte<H>,
+    {
+        E::PROOF.cell().visit(|placed| placed.enter::<H>(handler));
     }
 
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
         vector: crate::Vector,
-        cell: &'static ClaimCell<E::Part, E>,
+        cell: &'static ClaimCell<crate::Placed<E>, E>,
         _entry: core::marker::PhantomData<fn(E) -> E>,
     }
     impl<E: crate::Entry> EntryProof<E> {
@@ -940,7 +1015,7 @@ pub mod __private {
         #[expect(unsafe_code, reason = "the mapping is the table's by contract")]
         pub const unsafe fn new(
             vector: unsafe extern "C" fn(),
-            cell: &'static ClaimCell<E::Part, E>,
+            cell: &'static ClaimCell<crate::Placed<E>, E>,
         ) -> Self {
             Self {
                 vector: crate::Vector(vector),
@@ -955,7 +1030,7 @@ pub mod __private {
         /// The cell the entry's handler borrows the part from: only this
         /// crate reaches it, the router to place the part and the vector's
         /// entry point to lend it.
-        pub(crate) fn cell(&self) -> &'static ClaimCell<E::Part, E> {
+        pub(crate) fn cell(&self) -> &'static ClaimCell<crate::Placed<E>, E> {
             self.cell
         }
     }
@@ -1422,7 +1497,10 @@ macro_rules! __fake_parts {
             const SOURCES: &'static [$crate::SourceNumber] = &[];
         }
         /// The handler of a fake executor's wake entry, for any part.
-        pub fn on_executor<P>(_: &mut P) {}
+        pub fn on_executor<P>(_: &mut P) -> $crate::Leaves {
+            $crate::Leaves::Over
+        }
+        $crate::__fake_byte!();
         pub const FAKE_LINES: $crate::Lines = $crate::Lines {
             first: 16,
             count: 48,
@@ -1430,6 +1508,36 @@ macro_rules! __fake_parts {
             harts: 2,
             tie_break: $crate::TieBreak::HighestLine,
         };
+    };
+}
+
+/// The fake enable byte of a line (`FakeByte`), which [`__fake_parts!`] declares too: a
+/// test with the controller alone names it.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __fake_byte {
+    () => {
+        /// The enable byte of a fake line: what was stored, in order.
+        #[derive(Clone, Default)]
+        pub struct FakeByte<const H: u8> {
+            pub line: u8,
+            pub log: ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, bool)>>>,
+        }
+        impl<const H: u8> FakeByte<H> {
+            fn store(&self, open: bool) {
+                if let Ok(mut log) = self.log.lock() {
+                    log.push((self.line, open));
+                }
+            }
+        }
+        impl<const H: u8> $crate::LineByte<H> for FakeByte<H> {
+            fn open(&self, _: &$crate::__private::OnHart<H>) {
+                self.store(true);
+            }
+            fn close(&self, _: &$crate::__private::OnHart<H>) {
+                self.store(false);
+            }
+        }
     };
 }
 
@@ -1450,21 +1558,16 @@ macro_rules! __fake_controller {
             Silence {
                 source: u16,
             },
-            Bind {
+            Wire {
                 line: u8,
                 control: $crate::__private::clic::Control,
             },
-            BindTask {
+            WireTask {
                 line: u8,
                 control: $crate::__private::clic::Control,
             },
             Disable {
                 line: u8,
-            },
-            /// A task line bound and left disabled.
-            BindTaskLine {
-                line: u8,
-                control: $crate::__private::clic::Control,
             },
         }
 
@@ -1522,7 +1625,7 @@ macro_rules! __fake_controller {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum FakeLine {
             Disabled,
-            Bound($crate::__private::clic::Control),
+            Wired($crate::__private::clic::Control),
             /// A level task's line.
             Task($crate::__private::clic::Control),
         }
@@ -1535,6 +1638,8 @@ macro_rules! __fake_controller {
             pub writes: ::std::vec::Vec<Write>,
             /// The stores of every task line's pend and control.
             pub task_log: TaskLog,
+            /// The stores of every line's enable byte after the install.
+            pub bytes: FakeByte<H>,
         }
 
         impl<const H: u8> FakeController<H> {
@@ -1543,9 +1648,10 @@ macro_rules! __fake_controller {
             pub fn new() -> Self {
                 Self {
                     routes: [Some(20); 8],
-                    lines: [FakeLine::Bound($crate::__private::clic::Control::level::<1, 3>()); 48],
+                    lines: [FakeLine::Wired($crate::__private::clic::Control::level::<1, 3>()); 48],
                     writes: ::std::vec::Vec::new(),
                     task_log: ::std::sync::Arc::default(),
+                    bytes: FakeByte::default(),
                 }
             }
         }
@@ -1554,13 +1660,7 @@ macro_rules! __fake_controller {
         unsafe impl<const H: u8> $crate::TaskController<H> for FakeController<H> {
             type TaskPend = FakeTaskPend;
             type TaskControl = FakeTaskControl;
-            fn bind_task_line(
-                &mut self,
-                line: u8,
-                control: $crate::__private::clic::Control,
-            ) -> (FakeTaskPend, FakeTaskControl) {
-                self.lines[usize::from(line)] = FakeLine::Disabled;
-                self.writes.push(Write::BindTaskLine { line, control });
+            fn task_line(&self, line: u8) -> (FakeTaskPend, FakeTaskControl) {
                 (
                     FakeTaskPend {
                         line,
@@ -1598,13 +1698,20 @@ macro_rules! __fake_controller {
                 self.routes[usize::from(source)] = None;
                 self.writes.push(Write::Silence { source });
             }
-            fn bind(&mut self, line: u8, control: $crate::__private::clic::Control) {
-                self.lines[usize::from(line)] = FakeLine::Bound(control);
-                self.writes.push(Write::Bind { line, control });
+            type Byte = FakeByte<H>;
+            fn byte(&self, line: u8) -> FakeByte<H> {
+                FakeByte {
+                    line,
+                    log: ::std::sync::Arc::clone(&self.bytes.log),
+                }
             }
-            fn bind_task(&mut self, line: u8, control: $crate::__private::clic::Control) {
+            fn wire(&mut self, line: u8, control: $crate::__private::clic::Control) {
+                self.lines[usize::from(line)] = FakeLine::Wired(control);
+                self.writes.push(Write::Wire { line, control });
+            }
+            fn wire_task(&mut self, line: u8, control: $crate::__private::clic::Control) {
                 self.lines[usize::from(line)] = FakeLine::Task(control);
-                self.writes.push(Write::BindTask { line, control });
+                self.writes.push(Write::WireTask { line, control });
             }
             fn disable(&mut self, line: u8) {
                 self.lines[usize::from(line)] = FakeLine::Disabled;
@@ -1642,16 +1749,18 @@ macro_rules! __fake_pend {
         pub type KeeperPend = $crate::Pend<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>;
         /// The keeper's pend, once set.
         pub static PEND: ::std::sync::OnceLock<KeeperPend> = ::std::sync::OnceLock::new();
-        pub fn on_keeper(_: &mut KeeperPart) {}
+        pub fn on_keeper(_: &mut KeeperPart) -> $crate::Leaves { $crate::Leaves::Over }
         /// The timer's handler: it pends the keeper through its witness.
-        pub fn on_timer(_: &mut TimerIrq, here: $crate::Here<'_, TimerToken>) {
+        pub fn on_timer(_: &mut TimerIrq, here: $crate::Here<'_, TimerToken>) -> $crate::Leaves {
             if let Some(pend) = PEND.get() {
                 pend.from_handler(&here);
             }
+            $crate::Leaves::Over
         }
         $crate::interrupt_table! {
             lines: FAKE_LINES,
             handler_attributes: [];
+            byte: [FakeByte];
             contexts { radio_executor: $executor; keeper: $keeper; radio: $handler; }
             radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
             timer: TimerToken = TimerIrq => on_timer, with here, line 21, context radio, hart 0, Hardware;
@@ -1670,23 +1779,28 @@ macro_rules! __fake_table {
 
         $crate::__fake_controller!();
 
-        /// The handler of the timer's entry: one more call on its part.
-        pub fn on_timer(part: &mut TimerIrq) {
+        /// The handler of the timer's entry: one more call on its part; at the third
+        /// its cause stands.
+        pub fn on_timer(part: &mut TimerIrq) -> $crate::Leaves {
             part.handled += 1;
+            if part.handled == 3 { $crate::Leaves::Stands } else { $crate::Leaves::Over }
         }
         /// The handler of the pair's entry: one more call on its part.
-        pub fn on_pair(part: &mut PairIrq) {
+        pub fn on_pair(part: &mut PairIrq) -> $crate::Leaves {
             part.handled += 1;
+            $crate::Leaves::Over
         }
         /// The handler of the keeper's level task: one more run on its
         /// part.
-        pub fn on_keeper(part: &mut KeeperPart) {
+        pub fn on_keeper(part: &mut KeeperPart) -> $crate::Leaves {
             part.handled += 1;
+            $crate::Leaves::Over
         }
 
         $crate::interrupt_table! {
             lines: FAKE_LINES,
             handler_attributes: [];
+            byte: [FakeByte];
             contexts { app_wake: 1; radio_executor: 2; keeper: 3; }
             timer: TimerToken = TimerIrq => on_timer, line 16, context app_wake, hart 0, Hardware;
             radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;

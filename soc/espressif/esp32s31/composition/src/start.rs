@@ -46,7 +46,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::{
         cores::{Cores, StopError, StopTheWorld},
-        platform::{BOOT_HART, InterruptController, Port},
+        platform::{BOOT_HART, InterruptController, LineEnable, Port},
         root::{Hardware, Root as ChipRoot},
     },
 };
@@ -237,12 +237,12 @@ pub struct Hart0<T: Table> {
 
 impl<T: Table> Hart0<T> {
     /// The router, by which a driver binds its entry.
-    pub fn router(&mut self) -> &mut Router<InterruptController, 0, T> {
+    pub fn router(&self) -> &Router<InterruptController, 0, T> {
         self.adopted.router()
     }
 
-    /// The proof that this code runs on hart 0, for the owner of a level's task.
-    pub fn on_hart(&mut self) -> OnHart<0> {
+    /// The proof that this code runs on hart 0, for who opens a line of it.
+    pub fn on_hart(&self) -> OnHart<0> {
         self.adopted.parts().0.on_hart()
     }
 
@@ -265,15 +265,17 @@ impl<T: Table> Hart0<T> {
         alarm: A::Part,
     ) -> Result<Time, StartFault>
     where
-        A: Entry<Table = T>,
+        A: Entry<Table = T, Byte = LineEnable<0>>,
         A::Part: AlarmPart,
     {
+        let (hart, router) = self.adopted.parts();
         Ok(executor::init::<Esp32s31, 0, _, _, _, _>(
             SystemTimer {
                 comparators,
                 counter,
             },
-            self.adopted.router(),
+            hart,
+            router,
             token,
             alarm,
         )?)
@@ -292,15 +294,15 @@ impl<T: Table> Hart0<T> {
         roots: R,
     ) -> !
     where
-        W: Entry<Table = T, Part = FromCpu0Irq>,
+        W: Entry<Table = T, Part = FromCpu0Irq, Byte = LineEnable<0>>,
     {
         let timer = time.timer();
         let feeding =
             pin!(async { match feed_every(watchdog, &timer, RTC_WATCHDOG_FEED_PERIOD).await {} });
-        let (mut router, hart) = self.adopted.enable_interrupts();
+        let (router, hart) = self.adopted.enable_interrupts();
         Executor::<Esp32s31, 0>::new(line).run::<Hart0Tasks, _, _, _, 0, _>(
             &hart,
-            &mut router,
+            &router,
             wake,
             irq,
             (Root::new(feeding), roots),

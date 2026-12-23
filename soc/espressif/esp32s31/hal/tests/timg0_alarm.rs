@@ -1,12 +1,14 @@
 use oer_portable_machine_mmio::InterruptSource;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::timg0_alarm::Timg0AlarmInterrupt,
-    system::platform::interrupt_controller::facts::LINES,
+    system::platform::{LineEnable, interrupt_controller::facts::LINES},
 };
 use oer_soc_espressif_esp32s31_pac::Interrupt;
-use oer_soc_espressif_family_interrupt_table::{Class, Entry};
+use oer_soc_espressif_family_interrupt_table::{Class, Entry, Leaves};
 
-pub fn on_timer(_: &mut Timg0AlarmInterrupt) {}
+pub fn on_timer(_: &mut Timg0AlarmInterrupt) -> Leaves {
+    Leaves::Over
+}
 
 // A test composition only: no production handler, cells, actor or vectors.
 // The alarm's IRQ owner as its readers bind it: a `Hardware` entry, above the
@@ -14,6 +16,7 @@ pub fn on_timer(_: &mut Timg0AlarmInterrupt) {}
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: LINES,
     handler_attributes: [];
+    byte: [LineEnable];
     contexts { radio_irq: 3; }
     timer: TimerEntry = Timg0AlarmInterrupt => on_timer, line 18, context radio_irq, hart 0, Hardware;
 }

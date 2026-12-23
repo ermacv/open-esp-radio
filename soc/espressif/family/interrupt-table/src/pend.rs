@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 
 use oer_portable_machine_riscv::OnHart;
 
-use crate::{Bound, Class, Entry, Here, TaskBound};
+use crate::{Class, Entry, Here, Line, TaskBound};
 
 /// The pending byte of one line of hart `H`, fixed at build: the chip's
 /// handle, which stores it pended with the hart's proof and reaches no
@@ -91,12 +91,13 @@ pub trait PendLine<const H: u8>: Sync {
 /// #     const LINE: u8 = 18;
 /// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 /// # }
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_pair(_: &mut PairIrq) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_pair(_: &mut PairIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
 ///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
@@ -119,12 +120,13 @@ pub trait PendLine<const H: u8>: Sync {
 /// #     const LINE: u8 = 34;
 /// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 /// # }
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_pair(_: &mut PairIrq) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_pair(_: &mut PairIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
 ///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
@@ -156,11 +158,12 @@ pub trait PendLine<const H: u8>: Sync {
 /// # impl oer_soc_espressif_family_interrupt_table::InterruptSources for UpperPart {
 /// #     const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[];
 /// # }
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_upper(_: &mut UpperPart) {}
+/// # pub fn on_keeper(_: &mut KeeperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
+/// # pub fn on_upper(_: &mut UpperPart) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
+///     byte: [FakeByte];
 ///     contexts { radio_executor: 2; keeper: 3; upper: 4; }
 ///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
@@ -214,7 +217,7 @@ impl<T: Entry, R: Entry, X: Entry, L: PendLine<H>, const H: u8> Pend<T, R, X, L,
     /// bound. The build checks that `T` is a level task of hart `H` on
     /// `line`'s line, the handler `R` sits strictly above it and the
     /// executor `X` strictly below it, both on hart `H`.
-    pub const fn new(_bound: &Bound<T>, line: L) -> Self {
+    pub const fn new(_bound: &Line<T>, line: L) -> Self {
         Self::checked(line)
     }
 

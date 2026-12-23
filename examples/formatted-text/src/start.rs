@@ -24,7 +24,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm1)?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
+    let (mut console, _pads) = console::open(&hart, console_usb)?;
     let well = hart.well();
     let report =
         pin!(async { report::run(&mut console, time.timer(), reset, || well.said()).await });
