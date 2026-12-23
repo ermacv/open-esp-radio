@@ -62,7 +62,7 @@
 
 mod binding;
 mod link;
-pub use binding::{BindFault, BindFaultCode, BindFaultKind, Quarantined};
+pub use binding::{BindFault, Quarantined};
 pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
 mod here;
 pub use here::Here;
@@ -257,8 +257,8 @@ impl Table for NoBindings {
 /// the macro alone, or who makes its promise, says what an entry's `LINE`,
 /// `LEVEL` and `HART` are, which compile-time context checks trust.
 /// [`Router::bind`] checks table metadata, class and the proof's handler/cell
-/// identity before placement. Storage and handler cells enforce memory safety
-/// independently of token origin; claimed storage is refused in quarantine.
+/// identity before placement. The entry's cell enforces memory safety
+/// independently of token origin; an occupied one is refused in quarantine.
 pub trait Entry: Sized {
     /// Type-specific declaration proof, issued only by the table macro.
     #[doc(hidden)]
@@ -276,9 +276,6 @@ pub trait Entry: Sized {
         level: Self::LEVEL,
         hart: Self::HART,
     };
-    /// The place the bound part lives in.
-    #[doc(hidden)]
-    fn storage() -> &'static static_cell::StaticCell<Self::Part>;
 }
 
 /// The handler of a [`Class::Executor`] entry, named by type: one round of
@@ -373,7 +370,7 @@ pub struct Lines {
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
 /// source ([`InterruptSources::SOURCES`] empty): the same token, proof,
-/// cell, storage and [`Router::bind`], its handler a `fn(&mut Part)`. Its
+/// cell and [`Router::bind`], its handler a `fn(&mut Part)`. Its
 /// line is a software line its raisers pend; the router binds it as a
 /// task's ([`Controller::bind_task`]) and routes nothing to it. The image
 /// exports it in `LEVEL_TASK_TABLE` (`__OER_LEVEL_TASK_TABLE`), one
@@ -635,6 +632,23 @@ pub struct Lines {
 /// }
 /// ```
 ///
+/// ```compile_fail,E0080
+/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
+/// pub struct Wide([usize; 3]);
+/// impl oer_soc_espressif_family_interrupt_table::InterruptSource for Wide {
+///     const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
+///         oer_soc_espressif_family_interrupt_table::SourceNumber::new(3);
+/// }
+/// pub fn on_wide(_: &mut Wide) {}
+/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
+///     lines: FAKE_LINES,
+///     handler_attributes: [];
+///     contexts { radio: 3; }
+///     // A part moves by value: more than two words are named, `words 3`.
+///     wide: WideToken = Wide => on_wide, line 16, context radio, hart 0, Hardware;
+/// }
+/// ```
+///
 /// ```compile_fail,E0308
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
 /// # pub fn on_radio(_: &mut RadioIrq) {}
@@ -647,10 +661,17 @@ pub struct Lines {
 /// }
 /// ```
 ///
-/// The same entries on other harts, lines and levels compile:
+/// The same entries on other harts, lines and levels compile, and a wide part
+/// whose entry names its words:
 ///
 /// ```
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
+/// # pub struct Wide([usize; 3]);
+/// # impl oer_soc_espressif_family_interrupt_table::InterruptSource for Wide {
+/// #     const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
+/// #         oer_soc_espressif_family_interrupt_table::SourceNumber::new(1);
+/// # }
+/// # pub fn on_wide(_: &mut Wide) {}
 /// # pub fn on_timer(_: &mut TimerIrq) {}
 /// # pub fn on_radio(_: &mut RadioIrq) {}
 /// # pub fn on_absent(_: &mut AbsentIrq) {}
@@ -663,6 +684,7 @@ pub struct Lines {
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 1, Hardware;
 ///     pair: PairToken = PairIrq => on_pair, line 17, context radio, hart 1, Hardware;
 ///     absent: AbsentToken = AbsentIrq => on_absent, line 47, context radio, hart 0, Hardware;
+///     wide: WideToken = Wide => on_wide, line 18, context radio, hart 1, Hardware, words 3;
 /// }
 /// ```
 #[macro_export]
@@ -676,7 +698,7 @@ macro_rules! interrupt_table {
             $(#[doc = $doc:literal])*
             $field:ident: $token:ident = $part:ty => $handler:path $(, with $here:ident)?,
                 line $line:literal, context $context:ident, hart $hart:literal,
-                $class:ident;
+                $class:ident $(, words $words:literal)?;
         )*
     ) => {
         /// The image's named execution levels. Entries select one by name.
@@ -690,12 +712,18 @@ macro_rules! interrupt_table {
             #[must_use = "a dropped token can never bind its part"]
             pub struct $token($crate::__private::Unique);
 
+            // The part moves into its entry's cell by value.
+            $(#[cfg($cfg)])*
+            const _: () = if size_of::<$part>() > $crate::__part_words!($($words)?) * size_of::<usize>() {
+                panic!("a part has two words at most, or as many as its entry names")
+            };
+
             $(#[cfg($cfg)])*
             impl $crate::Entry for $token {
                 type Part = $part;
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::__private::ClaimCell<&'static mut $part> =
+                    static CELL: $crate::__private::ClaimCell<$part> =
                         $crate::__private::ClaimCell::new();
                     $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
                     // SAFETY: the vector is this entry's, made above for its
@@ -706,11 +734,6 @@ macro_rules! interrupt_table {
                 const LEVEL: u8 = contexts::$context;
                 const HART: u8 = $hart;
                 const CLASS: $crate::Class = $crate::__class!($class);
-                fn storage() -> &'static $crate::__private::StaticCell<$part> {
-                    static STORAGE: $crate::__private::StaticCell<$part> =
-                        $crate::__private::StaticCell::new();
-                    &STORAGE
-                }
             }
 
             $(#[cfg($cfg)])*
@@ -939,6 +962,18 @@ macro_rules! __executor_entry {
     ($class:ident, $token:ident, $handler:path) => {};
 }
 
+/// The words an entry's part may have: two, or what the entry names.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __part_words {
+    () => {
+        2
+    };
+    ($words:literal) => {
+        $words
+    };
+}
+
 /// An entry's [`Class`] from its declaration.
 #[doc(hidden)]
 #[macro_export]
@@ -963,7 +998,6 @@ pub mod __private {
 
     pub use oer_portable_machine_riscv::{OnHart, clic};
     pub use oer_portable_memory_placement::ClaimCell;
-    pub use static_cell::StaticCell;
 
     /// The entry point of a level task's vector: the witness of the call
     /// ([`Here`](crate::Here)) to its host.
@@ -1005,7 +1039,7 @@ pub mod __private {
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
         vector: crate::Vector,
-        cell: &'static ClaimCell<&'static mut E::Part>,
+        cell: &'static ClaimCell<E::Part>,
         _entry: core::marker::PhantomData<fn(E) -> E>,
     }
     impl<E: crate::Entry> EntryProof<E> {
@@ -1018,7 +1052,7 @@ pub mod __private {
         #[expect(unsafe_code, reason = "the mapping is the table's by contract")]
         pub const unsafe fn new(
             vector: unsafe extern "C" fn(),
-            cell: &'static ClaimCell<&'static mut E::Part>,
+            cell: &'static ClaimCell<E::Part>,
         ) -> Self {
             Self {
                 vector: crate::Vector(vector),
@@ -1033,7 +1067,7 @@ pub mod __private {
         /// The cell the entry's handler borrows the part from: only this
         /// crate reaches it, the router to place the part and the vector's
         /// entry point to lend it.
-        pub(crate) fn cell(&self) -> &'static ClaimCell<&'static mut E::Part> {
+        pub(crate) fn cell(&self) -> &'static ClaimCell<E::Part> {
             self.cell
         }
     }
@@ -1482,10 +1516,19 @@ macro_rules! __fake_parts {
                 &[$crate::SourceNumber::new(4), $crate::SourceNumber::new(7)];
         }
         /// A part whose handler cell a test occupies before its binding,
-        /// source 2; it counts the calls of its handler.
+        /// source 2; it counts the calls of its handler, and its own drop
+        /// where a test asks.
         #[derive(Default)]
         pub struct OccupiedIrq {
             pub handled: u32,
+            pub dropped: Option<&'static ::core::sync::atomic::AtomicU32>,
+        }
+        impl Drop for OccupiedIrq {
+            fn drop(&mut self) {
+                if let Some(dropped) = self.dropped {
+                    dropped.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);
+                }
+            }
         }
         impl $crate::InterruptSource for OccupiedIrq {
             const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(2);

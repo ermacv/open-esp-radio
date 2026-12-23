@@ -12,7 +12,6 @@ oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
-static_cell = "2.1.1"
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]

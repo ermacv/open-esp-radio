@@ -125,7 +125,6 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LivenessOverdue:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cancellation"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LivenessBroken:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::BindingStorageClaimed:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::BindingHandlerOccupied:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SignalContext:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"] }
 

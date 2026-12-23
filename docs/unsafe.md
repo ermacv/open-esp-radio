@@ -479,11 +479,10 @@ Software lines use fallible static placement and one-time value publication,
 without a panicking initialization path or additional unsafe code.
 
 `Router::bind` refuses nothing of the table's and makes controller writes
-that cannot fail. Storage and handler installation failures return a named
-`BindFault`; the token and the uninstalled part stay in `Quarantined` and are
+that cannot fail. An entry's occupied cell returns a
+`BindFault`; the token and the part stay in `Quarantined` and are
 not released before the reset: its private `ManuallyDrop` fields have no
-recovery API. Placed parts retain their
-claimed static allocation. No failed binding issues `Bound` or enables a driver.
+recovery API. No failed binding issues `Bound` or enables a driver.
 The image keeps its router and all interrupted owners while the staged
 runtime's binding reporter records the binding's line and hart (which name its one entry) and the
 operation through `fatal::reset_recording`. The existing panic slot holds

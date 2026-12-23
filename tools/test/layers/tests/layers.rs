@@ -8299,7 +8299,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/binding.rs",
-        9,
+        7,
         BY_PUMP,
     ),
     (
@@ -8309,7 +8309,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/router.rs",
-        4,
+        3,
         BY_PUMP,
     ),
     (
@@ -10578,7 +10578,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/binding.rs",
         "clippy::disallowed_types",
-        4,
+        3,
         "kept binding: removed by step 17",
     ),
     (

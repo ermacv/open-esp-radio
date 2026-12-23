@@ -4023,7 +4023,6 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-soc-espressif-family-interrupt-table",
  "oer-tools-test-ui-cases",
- "static_cell",
  "tempfile",
 ]
 
