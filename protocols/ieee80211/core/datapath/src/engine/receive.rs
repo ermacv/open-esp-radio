@@ -59,11 +59,12 @@
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, PhyRate, Received,
-    Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, RxMetadata,
-    UnitHandle,
+    Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, OutsideTheUnit, PLACES,
+    PhyRate, Received, Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader,
+    RxMeta, RxMetadata, UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
@@ -85,14 +86,14 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RetrySubfield;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{
-    Fragment, Fragments, Joined, Lane, MoreFragments, WholeMsdu,
+    CONTEXTS, Fragment, Fragments, Joined, Lane, MoreFragments, WholeMsdu,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, DelbaInitiator, parse_block_ack_action, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
-use pressure::{Decision, Link, Need, Pressure, Taken};
+use pressure::{Decision, Kind, Link, Need, Places, Pressure, Slotted};
 
 /// The Action subtype of a management frame.
 ///
@@ -124,11 +125,16 @@ impl Room {
         Some(LendPermit(()))
     }
 
-    /// Permits to copy `count` frames, when there is room for all.
-    fn copies(&mut self, count: usize) -> Option<CopyPermits> {
-        let count = u8::try_from(count).ok()?;
-        self.copy = self.copy.checked_sub(count)?;
-        Some(CopyPermits(count))
+    /// A permit to copy one frame, when there is room.
+    fn copy(&mut self) -> Option<CopyPermit> {
+        self.copy = self.copy.checked_sub(1)?;
+        Some(CopyPermit(()))
+    }
+
+    /// `frames`, each with its permit to be copied, when there is room for all.
+    fn copies<'f, T>(&mut self, frames: &'f [T]) -> Option<Copies<'f, T>> {
+        self.copy = self.copy.checked_sub(u8::try_from(frames.len()).ok()?)?;
+        Some(Copies(frames))
     }
 }
 
@@ -140,14 +146,15 @@ pub struct LendPermit(());
 #[derive(Debug)]
 pub struct CopyPermit(());
 
-/// Permits to copy the frames of one unit.
+/// The frames `T` of one unit with a permit each: the room for them was spent as
+/// this value was made ([`Room::copies`]).
 #[derive(Debug)]
-struct CopyPermits(u8);
+struct Copies<'f, T>(&'f [T]);
 
-impl CopyPermits {
-    fn take(&mut self) -> Option<CopyPermit> {
-        self.0 = self.0.checked_sub(1)?;
-        Some(CopyPermit(()))
+impl<'f, T> Copies<'f, T> {
+    /// Each frame with its permit.
+    fn each(self) -> impl Iterator<Item = (&'f T, CopyPermit)> {
+        self.0.iter().map(|frame| (frame, CopyPermit(())))
     }
 }
 
@@ -198,8 +205,10 @@ pub enum RxRefusal {
     AmsduTooLong,
     /// The reorder gave it back: an old frame or a duplicate.
     Reorder,
-    /// The unit's place could not be read or written.
-    Place,
+    /// An MSDU was found where the port does not write or read its unit: the
+    /// offsets are the engine's, and the port's are a slice's bounds, which no type
+    /// joins. The unit's other MSDUs go on.
+    OutsideTheUnit,
 }
 
 /// The receive refusals counted by reason, each saturating.
@@ -218,7 +227,7 @@ pub struct RxRefusals {
     pub undecapsulable: u16,
     pub amsdu_too_long: u16,
     pub reorder: u16,
-    pub place: u16,
+    pub outside_the_unit: u16,
 }
 
 impl RxRefusals {
@@ -238,7 +247,7 @@ impl RxRefusals {
             RxRefusal::Undecapsulable => &mut self.undecapsulable,
             RxRefusal::AmsduTooLong => &mut self.amsdu_too_long,
             RxRefusal::Reorder => &mut self.reorder,
-            RxRefusal::Place => &mut self.place,
+            RxRefusal::OutsideTheUnit => &mut self.outside_the_unit,
         };
         *count = count.saturating_add(1);
     }
@@ -293,47 +302,67 @@ pub(super) struct Links<
     pub(super) agreements: &'a mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
 }
 
-/// What waits for the network.
-#[derive(Debug)]
-enum Waiter<'id> {
-    /// A unit in its staging place.
-    Unit(UnitHandle<'id>),
-    /// An MSDU whole in its context.
-    Msdu(WholeMsdu),
+/// The pressure rule over what this half offers: units in their staging places,
+/// and MSDUs whole in their contexts.
+type Waiting<'id> = Pressure<UnitHandle<'id>, WholeMsdu<'id>, PLACES, CONTEXTS>;
+
+/// What the rule decided of either.
+type Decided<'f, 'id> = Decision<'f, UnitHandle<'id>, WholeMsdu<'id>, Lendable, Msdu>;
+
+/// A unit has the slot of its place, which no other is in.
+impl Slotted<PLACES> for UnitHandle<'_> {
+    fn slot(&self) -> Index<PLACES> {
+        self.place()
+    }
+}
+
+/// A whole MSDU has the slot of its context, which is lent out with it.
+impl Slotted<CONTEXTS> for WholeMsdu<'_> {
+    fn slot(&self) -> Index<CONTEXTS> {
+        self.number()
+    }
 }
 
 /// The receive half's state while the data runs.
 pub(super) struct Receive<'id> {
+    delivery: Delivery<'id>,
+    /// The MSDUs of the unit being delivered, found before any is written:
+    /// kept in place and filled again for each unit. What is decided of the unit
+    /// borrows them.
+    msdus: heapless::Vec<Msdu, AMSDU_MSDUS>,
+}
+
+/// What a decision about a received unit is carried out on.
+struct Delivery<'id> {
     /// The pressure rule: what waits for the network, the units it holds.
-    pressure: Pressure<Waiter<'id>>,
+    pressure: Waiting<'id>,
     /// The MSDUs that come in fragments.
     fragments: Fragments<'id>,
     refusals: RxRefusals,
-    /// The MSDUs of the unit being delivered, found before any is written:
-    /// kept in place and filled again for each unit.
-    msdus: heapless::Vec<Msdu, AMSDU_MSDUS>,
 }
 
 impl<'id> Receive<'id> {
     pub(super) const fn new(late: Duration, fragments: Fragments<'id>) -> Self {
         Self {
-            pressure: Pressure::new(late),
-            fragments,
-            refusals: RxRefusals {
-                link_held: 0,
-                no_place_to_wait: 0,
-                late: 0,
-                unverified: 0,
-                no_key: 0,
-                replayed: 0,
-                duplicate: 0,
-                own: 0,
-                aggregated_eapol: 0,
-                fragment: 0,
-                undecapsulable: 0,
-                amsdu_too_long: 0,
-                reorder: 0,
-                place: 0,
+            delivery: Delivery {
+                pressure: Pressure::new(late),
+                fragments,
+                refusals: RxRefusals {
+                    link_held: 0,
+                    no_place_to_wait: 0,
+                    late: 0,
+                    unverified: 0,
+                    no_key: 0,
+                    replayed: 0,
+                    duplicate: 0,
+                    own: 0,
+                    aggregated_eapol: 0,
+                    fragment: 0,
+                    undecapsulable: 0,
+                    amsdu_too_long: 0,
+                    reorder: 0,
+                    outside_the_unit: 0,
+                },
             },
             msdus: heapless::Vec::new(),
         }
@@ -342,18 +371,18 @@ impl<'id> Receive<'id> {
     /// The link of the peer at `transmitter` ended, or its key is removed:
     /// what it began in fragments goes on with nothing.
     pub(super) fn forget_fragments(&mut self, transmitter: Eui48) {
-        self.fragments.forget(transmitter);
+        self.delivery.fragments.forget(transmitter);
     }
 
     /// The units waiting for the network, for the crate's search.
     #[cfg(test)]
     pub(super) fn waiting(&self) -> usize {
-        self.pressure.waiting()
+        self.delivery.pressure.waiting()
     }
 
     /// The refusals counted so far.
     pub(super) const fn refusals(&self) -> RxRefusals {
-        self.refusals
+        self.delivery.refusals
     }
 
     /// The receive half's state, for the engine's search: the core's (the
@@ -364,8 +393,12 @@ impl<'id> Receive<'id> {
     pub(super) fn key(&self, gap: Option<Instant>) -> std::string::String {
         std::format!(
             "{}|{:?}",
-            self.pressure.key(gap, Waiter::name),
-            self.refusals
+            self.delivery.pressure.key(gap, |waiting| match waiting {
+                // A unit's place, or a context past them.
+                Kind::Unit(unit) => unit.place().to_u8(),
+                Kind::Aside(_) => u8::MAX,
+            }),
+            self.delivery.refusals
         )
     }
 
@@ -404,7 +437,7 @@ impl<'id> Receive<'id> {
             agreements,
         } = links;
         let mut round = Round::open(port, now);
-        self.pressure.reclaimed(round.reclaimed());
+        self.delivery.pressure.reclaimed(round.reclaimed());
         let mut room = network.room();
         match flow {
             Flow::Flowing => {
@@ -428,28 +461,27 @@ impl<'id> Receive<'id> {
         }
         // What waits goes first, from its head, as the core decides with
         // what the round reads of each: until the head still waits.
-        while let Some(head) = self.pressure.head() {
-            let need = match head {
-                Waiter::Unit(unit) => need(&round, unit, &mut self.msdus),
-                Waiter::Msdu(_) => Need::Copies(1),
-            };
-            let link = match head {
-                Waiter::Unit(unit) => round
-                    .unit(unit)
-                    .head
-                    .header()
-                    .and_then(|header| senders.carrying(header.transmitter))
-                    .map_or(Link::Held, Link::from),
-                Waiter::Msdu(msdu) => self
-                    .fragments
-                    .frame(msdu)
-                    .and_then(|(transmitter, _)| senders.carrying(transmitter))
-                    .map_or(Link::Held, Link::from),
-            };
-            match self.pressure.next(need, link, flow, now, &mut room) {
-                Decision::Kept => break,
-                decision => self.carry(&mut round, decision, network),
+        loop {
+            let msdus = &mut self.msdus;
+            let decision = self.delivery.pressure.next(
+                |unit| {
+                    let view = round.unit(unit);
+                    let from = view.head.header().map(|header| header.transmitter);
+                    let link = from.and_then(|from| senders.carrying(from));
+                    (need(&view, msdus), link.map_or(Link::Held, Link::from))
+                },
+                |msdu| {
+                    let link = senders.carrying(msdu.transmitter());
+                    link.map_or(Link::Held, Link::from)
+                },
+                flow,
+                now,
+                &mut room,
+            );
+            if matches!(decision, Decision::Kept) {
+                break;
             }
+            self.delivery.carry(&mut round, decision, network);
         }
         // Then what the reorder released, in its order.
         self.ready(
@@ -477,7 +509,7 @@ impl<'id> Receive<'id> {
                 match route(&view, &mut senders) {
                     Route::Back => {}
                     Route::Controller(peer) => told.frame(peer, &view),
-                    Route::Refuse(reason) => self.refusals.count(reason),
+                    Route::Refuse(reason) => self.delivery.refusals.count(reason),
                     Route::Agreements(from, action) => {
                         offer(&mut round, agreements, &from, action, told, now);
                     }
@@ -487,21 +519,24 @@ impl<'id> Receive<'id> {
                         let carrying = sender.from.carrying;
                         let peer = sender.from.peer.0;
                         let ordered = |tid| agreements.orders(RxLane { peer, tid });
-                        match joined(&view, &mut sender, ordered, now, &mut self.fragments) {
+                        match joined(
+                            &view,
+                            &mut sender,
+                            ordered,
+                            now,
+                            &mut self.delivery.fragments,
+                        ) {
                             Ok(None) => {}
                             Ok(Some(msdu)) => {
-                                let decision = self.pressure.offer(
-                                    Waiter::Msdu(msdu),
-                                    Need::Copies(1),
+                                let decision = self.delivery.pressure.offer_aside(
+                                    msdu,
                                     carrying.into(),
-                                    Taken::Aside,
-                                    P::STAGING,
                                     now,
                                     &mut room,
                                 );
-                                self.carry(&mut round, decision, network);
+                                self.delivery.carry(&mut round, decision, network);
                             }
-                            Err(reason) => self.refusals.count(reason),
+                            Err(reason) => self.delivery.refusals.count(reason),
                         }
                     }
                     // Read here: the request goes back at the round's close.
@@ -515,7 +550,10 @@ impl<'id> Receive<'id> {
                         let outside = agreements.retained();
                         let disposition = match ordered {
                             Some(arrival) => {
-                                let keeps = self.pressure.retain_room(outside, P::STAGING);
+                                let keeps = self.delivery.pressure.retain_room(Places {
+                                    outside,
+                                    staging: P::STAGING,
+                                });
                                 let port = round.link();
                                 agreements.receive(port, now, arrival, handle, keeps, &mut ())
                             }
@@ -530,12 +568,12 @@ impl<'id> Receive<'id> {
                                 told,
                                 &mut senders,
                                 now,
-                                Taken::Place { outside },
+                                outside,
                             ),
                             RxDisposition::Retained => {}
                             RxDisposition::Recycle(handle) => {
                                 round.release(handle);
-                                self.refusals.count(RxRefusal::Reorder);
+                                self.delivery.refusals.count(RxRefusal::Reorder);
                             }
                         }
                     }
@@ -555,7 +593,7 @@ impl<'id> Receive<'id> {
         }
         let rest = round.close();
         // The head's bound: the oldest waiting unit's moment and `late`.
-        let bound = self.pressure.bound();
+        let bound = self.delivery.pressure.bound();
         // The reorder's gap and the agreements' inactivity wake too.
         let deadline = agreements.deadline();
         let earliest = |at: Option<Instant>| match (at, deadline) {
@@ -599,7 +637,7 @@ impl<'id> Receive<'id> {
         K: Ieee80211Capabilities,
     {
         let mut round = Round::open(port, now);
-        self.pressure.reclaimed(round.reclaimed());
+        self.delivery.pressure.reclaimed(round.reclaimed());
         agreements.end(peer.0, round.link(), &mut ());
         // Every round delivers what was released in it: these are the
         // ended agreements' alone.
@@ -639,7 +677,7 @@ impl<'id> Receive<'id> {
         K: Ieee80211Capabilities,
     {
         let mut round = Round::open(port, now);
-        self.pressure.reclaimed(round.reclaimed());
+        self.delivery.pressure.reclaimed(round.reclaimed());
         let mut room = network.room();
         self.ready(
             &mut round,
@@ -688,10 +726,8 @@ impl<'id> Receive<'id> {
         K: Ieee80211Capabilities,
     {
         while let Some(handle) = agreements.pop_ready() {
-            let taken = Taken::Place {
-                outside: agreements.retained(),
-            };
-            self.next_in_order(round, handle, room, network, told, senders, now, taken);
+            let outside = agreements.retained();
+            self.next_in_order(round, handle, room, network, told, senders, now, outside);
         }
     }
 
@@ -715,7 +751,7 @@ impl<'id> Receive<'id> {
         told: &mut C,
         senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
         now: Instant,
-        taken: Taken,
+        outside: usize,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
@@ -732,7 +768,7 @@ impl<'id> Receive<'id> {
             Some(mut sender) => {
                 if let Err(reason) = accept(&view, &mut sender) {
                     round.release(handle);
-                    self.refusals.count(reason);
+                    self.delivery.refusals.count(reason);
                     return;
                 }
                 if eapol(&view) {
@@ -745,25 +781,25 @@ impl<'id> Receive<'id> {
             // Its link ended while the reorder held it.
             None => Link::Held,
         };
-        let need = need(round, &handle, &mut self.msdus);
-        let decision = self.pressure.offer(
-            Waiter::Unit(handle),
-            need,
-            link,
-            taken,
-            P::STAGING,
-            now,
-            room,
-        );
-        self.carry(round, decision, network);
+        let places = Places {
+            outside,
+            staging: P::STAGING,
+        };
+        let need = need(&round.unit(&handle), &mut self.msdus);
+        let decision = self
+            .delivery
+            .pressure
+            .offer(handle, (need, link), places, now, room);
+        self.delivery.carry(round, decision, network);
     }
+}
 
-    /// Carry out what the core decided of a unit, its MSDUs the ones its
-    /// need was read with just before.
+impl<'id> Delivery<'id> {
+    /// Carry out what the core decided.
     fn carry<M, P, N>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
-        decision: Decision<Waiter<'id>, Loan>,
+        decision: Decided<'_, 'id>,
         network: &mut N,
     ) where
         P: DataPlanePort<'id>,
@@ -776,42 +812,29 @@ impl<'id> Receive<'id> {
                 self.give_back(round, waiter);
                 self.refusals.count(reason);
             }
-            // Only a unit is offered as one that may be lent.
-            Decision::Lend(Waiter::Msdu(msdu), ..) => {
-                self.pressure.reclaimed(1);
-                self.fragments.free(msdu);
-                self.refusals.count(RxRefusal::Place);
-            }
-            Decision::Copy(Waiter::Msdu(msdu), mut permits) => {
-                match (permits.take(), self.fragments.frame(&msdu)) {
-                    (Some(permit), Some((_, frame))) => network.copied(permit, frame),
-                    _ => self.refusals.count(RxRefusal::Place),
-                }
+            Decision::CopyAside(msdu, permit) => {
+                network.copied(permit, msdu.frame());
                 self.fragments.free(msdu);
             }
-            Decision::Lend(Waiter::Unit(handle), Loan { lendable, msdu }, permit) => {
-                if round.write_addresses(&handle, msdu.addresses).is_ok() {
-                    let lent = round.lend(handle, lendable);
-                    network.lent(permit, lent, msdu.span);
-                } else {
-                    // The MSDU was found inside the unit: the port refuses
-                    // no write of it. The loan the core counted comes back.
-                    self.pressure.reclaimed(1);
-                    round.release(handle);
-                    self.refusals.count(RxRefusal::Place);
-                }
-            }
-            Decision::Copy(Waiter::Unit(handle), mut permits) => {
-                for msdu in &self.msdus {
-                    if round.write_addresses(&handle, msdu.addresses).is_err() {
-                        self.refusals.count(RxRefusal::Place);
-                        continue;
+            Decision::Lend(handle, lendable, msdu, permit) => {
+                match round.write_addresses(&handle, msdu.addresses) {
+                    Ok(()) => {
+                        let lent = round.lend(handle, lendable);
+                        network.lent(permit, lent, msdu.span);
                     }
-                    let start = usize::from(msdu.span.offset);
-                    let end = start.saturating_add(usize::from(msdu.span.length));
-                    match (permits.take(), round.unit(&handle).bytes.get(start..end)) {
-                        (Some(permit), Some(frame)) => network.copied(permit, frame),
-                        _ => self.refusals.count(RxRefusal::Place),
+                    Err(OutsideTheUnit) => {
+                        // The loan the core counted comes back.
+                        self.pressure.reclaimed(1);
+                        round.release(handle);
+                        self.refusals.count(RxRefusal::OutsideTheUnit);
+                    }
+                }
+            }
+            Decision::Copy(handle, copies) => {
+                for (msdu, permit) in copies.each() {
+                    match ethernet(round, &handle, msdu) {
+                        Ok(frame) => network.copied(permit, frame),
+                        Err(OutsideTheUnit) => self.refusals.count(RxRefusal::OutsideTheUnit),
                     }
                 }
                 // Copied: the unit goes back at the round's close.
@@ -822,54 +845,50 @@ impl<'id> Receive<'id> {
 
     /// What waited goes back undelivered: a unit to the ring at the round's
     /// close, an MSDU's context to the next.
-    fn give_back<P>(&mut self, round: &mut Round<'_, 'id, P>, waiter: Waiter<'id>)
-    where
+    fn give_back<P>(
+        &mut self,
+        round: &mut Round<'_, 'id, P>,
+        waiter: Kind<UnitHandle<'id>, WholeMsdu<'id>>,
+    ) where
         P: DataPlanePort<'id>,
     {
         match waiter {
-            Waiter::Unit(handle) => round.release(handle),
-            Waiter::Msdu(msdu) => self.fragments.free(msdu),
+            Kind::Unit(handle) => round.release(handle),
+            Kind::Aside(msdu) => self.fragments.free(msdu),
         }
     }
 }
 
-#[cfg(test)]
-impl Waiter<'_> {
-    /// A name for the search: a unit's place, or its context past them.
-    fn name(&self) -> u8 {
-        match self {
-            Self::Unit(unit) => unit.place().to_u8(),
-            Self::Msdu(_) => u8::MAX,
-        }
-    }
-}
-
-/// What a loan needs: the unit's proof that it can be lent and its one
-/// MSDU.
-#[derive(Clone, Copy, Debug)]
-struct Loan {
-    lendable: Lendable,
-    msdu: Msdu,
-}
-
-/// What a unit needs of the network, from its bytes: one MSDU it may lend,
-/// else the frames to copy, else the reason it is unread. Its MSDUs are left
-/// in `msdus` for the delivery.
-fn need<'id, P: DataPlanePort<'id>>(
-    round: &Round<'_, 'id, P>,
+/// The Ethernet frame of `msdu` in the taken unit of `handle`, its addresses
+/// written.
+fn ethernet<'r, 'id, P: DataPlanePort<'id>>(
+    round: &'r mut Round<'_, 'id, P>,
     handle: &UnitHandle<'id>,
-    msdus: &mut heapless::Vec<Msdu, AMSDU_MSDUS>,
-) -> Need<Loan> {
-    let view = round.unit(handle);
-    if let Err(reason) = self::msdus(&view, msdus) {
+    msdu: &Msdu,
+) -> Result<&'r [u8], OutsideTheUnit> {
+    round.write_addresses(handle, msdu.addresses)?;
+    let start = usize::from(msdu.span.offset);
+    let end = start.saturating_add(usize::from(msdu.span.length));
+    round
+        .unit(handle)
+        .bytes
+        .get(start..end)
+        .ok_or(OutsideTheUnit)
+}
+
+/// What the unit of `view` needs of the network, from its bytes: one MSDU it may
+/// lend, else the frames to copy, else the reason it is unread. Its MSDUs lie in
+/// `msdus` until the delivery.
+fn need<'f, M>(
+    view: &Received<'_, M>,
+    msdus: &'f mut heapless::Vec<Msdu, AMSDU_MSDUS>,
+) -> Need<'f, Lendable, Msdu> {
+    if let Err(reason) = self::msdus(view, msdus) {
         return Need::Unread(reason);
     }
     match (msdus.as_slice(), view.lendable()) {
-        ([msdu], Some(lendable)) => Need::Lendable(Loan {
-            lendable,
-            msdu: *msdu,
-        }),
-        (msdus, _) => Need::Copies(u8::try_from(msdus.len()).unwrap_or(u8::MAX)),
+        ([msdu], Some(lendable)) => Need::Lendable(lendable, msdu),
+        (msdus, _) => Need::Copies(msdus),
     }
 }
 
@@ -1089,13 +1108,13 @@ const fn fragment(header: &RxHeader) -> bool {
 /// MSDU: the MSDU when this was its last. Only an individually addressed
 /// MSDU comes in fragments, and no A-MSDU does (IEEE Std 802.11-2020, 10.4
 /// and 10.11); a TID that an agreement orders (`ordered`) has none.
-fn joined<M, I: InterfaceRole, const PEERS: usize, const GROUPS: usize>(
+fn joined<'m, M, I: InterfaceRole, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     sender: &mut Sender<'_, '_, I, PEERS, GROUPS>,
     ordered: impl FnOnce(Tid) -> bool,
     now: Instant,
-    fragments: &mut Fragments<'_>,
-) -> Result<Option<WholeMsdu>, RxRefusal> {
+    fragments: &mut Fragments<'m>,
+) -> Result<Option<WholeMsdu<'m>>, RxRefusal> {
     let header = view.head.header().ok_or(RxRefusal::Fragment)?;
     let tid = header.qos.map(|qos| qos.tid());
     if !individual(header) || header.qos.is_some_and(|qos| qos.amsdu()) || tid.is_some_and(ordered)

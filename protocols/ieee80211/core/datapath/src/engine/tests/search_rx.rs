@@ -996,7 +996,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 + usize::from(r.undecapsulable)
                 + usize::from(r.amsdu_too_long)
                 + usize::from(r.reorder)
-                + usize::from(r.place)
+                + usize::from(r.outside_the_unit)
         };
         // Units copied, an A-MSDU's MSDUs (each with its unit's tag) once.
         let mut copied: Vec<u8> = self

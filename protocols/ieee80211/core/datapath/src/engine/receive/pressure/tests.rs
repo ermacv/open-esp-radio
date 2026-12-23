@@ -16,6 +16,7 @@
 //! which is what the rule reads.
 
 use super::*;
+use core::cell::Cell;
 use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::format;
@@ -25,18 +26,27 @@ use std::vec::Vec;
 /// How long a unit may wait, in the search's microseconds.
 const LATE: Duration = Duration::from_micros(2);
 
+/// A slot for each number the search gives a unit or an MSDU.
+const SLOTS: usize = 8;
+
+impl Slotted<SLOTS> for u8 {
+    fn slot(&self) -> Index<SLOTS> {
+        Index::new(usize::from(*self)).expect("the search numbers no more")
+    }
+}
+
 /// What a unit that arrives needs, in the order units arrive: a loan, an
 /// A-MSDU of two, two loans, one that does not decapsulate, a copy, a
 /// loan, a loan.
-const ARRIVALS: [Need<()>; 8] = [
-    Need::Lendable(()),
-    Need::Copies(2),
-    Need::Lendable(()),
-    Need::Lendable(()),
+const ARRIVALS: [Need<'static, (), ()>; SLOTS] = [
+    Need::Lendable((), &()),
+    Need::Copies(&[(), ()]),
+    Need::Lendable((), &()),
+    Need::Lendable((), &()),
     Need::Unread(RxRefusal::Undecapsulable),
-    Need::Copies(1),
-    Need::Lendable(()),
-    Need::Lendable(()),
+    Need::Copies(&[()]),
+    Need::Lendable((), &()),
+    Need::Lendable((), &()),
 ];
 
 /// What the search may still do.
@@ -72,7 +82,7 @@ enum Gone {
 /// The world: the core and its own record.
 #[derive(Clone, Debug)]
 struct World {
-    core: Pressure<u8>,
+    core: Pressure<u8, u8, SLOTS, SLOTS>,
     staging: usize,
     loans: u8,
     now: Instant,
@@ -170,11 +180,20 @@ impl World {
         }
     }
 
-    fn need(unit: u8) -> Need<()> {
+    fn need(unit: u8) -> Need<'static, (), ()> {
         ARRIVALS
             .get(usize::from(unit))
             .copied()
-            .unwrap_or(Need::Lendable(()))
+            .unwrap_or(Need::Lendable((), &()))
+    }
+
+    /// What the world's `unit` needs: an MSDU aside is one frame to copy.
+    fn needs(&self, unit: u8) -> Need<'static, (), ()> {
+        if self.aside.contains(&unit) {
+            Need::Copies(&[()])
+        } else {
+            Self::need(unit)
+        }
     }
 
     fn places_taken(&self) -> usize {
@@ -273,11 +292,30 @@ impl World {
             .loans
             .saturating_sub(u8::try_from(self.lent.len()).unwrap_or(u8::MAX));
         let mut room = Room::new(lend, self.copy);
-        while let Some(head) = self.core.head().copied() {
-            let need = Self::need(head);
-            let decision = self
-                .core
-                .next(need, self.link, self.flow, self.now, &mut room);
+        loop {
+            // The head the core reads, and whether as a unit or an MSDU aside.
+            let read = Cell::new(None);
+            let decision = self.core.next(
+                |unit| {
+                    read.set(Some((*unit, false)));
+                    (Self::need(*unit), self.link)
+                },
+                |aside| {
+                    read.set(Some((*aside, true)));
+                    self.link
+                },
+                self.flow,
+                self.now,
+                &mut room,
+            );
+            let head = self.waits.first().map(|(unit, _)| *unit);
+            if read.get() != head.map(|head| (head, self.aside.contains(&head))) {
+                problems
+                    .push("P1 the core read another head than the world's, or of the other kind");
+            }
+            let Some((head, _)) = read.get() else {
+                break;
+            };
             if matches!(decision, Decision::Kept) {
                 break;
             }
@@ -292,7 +330,11 @@ impl World {
             Then::Retained => {
                 let unit = self.arrive();
                 self.left.retains -= 1;
-                if self.core.retain_room(self.retained.len(), self.staging) == RetainRoom::Free {
+                let places = Places {
+                    outside: self.retained.len(),
+                    staging: self.staging,
+                };
+                if self.core.retain_room(places) == RetainRoom::Free {
                     self.retained.push(unit);
                 } else {
                     self.retained.push(unit);
@@ -307,15 +349,7 @@ impl World {
             Then::Msdu => {
                 let unit = self.arrive();
                 self.aside.insert(unit);
-                let decision = self.core.offer(
-                    unit,
-                    Self::need(unit),
-                    self.link,
-                    Taken::Aside,
-                    self.staging,
-                    self.now,
-                    &mut room,
-                );
+                let decision = self.core.offer_aside(unit, self.link, self.now, &mut room);
                 self.carried(unit, decision, Origin::Aside, problems);
             }
         }
@@ -345,15 +379,13 @@ impl World {
             self.reached.unread_behind += usize::from(!self.waits.is_empty());
             self.reached.unread_at_last += usize::from(last);
         }
-        let decision = self.core.offer(
-            unit,
-            Self::need(unit),
-            self.link,
-            Taken::Place { outside },
-            self.staging,
-            self.now,
-            room,
-        );
+        let places = Places {
+            outside,
+            staging: self.staging,
+        };
+        let decision = self
+            .core
+            .offer(unit, (Self::need(unit), self.link), places, self.now, room);
         self.carried(unit, decision, Origin::Place { last }, problems);
     }
 
@@ -362,7 +394,7 @@ impl World {
     fn carried(
         &mut self,
         unit: u8,
-        decision: Decision<u8, ()>,
+        decision: Decision<'_, u8, u8, (), ()>,
         origin: Origin,
         problems: &mut Problems,
     ) {
@@ -376,13 +408,16 @@ impl World {
             None
         };
         let handle = match &decision {
-            Decision::Lend(handle, (), _)
-            | Decision::Copy(handle, _)
-            | Decision::Refused(handle, _)
-            | Decision::Back(handle) => Some(*handle),
+            Decision::Lend(unit, (), (), _)
+            | Decision::Copy(unit, _)
+            | Decision::Refused(Kind::Unit(unit), _)
+            | Decision::Back(Kind::Unit(unit)) => Some((*unit, false)),
+            Decision::CopyAside(aside, _)
+            | Decision::Refused(Kind::Aside(aside), _)
+            | Decision::Back(Kind::Aside(aside)) => Some((*aside, true)),
             Decision::Kept => None,
         };
-        if handle.is_some_and(|handle| handle != unit) {
+        if handle.is_some_and(|handle| handle != (unit, self.aside.contains(&unit))) {
             problems.push("P1 the core gave back another unit than it decided");
         }
         if !head {
@@ -395,7 +430,10 @@ impl World {
                 "P7 a unit that does not decapsulate was not refused at once for its own reason",
             );
         }
-        let delivered = matches!(decision, Decision::Lend(..) | Decision::Copy(..));
+        let delivered = matches!(
+            decision,
+            Decision::Lend(..) | Decision::Copy(..) | Decision::CopyAside(..)
+        );
         if delivered && self.link == Link::Held {
             problems.push("P9 data was delivered while the link is held");
         }
@@ -410,27 +448,28 @@ impl World {
             problems.push("P3 a unit was delivered past one that waits");
         }
         match decision {
-            Decision::Lend(unit, (), _) => {
+            Decision::Lend(unit, (), (), _) => {
                 if let Origin::Place { last: true } = origin {
                     problems.push("P6 a unit was lent at the last place");
                 }
                 self.lent.insert(unit);
             }
-            Decision::Copy(unit, permits) => {
-                let copies = match Self::need(unit) {
-                    Need::Lendable(()) => 1,
-                    Need::Copies(count) => count,
+            Decision::CopyAside(aside, _) => self.gone.push((aside, Gone::Copied)),
+            Decision::Copy(unit, copies) => {
+                let frames = match Self::need(unit) {
+                    Need::Lendable((), ()) => 1,
+                    Need::Copies(frames) => frames.len(),
                     Need::Unread(_) => {
                         problems.push("P7 a unit that does not decapsulate was copied");
                         0
                     }
                 };
-                if permits.0 != copies {
+                if copies.each().count() != frames {
                     problems.push("P1 a unit was copied with other than its frames' permits");
                 }
                 self.gone.push((unit, Gone::Copied));
             }
-            Decision::Refused(unit, reason) => {
+            Decision::Refused(Kind::Unit(unit) | Kind::Aside(unit), reason) => {
                 match reason {
                     RxRefusal::NoPlaceToWait if !matches!(origin, Origin::Place { last: true }) => {
                         problems
@@ -455,7 +494,7 @@ impl World {
                     {
                         problems.push("P7 a unit was refused for bytes it does not have");
                     }
-                    RxRefusal::Place
+                    RxRefusal::OutsideTheUnit
                     | RxRefusal::Unverified
                     | RxRefusal::AmsduTooLong
                     | RxRefusal::Fragment
@@ -469,7 +508,7 @@ impl World {
                 }
                 self.gone.push((unit, Gone::Refused(reason)));
             }
-            Decision::Back(unit) => {
+            Decision::Back(Kind::Unit(unit) | Kind::Aside(unit)) => {
                 if self.flow == Flow::Flowing {
                     problems.push("P13 a unit went back unread while the data flows");
                 }
@@ -500,9 +539,9 @@ impl World {
             problems.push("P8 a unit that waited LATE from its own moment still waits");
         }
         if let Some((head, _)) = self.waits.first() {
-            let can = match Self::need(*head) {
-                Need::Lendable(()) => room.lend > 0 || room.copy > 0,
-                Need::Copies(count) => room.copy >= count,
+            let can = match self.needs(*head) {
+                Need::Lendable((), ()) => room.lend > 0 || room.copy > 0,
+                Need::Copies(frames) => usize::from(room.copy) >= frames.len(),
                 Need::Unread(_) => true,
             };
             if can && self.link == Link::Carrying {
@@ -531,7 +570,8 @@ impl World {
         if !self
             .core
             .queue()
-            .map(|(unit, since)| (*unit, since))
+            .into_iter()
+            .map(|(Kind::Unit(unit) | Kind::Aside(unit), since)| (*unit, since))
             .eq(self.waits.iter().copied())
         {
             problems.push("P1 the core's waiting units are not the world's");
