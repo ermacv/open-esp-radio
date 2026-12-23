@@ -61,11 +61,8 @@ boot and CPU-exception records, then calls the family mapping-adoption API and
 installs the interrupt context. Only a successful arm/adopt path constructs
 `adoption::Runtime`; its constructor and fields are private. `into_parts`
 returns the projected hardware, mapping and interrupt context together.
-`prepare` exposes the initialized phase as an opaque `Prepared`; its owners stay
-private until `Prepared::adopt` invokes the projection and completes adoption.
-HIL reports reset/retained evidence there and emits its startup banner and
-layout checks after successful adoption. `run` uses the same preparation and
-completion implementation.
+HIL reports reset/retained evidence in that callback and emits its startup banner
+and layout checks after successful adoption.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
 It reads the CPU's rate from the clock registers as a value; a clock of no known
 rate or a fractional divider is its failure (`UnsupportedCpuClock`), which stops the
