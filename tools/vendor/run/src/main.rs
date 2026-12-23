@@ -370,17 +370,21 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
             LINKED_FAMILIES,
             &registration::OUTSIDE[..],
             registration::FUNCTION,
-            None,
+            &[][..],
             "target/vendor-run/registration",
             link::Missing::Refused,
         ),
         Library::Mac => (
             MAC_LIBRARY,
             MAC_LINKED_FAMILIES,
-            &[][..],
+            &pairs::mac_start::OUTSIDE[..],
             pairs::mac_stop::PAIR.vendor,
-            // The other pair's function is a root of the link too.
-            Some(pairs::mac_quiet::PAIR.vendor),
+            // The other pairs' functions are roots of the link too.
+            &[
+                pairs::mac_quiet::PAIR.vendor,
+                pairs::mac_start::PAIR.vendor,
+                pairs::MAC_INSTALLER,
+            ][..],
             "target/vendor-run/mac",
             link::Missing::AtZero,
         ),
@@ -409,7 +413,7 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
         families,
     )
     .map_err(|error| error.to_string())?;
-    if let Some(root) = more {
+    for root in more {
         script.push_str(&format!("EXTERN({root})\n"));
     }
     let directory = root.join(directory);
@@ -682,6 +686,16 @@ fn pair_runs(
                     mac = Some(linked(&checkout.root, Library::Mac)?);
                 }
                 mac.as_ref().map(|(image, pins)| (image, pins, None))
+            }
+            pairs::Start::MacInstalled => {
+                if mac.is_none() {
+                    mac = Some(linked(&checkout.root, Library::Mac)?);
+                }
+                let (image, pins) = mac.as_ref().ok_or("no image")?;
+                let installer = image
+                    .function(pairs::MAC_INSTALLER)
+                    .ok_or_else(|| format!("the image has no `{}`", pairs::MAC_INSTALLER))?;
+                Some((image, pins, Some(installer)))
             }
         }
         .ok_or("no image")?;

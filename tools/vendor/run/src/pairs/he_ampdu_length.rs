@@ -117,7 +117,10 @@ pub const PAIR: Pair<Case> = Pair {
         ]
     },
     structures: None,
-    pointers: &[("g_he_max_apep_length_tab_ptr", "he_max_apep_length")],
+    pointers: &[(
+        "g_he_max_apep_length_tab_ptr",
+        super::Pointee::Object("he_max_apep_length"),
+    )],
     answers: Answers::Compared,
     cases: &CASES,
     fill: 0,
