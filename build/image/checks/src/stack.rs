@@ -8,11 +8,12 @@
 //!   stack's storage the policy's minimum free bytes;
 //! - the bootstrap image's stack, from its root likewise.
 //!
-//! The boot hart's task bound may be partial unless the image declares it
-//! proven; its known part must fit and unresolved sites are reported. Other
-//! harts require complete task bounds. Bootstrap paths retain their handoff proof.
-//! A root symbol the image lacks fails,
-//! as does an image without compiler frame records or a linked function
+//! A task stack whose size its image declares may have a partial bound: the
+//! known part must fit the declared size, and what is not known is reported
+//! (the unresolved sites, and the linked functions without a frame record or
+//! its review). Bootstrap paths retain their handoff proof.
+//! A root symbol the image lacks fails, as does an image without compiler
+//! frame records and, where no stack's size is declared, a linked function
 //! without a record that the coverage review does not explain.
 
 pub mod budget;
@@ -843,17 +844,27 @@ impl StackAudit {
     /// The gate: full frame coverage, and each linked stack's bound, or the
     /// part a `partial + ?` bound proves, within its storage less its
     /// minimum free bytes. Returns a warning for each bound left
-    /// `partial + ?`.
+    /// `partial + ?`, and for the functions without a frame record in an
+    /// image that declares a stack's size: a stack sized from its bound
+    /// reaches none of them ([`crate::linker::stack`]), and a declared one
+    /// answers for them.
     pub fn check(&self) -> Result<Vec<String>> {
+        let mut warnings = Vec::new();
         if !self.coverage.unreviewed.is_empty() {
-            return Err(format!(
+            let unknown = format!(
                 "linked functions without a compiler frame record need exactly one coverage \
                  review:\n  {}",
                 self.coverage.unreviewed.join("\n  ")
-            )
-            .into());
+            );
+            if !self
+                .size_sources
+                .values()
+                .any(|source| *source == crate::linker::stack::SizeSource::Declared)
+            {
+                return Err(unknown.into());
+            }
+            warnings.push(unknown);
         }
-        let mut warnings = Vec::new();
         for stack in &self.stacks {
             let (capacity, bound) = &stack.linked;
             // A proven frameless root needs no byte: its stack is exactly the

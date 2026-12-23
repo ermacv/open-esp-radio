@@ -136,7 +136,7 @@ D/I window. This grants no executable-flash exception.
 
 | Caller | Enforcement | Required checks |
 | --- | --- | --- |
-| `cargo fw build`, including `--analysis` | `Only({Interrupts, Copies})` | Interrupt stacks and the runtime's large copies; frames and panic budgets in runtime/bootstrap are reports |
+| `cargo fw build`, including `--analysis` | `Only({Interrupts, Stack, Copies})` | Interrupt stacks, task stacks and the bootstrap's, and the runtime's large copies; frames and panic budgets in runtime/bootstrap are reports |
 | `cargo fw run` | `Reported` | None |
 | The images the stand's harness builds | `Reported` | None |
 
@@ -160,8 +160,9 @@ proven bound sizes it with the margin, at link time by the image linker (see the
 bound is not proven takes the size the image declares, `stack = { boot
 = <bytes>, 1 = <bytes> }`, its unresolved sites listed in
 `runtime-stack.txt`; neither, or a declaration beside a proof, fails the
-link. `runtime-stack.txt` names the source of each size; the stack check
-after the link is reported. The task stacks' guard is the image's
+link. `runtime-stack.txt` names the source of each size. The stack check after
+the link refuses a declared stack smaller than the part of its need the analysis
+knows; the part it does not know is reported. The task stacks' guard is the image's
 choice, `stack-guard = "placed"` (the default) or `"declined"`. Any other
 value of these keys is an error. HIL retains its
 `Product`/`Diagnostic` interrupt policy according to image class: diagnostic
