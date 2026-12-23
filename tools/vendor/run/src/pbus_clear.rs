@@ -123,6 +123,7 @@ pub fn compare(
             span: None,
             paired: &[],
             overridden: &[],
+            weak: &[],
         },
         &vendor_log,
         &mut |_, _| {},

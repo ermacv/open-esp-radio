@@ -32,3 +32,10 @@ role = "flash"
 device = "ip/jedec/spi-nor"
 size-mib = 16
 attach = { port = "SPI1", chip-select = 0 }
+
+# The gain of the antenna on which the ESP32-S31-WROOM-3U was certified,
+# 2.33 dBi: not a measured gain of this module's PCB antenna.
+# SOURCE: ESP32-S31-WROOM-3 & WROOM-3U datasheet v0.7 (preliminary),
+# section 10.
+[module.antenna]
+gain-mbi = 233

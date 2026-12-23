@@ -436,8 +436,9 @@ impl Family {
     /// What our side does before its compared part: for the pass, the
     /// measurement, an operation of its own that the pass's owner makes
     /// before the pass, so that only `pass` is compared with
-    /// `phy_param_track_tot`. The vendor's read at that function's end lies
-    /// inside its call of `phy_tsens_temp_read`, held by that pair.
+    /// `phy_param_track_tot`. The vendor reads the temperature at that
+    /// function's end, where ours has nothing: the pair of
+    /// `phy_tsens_temp_read` departs there.
     fn before(
         self,
         counter: &Counting<'_, Devices>,
@@ -712,7 +713,8 @@ pub fn compare(
     let (vendor_log, _memories) = registration::journal(detector);
     let parents = registration::extents(image, family.parent().as_slice());
     let overridden = registration::overridden(image);
-    let paired = crate::pairs::addresses(image);
+    let standing = crate::pairs::standing(image);
+    let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let mut vendor_start = State::default();
     let mut vendor_edges = Vec::new();
     let (first, second) = run::run_after(
@@ -727,7 +729,7 @@ pub fn compare(
         }),
         run::Calls {
             marked: &parents,
-            ..registration::calls(hold, span, &paired, &overridden)
+            ..registration::calls(image, hold, span, &paired, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
@@ -757,7 +759,9 @@ pub fn compare(
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
         vendor_calls: crate::blocks::calls(vendor_entries),
-        vendor_paired: crate::pairs::extents(vendor_entries),
+        ours_bus: crate::pairs::Bus::of(ours_entries),
+        vendor_bus: crate::pairs::Bus::of(vendor_entries),
+        vendor_paired: crate::pairs::extents(vendor_entries, &standing),
         marks: crate::blocks::marks(ours_entries, vendor_entries, &registration::OVERRIDES),
         // The edges each registration marked are before the entry's.
         spans: span.map(|_| {

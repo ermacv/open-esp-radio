@@ -41,7 +41,7 @@ pub const PAIR: Pair<Idle> = Pair {
         "the activity is not read before the request",
         "the poll of the activity has a bound",
     ],
-    expected,
+    expected: super::Expected::Call(expected),
 };
 
 /// The models: no device answers for the MAC, whose words are as written.
@@ -81,7 +81,7 @@ fn run_ours<'c>(
 ///    where both sides state one, so the steps are the same. SOURCE:
 ///    `HW_WIFIMAC_STOP_THEN_WALKER_EDGE_20261119`, the activity idle 0.5 to
 ///    3 µs after the request.
-fn expected(_case: Idle, vendor: &[Step]) -> Vec<Step> {
+fn expected(vendor: &[Step]) -> Vec<Step> {
     let counted = vendor
         .iter()
         .take(2)

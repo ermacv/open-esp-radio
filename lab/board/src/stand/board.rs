@@ -316,11 +316,7 @@ impl Board {
     /// port is back; a port that did not return or could not be opened is
     /// the error, never an empty console.
     pub fn console(&self, watch: Duration) -> crate::stand::Result<String> {
-        let port = self
-            .current_port(REATTACH)?
-            .ok_or("the board's port did not return")?;
-        let serial = reset::open_without_reset(&port)?;
-        Ok(console::read_for(serial, watch))
+        Ok(console::read_for(self.open_console()?.into_port(), watch))
     }
 
     /// The ROM's reset line after a reset whose own read gave `banner`. A
@@ -340,8 +336,9 @@ impl Board {
         Ok(oer_board_identity::rom::reset_line(&console))
     }
 
-    /// Open the board's console without a reset, retrying while the port is
-    /// still held by the reader of a previous reset or returning after one.
+    /// Open the board's console without a reset, the one way to do so: it retries
+    /// while the port is still held by the reader of a previous reset or returning
+    /// after one, which udev hands to the stand's group a moment after it appears.
     pub fn open_console(&self) -> crate::stand::Result<BoardConsole> {
         let port = self
             .current_port(REATTACH)?
@@ -375,14 +372,9 @@ impl Board {
     /// to the stand's user: a power-on reset into the image in its flash.
     pub fn power_on(&self) -> crate::stand::Result<()> {
         self.power_cycle_observed()?.verdict()?;
-        let port = self
-            .current_port(REATTACH)?
-            .ok_or("the board's port did not return after its power")?;
-        // udev hands the returned port to the stand's group a moment after
-        // it appears.
-        retrying(PORT_ACCESS, || reset::open_without_reset(&port))
+        self.open_console()
             .map(drop)
-            .map_err(|_| format!("{} stayed closed after its power", port.display()).into())
+            .map_err(|error| format!("after its power: {error}").into())
     }
 
     /// Cycle the power of the board's hub port: the one reset that needs no

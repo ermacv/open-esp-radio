@@ -116,8 +116,8 @@ pub trait Tasks: Sized + 'static {
     const COUNT: u8;
     /// Image-selected observer of this executor; the default keeps nothing.
     #[cfg(oer_trace)]
-    fn observer() -> impl oer_portable_records_trace::Observer {
-        oer_portable_records_trace::Noop
+    fn observer() -> impl oer_portable_records_contracts_observer::Observer {
+        oer_portable_records_contracts_observer::Noop
     }
     /// Poll the task at `index` once, if it has started and not finished.
     fn poll(index: u8, token: &PollToken<Self>, cx: &mut Context<'_>);
@@ -836,7 +836,7 @@ macro_rules! tasks {
             type Mode = $mode;
             $(
                 #[cfg(oer_trace)]
-                fn observer() -> impl $crate::__trace::Observer { $observer }
+                fn observer() -> impl $crate::__observer::Observer { $observer }
             )?
             const EXECUTOR: u8 = $executor;
             const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;

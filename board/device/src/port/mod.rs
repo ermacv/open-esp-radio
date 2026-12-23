@@ -116,25 +116,20 @@ impl std::fmt::Debug for Port {
 impl Port {
     /// Open the port at `path` with `settings`.
     pub fn open(path: &Path, settings: Settings) -> io::Result<Self> {
-        let deadline = Instant::now() + settings.busy;
-        let serial = loop {
-            match serialport::new(path.to_string_lossy(), settings.baud)
+        let serial = retrying(settings.busy, || {
+            serialport::new(path.to_string_lossy(), settings.baud)
                 .timeout(settings.timeout)
                 .open_native()
-            {
-                Ok(serial) => break serial,
-                Err(_) if Instant::now() < deadline => std::thread::sleep(BUSY_RETRY),
-                Err(error) => {
-                    return Err(io::Error::new(
-                        io::Error::from(error.clone()).kind(),
-                        OpenFailure {
-                            path: path.to_owned(),
-                            source: error,
-                        },
-                    ));
-                }
-            }
-        };
+        })
+        .map_err(|error| {
+            io::Error::new(
+                io::Error::from(error.clone()).kind(),
+                OpenFailure {
+                    path: path.to_owned(),
+                    source: error,
+                },
+            )
+        })?;
         let mut port = Self {
             path: path.to_owned(),
             serial,
@@ -218,14 +213,23 @@ impl From<Port> for OwnedFd {
 /// of a previous reset still holds, opens a moment later.
 pub fn retrying<T, E>(
     within: Duration,
+    open: impl FnMut() -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    let started = Instant::now();
+    retried(within, || started.elapsed(), std::thread::sleep, open)
+}
+
+/// [`retrying`] by the time `elapsed` tells and the pause `pause` makes. The first
+/// attempt is made whatever `within` is.
+fn retried<T, E>(
+    within: Duration,
+    elapsed: impl Fn() -> Duration,
+    pause: impl Fn(Duration),
     mut open: impl FnMut() -> std::result::Result<T, E>,
 ) -> std::result::Result<T, E> {
-    let deadline = std::time::Instant::now() + within;
     loop {
         match open() {
-            Err(_) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            Err(_) if elapsed() < within => pause(BUSY_RETRY),
             result => return result,
         }
     }
@@ -246,5 +250,35 @@ mod tests {
         assert_eq!(settings.lines, Lines::Kept);
         assert_eq!(settings.busy, Duration::from_secs(2));
         assert_eq!(Settings::CONSOLE.lines, Lines::Released);
+    }
+
+    /// Open a port that is refused `refusals` times, within 100 ms of a time that only
+    /// the pauses pass; with it, how often it was tried.
+    fn opened_after(refusals: u32) -> (std::result::Result<(), u32>, u32) {
+        let time = std::cell::Cell::new(Duration::ZERO);
+        let mut tried = 0;
+        let opened = retried(
+            Duration::from_millis(100),
+            || time.get(),
+            |pause| time.set(time.get() + pause),
+            || {
+                tried += 1;
+                if tried <= refusals {
+                    Err(tried)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        (opened, tried)
+    }
+
+    #[test]
+    fn a_port_refused_at_first_is_opened_and_one_refused_for_good_is_the_last_refusal() {
+        assert_eq!(opened_after(0), (Ok(()), 1));
+        // udev has not given it to the stand's group yet.
+        assert_eq!(opened_after(3), (Ok(()), 4));
+        // A pause of 20 ms: the sixth attempt is the first at the end of the time.
+        assert_eq!(opened_after(u32::MAX), (Err(6), 6));
     }
 }

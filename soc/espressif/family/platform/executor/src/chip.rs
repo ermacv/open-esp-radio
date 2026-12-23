@@ -157,7 +157,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
             let observer = T::observer();
             // Publish both edges after the wait, while still masked: observer
             // work is busy time, and the waking handler has not run yet.
-            oer_portable_records_trace::observe!(
+            oer_portable_records_contracts_observer::observe!(
                 observer,
                 crate::observation::Activity::new(
                     started,
@@ -167,7 +167,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
                     crate::observation::Phase::IdleStart
                 )
             );
-            oer_portable_records_trace::observe!(
+            oer_portable_records_contracts_observer::observe!(
                 observer,
                 crate::observation::Activity::new(
                     ended,

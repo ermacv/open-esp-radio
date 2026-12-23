@@ -497,7 +497,8 @@ cause, a retune that failed a radio that only a stop leaves.
 - **An owner reports, the caller decides.** A protocol's owner gives each decision to the
   sink its caller lends one call, as a `Copy` value of its own type
   ([events](../portable/records/contracts/events/README.md)); a chip's or a platform's
-  owner reports through `observe!` ([trace](../portable/records/trace/README.md)). A
+  owner reports through `observe!`
+  ([observer](../portable/records/contracts/observer/README.md)). A
   protocol's owner never stores the sink; a chip's or a platform's holds its observer as
   a field, `Noop` by default. Neither reads anything back or keeps a count, and `()` or
   `Noop` leaves no code. A refusal or a result a call returns is its caller's to count.

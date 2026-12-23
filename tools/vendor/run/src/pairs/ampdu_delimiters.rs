@@ -185,7 +185,7 @@ pub const PAIR: Pair<Case> = Pair {
         "the minimum is what the aggregate's rate sends in the spacing",
         "the count is rounded up",
     ],
-    expected,
+    expected: super::Expected::Case(expected),
 };
 
 /// Where the vendor's structures lie, outside every segment of the image:

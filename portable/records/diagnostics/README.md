@@ -52,7 +52,7 @@ static message is the retained prefix (up to 64 bytes). `None` distinguishes
 a formatted message that was not kept from an empty static message. Platform
 accessors preserve their existing handling of UTF-8 boundaries.
 
-Event payload: `oer_portable_records_trace::Kind` u16 and two u32 words. Platform event 2,
+Event payload: `oer_portable_records_contracts_observer::Kind` u16 and two u32 words. Platform event 2,
 channel 0, is `BootSmokePassed` with words `[0, 0]`; no image sends an event. No retained trace ring is required.
 
 HIL's `oer-protocols-hil-agent` console puts the **same `record::encode` bytes** into its

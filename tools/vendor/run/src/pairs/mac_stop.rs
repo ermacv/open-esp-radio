@@ -40,7 +40,7 @@ pub const PAIR: Pair<Ran> = Pair {
         "the priorities, the default priority's enable, the statistics' clear, the causes' clear and the cold handshake are left to the block's reset",
         "the bank's part is not cleared before the whole",
     ],
-    expected,
+    expected: super::Expected::Call(expected),
 };
 
 fn run_ours<'c>(
@@ -82,7 +82,7 @@ const LEFT_TO_THE_RESET: [Offset; 5] = [
 ///
 /// Any other word of the vendor's stays in the expectation, and the pair parts
 /// on it.
-fn expected(_case: Ran, vendor: &[Step]) -> Vec<Step> {
+fn expected(vendor: &[Step]) -> Vec<Step> {
     let word = |step: &Step| match step {
         Step::Access(access) if access.region == words::REGION => Some(access.offset),
         // The vendor's wait for the handshake's answer goes with its word.

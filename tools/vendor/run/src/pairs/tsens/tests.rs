@@ -33,9 +33,9 @@ fn code(value: u32) -> Step {
 }
 
 /// The vendor's read: the master's word, the DAC's read finding `found`,
-/// the code, then where it writes, its field write of `written`.
-fn vendor(found: u8, written: Option<u8>) -> Vec<Step> {
-    let mut steps = vec![master(1), command(ReadWrite::Read, found), code(0)];
+/// the code `measured`, then where it writes, its field write of `written`.
+fn vendor(found: u8, measured: u32, written: Option<u8>) -> Vec<Step> {
+    let mut steps = vec![master(1), command(ReadWrite::Read, found), code(measured)];
     if let Some(written) = written {
         steps.extend([
             master(1),
@@ -50,8 +50,8 @@ fn vendor(found: u8, written: Option<u8>) -> Vec<Step> {
 #[test]
 fn at_a_dac_of_the_table_ours_is_the_vendor_s_exactly() {
     for dac in [5, 7, 15, 11, 10] {
-        let steps = vendor(dac, Some(11));
-        assert_eq!(expected(case(dac, 0), &steps), steps, "DAC {dac}");
+        let steps = vendor(dac, 0, Some(11));
+        assert_eq!(expected(&steps), steps, "DAC {dac}");
     }
 }
 
@@ -59,7 +59,7 @@ fn at_a_dac_of_the_table_ours_is_the_vendor_s_exactly() {
 fn at_reset_ours_primes_then_writes_its_own_selection() {
     // Code 0 is DAC 5's range's -20 °C: it leaves the range, and ours
     // selects DAC 15; the vendor wrote what its table's fifth entry gave.
-    let ours = expected(case(0, 0), &vendor(0, Some(11)));
+    let ours = expected(&vendor(0, 0, Some(11)));
     assert_eq!(
         ours,
         [
@@ -79,7 +79,7 @@ fn at_reset_ours_primes_then_writes_its_own_selection() {
         ]
     );
     // Code 200 lies in DAC 5's range: ours writes nothing after the prime.
-    let ours = expected(case(0, 200), &vendor(0, Some(15)));
+    let ours = expected(&vendor(0, 200, Some(15)));
     assert_eq!(
         ours,
         [
@@ -89,7 +89,7 @@ fn at_reset_ours_primes_then_writes_its_own_selection() {
             command(ReadWrite::Read, 0),
             master(1),
             command(ReadWrite::Write, 5),
-            code(0),
+            code(200),
         ]
     );
 }
@@ -99,7 +99,7 @@ fn steps_not_of_the_three_parts_are_expected_as_the_vendor_s() {
     // No DAC command, or no code after it: ours is expected to be the
     // vendor's, and the pair parts where ours primes.
     let none = vec![master(1), code(0)];
-    assert_eq!(expected(case(0, 0), &none), none);
+    assert_eq!(expected(&none), none);
     let no_code = vec![master(1), command(ReadWrite::Read, 0)];
-    assert_eq!(expected(case(0, 0), &no_code), no_code);
+    assert_eq!(expected(&no_code), no_code);
 }

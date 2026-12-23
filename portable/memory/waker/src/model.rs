@@ -1,4 +1,4 @@
-//! Model checks of the cell over every schedule the checker explores.
+//! Model checks of the cell over every schedule of at most [`PREEMPTIONS`].
 
 use core::future::poll_fn;
 use core::sync::atomic::Ordering::Relaxed;
@@ -11,6 +11,10 @@ use loom::thread;
 
 use crate::AtomicWaker;
 
+/// A schedule's preemptions at most. Two producers do not end in minutes without
+/// a bound and end in seconds with this one.
+const PREEMPTIONS: usize = 4;
+
 struct Channel {
     published: AtomicUsize,
     waker: AtomicWaker,
@@ -19,7 +23,9 @@ struct Channel {
 /// Every producer publishes, then wakes; the consumer registers, then checks.
 /// A lost notification leaves `block_on` asleep, which the checker reports.
 fn no_notification_is_lost(producers: usize) {
-    loom::model(move || {
+    let mut model = loom::model::Builder::new();
+    model.preemption_bound = Some(PREEMPTIONS);
+    model.check(move || {
         let channel = Arc::new(Channel {
             published: AtomicUsize::new(0),
             waker: AtomicWaker::new(),

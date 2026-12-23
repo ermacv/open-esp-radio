@@ -5,12 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Typed trace events, decoding, caller-owned record buffers and the observer contract"
+description = "Trace records of observed events: caller-owned buffers, their order and their description"
 
 [dependencies]
-
-[dev-dependencies]
-tempfile = "=3.27.0"
+oer-portable-records-contracts-observer = { path = "../contracts/observer" }
 
 [lints]
 workspace = true

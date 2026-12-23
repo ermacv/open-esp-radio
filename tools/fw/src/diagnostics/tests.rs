@@ -1,6 +1,6 @@
 use super::*;
+use oer_portable_records_contracts_observer::{Channel, Kind};
 use oer_portable_records_diagnostics::{Console, PreviousPanic};
-use oer_portable_records_trace::{Channel, Kind};
 
 fn write(bytes: &mut Vec<u8>) -> impl FnMut(&[u8]) -> Result<(), ()> + '_ {
     |chunk| {
@@ -112,7 +112,10 @@ fn boot_verdict_cannot_hide_lost_panic_or_partial_tail() {
 fn unknown_event_is_a_handled_error_and_rom_reset_restarts_sequence() {
     struct Unknown;
     impl Event for Unknown {
-        const KIND: Kind = Kind::new(oer_portable_records_trace::Domain::Platform, 255);
+        const KIND: Kind = Kind::new(
+            oer_portable_records_contracts_observer::Domain::Platform,
+            255,
+        );
         const CHANNEL: Channel = BootSmokePassed::CHANNEL;
         fn encode(&self) -> [u32; 2] {
             [0, 0]

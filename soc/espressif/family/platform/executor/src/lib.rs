@@ -43,7 +43,7 @@ pub static IDLE: [IdleAccount; oer_soc_espressif_family_contracts_platform::HART
     [const { IdleAccount::new() }; oer_soc_espressif_family_contracts_platform::HARTS];
 
 #[doc(hidden)]
-pub use oer_portable_records_trace as __trace;
+pub use oer_portable_records_contracts_observer as __observer;
 
 #[cfg(feature = "chip")]
 mod binding;
