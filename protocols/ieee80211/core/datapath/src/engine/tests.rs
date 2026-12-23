@@ -421,10 +421,10 @@ impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
     fn single<const PEERS: usize>(
         &mut self,
         plan: PpduPlan<PEERS>,
-    ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
+    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
         self.asked
             .push((plan.queue.peer().to_u8(), plan.queue.tid()));
-        Some(self.plan)
+        self.plan
     }
 
     fn aggregate<const PEERS: usize>(

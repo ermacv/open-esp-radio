@@ -99,6 +99,7 @@ fn requested(placement: bool) -> Gates {
         placement,
         interrupts: Some(oer_build_image_checks::interrupts::Required::Product),
         panics: false,
+        copies: false,
         audit: None,
     }
 }
@@ -536,6 +537,7 @@ fn frame_and_panic_warnings_pass_and_stack_failures_follow_the_gates() {
             let results = [
                 ("frames", CheckResult::Passed),
                 ("panics", CheckResult::Passed),
+                ("copies", CheckResult::Passed),
                 ("stack", CheckResult::Passed),
                 ("interrupts", CheckResult::Passed),
                 ("placement", CheckResult::Passed),

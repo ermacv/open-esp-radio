@@ -434,7 +434,7 @@ fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
         }
         Ok(Enforced::Reported)
     } else {
-        Ok(Enforced::Only([Check::Interrupts].into()))
+        Ok(Enforced::Only([Check::Interrupts, Check::Copies].into()))
     }
 }
 
@@ -493,7 +493,7 @@ mod tests {
     fn reported_build_checks_require_an_explicit_probe_request() {
         assert_eq!(
             build_enforcement("oer-examples-example", false).unwrap(),
-            Enforced::Only([Check::Interrupts].into())
+            Enforced::Only([Check::Interrupts, Check::Copies].into())
         );
         assert!(build_enforcement("oer-examples-example", true).is_err());
         assert!(matches!(

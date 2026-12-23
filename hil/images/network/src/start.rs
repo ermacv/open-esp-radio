@@ -100,19 +100,21 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
         )
         .await;
     });
+    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+        &mut console,
+        boot,
+        &last,
+        services::IMAGE,
+        Mount {
+            writer: WRITER.take(writer),
+            observer: &mut carrier,
+            commander: &mut asks,
+        },
+    ));
+    // The future is pinned where it is made; the root holds a pointer to it,
+    // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        oer_hil_agent::serve::<Request, _, _>(
-            &mut console,
-            boot,
-            &last,
-            services::IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut carrier,
-                commander: &mut asks,
-            },
-        )
-        .await
+        serve.await;
     });
     let lines = chip.software_interrupts;
     hart.run(

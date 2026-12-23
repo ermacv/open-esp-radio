@@ -53,25 +53,24 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
     }
 }
 
-/// The snapshot before the bring-up: the reset cause, the radio's and the
-/// platform clocks' power, clock and reset words as the previous run left
-/// them, and the console's words as received.
+/// The snapshot before the bring-up into `readings`, which are empty: the
+/// reset cause, the radio's and the platform clocks' power, clock and reset
+/// words as the previous run left them, and the console's words as received.
 pub(crate) fn cold(
+    readings: &mut Readings,
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
     agc_disable: Value,
     platform: ChipClockWords,
-    console: UsbReceived,
-    debugger: Attached,
-) -> Readings {
-    let mut readings = Readings::new();
-    cause_and_power(&mut readings, reset_cause, observed, sar, platform);
+    (console, debugger): (UsbReceived, Attached),
+) {
+    cause_and_power(readings, reset_cause, observed, sar, platform);
     // Before the first registration: the AGC's disable gate as the boot
     // left it, beside the reset's cause.
-    push(&mut readings, Item::AgcDisableGate, 0, agc_disable);
+    push(readings, Item::AgcDisableGate, 0, agc_disable);
     push(
-        &mut readings,
+        readings,
         Item::DebuggerAttached,
         0,
         Value::Word(match debugger {
@@ -92,9 +91,8 @@ pub(crate) fn cold(
             console.phy_clock_reset.record_word(),
         ),
     ] {
-        push(&mut readings, item, 0, Value::Word(word));
+        push(readings, item, 0, Value::Word(word));
     }
-    readings
 }
 
 /// The AGC's disable gate (`AGC_ANTENNA_CONTROL` bit 29) as `radio` reads

@@ -466,7 +466,7 @@ mod chip {
     use oer_soc_espressif_family_interrupt_table::{
         Bound, Controller, Entry, EventAuthority, InterruptSources, Router, Table,
     };
-    use static_cell::StaticCell;
+    use static_cell::ConstStaticCell;
 
     /// The timer a sampler ticks on: its parts, program and interrupt part.
     pub trait SamplerTimer: 'static {
@@ -617,7 +617,7 @@ mod chip {
         const N: usize,
         T: SamplerTimer = Timer0,
     > {
-        queues: StaticCell<Queues<Timer<I, T>, N>>,
+        queues: ConstStaticCell<Queues<Timer<I, T>, N>>,
         handler: ClaimCell<ChipHandler<I, T, N>>,
     }
 
@@ -628,7 +628,7 @@ mod chip {
     {
         pub const fn new() -> Self {
             Self {
-                queues: StaticCell::new(),
+                queues: ConstStaticCell::new(Queues::new()),
                 handler: ClaimCell::new(),
             }
         }
@@ -645,7 +645,7 @@ mod chip {
             I: Entry<Table = Tb>,
         {
             let (program, interrupt) = T::quiet(parts);
-            let queues = self.queues.try_init_with(Queues::new)?;
+            let queues = self.queues.try_take()?;
             let bound = router.bind(token, interrupt);
             // The timer stands still: no tick comes before a session.
             let (sampler, idle, handler) = queues.split(Timer { program, bound });

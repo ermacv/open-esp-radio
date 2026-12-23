@@ -173,6 +173,9 @@ resets the chip: [panic rustdoc](../soc/espressif/family/platform/runtime/src/pa
   [bundle contents](../build/image/bundle/README.md).
 - Image builds emit compiler frame records with `-Z emit-stack-sizes` and
   take `move-size-limit` from the stack policy as a warning threshold;
-  frame sizes and image panic budgets are reports, while proven stack bounds
-  and placement remain gates:
+  frame sizes and image panic budgets are reports, while proven stack bounds,
+  placement and the runtime's large copies remain gates:
   [compiler flags in Gates](../build/image/build/README.md#gates).
+- No function a root reaches copies more than `max_copy_bytes` (2048) of a
+  constant size: a larger state is built where it stays
+  ([image checks](../build/image/checks/README.md)).

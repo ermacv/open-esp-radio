@@ -133,33 +133,37 @@ fn a_station_alone_on_the_port_moves_with_the_upstream() {
     let switch_at = at(5_000_000);
     assert_eq!(
         actions(coordinator.upstream_switch_announced(
-            ghz5(36),
+            ghz2_4(11),
             ChannelSwitchMode::Continue,
             switch_at
         )),
         [CoordinatorAction::Retune {
-            channel: ghz5(36),
+            channel: ghz2_4(11),
             at: switch_at,
         }]
     );
 }
 
 #[test]
-fn the_default_policy_stops_the_access_point_where_it_may_not_follow_and_starts_it_again() {
-    let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
-    // 5 GHz is outside the default bands: the access point stops, the
+fn an_access_point_stops_where_it_may_not_follow_and_starts_again() {
+    let both = ApFollowPolicy {
+        bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
+        ..ApFollowPolicy::DEFAULT
+    };
+    let mut coordinator = running(both, ghz5(36));
+    // Channel 52 needs radar detection: the access point stops, the
     // station follows the upstream alone.
     let switch_at = at(3_000_000);
     assert_eq!(
         actions(coordinator.upstream_switch_announced(
-            ghz5(36),
+            ghz5(52),
             ChannelSwitchMode::Continue,
             switch_at
         )),
         [
             CoordinatorAction::StopAccessPoint,
             CoordinatorAction::Retune {
-                channel: ghz5(36),
+                channel: ghz5(52),
                 at: switch_at,
             },
         ]
@@ -167,28 +171,53 @@ fn the_default_policy_stops_the_access_point_where_it_may_not_follow_and_starts_
     coordinator.access_point_stopped();
     assert!(
         coordinator
-            .port_moved(ghz5(36))
+            .port_moved(ghz5(52))
             .into_iter()
             .next()
             .is_none()
     );
-    // The upstream comes back to 2.4 GHz: the access point starts there.
+    // The upstream comes back: the access point starts there.
     let back_at = at(9_000_000);
     assert_eq!(
         actions(coordinator.upstream_switch_announced(
-            ghz2_4(1),
+            ghz5(36),
             ChannelSwitchMode::Continue,
             back_at
         )),
         [CoordinatorAction::Retune {
-            channel: ghz2_4(1),
+            channel: ghz5(36),
             at: back_at,
         }]
     );
     assert_eq!(
-        actions(coordinator.port_moved(ghz2_4(1))),
-        [CoordinatorAction::StartAccessPoint { channel: ghz2_4(1) }]
+        actions(coordinator.port_moved(ghz5(36))),
+        [CoordinatorAction::StartAccessPoint { channel: ghz5(36) }]
     );
+}
+
+/// A link does not outlive its band: the station leaves, the port and the access point stay
+/// where they are, whatever the policy says of following.
+#[test]
+fn an_upstream_that_moves_to_another_band_is_left() {
+    let left = [CoordinatorAction::LeaveUpstream(LeaveReason::AnotherBand)];
+    let announced = |coordinator: &mut ChannelCoordinator<Caps>, target| {
+        let mode = ChannelSwitchMode::Continue;
+        actions(coordinator.upstream_switch_announced(target, mode, at(3_000_000)))
+    };
+    for (from, to) in [(ghz2_4(6), ghz5(36)), (ghz5(36), ghz2_4(6))] {
+        let mut alone = ChannelCoordinator::new(ApFollowPolicy::DEFAULT);
+        let _ = alone.station_connected(from);
+        assert_eq!(announced(&mut alone, to), left);
+        for unservable in [ApUnservable::StopAccessPoint, ApUnservable::LeaveUpstream] {
+            let both = ApFollowPolicy {
+                bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
+                unservable,
+                ..ApFollowPolicy::DEFAULT
+            };
+            let mut beside = running(both, from);
+            assert_eq!(announced(&mut beside, to), left);
+        }
+    }
 }
 
 #[test]
@@ -221,7 +250,7 @@ fn a_channel_that_needs_radar_detection_is_never_served_even_in_an_allowed_band(
             ChannelSwitchMode::Continue,
             at(FIRST_TBTT + 5 * INTERVAL.as_micros())
         )),
-        [CoordinatorAction::LeaveUpstream]
+        [CoordinatorAction::LeaveUpstream(LeaveReason::Unservable)]
     );
 }
 

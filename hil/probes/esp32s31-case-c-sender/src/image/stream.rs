@@ -309,12 +309,12 @@ struct Rates<'id> {
 }
 
 impl<'id> PlanRates<'id, Caps, 1> for Rates<'id> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> Option<RetryPlan<PortRate<'id, Caps>>> {
-        Some(RetryPlan::new(RetryStage {
+    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'id, Caps>> {
+        RetryPlan::new(RetryStage {
             rate: self.single,
             transmissions: ATTEMPTS,
             protection: Protection::None,
-        }))
+        })
     }
 
     fn aggregate(&mut self, _plan: PpduPlan<1>) -> Option<AggregateRates<'id, Caps>> {

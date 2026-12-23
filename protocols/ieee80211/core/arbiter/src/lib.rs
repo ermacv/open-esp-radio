@@ -65,7 +65,9 @@
 //!   its loss and where it found it again ([`UpstreamFact`]); the arbiter
 //!   moves the port, announces the access point's own switch, stops and
 //!   starts the access point, and tells the station where the port went
-//!   ([`StationNotice::Moved`]) or that it must leave.
+//!   ([`StationNotice::Moved`]) or that it must leave: the port does not
+//!   move to another band for a link, which ends with its band
+//!   ([`LeaveReason::AnotherBand`]).
 //! - **A join elsewhere** beside a running access point follows the
 //!   [`ApFollowPolicy`]: the access point announces its
 //!   move to the station's channel and the join's lease starts with the
@@ -377,6 +379,9 @@ pub enum LeaveReason {
     /// The upstream moved where the access point may not follow, and the
     /// policy keeps the access point.
     Unservable,
+    /// The upstream moves to another band. A link does not outlive its band: its rates, its
+    /// slot and its protection were derived of that one. The station joins anew.
+    AnotherBand,
     /// The port could not return to the access point's channel: its retune
     /// failed and stopped the radio, and the station and the access point
     /// stop.
@@ -431,7 +436,8 @@ pub enum StationNotice<
     AbsenceEnded(AbsencePlace<'id, Path>),
     /// The absence ended without its own end; the place comes back.
     AbsenceCancelled(CancelReason, AbsencePlace<'id, Path>),
-    /// The port moved without the station's request. A station that holds
+    /// The port moved without the station's request, inside its link's band
+    /// ([`LeaveReason::AnotherBand`]). A station that holds
     /// its primary lease exchanges it for one on the new channel
     /// ([`Arbiter::exchange`]).
     Moved(SupportedChannel<K>),
@@ -1798,7 +1804,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 CoordinatorAction::StartAccessPoint { channel } => {
                     self.outbox.start = Some(channel);
                 }
-                CoordinatorAction::LeaveUpstream => self.command_leave(LeaveReason::Unservable),
+                CoordinatorAction::LeaveUpstream(reason) => self.command_leave(reason),
             }
         }
     }
