@@ -319,6 +319,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_object_is_found_in_the_piece_that_holds_it() {
+        let record = |name: &str, size, members| Type {
+            tag: gimli::DW_TAG_structure_type,
+            name: Some(name.into()),
+            size: Some(size),
+            members,
+            target: None,
+        };
+        // A variable of 24 bytes with the object at 8, in two pieces: its
+        // first 8 bytes at one address, the rest at another.
+        let facts = TypeFacts {
+            types: BTreeMap::from([
+                (1, record("Table", 16, Vec::new())),
+                (2, record("Holder", 24, vec![(8, 1)])),
+            ]),
+            globals: vec![
+                (Address::new(0x2000), Some(8), 0, 2),
+                (Address::new(0x3000), Some(16), 8, 2),
+            ],
+        };
+        let found = facts
+            .static_objects("Table", &mut Work::new(u64::MAX))
+            .unwrap();
+        assert_eq!(found, [Address::new(0x3000)]);
+    }
+
+    #[test]
     fn global_expression_rules_preserve_absolute_pieces_and_local_static_admission() {
         let collect = |bytes: &[u8], inside_function| {
             let expression = gimli::Expression(Reader::new(bytes, gimli::RunTimeEndian::Little));
