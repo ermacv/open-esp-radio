@@ -436,10 +436,9 @@ radio's stop ends each such chain (its outcome `Indeterminate`,
 lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws
 what rests behind it, so every frame laid is accounted for once.
 
-The plane's host consumer over the product's book
-(`src/plane/tests/book.rs`) lays, publishes and settles through
-`oer-soc-espressif-family-radio-ieee80211-transmit-book` over a model of its
-device.
+The plane over the product's book of buffers is tested with the book
+(`tests/plane.rs` of `oer-soc-espressif-family-radio-ieee80211-transmit-book`),
+which knows both.
 
 The data plane's publications and their retry stages follow the BSS's HE
 TXOP Duration RTS Threshold: while the access point advertises one, every

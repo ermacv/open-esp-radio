@@ -262,9 +262,6 @@ product package takes either only as a dev-dependency.
 
 ## Known deviations
 
-- The test of the data plane with a chip's transmit book lies with the plane:
-  `protocols/ieee80211/core/datapath` has a dev-dependency on
-  `soc/espressif/family/radio/ieee80211/transmit-book`, which knows more.
 - `portable/time/embassy` names the executor's clock; it goes to the executor
   with the image's composition.
 - Two packages have a role their folder does not say

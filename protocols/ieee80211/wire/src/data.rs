@@ -11,6 +11,7 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::frame::QosControl;
+use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
 
 use crate::qos::{WmmAccessCategory, WmmUserPriority};
@@ -165,35 +166,22 @@ pub struct MsduHeader {
     pub ether_type: EtherType,
 }
 
-/// An MSDU shorter than its Ethernet II header.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MsduTooShort;
-
-impl MsduHeader {
-    /// The header at the front of an MSDU as the network hands it: an
-    /// Ethernet II header (destination, source, EtherType, the last most
-    /// significant octet first), and the payload after it.
-    ///
-    /// # Errors
-    ///
-    /// The frame is shorter than the header: the network's input.
-    ///
-    /// SOURCE: IEEE Std 802.3-2022, 3.1.1 (the MAC frame: Destination
-    /// Address, Source Address, Length/Type, most significant octet
-    /// first), which RFC 1042 encapsulates (IEEE Std 802.11-2020, 5.1.4).
-    pub fn parse(frame: &[u8]) -> Result<(Self, &[u8]), MsduTooShort> {
-        let mut reader = oer_portable_values_wire::Reader::new(frame);
-        let destination = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
-        let source = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
-        let ether_type = EtherType::read(&mut reader).map_err(|_| MsduTooShort)?;
-        Ok((
-            Self {
-                destination,
-                source,
-                ether_type,
-            },
-            reader.remaining(),
-        ))
+/// The network hands an MSDU as an Ethernet II frame, whose header names it.
+///
+/// SOURCE: IEEE Std 802.11-2020, 5.1.4 (RFC 1042 encapsulates the frame's
+/// EtherType and its payload).
+impl From<EthernetHeader> for MsduHeader {
+    fn from(header: EthernetHeader) -> Self {
+        let EthernetHeader {
+            destination,
+            source,
+            ether_type,
+        } = header;
+        Self {
+            destination,
+            source,
+            ether_type,
+        }
     }
 }
 

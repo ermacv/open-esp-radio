@@ -66,7 +66,7 @@ use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, ethernet::EthernetHeader};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
     Contention, EdcaParameterSet, Ieee80211Capabilities, InterfaceRole, Joins, MpduLength,
@@ -86,7 +86,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
-    data::{DataHeaderFields, DataHeaderTemplate, MsduHeader, PeerQos},
+    data::{DataHeaderFields, DataHeaderTemplate, PeerQos},
     frame::FrameProtection,
     security::LinkProtection,
     sequence::SequenceNumber,
@@ -904,7 +904,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         if let (DataProtection::Ccmp(()), None) = (protection, &key) {
             return Intake::Refused(IntakeRefusal::NoKey);
         }
-        let Ok((msdu, payload)) = MsduHeader::parse(frame) else {
+        let Ok((ethernet, payload)) = EthernetHeader::parse(frame) else {
             return Intake::Refused(IntakeRefusal::ShortFrame);
         };
         let mic = match protection {
@@ -957,7 +957,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         let laid = port.lay::<I>(queue, &linked.port, record, |buffer| {
             let mut front = [0_u8; FRONT];
             let fields = DataHeaderFields {
-                msdu,
+                msdu: ethernet.into(),
                 sequence_number: sequence,
                 priority: tid,
             };
