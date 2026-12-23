@@ -1839,4 +1839,6 @@ pub mod queue;
 pub mod statistics;
 
 #[cfg(test)]
-pub(in crate::radio::ieee80211) mod tests;
+mod start_tests;
+#[cfg(test)]
+mod tests;
