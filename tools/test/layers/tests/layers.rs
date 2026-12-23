@@ -11263,12 +11263,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a missing gate terminal returns the complete affine bank without allocation",
     ),
     (
-        "protocols/ieee80211/core/datapath/src/engine/receive.rs",
-        "clippy::too_many_arguments",
-        2,
-        "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
-    ),
-    (
         "protocols/ieee80211/core/roles/ap/src/machine.rs",
         "clippy::large_enum_variant",
         1,

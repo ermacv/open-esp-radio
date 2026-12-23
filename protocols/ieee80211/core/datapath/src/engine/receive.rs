@@ -63,8 +63,8 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, OutsideTheUnit, PLACES,
-    PhyRate, Received, Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader,
-    RxMeta, RxMetadata, UnitHandle,
+    PhyRate, ReceivePort, Received, Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead,
+    RxHeader, RxMeta, RxMetadata, UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
@@ -328,6 +328,40 @@ impl Slotted<CONTEXTS> for WholeMsdu<'_> {
     }
 }
 
+/// An open round over the port, with what a received unit goes up to: the network,
+/// by the room it had as the round opened, and the interface's controller.
+struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C> {
+    round: Round<'p, 'id, P>,
+    network: &'s mut N,
+    room: Room,
+    told: &'s mut C,
+    now: Instant,
+}
+
+impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C> Section<'s, 'p, 'id, P, N, C> {
+    /// Open a round over `port` at `now`.
+    fn open<M>(port: &'p mut P, network: &'s mut N, told: &'s mut C, now: Instant) -> Self
+    where
+        N: Network<M, P::Lent>,
+    {
+        Self {
+            round: Round::open(port, now),
+            room: network.room(),
+            network,
+            told,
+            now,
+        }
+    }
+
+    /// The port's places, `outside` of them taken outside the pressure rule.
+    const fn places(outside: usize) -> Places {
+        Places {
+            outside,
+            staging: P::STAGING,
+        }
+    }
+}
+
 /// The receive half's state while the data runs.
 pub(super) struct Receive<'id> {
     delivery: Delivery<'id>,
@@ -442,17 +476,16 @@ impl<'id> Receive<'id> {
             mut senders,
             agreements,
         } = links;
-        let mut round = Round::open(port, now);
-        self.delivery.pressure.reclaimed(round.reclaimed());
-        let mut room = network.room();
+        let mut section = Section::open(port, network, told, now);
+        self.delivery.pressure.reclaimed(section.round.reclaimed());
         match flow {
             Flow::Flowing => {
-                let owed = |peer| told.reply_owed(Peer::of_index(peer));
-                agreements.tick(round.link(), now, owed, &mut ());
+                let owed = |peer| section.told.reply_owed(Peer::of_index(peer));
+                agreements.tick(section.round.link(), now, owed, &mut ());
                 if let Some((peer, action)) = verified
                     && let Some(from) = senders.peer(peer)
                 {
-                    offer(&mut round, agreements, &from, action, told, now);
+                    offer(&mut section, agreements, &from, action);
                 }
             }
             // The data's stop writes no end: the radio's stop ends the
@@ -461,7 +494,7 @@ impl<'id> Receive<'id> {
             // undelivered.
             Flow::Stopping => {
                 for handle in agreements.held() {
-                    round.release(handle);
+                    section.round.release(handle);
                 }
             }
         }
@@ -471,7 +504,7 @@ impl<'id> Receive<'id> {
             let msdus = &mut self.msdus;
             let decision = self.delivery.pressure.next(
                 |unit| {
-                    let view = round.unit(unit);
+                    let view = section.round.unit(unit);
                     let from = view.head.header().map(|header| header.transmitter);
                     let link = from.and_then(|from| senders.carrying(from));
                     (need(&view, msdus), link.map_or(Link::Held, Link::from))
@@ -482,27 +515,19 @@ impl<'id> Receive<'id> {
                 },
                 flow,
                 now,
-                &mut room,
+                &mut section.room,
             );
             if matches!(decision, Decision::Kept) {
                 break;
             }
-            self.delivery.carry(&mut round, decision, network);
+            self.delivery.carry(&mut section, decision);
         }
         // Then what the reorder released, in its order.
-        self.ready(
-            &mut round,
-            agreements,
-            &mut room,
-            network,
-            told,
-            &mut senders,
-            now,
-        );
+        self.ready(&mut section, agreements, &mut senders);
         // The ring is read in every round, whatever waits.
         let mut staged: usize = 0;
         {
-            while let Some(unit) = round.staged() {
+            while let Some(unit) = section.round.staged() {
                 staged = staged.saturating_add(1);
                 if flow == Flow::Stopping {
                     // A stopping data takes nothing: it goes back unread.
@@ -510,14 +535,14 @@ impl<'id> Receive<'id> {
                 }
                 let view = unit.view();
                 if let Some(event) = senders.heard(&view, now) {
-                    told.client(event);
+                    section.told.client(event);
                 }
                 match route(&view, &mut senders) {
                     Route::Back => {}
-                    Route::Controller(peer) => told.frame(peer, &view),
+                    Route::Controller(peer) => section.told.frame(peer, &view),
                     Route::Refuse(reason) => self.delivery.refusals.count(reason),
                     Route::Agreements(from, action) => {
-                        offer(&mut round, agreements, &from, action, told, now);
+                        offer(&mut section, agreements, &from, action);
                     }
                     Route::Fragment(mut sender) => {
                         // Read here and copied: the unit is not taken, and
@@ -538,9 +563,9 @@ impl<'id> Receive<'id> {
                                     msdu,
                                     carrying.into(),
                                     now,
-                                    &mut room,
+                                    &mut section.room,
                                 );
-                                self.delivery.carry(&mut round, decision, network);
+                                self.delivery.carry(&mut section, decision);
                             }
                             Err(reason) => self.delivery.refusals.count(reason),
                         }
@@ -556,29 +581,20 @@ impl<'id> Receive<'id> {
                         let outside = agreements.retained();
                         let disposition = match ordered {
                             Some(arrival) => {
-                                let keeps = self.delivery.pressure.retain_room(Places {
-                                    outside,
-                                    staging: P::STAGING,
-                                });
-                                let port = round.link();
+                                let places = Section::<P, N, C>::places(outside);
+                                let keeps = self.delivery.pressure.retain_room(places);
+                                let port = section.round.link();
                                 agreements.receive(port, now, arrival, handle, keeps, &mut ())
                             }
                             None => RxDisposition::Deliver(handle),
                         };
                         match disposition {
-                            RxDisposition::Deliver(handle) => self.next_in_order(
-                                &mut round,
-                                handle,
-                                &mut room,
-                                network,
-                                told,
-                                &mut senders,
-                                now,
-                                outside,
-                            ),
+                            RxDisposition::Deliver(handle) => {
+                                self.next_in_order(&mut section, &mut senders, handle, outside)
+                            }
                             RxDisposition::Retained => {}
                             RxDisposition::Recycle(handle) => {
-                                round.release(handle);
+                                section.round.release(handle);
                                 self.delivery.refusals.count(RxRefusal::Reorder);
                             }
                         }
@@ -586,18 +602,10 @@ impl<'id> Receive<'id> {
                 }
                 // What the unit released, itself among them: a round leaves
                 // nothing that was released to the next.
-                self.ready(
-                    &mut round,
-                    agreements,
-                    &mut room,
-                    network,
-                    told,
-                    &mut senders,
-                    now,
-                );
+                self.ready(&mut section, agreements, &mut senders);
             }
         }
-        let rest = round.close();
+        let rest = section.round.close();
         // The head's bound: the oldest waiting unit's moment and `late`.
         let bound = self.delivery.pressure.bound();
         // The reorder's gap and the agreements' inactivity wake too.
@@ -682,27 +690,14 @@ impl<'id> Receive<'id> {
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let mut round = Round::open(port, now);
-        self.delivery.pressure.reclaimed(round.reclaimed());
-        let mut room = network.room();
-        self.ready(
-            &mut round,
-            agreements,
-            &mut room,
-            network,
-            told,
-            &mut senders,
-            now,
-        );
-        let _: PortRest = round.close();
+        let mut section = Section::open(port, network, told, now);
+        self.delivery.pressure.reclaimed(section.round.reclaimed());
+        self.ready(&mut section, agreements, &mut senders);
+        let _: PortRest = section.round.close();
     }
 
     /// Deliver what the reorder released, in its order, behind what waits;
     /// a held link's is refused.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the round, the agreements, the network's room and end, the controller and the links"
-    )]
     fn ready<
         M,
         P,
@@ -717,13 +712,9 @@ impl<'id> Receive<'id> {
         const WINDOW: usize,
     >(
         &mut self,
-        round: &mut Round<'_, 'id, P>,
+        section: &mut Section<'_, '_, 'id, P, N, C>,
         agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
-        room: &mut Room,
-        network: &mut N,
-        told: &mut C,
         senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
-        now: Instant,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
@@ -733,7 +724,7 @@ impl<'id> Receive<'id> {
     {
         while let Some(handle) = agreements.pop_ready() {
             let outside = agreements.retained();
-            self.next_in_order(round, handle, room, network, told, senders, now, outside);
+            self.next_in_order(section, senders, handle, outside);
         }
     }
 
@@ -744,19 +735,11 @@ impl<'id> Receive<'id> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
-    )]
     fn next_in_order<M, P, N, C, L, I, K, const PEERS: usize, const GROUPS: usize>(
         &mut self,
-        round: &mut Round<'_, 'id, P>,
-        handle: UnitHandle<'id>,
-        room: &mut Room,
-        network: &mut N,
-        told: &mut C,
+        section: &mut Section<'_, '_, 'id, P, N, C>,
         senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
-        now: Instant,
+        handle: UnitHandle<'id>,
         outside: usize,
     ) where
         P: DataPlanePort<'id>,
@@ -765,7 +748,7 @@ impl<'id> Receive<'id> {
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let view = round.unit(&handle);
+        let view = section.round.unit(&handle);
         let from = view
             .head
             .header()
@@ -778,45 +761,45 @@ impl<'id> Receive<'id> {
         // between rounds. Without one the frame goes no further: only what `accept`
         // took is offered.
         let Some(mut sender) = from else {
-            round.release(handle);
+            section.round.release(handle);
             self.delivery.refusals.count(RxRefusal::NoLink);
             return;
         };
         if let Err(reason) = accept(&view, &mut sender) {
-            round.release(handle);
+            section.round.release(handle);
             self.delivery.refusals.count(reason);
             return;
         }
         if eapol(&view) {
-            told.frame(Some(sender.from.peer), &view);
-            round.release(handle);
+            section.told.frame(Some(sender.from.peer), &view);
+            section.round.release(handle);
             return;
         }
         let link = sender.from.carrying.into();
-        let places = Places {
-            outside,
-            staging: P::STAGING,
-        };
-        let need = need(&round.unit(&handle), &mut self.msdus);
-        let decision = self
-            .delivery
-            .pressure
-            .offer(handle, (need, link), places, now, room);
-        self.delivery.carry(round, decision, network);
+        let places = Section::<P, N, C>::places(outside);
+        let need = need(&section.round.unit(&handle), &mut self.msdus);
+        let decision = self.delivery.pressure.offer(
+            handle,
+            (need, link),
+            places,
+            section.now,
+            &mut section.room,
+        );
+        self.delivery.carry(section, decision);
     }
 }
 
 impl<'id> Delivery<'id> {
     /// Carry out what the core decided.
-    fn carry<M, P, N>(
+    fn carry<M, P, N, C>(
         &mut self,
-        round: &mut Round<'_, 'id, P>,
+        section: &mut Section<'_, '_, 'id, P, N, C>,
         decision: Decided<'_, 'id>,
-        network: &mut N,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
     {
+        let Section { round, network, .. } = section;
         match decision {
             Decision::Kept => {}
             Decision::Back(waiter) => self.give_back(round, waiter),
@@ -956,14 +939,12 @@ const fn receives(action: BlockAckAction) -> bool {
 }
 
 /// Offer `action` of the linked peer `from` to its receive agreements, in
-/// `round`: a request is always answered, and the controller told so.
-fn offer<'id, P, C, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: usize>(
-    round: &mut Round<'_, 'id, P>,
+/// `section`: a request is always answered, and the controller told so.
+fn offer<'id, P, N, C, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: usize>(
+    section: &mut Section<'_, '_, 'id, P, N, C>,
     agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
     from: &RxPeer<PEERS>,
     action: BlockAckAction,
-    told: &mut C,
-    now: Instant,
 ) where
     P: DataPlanePort<'id, Caps = K>,
     C: Told<'id>,
@@ -975,8 +956,8 @@ fn offer<'id, P, C, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: 
         address: from.address,
         agreements: from.agreements,
     };
-    match agreements.offer(round.link(), now, offer, action, &mut ()) {
-        RxReplyOwed::Owed => told.reply_owed(from.peer),
+    match agreements.offer(section.round.link(), section.now, offer, action, &mut ()) {
+        RxReplyOwed::Owed => section.told.reply_owed(from.peer),
         RxReplyOwed::Nothing => {}
     }
 }

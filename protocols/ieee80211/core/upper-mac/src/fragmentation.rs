@@ -162,13 +162,6 @@ pub enum Joined<'m> {
     Whole(WholeMsdu<'m>, EtherType),
 }
 
-/// Whether a context that is not out has an MSDU begun.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ContextIs {
-    Free,
-    Begun,
-}
-
 /// An MSDU's fragments so far.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Begun {
@@ -189,7 +182,6 @@ struct Begun {
 pub struct FragmentContext {
     /// Its number among its owner's contexts, given with its memory.
     shelf: Index<CONTEXTS>,
-    is: ContextIs,
     /// The MSDU begun in it last, or [`Begun::VACANT`]: a begun one's fragments
     /// so far, a whole one's transmitter and length.
     msdu: Begun,
@@ -207,53 +199,22 @@ impl FragmentContext {
     pub const fn new() -> Self {
         Self {
             shelf: Index::FIRST,
-            is: ContextIs::Free,
             msdu: Begun::VACANT,
             bytes: [0; CAPACITY],
         }
     }
 
-    /// How far it is from being the context of `fragment`, the least first;
-    /// `None`: it cannot be. What the lane began comes first, else, for a new
-    /// MSDU, a free context, else the one that began first.
-    fn rank(&self, fragment: &Fragment<'_>) -> Option<(u8, Instant)> {
-        let first = fragment.first();
-        match self.is {
-            ContextIs::Begun if self.msdu.lane == fragment.lane => Some((0, Instant::EPOCH)),
-            ContextIs::Free if first => Some((1, Instant::EPOCH)),
-            ContextIs::Begun if first => Some((2, self.msdu.since)),
-            ContextIs::Free | ContextIs::Begun => None,
-        }
-    }
-
-    /// Join `fragment` to what this context has of its MSDU, given up when it
-    /// took longer than `within`: the EtherType when that was its last.
-    ///
-    /// # Errors
-    ///
-    /// It was not joined, and the context is free.
+    /// Join `fragment` to `msdu`, its MSDU with it: the EtherType when that was
+    /// its last.
     fn join(
         &mut self,
+        msdu: Begun,
         fragment: &Fragment<'_>,
-        now: Instant,
-        within: Duration,
     ) -> Result<Option<EtherType>, FragmentRefused> {
-        // Given up until the fragment is written.
-        let had = core::mem::replace(&mut self.is, ContextIs::Free);
-        let begun = if fragment.first() {
-            Begun::first(fragment, now)
-        } else if had == ContextIs::Begun && !self.msdu.late(now, within) {
-            self.msdu.next(fragment)?
-        } else {
-            return Err(FragmentRefused::Orphan);
-        };
-        let end = self.write(begun.end, fragment.part)?;
-        self.msdu = Begun { end, ..begun };
+        let end = self.write(msdu.end, fragment.part)?;
+        self.msdu = Begun { end, ..msdu };
         match fragment.more {
-            MoreFragments::Follow => {
-                self.is = ContextIs::Begun;
-                Ok(None)
-            }
+            MoreFragments::Follow => Ok(None),
             MoreFragments::Last => self.finish().map(Some),
         }
     }
@@ -301,13 +262,30 @@ impl FragmentContext {
     }
 }
 
-/// Where a context of a receiver is.
+/// Where a context of a receiver is, and whether an MSDU is begun in it.
 enum Shelf<'m> {
-    /// With the receiver: free, or an MSDU begun in it.
-    Here(&'m mut FragmentContext),
+    /// Here, for a new MSDU.
+    Free(&'m mut FragmentContext),
+    /// Here, with the fragments of an MSDU so far.
+    Begun(&'m mut FragmentContext),
     /// Out, a whole MSDU with its reader; or never given, the composition having
     /// fewer than [`CONTEXTS`].
     Away,
+}
+
+impl Shelf<'_> {
+    /// How far its context is from being that of `fragment`, the least first;
+    /// `None`: it cannot be. What the lane began comes first, else, for a new
+    /// MSDU, a free context, else the one that began first.
+    fn rank(&self, fragment: &Fragment<'_>) -> Option<(u8, Instant)> {
+        let first = fragment.first();
+        match self {
+            Self::Begun(context) if context.msdu.lane == fragment.lane => Some((0, Instant::EPOCH)),
+            Self::Free(_) if first => Some((1, Instant::EPOCH)),
+            Self::Begun(context) if first => Some((2, context.msdu.since)),
+            Self::Free(_) | Self::Begun(_) | Self::Away => None,
+        }
+    }
 }
 
 /// The MSDUs in fragments of one receiver.
@@ -334,8 +312,7 @@ impl<'m> Fragments<'m> {
         let mut shelves = [const { Shelf::Away }; CONTEXTS];
         for ((shelf, number), context) in shelves.iter_mut().zip(Index::every()).zip(contexts) {
             context.shelf = number;
-            context.is = ContextIs::Free;
-            *shelf = Shelf::Here(context);
+            *shelf = Shelf::Free(context);
         }
         Self {
             contexts: shelves,
@@ -357,55 +334,54 @@ impl<'m> Fragments<'m> {
             .contexts
             .iter()
             .zip(Index::<CONTEXTS>::every())
-            .filter_map(|(shelf, number)| match shelf {
-                Shelf::Here(context) => Some((context.rank(fragment)?, number)),
-                Shelf::Away => None,
-            })
+            .filter_map(|(shelf, number)| Some((shelf.rank(fragment)?, number)))
             .min_by_key(|(rank, _)| *rank);
+        // Its shelf is empty until the context comes back.
         let shelf = found
             .map(|(_, number)| core::mem::replace(number.slot(&mut self.contexts), Shelf::Away));
-        let context = match shelf {
-            Some(Shelf::Here(context)) => context,
+        let (context, msdu) = match shelf {
+            Some(Shelf::Free(context) | Shelf::Begun(context)) if fragment.first() => {
+                (context, Ok(Begun::first(fragment, now)))
+            }
+            Some(Shelf::Begun(context)) => {
+                let msdu = context.msdu.next(fragment, now, self.whole_within);
+                (context, msdu)
+            }
+            Some(Shelf::Free(context)) => (context, Err(FragmentRefused::Orphan)),
             Some(Shelf::Away) | None if fragment.first() => return Err(FragmentRefused::NoContext),
             Some(Shelf::Away) | None => return Err(FragmentRefused::Orphan),
         };
-        let joined = context.join(fragment, now, self.whole_within);
-        let whole = WholeMsdu(context);
-        match joined {
-            Ok(Some(ether_type)) => Ok(Joined::Whole(whole, ether_type)),
+        match msdu.and_then(|msdu| context.join(msdu, fragment)) {
+            Ok(Some(ether_type)) => Ok(Joined::Whole(WholeMsdu(context), ether_type)),
             Ok(None) => {
-                self.shelve(whole);
+                let shelf = context.shelf;
+                *shelf.slot(&mut self.contexts) = Shelf::Begun(context);
                 Ok(Joined::Begun)
             }
             Err(refused) => {
-                self.shelve(whole);
+                self.free(WholeMsdu(context));
                 Err(refused)
             }
         }
     }
 
-    /// Put a context back at its number, whose shelf is empty while it is out.
-    fn shelve(&mut self, WholeMsdu(context): WholeMsdu<'m>) {
-        let number = context.shelf;
-        *number.slot(&mut self.contexts) = Shelf::Here(context);
-    }
-
-    /// The reader has done with `msdu`: its context is free.
-    pub fn free(&mut self, msdu: WholeMsdu<'m>) {
-        // A context is out only once it was given up or made whole
-        // ([`FragmentContext::join`]): it comes back free.
-        self.shelve(msdu);
+    /// The reader has done with `msdu`: its context is free again, on its own
+    /// shelf, which is empty while it is out.
+    pub fn free(&mut self, WholeMsdu(context): WholeMsdu<'m>) {
+        let shelf = context.shelf;
+        *shelf.slot(&mut self.contexts) = Shelf::Free(context);
     }
 
     /// Give up what `transmitter` began: its link ended, or its key is
     /// removed. A whole MSDU stays its reader's.
     pub fn forget(&mut self, transmitter: Eui48) {
         for shelf in &mut self.contexts {
-            if let Shelf::Here(context) = shelf
-                && context.msdu.lane.transmitter == transmitter
-            {
-                context.is = ContextIs::Free;
-            }
+            *shelf = match core::mem::replace(shelf, Shelf::Away) {
+                Shelf::Begun(context) if context.msdu.lane.transmitter == transmitter => {
+                    Shelf::Free(context)
+                }
+                other => other,
+            };
         }
     }
 }
@@ -419,7 +395,7 @@ impl Fragment<'_> {
 
 impl Begun {
     /// What stands in a context where no MSDU was begun yet, which nothing reads:
-    /// a begun one is read of a context that is [`ContextIs::Begun`], or whole.
+    /// a begun one is read of a context on a [`Shelf::Begun`], or whole.
     const VACANT: Self = Self {
         lane: Lane {
             transmitter: Eui48::ZERO,
@@ -454,8 +430,16 @@ impl Begun {
             .is_some_and(|taken| taken >= within)
     }
 
-    /// The same MSDU with `fragment` for its last.
-    fn next(&self, fragment: &Fragment<'_>) -> Result<Self, FragmentRefused> {
+    /// The same MSDU with `fragment` for its last, at `now`.
+    fn next(
+        &self,
+        fragment: &Fragment<'_>,
+        now: Instant,
+        within: Duration,
+    ) -> Result<Self, FragmentRefused> {
+        if self.late(now, within) {
+            return Err(FragmentRefused::Orphan);
+        }
         let follows = match (self.number, fragment.number) {
             (None, None) => true,
             (Some(last), Some(number)) => advance(last, 1) == Ok(number),
