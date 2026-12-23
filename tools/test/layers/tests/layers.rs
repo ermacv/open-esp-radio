@@ -10293,14 +10293,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
-        6,
-        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the placed source of typed DMA addresses",
+        4,
+        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/memory/dma_static.rs",
         "unsafe_code",
-        3,
-        "the caller promises the placement / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address",
+        2,
+        "the caller promises the placement / the placement constructor's claim: a DMA static gives its value once, with its address",
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/root.rs",

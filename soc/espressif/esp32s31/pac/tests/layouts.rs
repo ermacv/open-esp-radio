@@ -66,10 +66,9 @@ fn descriptor_cells_hold_what_was_written() {
     // round-trip through the cells.
     #[allow(unsafe_code, reason = "host-only typed addresses")]
     let (buffer, next) = unsafe {
-        let next = DmaWindowAddress::new_unchecked(0x2f00_2000);
         (
             DmaWindowAddress::new_unchecked(0x2f00_1000),
-            DmaRef::<WifiRxDmaDescriptor>::new_unchecked(next),
+            DmaRef::<WifiRxDmaDescriptor>::new_unchecked(0x2f00_2000),
         )
     };
     let rx = WifiRxDmaDescriptor::zeroed();
@@ -100,9 +99,7 @@ fn descriptor_cells_hold_what_was_written() {
 fn a_reference_keeps_its_address() {
     // SAFETY: as above.
     #[allow(unsafe_code, reason = "host-only typed addresses")]
-    let reference = unsafe {
-        DmaRef::<WifiTxDmaDescriptor>::new_unchecked(DmaWindowAddress::new_unchecked(0x2f00_4000))
-    };
+    let reference = unsafe { DmaRef::<WifiTxDmaDescriptor>::new_unchecked(0x2f00_4000) };
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference, reference);

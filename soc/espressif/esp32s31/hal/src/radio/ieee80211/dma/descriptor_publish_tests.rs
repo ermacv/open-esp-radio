@@ -1,8 +1,8 @@
 //! A descriptor publishes the typed addresses it is given. Kept outside
 //! `descriptor`, which forbids `unsafe`: a host test makes its typed
-//! addresses through the HAL's placed source.
+//! addresses itself.
 
-use crate::system::memory::dma_address;
+use crate::layouts::{DmaRef, DmaWindowAddress};
 
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_armed_word};
 
@@ -14,8 +14,8 @@ fn a_descriptor_publishes_its_three_words() {
     #[allow(unsafe_code, reason = "host-only typed addresses")]
     let (buffer, next) = unsafe {
         (
-            dma_address::placed(0x2f00_1000),
-            dma_address::placed_link(0x2f00_2000),
+            DmaWindowAddress::new_unchecked(0x2f00_1000),
+            Some(DmaRef::new_unchecked(0x2f00_2000)),
         )
     };
     descriptor.publish_owned(armed, buffer, next);
