@@ -477,10 +477,14 @@ mod tests {
     #[should_panic(expected = "more than one enabled feature has a diagnostic snapshot")]
     fn ambiguous_snapshot_variants_are_rejected() {
         let source = Path::new("/crate/tests/ui/case.rs");
-        let _ = snapshot_path(source, &[("one", true), ("two", true)], |path| {
-            path.extension()
-                .is_some_and(|extension| extension == "stderr")
-        });
+        drop(snapshot_path(
+            source,
+            &[("one", true), ("two", true)],
+            |path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "stderr")
+            },
+        ));
     }
 
     fn code(line: usize, code: &str) -> Expected {

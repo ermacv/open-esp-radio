@@ -738,7 +738,11 @@ macro_rules! interrupt_table {
             $($(#[cfg($cfg)])* pub $field: $token,)*
         }
 
-        #[allow(dead_code, reason = "an image without bindings takes no token")]
+        #[allow(
+            dead_code,
+            clippy::allow_attributes,
+            reason = "an image without bindings takes no token, and one with them would leave an expectation unfulfilled"
+        )]
         impl Interrupts {
             /// The tokens, once per image.
             pub fn take() -> ::core::option::Option<Self> {
@@ -1421,7 +1425,6 @@ macro_rules! __fake_parts {
             const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(2);
         }
         /// A part every build leaves out, source 6.
-        #[allow(dead_code, reason = "no build binds the absent part")]
         pub struct AbsentIrq;
         impl $crate::InterruptSource for AbsentIrq {
             const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(6);
@@ -1781,7 +1784,7 @@ macro_rules! __fake_table {
 extern crate std;
 
 #[cfg(test)]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the table's own link macros expand in its tests: their exported symbols"
 )]

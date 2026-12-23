@@ -64,7 +64,7 @@ fn lending<'n, B: Brand + 'n>(
 }
 
 /// As [`lending`], the service counting into `diagnostics`.
-#[allow(
+#[expect(
     clippy::type_complexity,
     reason = "test code: what the in-tests options of clippy.toml do not cover"
 )]

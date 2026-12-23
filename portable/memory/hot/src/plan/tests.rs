@@ -22,6 +22,8 @@ fn shapes(source: &str) -> Vec<Shape> {
                         if depth == 0 {
                             break;
                         }
+                    } else {
+                        // Any other character is inside the group.
                     }
                 }
                 shapes.push(Shape::Group(delim));

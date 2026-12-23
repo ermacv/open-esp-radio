@@ -463,6 +463,10 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod tests;
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! In-process export of exact captured data, named by content.
 #![cfg(target_os = "linux")]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,

@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
-#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
+#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
 //! The IEEE 802.11 lower-MAC radio port.
 //!

@@ -99,6 +99,8 @@ fn scan(directory: &Path, declarations: &mut Declarations) {
             let source = std::fs::read_to_string(&path).expect("Rust source");
             let file = syn::parse_file(&source).expect("Rust source parses");
             declarations.visit_file(&file);
+        } else {
+            // Not a source.
         }
     }
 }

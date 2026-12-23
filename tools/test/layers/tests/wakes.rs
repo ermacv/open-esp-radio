@@ -24,6 +24,8 @@ fn visit(directory: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Resu
             && !name.starts_with("test")
         {
             files.push(path);
+        } else {
+            // Not a production source.
         }
     }
     Ok(())

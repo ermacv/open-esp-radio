@@ -636,7 +636,7 @@ mod thread_signals {
         result
     }
 
-    #[allow(unsafe_code, reason = "a test executor's signal context contract")]
+    #[expect(unsafe_code, reason = "a test executor's signal context contract")]
     // SAFETY: the test thread is the executor's one context; `running` is
     // true only inside `run_round`, at the level it entered at, which
     // services the list before polling; a preempting `interrupt` runs at

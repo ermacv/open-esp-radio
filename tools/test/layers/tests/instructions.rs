@@ -123,6 +123,8 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
+        } else {
+            // Not a source.
         }
     }
 }

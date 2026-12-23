@@ -8,7 +8,6 @@ use object::{
 
 /// How the tests read their synthetic objects, which declare no
 /// architecture: as one that declares every name the decoder decodes.
-#[allow(dead_code)]
 pub fn read_as_every() -> oer_analysis_blobray_application::sets::Undeclared {
     oer_analysis_blobray_application::sets::undeclared(Some(
         "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
@@ -17,14 +16,12 @@ pub fn read_as_every() -> oer_analysis_blobray_application::sets::Undeclared {
 }
 
 /// An input of synthetic objects, read as [`read_as_every`] reads them.
-#[allow(dead_code)]
 pub fn synthetic(
     bytes: impl Into<std::sync::Arc<[u8]>>,
 ) -> oer_analysis_blobray_application::in_process::Executable {
     oer_analysis_blobray_application::in_process::Executable::reading(bytes, read_as_every())
 }
 
-#[allow(dead_code)]
 pub fn elf() -> Vec<u8> {
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
@@ -85,7 +82,6 @@ pub fn elf() -> Vec<u8> {
     object.write().unwrap()
 }
 
-#[allow(dead_code)]
 pub fn archive(members: &[(&[u8], &[u8])], thin: bool) -> Vec<u8> {
     let mut result = if thin {
         b"!<thin>\n".to_vec()
@@ -119,7 +115,6 @@ pub fn archive(members: &[(&[u8], &[u8])], thin: bool) -> Vec<u8> {
 
 /// Add a physical DYNSYM with reversed global entries. The name is deliberately
 /// absent: table identity comes from ELF headers, never a conventional name.
-#[allow(dead_code)]
 pub fn dynamic_symbols(mut bytes: Vec<u8>, only: bool) -> Vec<u8> {
     fn word(b: &[u8], at: usize) -> usize {
         u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize
@@ -161,7 +156,6 @@ pub fn dynamic_symbols(mut bytes: Vec<u8>, only: bool) -> Vec<u8> {
     bytes
 }
 /// A static RV32 executable whose one loadable segment at 0x1000 holds `code`.
-#[allow(dead_code)]
 pub fn executable(code: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 256];
     bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
@@ -189,7 +183,6 @@ pub fn executable(code: &[u32]) -> Vec<u8> {
     bytes
 }
 /// `executable(code)` with `.text`, `.symtab` and `.strtab` naming global functions.
-#[allow(dead_code)]
 pub fn executable_with_symbols(code: &[u32], symbols: &[(&str, u32, u32)]) -> Vec<u8> {
     let put = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
     let mut b = executable(code);

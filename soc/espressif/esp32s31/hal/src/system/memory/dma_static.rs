@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     // As above: the macros' placement is unsafe code in this crate only.
-    #[allow(unsafe_code, reason = "an arena's place over a DMA static")]
+    #[expect(unsafe_code, reason = "an arena's place over a DMA static")]
     fn an_arena_over_a_dma_static_is_claimed_once() {
         oer_portable_memory_dma::arena! {
             PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     // The macro's placement is unsafe code here, in its own crate; a foreign
     // crate's expansion of it is not linted.
-    #[allow(unsafe_code, reason = "a DMA static's section placement")]
+    #[expect(unsafe_code, reason = "a DMA static's section placement")]
     fn a_placed_static_is_claimed_once() {
         crate::dma_static! {
             static CELL: [u32; 4] = zeroed in block "test";

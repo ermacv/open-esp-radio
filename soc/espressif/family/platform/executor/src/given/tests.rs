@@ -16,7 +16,7 @@ fn held(drops: &Cell<u32>) -> UnsafeCell<MaybeUninit<Counted<'_>>> {
     UnsafeCell::new(MaybeUninit::new(Counted(drops)))
 }
 
-#[allow(unsafe_code, reason = "the test makes the one handle of its own place")]
+#[expect(unsafe_code, reason = "the test makes the one handle of its own place")]
 fn given<'a, S>(place: &'a mut UnsafeCell<MaybeUninit<S>>) -> Given<'a, S> {
     // SAFETY: the place holds a start, lent whole for the handle's life, and
     // each test makes one handle a place.

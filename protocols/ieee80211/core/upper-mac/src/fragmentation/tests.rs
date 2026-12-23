@@ -393,6 +393,8 @@ fn run(count: usize) {
                 sent.push((id, bytes.clone()));
             } else if let Some((_, so_far)) = sent.iter_mut().find(|(seen, _)| *seen == id) {
                 so_far.extend_from_slice(&bytes);
+            } else {
+                // A fragment whose first was not sent joins nothing.
             }
             if let Ok(joined @ Joined::Whole(..)) = fragments.join(&fragment, at(1)) {
                 let payload = read(&mut fragments, joined);

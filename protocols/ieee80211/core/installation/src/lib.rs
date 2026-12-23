@@ -1,11 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::let_underscore_must_use,
-    clippy::let_underscore_untyped,
-    clippy::struct_excessive_bools,
-    clippy::fn_params_excessive_bools,
-    clippy::wildcard_enum_match_arm
+#![cfg_attr(
+    not(test),
+    deny(clippy::let_underscore_untyped, clippy::wildcard_enum_match_arm)
 )]
 
 //! The installation machine: one sans-IO machine a port, which decides

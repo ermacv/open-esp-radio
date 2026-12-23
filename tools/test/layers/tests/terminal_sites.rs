@@ -102,6 +102,8 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             && path.file_name().is_none_or(|name| name != "tests.rs")
         {
             files.push(path);
+        } else {
+            // Not a production source.
         }
     }
 }
@@ -190,11 +192,15 @@ impl Scanner<'_> {
                             .is_some_and(|name| ["panic", "trap"].contains(&name)))
                 {
                     self.add(name.span(), "terminal-reference", name);
+                } else {
+                    // A name of no terminal class.
                 }
             } else if let TokenTree::Group(group) = token
                 && !matches!(index.checked_sub(1).and_then(|previous| tokens.get(previous)), Some(TokenTree::Ident(name)) if name == "const")
             {
                 self.macro_tokens(group.stream());
+            } else {
+                // Neither a name nor a group.
             }
         }
     }
@@ -550,6 +556,8 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
                 self.add(name.ident.span(), "retained-slot", &name.ident);
             } else if ["entry", "panic_handler", "__exception_handler"].contains(&text.as_str()) {
                 self.add(name.ident.span(), "terminal-binding", &name.ident);
+            } else {
+                // A macro of no terminal class.
             }
         }
         self.macro_tokens(mac.tokens.clone());

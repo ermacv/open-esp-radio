@@ -74,6 +74,8 @@ fn visit(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if name == "Cargo.toml" {
             files.push(path);
+        } else {
+            // Not a manifest.
         }
     }
 }

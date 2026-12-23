@@ -138,6 +138,8 @@ impl Line {
                 TaskToken::__handler();
             } else if write.is_none() {
                 return;
+            } else {
+                // A store that leaves no entry due: the next one.
             }
         }
     }

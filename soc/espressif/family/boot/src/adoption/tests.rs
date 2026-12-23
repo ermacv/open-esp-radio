@@ -1,7 +1,7 @@
 use super::*;
 use std::vec;
 #[path = "../../tests/support/adoption.rs"]
-#[allow(
+#[expect(
     dead_code,
     reason = "the staged runner uses the shared fake mapping events"
 )]

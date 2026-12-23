@@ -1,7 +1,7 @@
 //! Function analysis of captured libraries in process: graphs, values,
 //! references, gaps and budgets of one function `entry`.
 #![cfg(target_os = "linux")]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,

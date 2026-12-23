@@ -9,7 +9,7 @@
 //! them.
 #![cfg(target_os = "linux")]
 
-#[allow(dead_code, reason = "each test reads a part of the support")]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 
 use std::fmt::Debug;

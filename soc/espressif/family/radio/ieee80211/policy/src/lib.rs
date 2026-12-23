@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
+#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
 //! Espressif IEEE 802.11 transmit policy data.
 //!

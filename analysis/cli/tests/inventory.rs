@@ -1,5 +1,5 @@
 //! In-process inventory of captured executables, identified by content.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "each test reads a part of the support")]
 mod support;
 use oer_analysis_blobray_application::captured::inventory;
 use oer_analysis_blobray_application::in_process::Executable;

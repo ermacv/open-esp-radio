@@ -461,6 +461,8 @@ fn crate_roots(directory: &Path, manifest: &toml::Value) -> BTreeSet<PathBuf> {
                     roots.insert(path.join("main.rs"));
                 } else if path.extension().is_some_and(|extension| extension == "rs") {
                     roots.insert(path);
+                } else {
+                    // Not a source.
                 }
             }
         }
@@ -648,6 +650,8 @@ fn production_sources(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
             let text = std::fs::read_to_string(&path).expect("a source file");
             let production = text.split("#[cfg(test)]").next().unwrap_or("").to_owned();
             found.push((path, production));
+        } else {
+            // Not a production source.
         }
     }
 }
@@ -708,6 +712,8 @@ fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
             found.push(path);
+        } else {
+            // Not a manifest.
         }
     }
 }
@@ -812,6 +818,8 @@ fn forbidden_paths(
                 next.push(dependency.clone());
                 pending.push(next);
             }
+        } else {
+            // Outside the graph: it leads nowhere.
         }
     }
     found.sort();
@@ -1005,6 +1013,8 @@ fn clippy_configs(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if entry.file_name() == "clippy.toml" {
             found.push(path);
+        } else {
+            // Not a configuration.
         }
     }
 }
@@ -2677,7 +2687,7 @@ fn walk(
     directory: &Path,
     file: &Path,
     nesting: Nesting,
-    visit: &mut Visit,
+    visit: &mut Visit<'_>,
 ) {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let mut index = 0;
@@ -2781,7 +2791,7 @@ fn walk(
 
 /// Walk a module file: `lib.rs` and `mod.rs` own their directory; another
 /// file `name.rs` owns `name/`.
-fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit<'_>) {
     let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
@@ -2801,7 +2811,7 @@ fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
 
 /// Walk a crate root: it owns its directory, whatever its name (a binary's
 /// `src/hardware.rs` declares its modules beside it).
-fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit<'_>) {
     let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
@@ -3663,6 +3673,8 @@ fn bt_hci_controller_sources(directory: &Path, found: &mut Vec<PathBuf>) -> Resu
             if bt_hci_controller(tokens, BtHci::Elsewhere) {
                 found.push(path);
             }
+        } else {
+            // Not a source.
         }
     }
     Ok(())
@@ -9075,6 +9087,8 @@ fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             found.push(path);
+        } else {
+            // Not a source.
         }
     }
 }

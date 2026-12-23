@@ -4121,6 +4121,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-lint"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-build-repository-toolchain",
+ "oer-os-command-line",
+ "oer-os-process",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [

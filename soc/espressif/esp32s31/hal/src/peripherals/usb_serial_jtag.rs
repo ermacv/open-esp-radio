@@ -91,6 +91,10 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 
 /// The early writer's patience: [`EARLY_WAIT`] in cycles of the fastest
 /// CPU, rounded up.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "R2 (tasks/323) removes it: the divisor is a constant, in a const item"
+)]
 pub const EARLY_PATIENCE: Patience = const {
     let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU.get() as u64).div_ceil(MICROS_PER_SECOND);
     if cycles > u32::MAX as u64 {
@@ -108,6 +112,10 @@ pub const EARLY_PATIENCE: Patience = const {
 /// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
 /// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
 /// deadline.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "R2 (tasks/323) removes it: the divisor is a constant, in a const item"
+)]
 pub const EARLY_RECORD_LONGEST: Duration = Duration::from_micros(
     (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_CPU.get() as u64),
 );

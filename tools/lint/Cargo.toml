@@ -1,0 +1,23 @@
+[package]
+name = "oer-tools-lint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo lint`: Clippy's two passes, the rules of all code and the rules of an image's code"
+
+[[bin]]
+name = "lint"
+path = "src/main.rs"
+
+[dependencies]
+oer-build-repository-toolchain = { path = "../../build/repository/toolchain" }
+oer-os-command-line = { path = "../../os/command-line" }
+oer-os-process = { path = "../../os/process" }
+clap = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

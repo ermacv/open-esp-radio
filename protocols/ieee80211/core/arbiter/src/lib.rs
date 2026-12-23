@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
+#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]
 
 //! Wi-Fi virtual-interface topology and shared-channel arbitration.
 //!
@@ -2237,4 +2237,8 @@ fn slot<K>(schedule: ApSchedule<K>, earliest: Instant, guard: Duration) -> Optio
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::let_underscore_must_use,
+    reason = "a result dropped in a test loses no product's value"
+)]
 mod tests;
