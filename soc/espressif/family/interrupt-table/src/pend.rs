@@ -98,7 +98,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     // A hardware entry, not a level task, between them.
 ///     pair: PairToken = PairIrq => on_pair, line 18, context keeper, hart 0, Hardware;
@@ -126,7 +126,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 1, Executor;
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 /// }
@@ -162,7 +162,7 @@ pub trait PendLine<const H: u8>: Sync {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; keeper: 3; upper: 4; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 ///     upper: UpperToken = UpperPart => on_upper, line 35, context upper, hart 0, LevelTask;
 /// }

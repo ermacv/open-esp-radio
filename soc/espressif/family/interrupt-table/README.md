@@ -31,10 +31,7 @@ The sources come from the part's type (`oer_portable_machine_mmio::InterruptSour
 source of an `oer_portable_machine_mmio::InterruptSource`, which the PAC generator implements
 for a block's interrupt side, or the several sources of a part one handler
 serves together), never from the entry's text, and the handler is a
-`fn(&mut Part)` or, for an `Executor` entry, a type implementing
-`ExecutorHandler<Token>` (the executor's `Round<Tasks>`), which the entry's
-token states (`ExecutorEntry::Handler`) so that the executor's start can
-check the task set it binds at compile time; it learns which source fired from its peripherals' status,
+`fn(&mut Part)`; it learns which source fired from its peripherals' status,
 never from the matrix. A part made of several members builds its sources
 with `interrupt_sources![Member, ...]`, at compile time; a source listed
 twice fails to compile. For each entry the macro defines:
@@ -200,18 +197,14 @@ IrqSignal::<AppExecutor>::new::<
 >()
 ```
 
-`FromHandler<Entry>` must run above the receiving executor; `FromTask<X, Entry>`
-must be a lower executor's task on its hart. `FromOwnTask<X, Entry>` is a
+`FromHandler<Entry>` is a handler of the receiving executor's hart, above it as every
+handler is. `FromOwnTask<X, Entry>` is a
 task of the receiving executor itself: it cannot preempt the executor's
 round, so its raise publishes facts and pends the next round, which services them. A task on
-another hart raises no signal: it wakes the receiving task. A raising handler is
-always strictly above its executor: no handler raises on its executor's
-level.
+another hart raises no signal: it wakes the receiving task.
 
-Each executor entry must name its actual software interrupt source, all
-participating contexts share a hart, and an
-interrupt-mode executor's entry has class `Executor`. A thread-mode executor's
-wake entry represents its tasks at level zero. Nested pairs declare several
+An executor's wake entry must name its actual software interrupt source, and all
+participating contexts share a hart. Nested pairs declare several
 raisers of one signal; the signal's layout and atomic publication are unchanged.
 The composition must keep `raise` calls within those declared contexts;
 `raise` itself does not check the caller. A raise publishes its facts

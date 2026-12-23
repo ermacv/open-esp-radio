@@ -88,7 +88,7 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [#[inline(never)]];
     contexts { executor: 2; hardware: 3; }
-    radio: RadioToken = RadioIrq => OnExecutor, line 17, context executor, hart 0, Executor;
+    radio: RadioToken = RadioIrq => on_executor, line 17, context executor, hart 0, Hardware;
     timer: TimerToken = TimerIrq => on_timer, line 18, context hardware, hart 0, Hardware;
     #[cfg(any())]
     absent: AbsentToken = AbsentIrq => missing_handler, line 19, context executor, hart 0, Hardware;

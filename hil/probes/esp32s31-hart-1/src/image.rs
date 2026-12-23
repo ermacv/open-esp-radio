@@ -30,9 +30,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{cores::Cores, platform::Port},
 };
 use oer_soc_espressif_family_platform_executor::{
-    AlarmGrant, Executor, Root, Tasks, alarm_interrupt, grant,
-    task::{PollToken, Thread},
-    wake_handler,
+    AlarmGrant, Executor, Root, Tasks, alarm_interrupt, grant, task::PollToken, wake_handler,
 };
 use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, placed_static};
 
@@ -58,7 +56,6 @@ struct Hart1Tasks;
 
 impl Tasks for Hart1Tasks {
     type Binding = Esp32s31;
-    type Mode = Thread;
     const EXECUTOR: u8 = 1;
     const COUNT: u8 = 0;
     fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}

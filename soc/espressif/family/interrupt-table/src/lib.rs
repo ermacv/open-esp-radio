@@ -89,22 +89,17 @@ use oer_portable_memory_placement::{Next, Program, Right};
 pub enum Class {
     /// Captures, acknowledges, latches and raises signals: strict code from
     /// SRAM or ROM with its data in SRAM, no task poll and no waker call.
-    /// Never on the level of its hart's [`Class::Executor`].
     Hardware = 0,
-    /// An executor's interrupt: serves its signals and timers, then polls its
-    /// tasks. Strict up to the poll, its tasks by the task rules; one per
-    /// level and hart. Its entry names a handler type ([`ExecutorHandler`]),
-    /// not a function, which its token states ([`ExecutorEntry`]).
-    Executor = 1,
     /// A level's one task: an entry whose part has no source, on a software
     /// line of its own that its raisers pend; strict code as
     /// [`Class::Hardware`], run to its end on each entry. Alone on its level
-    /// of its hart, never on an executor's level. Hardware reaches it only
+    /// of its hart. Hardware reaches it only
     /// through a handler above it, which pends it: a timer a task one day
     /// needs is a `Hardware` entry that pends it, which is why a task's
     /// part never lists a source. The image exports it in its own table
     /// ([`TaskBinding`]), never in the source table: no element of
     /// `__OER_INTERRUPT_TABLE` carries this byte.
+    /// 1 was an executor polled in its interrupt.
     LevelTask = 4,
 }
 
@@ -300,49 +295,6 @@ pub trait Entry: __private::Single + Sized + 'static {
     };
 }
 
-/// The handler of a [`Class::Executor`] entry, named by type: one round of
-/// the executor the entry runs. The entry's token states it
-/// ([`ExecutorEntry::Handler`]), so an executor's start can check at compile
-/// time that the entry it binds polls the task set it starts.
-///
-/// The witness is the round's right to run: the entry's vector alone makes
-/// one, so no other code runs a round.
-pub trait ExecutorHandler<E: Entry> {
-    /// The round, with the witness of the call the entry's vector makes.
-    fn enter(here: Here<'_, E>);
-}
-
-/// The token of a [`Class::Executor`] entry: [`interrupt_table!`]
-/// implements it with the handler type the entry names.
-///
-/// ```
-/// # oer_soc_espressif_family_interrupt_table::__fake_table!();
-/// fn polls<W: oer_soc_espressif_family_interrupt_table::ExecutorEntry<Handler = OnExecutor>>() {}
-/// polls::<RadioToken>();
-/// ```
-///
-/// ```compile_fail,E0277
-/// # oer_soc_espressif_family_interrupt_table::__fake_table!();
-/// fn polls<W: oer_soc_espressif_family_interrupt_table::ExecutorEntry>() {}
-/// // A hardware entry runs no executor.
-/// polls::<TimerToken>();
-/// ```
-///
-/// ```compile_fail,E0573
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     contexts { radio_executor: 2; }
-///     // An executor entry names its round's type, not a function.
-///     radio: RadioToken = RadioIrq => on_radio, line 17, context radio_executor, hart 0, Executor;
-/// }
-/// ```
-pub trait ExecutorEntry: Entry {
-    type Handler: ExecutorHandler<Self>;
-}
-
 /// Scheduling metadata; register ownership is carried by the interrupt part.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Context {
@@ -384,11 +336,9 @@ pub struct Lines {
 /// The levels are declared once; same-level entries on a hart are written
 /// from lowest to highest arbitration priority and checked against `Lines::tie_break`. `Part` implements [`InterruptSources`] (each
 /// [`InterruptSource`] does), `handler`
-/// is a `fn(&mut Part)` or, for an `Executor` entry, a type implementing
-/// [`ExecutorHandler<Token>`](ExecutorHandler) that the token states
-/// ([`ExecutorEntry`]), and the macro defines the token type `Token`, while
+/// is a `fn(&mut Part)`, and the macro defines the token type `Token`, while
 /// [`Table::tokens`] gives every token once. `CLASS` is a [`Class`]:
-/// `Hardware`, `Executor` or `Task` (a level's task).
+/// `Hardware` or `Task` (a level's task).
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
 /// source ([`InterruptSources::SOURCES`] empty): the same token, proof,
@@ -401,8 +351,7 @@ pub struct Lines {
 /// The table fails to compile when a line lies outside
 /// `lines.first..lines.count`, a declared context level outside `1..=lines.levels` or a hart
 /// outside `0..lines.harts`; when two entries share a line and hart, or
-/// two entries, or one part, list a source twice; when two `Executor` entries share a level and hart, or a `Hardware`
-/// entry sits on the level of its hart's `Executor`. An entry's
+/// two entries, or one part, list a source twice. An entry's
 /// `#[cfg(...)]` attributes, before its doc comment, leave all of it out:
 /// token, handler symbol and table entry. A `LevelTask` entry's
 /// part lists no source and every other entry's lists at least one; one
@@ -424,21 +373,6 @@ pub struct Lines {
 ///     contexts { keeper: 3; }
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 ///     other: OtherToken = OtherPart => on_other, line 35, context keeper, hart 0, LevelTask;
-/// }
-/// ```
-///
-/// ```compile_fail,E0080
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_keeper(_: &mut KeeperPart) {}
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     // A task never sits on an executor's level.
-///     contexts { radio_executor: 2; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context radio_executor, hart 0, LevelTask;
 /// }
 /// ```
 ///
@@ -500,7 +434,7 @@ pub struct Lines {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 ///     keeper1: Keeper1Token = Keeper1Part => on_keeper1, line 34, context keeper, hart 1, LevelTask;
@@ -508,35 +442,6 @@ pub struct Lines {
 /// assert_eq!(<KeeperToken as oer_soc_espressif_family_interrupt_table::Entry>::CLASS, oer_soc_espressif_family_interrupt_table::Class::LevelTask);
 /// assert_eq!(LEVEL_TASK_TABLE.len(), 2);
 /// assert!(INTERRUPT_TABLE.iter().all(|binding| binding.line != 34));
-/// ```
-///
-/// ```compile_fail,E0080
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     contexts { radio_executor: 2; }
-///     // One executor per level and hart.
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     timer: TimerToken = TimerIrq => OnExecutor, line 18, context radio_executor, hart 0, Executor;
-/// }
-/// ```
-///
-/// ```compile_fail,E0080
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     contexts { radio_executor: 2; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     // A hardware handler never shares its hart's executor level: it would
-///     // wait for the executor's whole poll.
-///     timer: TimerToken = TimerIrq => on_timer, line 18, context radio_executor, hart 0, Hardware;
-/// }
 /// ```
 ///
 /// ```compile_fail,E0080
@@ -689,7 +594,7 @@ pub struct Lines {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; radio: 3; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 16, context radio_executor, hart 0, Executor;
+///     radio: RadioToken = RadioIrq => on_executor, line 16, context radio_executor, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 1, Hardware;
 ///     pair: PairToken = PairIrq => on_pair, line 17, context radio, hart 1, Hardware;
 ///     absent: AbsentToken = AbsentIrq => on_absent, line 47, context radio, hart 0, Hardware;
@@ -751,7 +656,7 @@ macro_rules! interrupt_table {
             unsafe impl $crate::__private::Single for $token {}
 
             $(#[cfg($cfg)])*
-            $crate::__executor_entry!($class, $token, $handler);
+            $crate::__task_entry!($class, $token);
 
         )*
 
@@ -907,23 +812,6 @@ macro_rules! __interrupt_handler {
             }
         }
     };
-    ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, [], $hart:literal, $line:literal) => {
-        $crate::link_fn! {
-            interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
-            /// The vector of the entry's line.
-            ///
-            /// # Safety
-            ///
-            /// The line's dispatch alone calls it.
-            $(#[$attribute])*
-            unsafe extern "C" fn vector() {
-                // SAFETY: the vector of the entry's line makes this call.
-                unsafe { $crate::__private::vector::<$token>(|_part, here| {
-                    <$handler as $crate::ExecutorHandler<$token>>::enter(here)
-                }) };
-            }
-        }
-    };
     ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [here], $hart:literal, $line:literal) => {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
@@ -960,20 +848,14 @@ macro_rules! __interrupt_handler {
     };
 }
 
-/// An [`Class::Executor`] entry's token states its handler type
-/// ([`ExecutorEntry`]); no other class has one.
+/// A `Task` entry's token is a [`TaskEntry`]; no other class's is.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __executor_entry {
-    (Executor, $token:ident, $handler:path) => {
-        impl $crate::ExecutorEntry for $token {
-            type Handler = $handler;
-        }
-    };
-    (Task, $token:ident, $handler:path) => {
+macro_rules! __task_entry {
+    (Task, $token:ident) => {
         impl $crate::TaskEntry for $token {}
     };
-    ($class:ident, $token:ident, $handler:path) => {};
+    ($class:ident, $token:ident) => {};
 }
 
 /// The words an entry's part may have: two, or what the entry names.
@@ -994,9 +876,6 @@ macro_rules! __part_words {
 macro_rules! __class {
     (Hardware) => {
         $crate::Class::Hardware
-    };
-    (Executor) => {
-        $crate::Class::Executor
     };
     (LevelTask) => {
         $crate::Class::LevelTask
@@ -1265,9 +1144,7 @@ pub mod __private {
 
     /// The rules of a table, or the first it breaks, at compile time: declared context levels and
     /// present entries' lines and harts in range, one entry per line and hart and per source,
-    /// one `Executor` per level and hart, no `Hardware` entry on its level;
-    /// and the level tasks'
-    /// rules ([`check_tasks`]).
+    /// and the level tasks' rules ([`check_tasks`]).
     pub const fn check(
         lines: Lines,
         contexts: &[u8],
@@ -1297,7 +1174,6 @@ pub mod __private {
             if entry.binding.hart >= lines.harts {
                 return Err("an entry's hart is no hart of the image");
             }
-            let mut executors = 0_usize;
             let mut others = entries;
             let mut other_position = 0_usize;
             while let [other, tail @ ..] = others {
@@ -1334,26 +1210,6 @@ pub mod __private {
                         }
                     }
                 }
-                if other.binding.level == entry.binding.level
-                    && other.binding.hart == entry.binding.hart
-                    && matches!(other.binding.class, Class::Executor)
-                {
-                    executors = executors.wrapping_add(1);
-                }
-            }
-            match entry.binding.class {
-                Class::Executor => {
-                    if executors != 1 {
-                        return Err("two Executor entries share a level and hart");
-                    }
-                }
-                Class::Hardware => {
-                    if executors != 0 {
-                        return Err("a Hardware entry shares the level of its hart's Executor");
-                    }
-                }
-                // An executor on a task's level: `check_tasks` refuses it.
-                Class::LevelTask => {}
             }
         }
         Ok(())
@@ -1362,9 +1218,9 @@ pub mod __private {
     /// The rules of the level tasks, or the first one breaks, at compile
     /// time: a present `LevelTask` entry's part lists no source and every
     /// other entry's lists at least one; one task a level and hart; and the
-    /// level of a task on its hart holds no entry of another class (an
-    /// executor never, and no source either), since a level between the
-    /// handlers and the application runs its one task and nothing else.
+    /// level of a task on its hart holds no entry of another class, since a
+    /// level between the handlers and the application runs its one task and
+    /// nothing else.
     pub const fn check_tasks(entries: &[Declared]) -> Result<(), &'static str> {
         let mut rest = entries;
         let mut position = 0_usize;
@@ -1399,9 +1255,6 @@ pub mod __private {
                 }
                 return Err(match other.binding.class {
                     Class::LevelTask => "two LevelTask entries share a level and hart",
-                    Class::Executor => {
-                        "an Executor entry shares the level of its hart's level task"
-                    }
                     Class::Hardware => {
                         "an entry with a source shares the level of its hart's level task"
                     }
@@ -1568,12 +1421,8 @@ macro_rules! __fake_parts {
         impl $crate::InterruptSources for KeeperPart {
             const SOURCES: &'static [$crate::SourceNumber] = &[];
         }
-        /// The handler type of a fake executor's entry: a round that does
-        /// nothing, for any part.
-        pub struct OnExecutor;
-        impl<E: $crate::Entry> $crate::ExecutorHandler<E> for OnExecutor {
-            fn enter(_: $crate::Here<'_, E>) {}
-        }
+        /// The handler of a fake executor's wake entry, for any part.
+        pub fn on_executor<P>(_: &mut P) {}
         pub const FAKE_LINES: $crate::Lines = $crate::Lines {
             first: 16,
             count: 48,
@@ -1765,7 +1614,7 @@ macro_rules! __fake_controller {
     };
 }
 
-/// A table of hart 0 with an interrupt-mode executor, the keeper's level
+/// A table of hart 0 with an executor's wake entry, the keeper's level
 /// task on line 34 and a hardware handler that pends the task through its
 /// witness, at the given levels; a fake handle of a line (`FakePendLine`,
 /// counting its pends in `PENDS`) and the keeper's pend (`KeeperPend`, set
@@ -1804,7 +1653,7 @@ macro_rules! __fake_pend {
             lines: FAKE_LINES,
             handler_attributes: [];
             contexts { radio_executor: $executor; keeper: $keeper; radio: $handler; }
-            radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+            radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
             timer: TimerToken = TimerIrq => on_timer, with here, line 21, context radio, hart 0, Hardware;
             keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
         }
@@ -1840,7 +1689,7 @@ macro_rules! __fake_table {
             handler_attributes: [];
             contexts { app_wake: 1; radio_executor: 2; keeper: 3; }
             timer: TimerToken = TimerIrq => on_timer, line 16, context app_wake, hart 0, Hardware;
-            radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 1, Executor;
+            radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;
             pair: PairToken = PairIrq => on_pair, line 18, context app_wake, hart 0, Hardware;
             /// A level task on hart 0, between the radio's executor and the
             /// handlers above it.

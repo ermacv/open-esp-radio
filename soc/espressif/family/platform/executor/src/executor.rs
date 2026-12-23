@@ -6,11 +6,11 @@ use oer_soc_espressif_family_interrupt_table::signal::SignalList;
 use crate::Fault;
 use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
-    Entry, Here, SourceNumber,
+    Entry, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
 };
 use oer_soc_espressif_family_platform_runtime::Hart;
-use portable_atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use portable_atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use crate::binding::Binding;
 use crate::chip::{
@@ -19,7 +19,7 @@ use crate::chip::{
 };
 pub(crate) use crate::context::NO_EXECUTOR;
 use crate::context::Running;
-use crate::task::{Current, Interrupt as InterruptMode, Ready, Spawner, TaskId, Tasks, Thread};
+use crate::task::{Current, Ready, Spawner, TaskId, Tasks};
 
 use oer_soc_espressif_family_contracts_platform::HARTS;
 const UNASSIGNED_CORE: usize = usize::MAX;
@@ -66,13 +66,6 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     /// harts write neighbouring entries.
     static CURRENT: [Current; SOFTWARE_INTERRUPT_COUNT] =
         [const { Current::new() }; SOFTWARE_INTERRUPT_COUNT], in critical_data "executor";
-}
-
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// Whether each software interrupt serves a started interrupt-mode
-    /// executor; a pend reads it on any hart.
-    static INTERRUPT_MODE: [AtomicBool; SOFTWARE_INTERRUPT_COUNT] =
-        [const { AtomicBool::new(false) }; SOFTWARE_INTERRUPT_COUNT], in critical_data "executor";
 }
 
 /// The executor whose context the caller runs in: [`NO_EXECUTOR`] outside
@@ -197,7 +190,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     ) -> !
     where
         Self: SignalExecutor,
-        T: Tasks<Binding = B, Mode = Thread>,
+        T: Tasks<Binding = B>,
         W: Entry<Table = IT>,
         W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
         C: oer_soc_espressif_family_interrupt_table::Controller,
@@ -249,57 +242,14 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     }
 }
 
-/// Whether the caller runs in the interrupt-mode executor `SWI`'s context:
-/// its handler's poll on this core, not a hardware interrupt preempting it.
-fn signal_context<const SWI: u8>() -> bool {
-    running_context() == SWI
-        // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
-        && INTERRUPT_MODE
-            .get(usize::from(SWI))
-            .is_some_and(|interrupt_mode| interrupt_mode.load(Ordering::Acquire))
-}
-
-/// Executor of the chip binding `B` polled in its software interrupt's
-/// handler, at that interrupt's level.
-///
-/// Its handler preempts lower levels; a higher level preempts it. Its tasks
-/// may start from another context than the one that polls them, so their
-/// starts are `Send`; it makes each task's future in its own context.
-pub struct InterruptExecutor<B, const SWI: u8> {
-    _line: PhantomData<fn() -> B>,
-}
-
-/// The memory context of the interrupt-mode executor on software interrupt
-/// `SWI`, whatever its binding: an image links one binding, so its signal
-/// list is one static.
-pub struct InterruptContext<const SWI: u8>(());
-
 /// The memory context of the thread-mode executor on software interrupt
 /// `SWI`, whatever its binding.
 pub struct ThreadContext<const SWI: u8>(());
-
-#[expect(unsafe_code, reason = "the executor's signal context contract")]
-// SAFETY: signal_context is true only during this executor's polling
-// handler on its claimed hart: a round runs under its entry's witness alone
-// (`Round::enter`). running_context() excludes preempting
-// higher-level handlers and other harts; the handler cannot reenter itself.
-// Each concrete SWI type therefore admits one non-concurrent memory context.
-unsafe impl<const SWI: u8> ExecutionContext for InterruptContext<SWI> {
-    type Sharing = ();
-    fn running() -> bool {
-        signal_context::<SWI>()
-    }
-}
 
 /// Whether the caller runs in the thread-mode executor `SWI`'s context: its
 /// run loop on its core, at thread level, not an interrupt preempting it.
 fn thread_context<const SWI: u8>() -> bool {
     running_context() == SWI
-        // ORDERING: Acquire: pairs with an interrupt-mode start's `Release`
-        // store of `true`; `false` is the zeroed start.
-        && INTERRUPT_MODE
-            .get(usize::from(SWI))
-            .is_some_and(|interrupt_mode| !interrupt_mode.load(Ordering::Acquire))
 }
 
 #[expect(unsafe_code, reason = "the executor's signal context contract")]
@@ -315,85 +265,13 @@ unsafe impl<const SWI: u8> ExecutionContext for ThreadContext<SWI> {
     }
 }
 
-impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
-    /// Start polling the tasks `T` in the handler of `wake`'s source, whose
-    /// table entry names [`Round<T>`](Round) on this core: an entry with
-    /// another handler, or another set's round, fails to compile. Signal declarations check their
-    /// direction from the table entries. The spawner starts `T`'s tasks.
-    ///
-    /// A foreign hart's entry fails at compile time; duplicate startup records a
-    /// fault.
-    pub fn start<T, W, C, const H: u8, IT>(
-        self,
-        _hart: &Hart<H>,
-        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-        wake: W,
-        part: W::Part,
-    ) -> Spawner<T>
-    where
-        T: Tasks<Binding = B, Mode = InterruptMode>,
-        W: oer_soc_espressif_family_interrupt_table::ExecutorEntry<Handler = Round<T>>
-            + Entry<Table = IT>,
-        W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
-        C: oer_soc_espressif_family_interrupt_table::Controller,
-        IT: oer_soc_espressif_family_interrupt_table::Table,
-    {
-        const {
-            if !<W::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE.is(
-                software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>()),
-            ) {
-                panic!("the token is not this executor's software interrupt");
-            }
-            if T::EXECUTOR != SWI {
-                panic!("the tasks are another executor's");
-            }
-        };
-        crate::hart_binding::check::<H, W>();
-        let _ = self._line;
-        claim_core::<B>(const { SoftwareInterrupt::constant::<SWI>() });
-        // Published before the source is enabled, so the first handler polls
-        // and a pend raises its interrupt.
-        // ORDERING: Release: the core's claim above is seen by a round or a
-        // pend on any hart whose `Acquire` load finds `true`.
-        const { SoftwareInterrupt::constant::<SWI>() }
-            .at(&INTERRUPT_MODE)
-            .store(true, Ordering::Release);
-        crate::hart_binding::unasked(router.bind(wake, part));
-        Spawner::new()
-    }
-}
-
 macro_rules! impl_executor_constructors {
     ($number:literal, $block:ident, $take:ident) => {
-        impl<B: Binding> SignalExecutor for InterruptExecutor<B, $number> {
-            type Task = TaskId;
-            type Context = InterruptContext<$number>;
-            const SOURCE: SourceNumber =
-                software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
-            const INTERRUPT_MODE: bool = true;
-            fn pend(_: &'static IrqSignal<Self>) {
-                raise_interrupt::<B>(const { SoftwareInterrupt::constant::<$number>() });
-            }
-            fn list() -> &'static SignalList<TaskId, Self::Context> {
-                static LIST: SignalList<TaskId, InterruptContext<$number>> = SignalList::new();
-                &LIST
-            }
-            fn current(
-                cx: &Context<'_>,
-                _: &ContextToken<Self::Context>,
-            ) -> Result<TaskId, ForeignTask> {
-                crate::task::signal_current::<B>(&CURRENT[$number], $number, cx)
-            }
-            fn wake(task: TaskId, _: &ContextToken<Self::Context>) {
-                crate::task::signal_wake(task);
-            }
-        }
         impl<B: Binding> SignalExecutor for Executor<B, $number> {
             type Task = TaskId;
             type Context = ThreadContext<$number>;
             const SOURCE: SourceNumber =
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<$number>());
-            const INTERRUPT_MODE: bool = false;
             fn pend(_: &'static IrqSignal<Self>) {
                 pend::<B>(const { SoftwareInterrupt::constant::<$number>() });
             }
@@ -425,18 +303,6 @@ macro_rules! impl_executor_constructors {
                 }
             }
         }
-
-        impl<B: Binding> InterruptExecutor<B, $number> {
-            /// The executor on software interrupt line `SWI`: it consumes
-            /// the line's typed block from the reset root.
-            pub fn new(interrupt: <PortOf<B> as ExecutorPlatform>::$block) -> Self {
-                install_line::<B>(
-                    const { SoftwareInterrupt::constant::<$number>() },
-                    crate::chip::$take::<B>(interrupt),
-                );
-                Self { _line: PhantomData }
-            }
-        }
     };
 }
 
@@ -465,84 +331,14 @@ pub fn wake_handler<
     serve_interrupt::<B, _>(const { SoftwareInterrupt::constant::<SWI>() }, || ());
 }
 
-/// The handler type the interrupt-table entry of the interrupt-mode executor
-/// of the tasks `T` names (its software interrupt, `FROM_CPU_INTR<N>`, whose
-/// line's interrupt part the entry holds): each run serves the executor's
-/// timers and signals and polls one round of its ready tasks. The entry's
-/// token states it ([`oer_soc_espressif_family_interrupt_table::ExecutorEntry`]), and
-/// [`InterruptExecutor::start`] binds only the entry whose handler is
-/// `Round<T>` for the tasks `T` it starts, checked at compile time. It is a
-/// type, never constructed.
-pub struct Round<T>(PhantomData<fn() -> T>);
-
-impl<T, E> oer_soc_espressif_family_interrupt_table::ExecutorHandler<E> for Round<T>
-where
-    T: Tasks<Mode = InterruptMode>,
-    T::Binding: Binding,
-    E: Entry<Part: oer_soc_espressif_family_interrupt_table::InterruptSource>,
-{
-    /// The witness says that `E`'s vector makes this call. `E` holds the
-    /// source of the executor's software interrupt, checked at build, and a
-    /// table lists a source once: `E` is the entry
-    /// [`InterruptExecutor::start`] binds, on the hart that claimed the
-    /// executor.
-    fn enter(_: Here<'_, E>) {
-        let swi = const {
-            let Some(swi) = SoftwareInterrupt::from_index(T::EXECUTOR) else {
-                panic!("software interrupt is out of range")
-            };
-            if !<E::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE
-                .is(software_interrupt_source::<PortOf<T::Binding>>(swi))
-            {
-                panic!("the entry is another executor's software interrupt")
-            }
-            swi
-        };
-        // The line is lowered before the round takes its work: a pend during
-        // the round raises it again and runs another round.
-        serve_interrupt::<T::Binding, _>(swi, || round::<T::Binding, T>(swi));
-    }
-}
-
-/// One round of the interrupt-mode executor `swi`.
-fn round<B: Binding, T: Tasks<Binding = B, Mode = InterruptMode>>(swi: SoftwareInterrupt) {
-    use oer_soc_espressif_family_interrupt_table::signal::service;
-    // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
-    if !swi.at(&INTERRUPT_MODE).load(Ordering::Acquire) {
-        return;
-    }
-    as_running::<B, T>(swi as u8, || {
-        crate::time_driver::service::<B, T>(swi);
-        // Raised signals wake their tasks here, in this context, before
-        // the poll; a signal raised meanwhile raises this interrupt again.
-        match swi {
-            SoftwareInterrupt::Zero => service::<InterruptExecutor<B, 0>>(),
-            SoftwareInterrupt::One => service::<InterruptExecutor<B, 1>>(),
-            SoftwareInterrupt::Two => service::<InterruptExecutor<B, 2>>(),
-            SoftwareInterrupt::Three => service::<InterruptExecutor<B, 3>>(),
-        }
-        // A task woken during the round is polled in the next run of this
-        // handler, after the timers and signals.
-        if poll_tasks::<B, T, ()>(&mut ()) {
-            raise_interrupt::<B>(swi);
-        }
-    });
-}
-
-/// Make executor `swi` run again: a thread-mode executor sees its work flag
-/// at its next wake, an interrupt-mode executor's handler runs. On another hart the
+/// Make executor `swi` run again: it sees its work flag at its next wake. On another
+/// hart the
 /// executor's software interrupt is raised, which its table entry routes to its hart:
 /// the one way from hart to hart. A waker names an executor that has claimed its
 /// hart, since only its poll makes one.
 pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
-    let mode = swi.at(&INTERRUPT_MODE);
     let work = swi.at(&WORK_PENDING.0);
     let core = swi.at(&EXECUTOR_CORE);
-    // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
-    if mode.load(Ordering::Acquire) {
-        raise_interrupt::<B>(swi);
-        return;
-    }
     // ORDERING: Release: what the waker wrote before (a task's ready mark) is
     // seen by the executor whose `Acquire` load in `wait_for_work` finds 1.
     work.store(1, Ordering::Release);

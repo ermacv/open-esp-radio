@@ -73,7 +73,6 @@ impl SignalExecutor for TestExecutor {
     type Context = Self;
     type Task = host::HostTask;
     const SOURCE: SourceNumber = SourceNumber::new(5);
-    const INTERRUPT_MODE: bool = true;
     fn pend(_: &'static IrqSignal<Self>) {
         PENDS.with(|pends| pends.set(pends.get() + 1));
     }
@@ -337,7 +336,6 @@ fn a_waker_of_no_task_is_refused_without_registering() {
         type Context = Self;
         type Task = host::HostTask;
         const SOURCE: SourceNumber = SourceNumber::new(5);
-        const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<host::HostTask, Self::Context> {
             REFUSING_LIST.with(|list| *list)

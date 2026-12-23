@@ -443,7 +443,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
         // nothing is routed to it.
         match E::CLASS {
             crate::Class::LevelTask => self.controller.bind_task(line, control),
-            _ => self.controller.bind(line, control),
+            crate::Class::Hardware => self.controller.bind(line, control),
         }
         for source in sources_of::<C>(sources) {
             self.controller.route(source, line);

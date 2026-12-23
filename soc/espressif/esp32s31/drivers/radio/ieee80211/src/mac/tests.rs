@@ -94,7 +94,7 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [];
     contexts { radio_executor: 2; keeper: 3; mac: 4; }
-    radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+    radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
     mac: MacToken = MacPart => on_mac, with here, line 21, context mac, hart 0, Hardware;
     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 }

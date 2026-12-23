@@ -54,7 +54,7 @@ use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, Root, Roots, Tasks,
     systimer::{AlarmPart, SystemTimer},
-    task::{PollToken, Thread},
+    task::PollToken,
 };
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, adoption, diagnostics, fatal, last, panic, starts,
@@ -353,7 +353,6 @@ pub struct Hart0Tasks;
 
 impl Tasks for Hart0Tasks {
     type Binding = Esp32s31;
-    type Mode = Thread;
     const EXECUTOR: u8 = 0;
     const COUNT: u8 = 0;
     fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}

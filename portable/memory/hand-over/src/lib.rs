@@ -16,8 +16,6 @@
 //!   up by a latch; neither end refuses, by the brand of a [`Grant`].
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`exchange`]: a question and its answer over two such places.
-//! - [`PriorityWaker`]: the notify of a consumer that may preempt the one that
-//!   tells it.
 
 #[cfg(test)]
 extern crate std;
@@ -25,7 +23,6 @@ extern crate std;
 pub mod exchange;
 mod latch;
 pub mod one_context;
-mod priority;
 mod question;
 mod queue;
 mod waking;
@@ -35,7 +32,6 @@ mod word;
 pub use oer_portable_memory_waker::AtomicWaker;
 
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
-pub use priority::PriorityWaker;
 pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,

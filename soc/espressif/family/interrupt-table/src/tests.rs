@@ -200,7 +200,7 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
             radio.hart,
             radio.class
         ),
-        (SourceNumber::new(5), 17, 2, 1, crate::Class::Executor)
+        (SourceNumber::new(5), 17, 2, 1, crate::Class::Hardware)
     );
     // The pair's entry lays out one binding per source: the same line,
     // level, hart and handler.

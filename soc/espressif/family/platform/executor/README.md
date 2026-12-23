@@ -23,10 +23,8 @@ the start's handle, at the task's first poll, in its own context, and the future
 The executor keeps one ready bit per task (at most `MAX_TASKS`), polls each
 task ready when a round starts once, by a direct call per task, and drops a
 finished task's future in place. A task woken during a round waits for the
-next one, after the executor's timers and signals. An interrupt-mode
-executor's tasks may start from a lower context: the start claims the slot,
-writes the start and only then sets its bit; only the start crosses
-contexts, so it is `Send`, and the future need not be. Every waker has one vtable, the binding's, whose data is the executor and the task's
+next one, after the executor's timers and signals. A start and its future stay in the
+executor's context, so neither need be `Send`. Every waker has one vtable, the binding's, whose data is the executor and the task's
 index, never a pointer; the timer queue keeps one deadline per task by that
 index. Each task's poll is one direct call of its never-inlined instance of
 `task::poll_task`, whose zero-sized first parameter, `task::PollBoundary`,
@@ -144,9 +142,8 @@ dropped. A handle dropped untaken drops the start.
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
 the image's contexts on one core: the radio's interrupts at the `radio` level
 (P4 in the application's grid), the radio's level task at P2, the application below
-both. No image starts an interrupt-mode executor. The table declares
-named levels once. Signal declarations check each handler above its receiving
-executor, or each raising task below it.
+both. The table declares
+named levels once.
 Equal CLIC levels on one hart cannot preempt each other.
 
 Portable protocol policy cannot depend on this execution domain. The
@@ -171,12 +168,8 @@ million wakes each way at once lost none (`HW_S31_FROM_CPU_ACROSS_HARTS_20261223
 ## Harts
 
 Each executor starts with its hart's `Hart<H>` (from that hart's interrupt
-enable) and const-checks that its table entry names hart `H`. An
-interrupt-mode executor's entry names the type `Round<Tasks>` as its handler,
-and `InterruptExecutor::start` binds only an entry whose round is that of the
-tasks it starts, a type check (`tests/chip-ui/executor_round.rs`); an executor
-runs on any hart that has its own router, including a secondary hart's
-interrupt-mode executor on its own `FROM_CPU` line routed to that hart's
+enable) and const-checks that its table entry names hart `H`. An executor
+runs on any hart that has its own router, on a `FROM_CPU` line routed to that hart's
 bank. Each executor's ready mask and task slots are its own, as the running
 context is its hart's.
 

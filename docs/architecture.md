@@ -190,8 +190,8 @@ levels and timers are counted against every radio and both harts.
 - **A wake reaches its task's hart.** A level's task is woken by a pend of its line, from its
   own hart alone, which takes the proof that the code runs there (`OnHart`); its raisers
   are an entry above it and a task below it. The thread's executor reads a mark of its
-  hart before it waits. An executor that runs in an interrupt, and one on the other hart,
-  are woken by their `FROM_CPU` source: a wake of a task marks it and raises that source,
+  hart before it waits, and one on the other hart
+  is woken by its `FROM_CPU` source: a wake of a task marks it and raises that source,
   from whatever hart, so tasks on two harts share a hand-over as tasks on one do. On a
   chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
   behind the chip's controller. A level's `Waker` woken on the other hart is a
@@ -199,9 +199,9 @@ levels and timers are counted against every radio and both harts.
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof; an entry's vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
-  table: a handler strictly above the executor it wakes (`FromHandler`), a task of a
-  lower context (`FromTask`), or a task of the woken executor itself (`FromOwnTask`). A raise does not check its
-  caller: the composition keeps it in the contexts the signal declares.
+  table: a handler of the woken executor's hart, above it as every handler is
+  (`FromHandler`), or a task of that executor itself (`FromOwnTask`). A raise does not
+  check its caller: the composition keeps it in the contexts the signal declares.
 - **The other hart is asked.** A program that wants to know that its second hart lives
   asks it something each period, through an exchange, and ends by its own word when no
   answer came in time: the period and the limit are the program's. Hart 0 feeds the RTC

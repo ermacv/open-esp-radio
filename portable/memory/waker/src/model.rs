@@ -44,8 +44,8 @@ fn no_notification_is_lost(producers: usize) {
             } else {
                 // A wake in progress makes the registration wake its own task.
                 // This task must let that producer run: a consumer that
-                // cannot, above a preempted producer, needs `PriorityWaker` or a
-                // notify that stores no waker.
+                // cannot, above a preempted producer, needs a notify that stores no
+                // waker.
                 thread::yield_now();
                 Poll::Pending
             }

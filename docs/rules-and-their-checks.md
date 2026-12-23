@@ -111,7 +111,7 @@ fails it, and so does a stale entry.
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
 | | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
 | | A declared longest length of each stretch that holds a level off | nothing |
-| | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an `Executor` entry or an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
+| | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
 | | Several tasks of one executor on a level between the handlers and the application | nothing |
 | | The order of service written in the task, the level's state held by `&mut`, and at most one activity that waits in the middle of its work | review |
 | | A stretch counted against the deadline of each live source of each level it holds off, and not against a source of which it holds the proof that it is off | nothing |
