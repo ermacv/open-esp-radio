@@ -1,0 +1,295 @@
+//! A pairwise key put in the place of the link's, which goes on: what came
+//! under the old key is taken under its numbers, what is still to be sent goes
+//! under the new one's, and the agreements of both directions stay.
+
+use super::receive::{
+    IPV4, agreed, agreement_writes, ciphered, data, delba_frame, meta, on_protected, qos_data,
+    tags, verified,
+};
+use super::*;
+use oer_protocols_ieee80211_contracts_lower_mac::FrameSet;
+use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
+use oer_protocols_ieee80211_wire::frame::FrameControlFields;
+
+const UP0: WmmUserPriority = WmmUserPriority::UP0;
+
+type Engine<'id> = StationEngine<'id, 8>;
+
+fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
+    linked(engine, |peer| {
+        let KeyPlace::Installed(installed) = peer.key() else {
+            panic!("a key is installed and no write waits");
+        };
+        let _ = installed.renew(new_key(2), &mut around.turn());
+    });
+}
+
+/// The chain on the air ends as `air` says, and the next one is held.
+fn ends<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>, air: Air) {
+    around.port.set_air(BEST_EFFORT, air);
+    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    around.port.set_air(BEST_EFFORT, Air::Hold);
+}
+
+fn hears<'id>(
+    engine: &mut Engine<'id>,
+    around: &mut Around<'id, StationModel>,
+    frames: &[Vec<u8>],
+) {
+    for frame in frames {
+        around.port.land(frame, verified());
+    }
+    let _ = engine.received(&mut around.turn());
+}
+
+/// A sent frame: its Sequence Number, its packet number, whether it is a
+/// retry, and its MSDU's name.
+fn sent(frame: &[u8]) -> (u16, u8, bool, Option<u32>) {
+    let control = FrameControlFields::from_bytes([frame[0], frame[1]]);
+    assert!(control.protected());
+    let sequence = SequenceNumber::from_sequence_control(
+        oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([frame[22], frame[23]]),
+    );
+    (sequence.get(), frame[26], control.retry(), named(frame))
+}
+
+fn last_sent(around: &Around<'_, StationModel>) -> Vec<(u16, u8, bool, Option<u32>)> {
+    let last = around.port.published().last().unwrap();
+    last.frames.iter().map(|frame| sent(frame)).collect()
+}
+
+/// An aggregate of the MSDUs 1 to 4 on the air under the first key, and 5 laid
+/// beside it, under an agreement of eight.
+fn on_an_aggregate(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'id>, Around<'id, StationModel>)) {
+    on_protected(|engine, mut around| {
+        linked(&mut *engine, |peer| {
+            agree(peer, UP0, 8, &mut around);
+            let _ = peer.hold(&mut around.turn());
+        });
+        for id in 1..=4 {
+            around.net.offer(id, UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        assert_eq!(
+            last_sent(&around),
+            [
+                (0, 1, false, Some(1)),
+                (1, 2, false, Some(2)),
+                (2, 3, false, Some(3)),
+                (3, 4, false, Some(4))
+            ]
+        );
+        around.net.offer(5, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert!(
+            mpdu_of(&around, 5).is_some(),
+            "5 was laid under the first key"
+        );
+        test(engine, around);
+    });
+}
+
+/// What waited behind a hole goes to the network as the renewal is asked, in its
+/// order and with what the ring still holds, before the old key leaves; the
+/// agreement goes on under the new key from after it.
+#[test]
+fn what_waited_in_a_window_is_delivered_before_the_old_key_leaves() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        hears(
+            engine,
+            &mut around,
+            &[
+                ciphered(&qos_data(101, 1), 200),
+                ciphered(&qos_data(103, 3), 202),
+            ],
+        );
+        assert_eq!(tags(&around), []);
+        around
+            .port
+            .land(&ciphered(&qos_data(105, 5), 204), verified());
+        renew(engine, &mut around);
+        assert_eq!(tags(&around), [1, 3, 5]);
+        assert_eq!(key_writes(&around), [true], "the old key is still there");
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert_eq!(engine.rx_held().1, 0);
+
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(key_writes(&around), [true, false, true]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Installed]
+        );
+        assert_eq!(agreement_writes(&around), [(0, true)], "it was not ended");
+        // The new key's numbers begin anew; the window begins after 105 and
+        // orders what follows.
+        hears(
+            engine,
+            &mut around,
+            &[
+                ciphered(&qos_data(106, 6), 1),
+                ciphered(&qos_data(108, 8), 3),
+            ],
+        );
+        assert_eq!(tags(&around), [1, 3, 5, 6]);
+        hears(engine, &mut around, &[ciphered(&qos_data(107, 7), 2)]);
+        assert_eq!(tags(&around), [1, 3, 5, 6, 7, 8]);
+    });
+}
+
+/// A frame of the old key that lands after the asking is judged by no numbers:
+/// neither the old key's, which leaves, nor the new one's.
+#[test]
+fn a_frame_of_the_old_key_after_the_asking_is_refused() {
+    on_protected(|engine, mut around| {
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        renew(engine, &mut around);
+        hears(engine, &mut around, &[ciphered(&data(1, IPV4, 1), 200)]);
+        around
+            .port
+            .land(&ciphered(&data(2, IPV4, 2), 201), verified());
+        ends(engine, &mut around, Air::Ack);
+        hears(engine, &mut around, &[ciphered(&data(3, IPV4, 3), 1)]);
+        assert_eq!(tags(&around), [3]);
+    });
+}
+
+/// An aggregate half acknowledged before the renewal: its rest goes after it
+/// under the new key, each frame with the next of that key's packet numbers, its
+/// own Sequence Number and its Retry bit, and the frame laid beside it with them.
+/// Nothing is lost, and the peer's window needs no BlockAckReq.
+#[test]
+fn the_rest_of_an_aggregate_goes_under_the_new_key_with_its_old_sequence_numbers() {
+    on_an_aggregate(|engine, mut around| {
+        renew(engine, &mut around);
+        assert_eq!(key_writes(&around), [true], "the aggregate is on the air");
+        around.port.acknowledge(FrameSet::from_bits(0b0101));
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(key_writes(&around), [true, false, true]);
+        assert_eq!(around.port.published().len(), 2);
+        assert_eq!(
+            last_sent(&around),
+            [
+                (1, 1, true, Some(2)),
+                (3, 2, true, Some(4)),
+                (4, 3, false, Some(5))
+            ]
+        );
+        assert_eq!(around.port.counts().keys_under_air, 0);
+        assert!(
+            !around
+                .seen
+                .0
+                .iter()
+                .any(|event| matches!(event, Event::Lost(_))),
+            "nothing is lost"
+        );
+        linked(&mut *engine, |peer| assert_eq!(peer.bar_owed(UP0), None));
+        // The next MSDU goes on from both counters.
+        ends(engine, &mut around, Air::Ack);
+        around.net.offer(6, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(last_sent(&around), [(5, 4, false, Some(6))]);
+    });
+}
+
+/// The access point ends its own agreements in the midst of the renewal, before
+/// it is asked for or while the old key's chain is still on the air: its DELBA is
+/// followed as any other, and its data goes on in singles under the new key.
+#[test]
+fn an_access_points_delba_in_the_midst_of_a_renewal_ends_its_agreement() {
+    for asked in [false, true] {
+        on_protected(|engine, mut around| {
+            agreed(&mut *engine, &mut around, 100);
+            around.net.offer(1, UP0, DESTINATION);
+            let _ = engine.offered(&mut around.turn());
+            hears(engine, &mut around, &[ciphered(&qos_data(101, 1), 200)]);
+            if asked {
+                renew(engine, &mut around);
+                assert!(key_waits(engine));
+            }
+            around
+                .port
+                .land(&delba_frame(DelbaInitiator::Originator), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
+            assert_eq!(tags(&around), [1], "what waited was delivered");
+            if !asked {
+                renew(engine, &mut around);
+            }
+            ends(engine, &mut around, Air::Ack);
+            assert_eq!(key_writes(&around), [true, false, true]);
+            // No window holds 103 back.
+            hears(
+                engine,
+                &mut around,
+                &[
+                    ciphered(&qos_data(103, 3), 1),
+                    ciphered(&qos_data(105, 5), 2),
+                ],
+            );
+            assert_eq!(tags(&around), [1, 3, 5]);
+            linked(&mut *engine, |peer| {
+                assert!(peer.rx_reply().is_none(), "a DELBA is not answered");
+            });
+        });
+    }
+}
+
+/// It ends the station's agreement too, while the key is being replaced: the
+/// rest of the aggregate goes under the new key one MPDU at a time.
+#[test]
+fn a_transmit_agreement_ended_in_the_midst_of_a_renewal_leaves_its_rest_to_singles() {
+    on_an_aggregate(|engine, mut around| {
+        renew(engine, &mut around);
+        linked(&mut *engine, |peer| {
+            let _ = peer.tx_agreement_ended(UP0, &mut around.turn());
+        });
+        around.port.acknowledge(FrameSet::from_bits(0b0101));
+        ends(engine, &mut around, Air::Ack);
+        let mut went = Vec::new();
+        for _ in 0..3 {
+            went.push(last_sent(&around));
+            ends(engine, &mut around, Air::Ack);
+        }
+        assert_eq!(
+            went,
+            [
+                [(1, 1, true, Some(2))],
+                [(3, 2, true, Some(4))],
+                [(4, 3, false, Some(5))]
+            ]
+        );
+        assert!(laid(&around).is_empty());
+    });
+}
+
+/// A removal without a next key is as it was: the agreement ends, what it
+/// retained goes back, and what waits to be sent is left behind.
+#[test]
+fn a_removal_without_a_next_key_ends_the_agreements() {
+    on_an_aggregate(|engine, mut around| {
+        around.told.replies.clear();
+        agreed(&mut *engine, &mut around, 100);
+        hears(engine, &mut around, &[ciphered(&qos_data(101, 1), 200)]);
+        let _ = remove_key(&mut *engine, &mut around);
+        assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
+        around.port.acknowledge(FrameSet::from_bits(0b0101));
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(tags(&around), []);
+        assert_eq!(key_writes(&around), [true, false]);
+        let lost = around
+            .seen
+            .0
+            .iter()
+            .filter(|event| **event == Event::Lost(DataLoss::LeftBehind));
+        assert_eq!(lost.count(), 3);
+        assert_eq!(around.port.published().len(), 1);
+    });
+}

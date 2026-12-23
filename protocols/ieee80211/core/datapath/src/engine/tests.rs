@@ -41,6 +41,7 @@ mod client_keys;
 mod clients;
 mod lists;
 mod receive;
+mod renewal;
 mod search;
 mod search_keys;
 mod search_rx;

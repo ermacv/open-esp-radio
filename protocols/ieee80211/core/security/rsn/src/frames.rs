@@ -52,7 +52,7 @@ pub use key_data::{
     parse_gtk_key_data,
 };
 pub use security_ies::{OwnedAssociationSecurityIes, OwnedRsnIe};
-pub use transmit::RsnTxFrame;
+pub use transmit::{RsnTxFrame, SecureBit};
 
 #[cfg(test)]
 pub(crate) mod captured_m3;

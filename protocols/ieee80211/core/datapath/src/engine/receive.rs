@@ -611,6 +611,50 @@ impl<'id> Receive<'id> {
         let _: PortRest = round.close();
     }
 
+    /// Deliver what the reorder released in a round of its own, which reads
+    /// nothing of the ring.
+    pub(super) fn deliver_released<
+        M,
+        P,
+        N,
+        C,
+        L,
+        I,
+        K,
+        const PEERS: usize,
+        const GROUPS: usize,
+        const BANKS: usize,
+        const WINDOW: usize,
+    >(
+        &mut self,
+        port: &mut P,
+        agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
+        network: &mut N,
+        told: &mut C,
+        mut senders: Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
+        now: Instant,
+    ) where
+        P: DataPlanePort<'id, Caps = K>,
+        N: Network<M, P::Lent>,
+        C: Told<'id>,
+        I: InterfaceRole,
+        K: Ieee80211Capabilities,
+    {
+        let mut round = Round::open(port, now);
+        self.pressure.reclaimed(round.reclaimed());
+        let mut room = network.room();
+        self.ready(
+            &mut round,
+            agreements,
+            &mut room,
+            network,
+            told,
+            &mut senders,
+            now,
+        );
+        let _: PortRest = round.close();
+    }
+
     /// Deliver what the reorder released, in its order, behind what waits;
     /// a held link's is refused.
     #[expect(

@@ -50,7 +50,10 @@ impl EapolKeyMessage {
                 information.install(),
                 information.secure(),
             ) {
-                (true, false, false, false) => Self::PairwiseMessage1,
+                // The bit is clear in a first handshake and may be set in one
+                // that renews the key (IEEE Std 802.11-2020, 12.7.2, field b),
+                // 7)).
+                (true, false, false, _) => Self::PairwiseMessage1,
                 (false, true, false, false) => Self::PairwiseMessage2,
                 (true, true, true, _) => Self::PairwiseMessage3,
                 (false, true, false, true) => Self::PairwiseMessage4,

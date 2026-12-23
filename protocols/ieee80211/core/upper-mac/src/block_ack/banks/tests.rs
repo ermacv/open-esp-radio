@@ -489,6 +489,59 @@ fn a_peers_end_is_its_own() {
     assert_eq!(bench.ready(), [(1, 100), (1, 101)]);
 }
 
+/// A peer's key is replaced: every hole of its agreements is given up, what
+/// waited leaves in order, and the agreements go on after it, in the port as they
+/// were; another peer's keep their holes.
+#[test]
+fn a_peers_holes_given_up_leave_its_agreements_running() {
+    let mut bench = Bench::<4, 16, 8>::new();
+    for (of, tid) in [(0, 0), (1, 0), (0, 5)] {
+        bench.agreed(of, tid);
+    }
+    let written = bench.port.0.len();
+    // The agreements begin at 100 and the TID.
+    for (of, tid, number) in [(0, 0, 101), (0, 0, 104), (1, 0, 101), (0, 5, 106)] {
+        assert_eq!(bench.receive(of, tid, number, Free), Went::Retained);
+    }
+    bench.store.give_up_holes(peer(0), &mut bench.events);
+    assert_eq!(bench.ready(), [(0, 101), (0, 104), (0, 106)]);
+    assert_eq!(bench.port.0.len(), written, "the port is told nothing");
+    assert_eq!(bench.replies(0), []);
+    assert_eq!(bench.store.retained(), 1, "the other peer's");
+    // The windows begin after what was released.
+    assert_eq!(bench.receive(0, 0, 105, Free), Went::Delivered);
+    assert_eq!(bench.receive(0, 0, 103, Free), Went::Back);
+    assert_eq!(bench.receive(0, 5, 108, Free), Went::Retained);
+    assert_eq!(bench.receive(0, 5, 107, Free), Went::Retained);
+    assert_eq!(bench.ready(), [(0, 107), (0, 108)]);
+    // Without a hole there is nothing to give up, and no gap runs.
+    bench.store.give_up_holes(peer(0), &mut bench.events);
+    assert_eq!(bench.ready(), []);
+    bench.at += GAP.as_micros();
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [(1, 101)], "the other peer's gap alone");
+}
+
+/// A hole that opens after every one was given up has its whole time: nothing of
+/// the last one's is left running.
+#[test]
+fn a_hole_after_those_given_up_waits_its_own_time() {
+    let mut bench = Bench::<1, 8, 8>::new();
+    bench.agreed(0, 0);
+    let half = GAP.as_micros() / 2;
+    assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
+    bench.at += half;
+    bench.store.give_up_holes(peer(0), &mut bench.events);
+    assert_eq!(bench.ready(), [(0, 101)]);
+    assert_eq!(bench.receive(0, 0, 103, Free), Went::Retained);
+    bench.at += half;
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [], "the first hole's time is over, not its");
+    bench.at += half;
+    assert_eq!(bench.tick(), [], "a gap owes nothing");
+    assert_eq!(bench.ready(), [(0, 103)]);
+}
+
 #[test]
 fn events_follow_the_reorders_decisions() {
     let mut bench = Bench::<1, 8, 8>::new();

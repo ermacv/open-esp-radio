@@ -191,6 +191,16 @@ Tests retain local allowances for assertions and fixture construction. The
 `test-support` feature exposes owned-buffer invalidation only for caller
 regressions; production owners have no such mutator.
 
+An access point renews the pairwise key by a second handshake inside the
+association. `RsnConnectedSupplicant::on_message1` takes its Message 1 and
+gives Message 2, whose Secure bit is Message 1's; the keys in use stay. Its
+Message 3, verified under the new PTK, gives an `RsnPairwiseRenewal`: the new
+pairwise key, the group keys and Message 4, which the caller sends under the old
+key before it installs them (IEEE Std 802.11-2020, 12.7.6.4, e) to g)). From that
+Message 3 on the supplicant authenticates and unwraps under the new PTK alone.
+Message 1 has no MIC, so its caller takes one under the pairwise key only. The
+supplicant holds no PMK: the step is lent it.
+
 The access point's handshake with one client is
 `authenticator::RsnApHandshake`, a sum by the message it stands at: Message 1
 with its ANonce, or Message 3 with the PTK a Message 2 proved. It holds no

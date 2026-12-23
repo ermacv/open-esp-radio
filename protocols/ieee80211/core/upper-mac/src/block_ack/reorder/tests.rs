@@ -185,6 +185,27 @@ fn stop_releases_every_buffered_slot_in_sequence_order() {
     assert_eq!(reorder.occupied(), 0);
 }
 
+/// Every hole given up at once: all that is buffered leaves in order, also in the
+/// window's last place and across the numbers' wrap, and the window begins after
+/// the last of it.
+#[test]
+fn holes_given_up_release_everything_and_the_window_begins_after_it() {
+    let mut reorder = Buffer::new(seq(4_094), window::<8, _>());
+    assert!(reorder.give_up_holes().is_none());
+    assert_eq!(reorder.next_sequence(), seq(4_094));
+    for (sequence, slot) in [(4_095, 1), (1, 2), (5, 3)] {
+        reorder.ingest(frame(sequence, slot)).unwrap();
+    }
+    let release = reorder.give_up_holes().unwrap();
+    assert!(releases(
+        &release,
+        &[frame(4_095, 1), frame(1, 2), frame(5, 3)]
+    ));
+    assert_eq!(release.missing, 5);
+    assert_eq!(reorder.next_sequence(), seq(6));
+    assert_eq!(reorder.occupied(), 0);
+}
+
 #[test]
 fn a_block_ack_request_releases_frames_before_its_start_then_the_run_from_it() {
     let mut reorder = RxReorderBuffer::<WINDOW, 40>::new(seq(10), window::<8, _>());
