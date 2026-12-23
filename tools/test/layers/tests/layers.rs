@@ -9516,18 +9516,6 @@ fn the_rules_of_the_entries_find_them() {
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("soc/espressif/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
-    (
-        "soc/espressif/esp32s31/composition",
-        0,
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/phy",
-        6,
-        28,
-        BY_PHY_PROGRAMS,
-    ),
     ("soc/espressif/family/boot", 0, 12, BY_UNOWNED_ROWS),
     ("soc/espressif/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
     (
@@ -9681,6 +9669,26 @@ fn the_clippy_configuration_holds_the_rules_thresholds() {
     let threshold = |key: &str| config.get(key).and_then(toml::Value::as_integer);
     assert_eq!(threshold("max-struct-bools"), Some(1));
     assert_eq!(threshold("max-fn-params-bools"), Some(0));
+}
+
+/// A row stands as long as its package's root expects one of the two lints:
+/// a row that outlived it would let a new expectation in.
+#[test]
+fn every_deferred_package_still_expects_a_bool_lint() {
+    let root = root();
+    let gone = DEFERRED_BOOL_LINTS
+        .iter()
+        .map(|(path, ..)| *path)
+        .filter(|path| {
+            let source = std::fs::read_to_string(root.join(path).join("src/lib.rs"))
+                .expect("a deferred package's root");
+            !silences_a_bool_lint(&source)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        gone.is_empty(),
+        "drop the row, its root expects neither: {gone:?}"
+    );
 }
 
 #[test]
