@@ -65,10 +65,8 @@ the task stack's watchpoint.
 on the time's clock: it borrows the `Time`, so an image starts its timer, and may grant hart 1's
 executor its comparator (`oer_soc_espressif_family_platform_executor::grant`), before the
 launch hands hart 1 its parts. The image's composition places hardware on
-hart 1 by moving it into those parts: boot-smoke moves `AesParts` and builds
-`crypto::aes_engine` there over hart 1's router's `Silent` proof, which
-holds because every hart's router silences its own bank at install; images
-that do not launch hart 1 keep AES on the boot hart.
+hart 1 by moving it into those parts. `AlarmGrant::bind` there gives hart 1's
+timer to its tasks.
 
 `console::Binding` mounts the family USB driver on image-selected interrupt and
 executor entries. The nominal `Console` implements async Read/Write, and `Pads`

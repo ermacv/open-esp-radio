@@ -237,9 +237,9 @@ impl QueueNotify for Counted {
 }
 
 #[test]
-fn a_queue_across_harts_registers_and_tells_each_end_through_its_own_notify() {
+fn a_queue_registers_and_tells_each_end_through_its_own_notify() {
     let (consumer, producer) = (Counted::default(), Counted::default());
-    let mut queue = WakingSpscQueue::<u8, 1, _, _>::across_harts(&consumer, &producer);
+    let mut queue = WakingSpscQueue::<u8, 1, _, _>::with_notifies(&consumer, &producer);
     let (mut sender, mut receiver) = queue.split();
     let mut cx = Context::from_waker(Waker::noop());
 
@@ -268,7 +268,7 @@ fn a_queue_across_harts_registers_and_tells_each_end_through_its_own_notify() {
 #[test]
 fn a_held_burst_tells_the_consumer_once_and_only_a_waiting_producer_hears_of_room() {
     let (consumer, producer) = (Counted::default(), Counted::default());
-    let mut queue = WakingSpscQueue::<u8, 3, _, _>::across_harts(&consumer, &producer);
+    let mut queue = WakingSpscQueue::<u8, 3, _, _>::with_notifies(&consumer, &producer);
     let (mut sender, receiver) = queue.split();
     let mut cx = Context::from_waker(Waker::noop());
 
@@ -297,7 +297,7 @@ fn a_held_burst_tells_the_consumer_once_and_only_a_waiting_producer_hears_of_roo
 #[test]
 fn a_producer_that_found_a_cell_and_waits_for_more_hears_of_the_next_one() {
     let (consumer, producer) = (Counted::default(), Counted::default());
-    let mut queue = WakingSpscQueue::<u8, 3, _, _>::across_harts(&consumer, &producer);
+    let mut queue = WakingSpscQueue::<u8, 3, _, _>::with_notifies(&consumer, &producer);
     let (mut sender, receiver) = queue.split();
     let mut cx = Context::from_waker(Waker::noop());
 
@@ -382,7 +382,7 @@ fn room_freed_after_the_wait_is_armed_wakes_it_once() {
 #[test]
 fn room_freed_while_the_wait_is_armed_is_found_by_its_check() {
     let barrier = std::sync::Barrier::new(2);
-    let mut queue = WakingSpscQueue::<u8, 1, AtomicWaker, ArmingNotify<'_>>::across_harts(
+    let mut queue = WakingSpscQueue::<u8, 1, AtomicWaker, ArmingNotify<'_>>::with_notifies(
         AtomicWaker::new(),
         ArmingNotify {
             waker: AtomicWaker::new(),

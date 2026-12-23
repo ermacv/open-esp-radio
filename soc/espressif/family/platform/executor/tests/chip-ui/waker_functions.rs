@@ -22,9 +22,6 @@ impl<W: Wakes> Wakes for Mine<W> {
     fn refuse_crossed_level_wake(current: usize) {
         W::refuse_crossed_level_wake(current);
     }
-    fn admit_wake(executor: SoftwareInterrupt) {
-        W::admit_wake(executor);
-    }
     fn pend_task(executor: SoftwareInterrupt) {
         W::pend_task(executor);
     }

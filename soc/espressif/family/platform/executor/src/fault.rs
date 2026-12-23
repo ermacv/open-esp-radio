@@ -30,28 +30,13 @@ pub enum Fault {
         executor: u8,
         comparator: u8,
     },
-    /// A task's waker was woken on another hart than its executor's.
+    /// A level task's waker was woken on hart `current`, not on its own, hart 0.
     WakerCrossedHarts {
-        executor: u8,
-        owner: usize,
         current: usize,
     },
 }
 
 impl Fault {
-    /// The fault of a wake of a task of `executor`, whose executor runs on
-    /// hart `owner` (none before it started), on hart `current`: a waker
-    /// stays on its executor's hart.
-    pub(crate) fn crossed_wake(executor: u8, owner: Option<usize>, current: usize) -> Option<Self> {
-        owner
-            .filter(|&owner| owner != current)
-            .map(|owner| Self::WakerCrossedHarts {
-                executor,
-                owner,
-                current,
-            })
-    }
-
     /// A bounded diagnostic, without formatting or loss of source words.
     pub fn diagnostic(self) -> (FaultReason, [u32; 4]) {
         match self {
@@ -79,13 +64,10 @@ impl Fault {
                 FaultReason::TimerBankUnavailable,
                 [comparator.into(), 0, 0, 0],
             ),
-            Self::WakerCrossedHarts {
-                executor,
-                owner,
-                current,
-            } => (
+            // The first word named an executor, and `u8::MAX` a level's task.
+            Self::WakerCrossedHarts { current } => (
                 FaultReason::WakerCrossedHarts,
-                [executor.into(), low_word(owner), low_word(current), 0],
+                [u8::MAX.into(), 0, low_word(current), 0],
             ),
             Self::MissingComparator {
                 executor,
@@ -117,17 +99,6 @@ impl Fault {
 mod tests {
     extern crate std;
     use super::*;
-
-    #[test]
-    fn a_wake_on_another_hart_than_its_executors_is_a_fault() {
-        assert_eq!(Fault::crossed_wake(1, Some(1), 1), None);
-        assert_eq!(Fault::crossed_wake(1, None, 0), None, "not started");
-        let fault = Fault::crossed_wake(1, Some(1), 0).unwrap();
-        assert_eq!(
-            fault.diagnostic(),
-            (FaultReason::WakerCrossedHarts, [1, 1, 0, 0])
-        );
-    }
 
     #[test]
     fn a_fault_keeps_every_source_observation() {

@@ -75,6 +75,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("hil/images/network/src/channel.rs", 2),
+        ("hil/probes/esp32s31-hart-1/src/harts.rs", 3),
+        ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
@@ -86,7 +88,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("portable/memory/hand-over/src/exchange.rs", 13),
         ("portable/memory/hand-over/src/lib.rs", 1),
         ("portable/memory/hand-over/src/priority.rs", 5),
-        ("portable/memory/hand-over/src/waking.rs", 14),
+        ("portable/memory/hand-over/src/waking.rs", 15),
         ("portable/memory/waker/src/lib.rs", 7),
         ("portable/memory/waker/src/model.rs", 3),
     ]

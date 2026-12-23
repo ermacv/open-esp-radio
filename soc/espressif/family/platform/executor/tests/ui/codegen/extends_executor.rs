@@ -32,9 +32,8 @@ mod executor {
     pub(crate) fn ready(_: u8) -> Option<&'static crate::task::Ready> {
         None
     }
-    pub(crate) fn admit_wake<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
     pub(crate) fn pend_task<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
-    pub(crate) fn refuse_crossed_wake<B: crate::Binding>(_: u8, _: usize, _: usize) {}
+    pub(crate) fn refuse_crossed_level_wake<B: crate::Binding>(_: usize) {}
 }
 
 pub struct Chip;

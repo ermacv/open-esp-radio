@@ -1,33 +1,6 @@
 //! The one conversion of a retained panic to a boot-console diagnostic.
 //! This reads the existing record; it changes neither capture nor storage.
 
-pub use oer_portable_records_diagnostics::{
-    BootSmokePassed, Console, HartAes, HartExchange, HartLiveness, SecondaryReady,
-};
-
-pub fn previous_panic<F, E>(
-    console: &mut Console<F>,
-    record: &crate::panic::PanicRecord,
-) -> Result<(), oer_portable_records_diagnostics::record::EncodeError<E>>
-where
-    F: FnMut(&[u8]) -> Result<(), E>,
-{
-    console.previous_panic(&oer_portable_records_diagnostics::PreviousPanic {
-        hart: record.hart,
-        in_interrupt: record.in_interrupt,
-        interrupted_pc: record.interrupted_pc,
-        line: record.line,
-        column: record.column,
-        file: record.file(),
-        message: record.message(),
-    })?;
-    console
-        .note(&started(record))
-        .map_err(oer_portable_records_diagnostics::record::EncodeError::Sink)?;
-    crate::panic::clear_previous(record);
-    Ok(())
-}
-
 /// Writes the retained panic as one frame of the shared note sequence, for an
 /// image that writes its other diagnostics with [`oer_portable_records_diagnostics::emit_note`].
 pub fn emit_previous_panic<F, E>(

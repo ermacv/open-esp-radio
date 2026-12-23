@@ -214,13 +214,13 @@ mod tests {
     #[test]
     fn applications_scenario_images_and_probes_keep_the_pipeline_checks_and_configuration() {
         let fs = repository(&[
-            "hil/probes/esp32s31-boot-smoke",
+            "hil/probes/esp32s31-hart-1",
             "hil/images/aes",
             "hil/probes/esp32s31-rx-ring",
         ]);
         let root = Path::new(ROOT);
         for (image, package) in [
-            ("esp32s31-boot-smoke", "oer-hil-probes-esp32s31-boot-smoke"),
+            ("esp32s31-hart-1", "oer-hil-probes-esp32s31-hart-1"),
             ("hil-aes", "oer-hil-images-aes"),
             ("esp32s31-rx-ring", "oer-hil-probes-esp32s31-rx-ring"),
         ] {

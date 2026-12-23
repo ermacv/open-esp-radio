@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn every_image_declares_a_budget_that_parses() -> Result<()> {
         for text in [
-            include_str!("../../../../hil/probes/esp32s31-boot-smoke/Cargo.toml"),
+            include_str!("../../../../hil/probes/esp32s31-hart-1/Cargo.toml"),
             include_str!("../../../../hil/images/aes/Cargo.toml"),
         ] {
             let manifest: toml::Value = toml::from_str(text).expect("the manifest parses");

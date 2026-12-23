@@ -5,9 +5,7 @@ use std::borrow::Cow;
 
 use oer_portable_records_contracts_observer::Event;
 use oer_portable_records_diagnostics::render::{Gap, Next};
-use oer_portable_records_diagnostics::{
-    BootSmokePassed, HartAes, HartExchange, HartLiveness, MAX_PAYLOAD, Record, SecondaryReady,
-};
+use oer_portable_records_diagnostics::{BootSmokePassed, MAX_PAYLOAD, Record};
 
 #[derive(Default)]
 pub(crate) struct Decoder {
@@ -77,37 +75,6 @@ impl Decoder {
             Record::Event { kind, words } => {
                 if kind == BootSmokePassed::KIND && BootSmokePassed::decode(words).is_some() {
                     return Ok(Cow::Borrowed("OER-RESULT: pass boot-smoke"));
-                }
-                if kind == SecondaryReady::KIND
-                    && let Some(SecondaryReady { hart, sp }) = SecondaryReady::decode(words)
-                {
-                    return Ok(Cow::Owned(format!(
-                        "OER-HART ready hart={hart} sp={sp:#010x}"
-                    )));
-                }
-                if kind == HartExchange::KIND
-                    && let Some(HartExchange {
-                        hart,
-                        request,
-                        answer,
-                    }) = HartExchange::decode(words)
-                {
-                    return Ok(Cow::Owned(format!(
-                        "OER-HART exchange hart={hart} request={request} answer={answer}"
-                    )));
-                }
-                if kind == HartAes::KIND
-                    && let Some(HartAes { hart, matched }) = HartAes::decode(words)
-                {
-                    let verdict = if matched { "ok" } else { "mismatch" };
-                    return Ok(Cow::Owned(format!("OER-HART aes hart={hart} {verdict}")));
-                }
-                if kind == HartLiveness::KIND
-                    && let Some(HartLiveness { hart, rounds }) = HartLiveness::decode(words)
-                {
-                    return Ok(Cow::Owned(format!(
-                        "OER-HART liveness hart={hart} rounds={rounds}"
-                    )));
                 }
                 return Err(format!("unknown boot diagnostic event: {kind:?} {words:?}").into());
             }

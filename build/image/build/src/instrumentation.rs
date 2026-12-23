@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn the_workspace_images_declare_their_classes() {
         let packages: Vec<_> = [include_str!(
-            "../../../../hil/probes/esp32s31-boot-smoke/Cargo.toml"
+            "../../../../hil/probes/esp32s31-hart-1/Cargo.toml"
         )]
         .into_iter()
         .map(|text| {
@@ -347,7 +347,7 @@ mod tests {
                 .classes()
                 .collect::<Vec<_>>()
         };
-        assert_eq!(classes("oer-hil-probes-esp32s31-boot-smoke"), []);
+        assert_eq!(classes("oer-hil-probes-esp32s31-hart-1"), []);
     }
 
     /// An image whose features name instrumentation: the classes of the
