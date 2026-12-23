@@ -208,7 +208,6 @@ pub(crate) fn interrupts(
                 bytes: u64::from(hart.bytes.unwrap_or(hart.partial).get()),
                 complete: hart.bytes.is_some(),
                 holes,
-                assumptions: hart.assumptions().iter().map(ToString::to_string).collect(),
                 maximum_frame,
             },
         );
@@ -286,7 +285,6 @@ fn bound(
             ),
             complete: bound.bytes.is_some(),
             holes,
-            assumptions: bound.assumptions.iter().map(ToString::to_string).collect(),
             maximum_frame: u64::from(
                 bound
                     .reached

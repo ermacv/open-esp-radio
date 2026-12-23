@@ -332,24 +332,6 @@ fn tiles(out: &mut String, report: &Report, analyzed: &Analyzed) {
             if sites == 0 { "good" } else { "warn" },
         ));
     }
-    for sites in parts(analyzed, |part| match part {
-        Part::IndirectSites {
-            elf: CheckedElf::Runtime,
-            sites,
-        } => Some(sites),
-        _ => None,
-    }) {
-        let totals = &sites.totals;
-        out.push_str(&tile(
-            &format!("{} / {}", totals.proven, totals.sites),
-            "indirect calls proven",
-            if totals.proven == totals.sites {
-                "good"
-            } else {
-                "warn"
-            },
-        ));
-    }
     out.push_str("</div>");
 }
 

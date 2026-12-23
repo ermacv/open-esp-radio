@@ -324,7 +324,7 @@ its known strict functions. Bootstrap has no analysis specification.
 
 `interrupt-stack.txt` reports each hart's bound, rounded-up percentage margin,
 guard, allocated bytes and size source (`proven bound`, `conditional bound
-(<assumptions>)` for a bound on admitted assumptions or the nesting rule, or
+(nesting)` where a handler may lower the interrupt level, or
 `declared size`), the margin the image used,
 as well as its exception entry and path,
 largest reachable own frame and remaining guard bytes (including negative spare), as well as strict code in cached memory by hart/level,
@@ -349,7 +349,7 @@ addresses no section holds. `strict-placement.toml`
 and the generated fragment remain in the bundle.
 
 The existing checks of floating-point instructions, interrupt entry points,
-direct handler calls, nesting rules, bounds and admitted assumptions still
+direct handler calls, nesting rules and bounds still
 apply to the full resolved interrupt context, including its tasks.
 
 Run host regressions with `cargo test -p oer-build-image-checks`.
@@ -386,27 +386,25 @@ Each ELF contains:
   jump in the bootstrap ELF, and a scan of the stage-two ELF shows every path
   from the entry installing the boot hart task stack's top as `sp` before anything
   reads it. Otherwise the jump stays a hole.
-- `runtime-stack.txt` and `bootstrap-stack.txt` label each bound `proven`
-  only when it rests on no assumption, `conditional (<assumptions>)`, such as
-  `conditional (ExecutorInvariant)`, when it does, and `partial` without a
-  number; `interrupt-stack.txt` labels each hart the same way, with `nesting`
-  where a handler may lower the interrupt level. `runtime-stack.txt` ends with
+- `runtime-stack.txt` and `bootstrap-stack.txt` label each bound `proven`,
+  or `partial` without a number; `interrupt-stack.txt` labels each hart the
+  same way, or `conditional (nesting)` where a handler may lower the interrupt
+  level. `runtime-stack.txt` ends with
   each task stack's allocation and where it came from: its proven bound with
   the margin, or the image's declared size (`stack`).
 - `runtime-indirect-sites.txt` and `bootstrap-indirect-sites.txt`, printed
   from the record's parts (`oer_build_image_report::sites`), list, for each root of the reachability reports (each hart/priority and its
   exception, per-hart entries and the task roots; the bootstrap root), every indirect site
   its bound took (`Bound::sites`): the site, its function and offset, the
-  number of targets, the facts that give them (`JumpTable` and
-  `ValueAnalysis` from the machine code; `StageTwoEntry`, `FieldType`,
-  `Classes` from outside it) and what they assume. Each root counts its sites by fact; the totals
-  count the distinct sites by fact and by assumption, `none` for proven
-  sites. The reports read the bounds the gates computed and change no
+  number of targets, and the facts that give them (`JumpTable` and
+  `ValueAnalysis` from the machine code; `StageTwoEntry` and `Classes`
+  from outside it). Each root counts its sites by fact; the totals
+  count the distinct sites by fact. The reports read the bounds the gates computed and change no
   verdict.
 - `allocated_stacks`: each hart's linked task stack, each hart's linked IRQ range and
   the bootstrap stack, in bytes.
 - `bounds`: each task root, IRQ hart/level/exception and nested IRQ total, with
-  byte bound (or resolved partial bytes), `complete`, all holes and assumptions,
+  byte bound (or resolved partial bytes), `complete`, all holes,
   and the largest reachable own frame (including off-critical-path frames).
   A hole retains its demangled containing function, full DWARF inline chain,
   function-relative offset and reason; address movement alone does not turn it into a different hole.
@@ -477,8 +475,6 @@ For each root and selected implementation the verdict is:
 An unmatched selector is explicit (`linked=0`) and follows the same negative
 verdict rule. Inlined bodies are not separate linked function entries.
 An unknown verdict never claims that a function behind a hole is unreachable.
-Assumptions remain visible, including the executor invariant: absence of holes
-is completeness under the bound's recorded assumptions.
 
 The root summary counts one witness per reached implementation, deduplicating
 aliases and overlapping selectors. It does not count every possible call

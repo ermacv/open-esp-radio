@@ -643,7 +643,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
 }
 
 #[test]
-fn only_interrupts_passes_with_the_executor_invariant_warning() {
+fn only_interrupts_passes_with_its_warning() {
     let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let mut record = empty_record();
@@ -651,7 +651,7 @@ fn only_interrupts_passes_with_the_executor_invariant_warning() {
         enforced: Enforced::Only([Check::Interrupts].into()),
         ..Gates::of(&[Check::Interrupts])
     };
-    let warning = "hart 0's interrupt stack is conditional on the executor invariant";
+    let warning = "hart 0's interrupt stack is conditional on the nesting rule";
     let mut result = outcome(&[("interrupts", CheckResult::Passed)]);
     result.warnings.push(warning.into());
     apply_outcome(

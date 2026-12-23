@@ -43,8 +43,8 @@
 //!   forge a `RawWakerVTable` or write the vtable pointer inside a waker by
 //!   other means than the constructors above.
 use crate::Analysis;
-use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
+use crate::types::TypeFacts;
 use oer_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_analysis_riscv_program::facts::addresses::TargetValue;

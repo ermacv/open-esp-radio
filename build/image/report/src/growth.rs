@@ -334,17 +334,12 @@ impl Diff {
                         );
                     }
                 }
-                if before.is_some_and(|b| {
-                    b.complete != after.complete
-                        || b.assumptions != after.assumptions
-                        || b.root != after.root
-                }) {
+                if before.is_some_and(|b| b.complete != after.complete || b.root != after.root) {
                     push_line!(
                         self.output,
-                        "bound `{name}`: root `{}`, complete {}, assumptions {:?}",
+                        "bound `{name}`: root `{}`, complete {}",
                         after.root,
-                        after.complete,
-                        after.assumptions
+                        after.complete
                     );
                 }
             }

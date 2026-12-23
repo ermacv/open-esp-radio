@@ -36,36 +36,6 @@ pub(crate) fn debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
     crate::read_debug(&std::sync::Arc::from(elf), &mut Work::new(u64::MAX)).unwrap()
 }
 
-/// [`debug`] with the typed locations that the instruction pass of `elf`
-/// (no companions) asks for, read as the image pipeline reads them.
-pub(crate) fn typed_debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
-    let (dwarf, mut types) = debug(elf);
-    with_facts(elf, |image| {
-        let queries = crate::location_queries(image, &mut Work::new(u64::MAX))?;
-        crate::read_locations(&mut types, &queries, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    (dwarf, types)
-}
-
-/// [`debug`] with the locations every PC of `elf`'s functions can ask for:
-/// the reference a filtered read must answer like.
-pub(crate) fn every_pc_debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
-    let (dwarf, mut types) = debug(elf);
-    with_facts(elf, |image| {
-        let mut queries = crate::LocationQueries::default();
-        for function in image.functions() {
-            for pc in function.address.get()..function.address.get() + function.size.get() {
-                queries.point(at(pc));
-            }
-        }
-        queries.finish(&mut Work::new(u64::MAX))?;
-        crate::read_locations(&mut types, &queries, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    (dwarf, types)
-}
-
 /// [`crate::analyze`] of `elf` and its `companions` under `memory` and `control`.
 fn analyze_within(elf: &[u8], companions: &[&[u8]], control: &mut Work) -> Result<Analysis> {
     let image = ImageFacts::new(elf, &[], control)?;
@@ -804,24 +774,19 @@ fn a_resolution_gives_an_unresolved_site_each_of_its_targets() {
     let large = small + 3 * 4;
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
     let mut resolutions = Resolutions::new();
-    resolutions.add(at(site), Fact::FieldType, [small, large].map(at));
+    resolutions.add(at(site), Fact::Classes, [small, large].map(at));
     let bound = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(16 + 32)));
     assert_eq!(bound.path.last(), Some(&(at(large), Offset::new(32))));
-    // The bound records the site it took, its fact and that fact's assumption.
+    // The bound records the site it took and its fact.
     let taken = TakenSite {
         targets: 2,
-        source: SiteSource::Facts(BTreeSet::from([Fact::FieldType])),
+        source: SiteSource::Facts(BTreeSet::from([Fact::Classes])),
     };
-    assert_eq!(bound.sites, BTreeMap::from([(at(site), taken.clone())]));
-    assert_eq!(
-        taken.source.assumptions(),
-        BTreeSet::from([Assumption::ExecutorInvariant])
-    );
-    assert_eq!(bound.assumptions, taken.source.assumptions());
+    assert_eq!(bound.sites, BTreeMap::from([(at(site), taken)]));
     // A site the analysis resolved keeps its own target.
     let mut only_small = Resolutions::new();
-    only_small.add(at(site), Fact::FieldType, [small].map(at));
+    only_small.add(at(site), Fact::Classes, [small].map(at));
     assert_eq!(
         analysis.bound_with(at(TEXT), &only_small).unwrap().bytes,
         Some(Offset::new(32))
@@ -843,7 +808,7 @@ fn an_empty_candidate_set_is_a_hole() {
     let analysis = analyze(&elf, &[]).unwrap();
     let site = TEXT + 12;
     let mut found = Resolutions::new();
-    found.add(at(site), Fact::FieldType, []);
+    found.add(at(site), Fact::Classes, []);
     let hole = analysis.bound_with(at(TEXT), &found).unwrap();
     assert_eq!(hole.bytes, None);
     assert_eq!(hole.partial, Offset::new(16));
@@ -1218,7 +1183,6 @@ fn a_resolved_external_tail_closes_an_unframed_trampoline() {
         bound.path,
         [(at(TEXT), Offset::new(0)), (at(TEXT + 8), Offset::new(32))]
     );
-    assert!(bound.assumptions.is_empty());
 }
 
 #[test]
@@ -1700,13 +1664,12 @@ fn a_call_through_a_constant_table_object_reaches_every_entry() {
         bound.path,
         [(at(TEXT), Offset::new(16)), (at(large), Offset::new(32))]
     );
-    // The machine code's own table resolves the site, on no assumption.
+    // The machine code's own table resolves the site.
     let taken = TakenSite {
         targets: 2,
         source: SiteSource::Code(CodeFact::JumpTable),
     };
     assert_eq!(bound.sites, BTreeMap::from([(at(TEXT + 32), taken)]));
-    assert!(bound.assumptions.is_empty());
 }
 
 #[test]
@@ -2844,135 +2807,6 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
         .to_vec()
 }
 
-/// The soundness of matching Rust-ABI fields by type name rests on rustc
-/// naming one type identically in every crate and codegen unit: a field
-/// typed in one crate reaches a function of another crate and one of
-/// another unit.
-#[test]
-fn a_type_named_in_another_crate_or_unit_still_matches() {
-    let elf = fixture("shared-library");
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (_, types) = debug(&elf);
-    let named = |name: &str| {
-        functions(&elf)
-            .unwrap()
-            .into_iter()
-            .find(|function| {
-                function
-                    .names
-                    .iter()
-                    .any(|candidate| candidate.contains(name))
-            })
-            .unwrap()
-            .address
-            .get()
-    };
-    let (start, consume, replace) = (named("_start"), named("consume"), named("replace"));
-    let resolutions = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
-        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    let site = analysis.functions[&at(start)]
-        .transfers
-        .iter()
-        .find(|transfer| transfer.target.is_none())
-        .unwrap()
-        .site;
-    let candidates = resolutions
-        .get(site)
-        .map(|resolution| &resolution.targets)
-        .expect("resolved");
-    assert!(
-        candidates.is_superset(&BTreeSet::from([consume, replace].map(at))),
-        "{resolutions:x?} consume={consume:#x} replace={replace:#x}"
-    );
-}
-
-/// Function merging puts `step_signed` and `step_unsigned` at one address.
-/// Auditing all aliases' storage uses preserves it for either field type.
-#[test]
-fn a_merged_function_of_another_type_stays_a_candidate() {
-    let elf = fixture("merged");
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (_, types) = debug(&elf);
-    let named = |name: &str| {
-        functions(&elf)
-            .unwrap()
-            .into_iter()
-            .find(|function| function.names.iter().any(|candidate| candidate == name))
-            .unwrap()
-    };
-    let (start, signed) = (named("_start").address, named("step_signed"));
-    // The precondition: the two bodies were merged into one address.
-    assert!(
-        signed.names.iter().any(|name| name == "step_unsigned"),
-        "not merged: {:?}",
-        signed.names
-    );
-    let resolutions = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
-        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    let sites: Vec<Address<Image>> = analysis.functions[&start]
-        .transfers
-        .iter()
-        .filter(|transfer| transfer.target.is_none())
-        .map(|transfer| transfer.site)
-        .collect();
-    assert_eq!(sites.len(), 2, "{sites:x?}");
-    for site in sites {
-        assert!(
-            resolutions
-                .get(site)
-                .map(|resolution| &resolution.targets)
-                .is_some_and(|targets| targets.contains(&at(signed.address.get()))),
-            "{site:#x}: {resolutions:x?}"
-        );
-    }
-}
-
-/// Limited DWARF cannot turn an unproven storage use into an exclusion.
-#[test]
-fn a_function_of_a_unit_without_types_stays_a_candidate() {
-    let elf = fixture("limited-library");
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (_, types) = debug(&elf);
-    let named = |name: &str| {
-        functions(&elf)
-            .unwrap()
-            .into_iter()
-            .find(|function| {
-                function
-                    .names
-                    .iter()
-                    .any(|candidate| candidate.contains(name))
-            })
-            .unwrap()
-            .address
-            .get()
-    };
-    let (start, limited) = (named("_start"), named("limited"));
-    let resolutions = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
-        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    let site = analysis.functions[&at(start)]
-        .transfers
-        .iter()
-        .find(|transfer| transfer.target.is_none())
-        .unwrap()
-        .site;
-    assert!(
-        resolutions
-            .get(site)
-            .is_some_and(|resolution| resolution.targets.contains(&at(limited))),
-        "{resolutions:x?} limited={limited:#x}"
-    );
-}
-
 #[test]
 fn the_census_finds_the_one_waker_vtable_and_charges_its_reads() {
     let elf = fixture("waker");
@@ -3277,64 +3111,6 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
     );
 }
 
-#[test]
-fn a_call_through_a_static_preserves_functions_with_unknown_stores() {
-    let elf = fixture("hook");
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (_, types) = debug(&elf);
-    let named = |name: &str| {
-        functions(&elf)
-            .unwrap()
-            .into_iter()
-            .find(|function| {
-                function
-                    .names
-                    .iter()
-                    .any(|candidate| candidate.contains(name))
-            })
-            .unwrap()
-            .address
-            .get()
-    };
-    let (start, shallow, twice, negate, deep) = (
-        named("_start"),
-        named("shallow"),
-        named("twice"),
-        named("negate"),
-        named("deep"),
-    );
-    let taken = taken_addresses(&elf).unwrap();
-    assert!(taken.contains(&shallow) && taken.contains(&deep));
-    assert_eq!(analysis.bound(at(start)).unwrap().bytes, None);
-    let resolutions = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
-        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    let site = analysis.functions[&at(start)]
-        .transfers
-        .iter()
-        .find(|transfer| transfer.target.is_none())
-        .unwrap()
-        .site;
-    // Stores without a proven typed destination retain the function even
-    // when its declaration differs from the call field.
-    let targets = &resolutions.get(site).unwrap().targets;
-    assert_eq!(
-        targets,
-        &BTreeSet::from([shallow, twice, negate, named("halve"), deep].map(at)),
-        "{resolutions:x?}"
-    );
-    let bound = analysis.bound_with(at(start), &resolutions).unwrap();
-    assert!(bound.unresolved.is_empty(), "{bound:?}");
-    assert!(bound.reached.contains(&at(deep)));
-    assert_eq!(
-        bound.bytes,
-        Some(Offset::new(256)),
-        "the newly retained deep function contributes its frame"
-    );
-}
-
 const MRET: u32 = 0x3020_0073;
 /// `csrrsi a0, mnxti, 8`: takes the next pending interrupt.
 const TAKE_NEXT: u32 = 0x3454_6573;
@@ -3437,39 +3213,6 @@ fn a_trap_entry_must_not_lower_the_level_before_its_handler() {
     assert!(
         error.message.contains("lowers the interrupt level"),
         "{error:?}"
-    );
-}
-
-#[test]
-fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
-    // `caller` calls through a5; the site resolves to `callee`.
-    let caller = Symbol {
-        name: "caller",
-        words: vec![SP_DOWN_16, SAVE_RA, CALL_A5, LOAD_RA, SP_UP_16, RET],
-        frame: Some(16),
-    };
-    let callee = Symbol {
-        name: "callee",
-        words: vec![RET],
-        frame: Some(0),
-    };
-    let elf = executable(&[caller, callee]);
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (caller, callee, site) = (TEXT, TEXT + 24, TEXT + 8);
-    let assumed = |fact| {
-        let mut resolutions = Resolutions::new();
-        resolutions.add(at(site), fact, [callee].map(at));
-        analysis
-            .bound_with(at(caller), &resolutions)
-            .unwrap()
-            .assumptions
-    };
-    // The classes hold their premises by their refusals; a field's type
-    // rests on the executor invariant.
-    assert_eq!(assumed(Fact::Classes), BTreeSet::new());
-    assert_eq!(
-        assumed(Fact::FieldType),
-        BTreeSet::from([Assumption::ExecutorInvariant])
     );
 }
 
@@ -3774,188 +3517,6 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
         error.to_string().contains("compressed debug section"),
         "{error}"
     );
-}
-
-#[test]
-fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
-    use crate::relocations::function_use;
-    use oer_analysis_elf::{Executable, SectionKind};
-    let f = Symbol {
-        name: "f",
-        words: vec![RET],
-        frame: Some(0),
-    };
-    let g = Symbol {
-        name: "g",
-        words: vec![RET],
-        frame: Some(0),
-    };
-    let original = labelled(&[f, g], &[TEXT + 4]);
-    let (info_at, symbol_at, symbol_index) = {
-        let file = Executable::read(&original).unwrap();
-        let relocation = file
-            .sections()
-            .find(|section| section.kind == SectionKind::Rela)
-            .unwrap();
-        let symbols = file
-            .section(file.contents().symbol_table_section().unwrap())
-            .unwrap();
-        let f = file.symbol("f").unwrap();
-        (
-            relocation.file_offset as usize + 4,
-            symbols.file_offset as usize + f.index.get() * 16,
-            f.index,
-        )
-    };
-    for text_symbol in [true, false] {
-        let mut bytes = original.clone();
-        let info = (symbol_index.get() as u32) << 8 | object::elf::R_RISCV_32.0;
-        bytes[info_at..info_at + 4].copy_from_slice(&info.to_le_bytes());
-        bytes[info_at + 4..info_at + 8].copy_from_slice(&4_i32.to_le_bytes());
-        if !text_symbol {
-            // A global untyped code entry remains a function, and the
-            // typed-storage audit prefers this source identity over f+4.
-            bytes[symbol_at + 12] = 0x10;
-        }
-        let analysis = analyze(&bytes, &[]).unwrap();
-        with_facts(&bytes, |image| {
-            let use_ = &image.address_uses()[0];
-            let typed = function_use(use_, &analysis)?.unwrap();
-            assert_eq!(typed.function, Some(at(TEXT)));
-            assert!(!typed.exact);
-            assert_eq!(
-                crate::taken_addresses(image, &mut Work::new(u64::MAX))?,
-                BTreeSet::from([TEXT + 4].map(at))
-            );
-            Ok(())
-        })
-        .unwrap();
-    }
-}
-
-#[test]
-fn main_and_companion_address_uses_keep_independent_elf_identities() {
-    let main = labelled(&[leaf(Some(32))], &[TEXT + 2]);
-    let companion_base = 0x8000;
-    let mut companion = placed(
-        companion_base,
-        &[leaf(Some(32))],
-        &[companion_base + 1],
-        false,
-        true,
-    );
-    // Give the companion's code a different section identity by swapping
-    // .text and .stack_sizes headers and updating the symbols/RELA metadata.
-    let shoff = u32::from_le_bytes(companion[32..36].try_into().unwrap()) as usize;
-    let old_text = companion[shoff + 40..shoff + 80].to_vec();
-    let old_sizes = companion[shoff + 80..shoff + 120].to_vec();
-    companion[shoff + 40..shoff + 80].copy_from_slice(&old_sizes);
-    companion[shoff + 80..shoff + 120].copy_from_slice(&old_text);
-    let symtab = oer_analysis_elf::Executable::read(&companion)
-        .unwrap()
-        .section(oer_analysis_elf::SectionIndex::new(3))
-        .unwrap()
-        .file_offset as usize;
-    companion[symtab + 16 + 14..symtab + 16 + 16].copy_from_slice(&2_u16.to_le_bytes());
-    let analysis = analyze(&main, &[&companion]).unwrap();
-    with_facts(&main, |main| {
-        with_facts(&companion, |companion| {
-            use crate::relocations::function_use;
-            assert_ne!(
-                main.functions()[0].section,
-                companion.functions()[0].section
-            );
-            let a = &main.address_uses()[0];
-            let b = &companion.address_uses()[0];
-            assert_eq!(
-                a.function.nearest.unwrap().entry,
-                oer_portable_values_address_space::Address::new(TEXT)
-            );
-            assert_eq!(
-                b.function.nearest.unwrap().entry,
-                oer_portable_values_address_space::Address::new(companion_base)
-            );
-            assert_eq!(
-                function_use(a, &analysis)?.unwrap().function,
-                Some(at(TEXT))
-            );
-            assert_eq!(
-                function_use(b, &analysis)?.unwrap().function,
-                Some(at(companion_base))
-            );
-            assert_eq!(
-                crate::taken_addresses(main, &mut Work::new(u64::MAX))?,
-                BTreeSet::from([TEXT + 2].map(at))
-            );
-            assert_eq!(
-                crate::taken_addresses(companion, &mut Work::new(u64::MAX))?,
-                BTreeSet::from([companion_base].map(at))
-            );
-            Ok(())
-        })
-    })
-    .unwrap();
-}
-
-#[test]
-fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
-    // The hook program with `deep` exported, and calling a function
-    // pointer it makes from its argument.
-    let elf = fixture("hook-exposed-callee");
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (_, types) = debug(&elf);
-    let named = |needle: &str| {
-        analysis
-            .functions
-            .values()
-            .find(|facts| {
-                facts.function.names.iter().any(|name| {
-                    let name = oer_analysis_elf::demangle(name);
-                    name == needle || name.ends_with(&format!("::{needle}"))
-                })
-            })
-            .unwrap()
-            .function
-            .address
-            .get()
-    };
-    let start = named("_start");
-    let site = analysis.functions[&at(start)]
-        .transfers
-        .iter()
-        .find(|t| t.target.is_none())
-        .unwrap()
-        .site;
-    // The former declaration-only subset hid deep's unresolved transfer.
-    let mut former = Resolutions::new();
-    former.add(
-        site,
-        Fact::FieldType,
-        [named("shallow"), named("twice")].map(at),
-    );
-    assert!(
-        analysis
-            .bound_with(at(start), &former)
-            .unwrap()
-            .unresolved
-            .is_empty()
-    );
-    let resolutions = with_facts(&elf, |image| {
-        let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
-        crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))
-    })
-    .unwrap();
-    assert!(
-        resolutions
-            .get(site)
-            .unwrap()
-            .targets
-            .contains(&at(named("deep")))
-    );
-    let bound = analysis.bound_with(at(start), &resolutions).unwrap();
-    assert!(!bound.unresolved.is_empty(), "{bound:?}");
-    assert_eq!(bound.bytes, None);
-    assert!(bound.reached.contains(&at(named("deep"))));
 }
 
 #[path = "trap_semantics_tests.rs"]

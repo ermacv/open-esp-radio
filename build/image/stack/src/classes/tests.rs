@@ -214,7 +214,7 @@ fn the_refusal_holds_whatever_another_fact_gives_the_site() {
     fact.targets.clear();
     let mut resolutions = Resolutions::new();
     // Today's fact gives the site a target.
-    resolutions.add(at(SITE), Fact::FieldType, [WAKE].map(at));
+    resolutions.add(at(SITE), Fact::Classes, [WAKE].map(at));
     resolutions.extend(of(&view(), &fact));
     assert!(resolutions.get(at(SITE)).is_some_and(|r| r.resolves()));
     assert!(resolutions.refused_site(at(SITE)).is_some());

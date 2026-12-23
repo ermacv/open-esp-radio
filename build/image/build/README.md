@@ -154,12 +154,9 @@ image linker's analysis specification carries the same set.
 it does not run this gate. Its stacks are sized as an image's: a proven
 bound, else the size the probe declares.
 `cargo fw flash` uses an existing bundle without rerunning its checks.
-For app `build`, a `partial + ?` interrupt stack, an exceeded budget or an
-unadmitted assumption fails the build and CI; a bound conditional only on
-the admitted executor invariant passes with a warning. A task stack follows
-the interrupt stacks' rule of size: a proven bound (or one conditional on an
-admitted assumption) sizes it with the margin, at link time by the image
-linker (see the [image linker](../linker/README.md)); a task stack whose
+For app `build`, a `partial + ?` interrupt stack or an exceeded budget fails
+the build and CI. A task stack follows the interrupt stacks' rule of size: a
+proven bound sizes it with the margin, at link time by the image linker (see the [image linker](../linker/README.md)); a task stack whose
 bound is not proven takes the size the image declares, `stack = { boot
 = <bytes>, 1 = <bytes> }`, its unresolved sites listed in
 `runtime-stack.txt`; neither, or a declaration beside a proof, fails the
@@ -375,9 +372,8 @@ with a warning. Either way the bound, or the proven part, must fit the usable st
 with the contract's margin, and every table entry's slot symbol and the
 handler it calls must lie in SRAM (the slot's own direct calls: a call site no
 inlined function owns, by the DWARF). A hart with a bound is `proven`, or
-`conditional` on the assumptions it names; the gate admits only the executor
-invariant (`ADMITTED`), each assumption until a change proves it. No handler
-may lower the running level. That a line has the level of its table entry is the
+`conditional (nesting)` where a handler may lower the running level, which no
+handler of a product may. That a line has the level of its table entry is the
 controller's: it owns the CLIC's words, and its one writer of a level takes the
 entry's. No two functions are one body, which `-Zmerge-functions=disabled` and
 the refusal of LLD's `--icf` hold; the build refuses an image without the first
@@ -607,7 +603,7 @@ are normalized to `$ROOT`.
 
 The comparison prints a table per image, byte changes for each ELF, new and
 removed functions/types, analysis resource use, per-image verdicts and the
-overall verdict. `same` means no size, allocation, bound, hole, assumption or
+overall verdict. `same` means no size, allocation, bound, hole or
 section change; differing provenance commits and resource consumption alone do
 not change it. `report` means changes that are only reported; both exit 0.
 Errors (unreadable input, mismatched image sets, incompatible provenance)
@@ -650,7 +646,7 @@ A hole's identity is its demangled function, complete DWARF inline chain and
 reason. Comparison retains the count of each identity: offsets only order
 repeated sites. Moving a call inside a function adds no new hole; adding a
 second call of an existing identity does. Every new occurrence is reported.
-Completeness and assumptions remain visible in the report. New functions/types
+Completeness remains visible in the report. New functions/types
 are listed separately as additions/removals; a missing baseline is not a measured
 zero-byte layout. Growth comparisons use matching keys. Types crossing the
 256 B inventory boundary are therefore visible as new/removed. Multiple frame

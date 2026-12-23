@@ -61,7 +61,6 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
-mod cha;
 pub mod classes;
 mod contexts;
 mod dwarf;
@@ -80,6 +79,7 @@ pub mod taken;
 mod tasks;
 mod trap;
 mod trap_semantics;
+mod types;
 mod wakers;
 
 use oer_analysis_riscv_decode::Reg;
@@ -91,14 +91,8 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use cha::{
-    AddressUseAudit, FunctionPointerAudit, FunctionPointerType, PcRelativeUse, StorageEvidence,
-    TypeFacts, TypedStore, UnknownUse, audit_function_addresses, function_pointer_resolutions,
-    location_queries,
-};
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
-pub use dwarf::locations::LocationQueries;
-pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug, read_locations};
+pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug};
 use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{
@@ -107,11 +101,12 @@ pub use interrupts::{
 pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
 pub use relocations::taken_addresses;
-pub use resolutions::{Assumption, Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
+pub use resolutions::{Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
 pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
 pub use trap_semantics::{TrapFact, TrapFailure, prove_traps};
+pub use types::TypeFacts;
 pub use wakers::waker_vtable;
 
 /// The common image-derived resolutions and the executor's waker vtable.
@@ -135,14 +130,7 @@ pub fn image_resolutions(
     control: &mut Work,
 ) -> Result<ImageResolutions> {
     let waker_vtable = waker_vtable(image, dwarf, types, analysis, control)?;
-    let audit = audit_function_addresses(image, analysis, types, control)?;
-    let mut resolutions = function_pointer_resolutions(&audit, control)?;
-    resolutions.extend(task_poll_resolutions(
-        analysis,
-        dwarf,
-        waker_vtable.is_some(),
-        control,
-    )?);
+    let resolutions = task_poll_resolutions(analysis, dwarf, waker_vtable.is_some(), control)?;
     Ok(ImageResolutions {
         resolutions,
         waker_vtable,
@@ -254,7 +242,7 @@ pub struct AlternateReturn {
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
-/// fact from outside it and no assumption.
+/// fact from outside it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum CodeFact {
     /// A table of exactly known entries: the link's relocations, a sized
@@ -279,19 +267,8 @@ pub struct TakenSite {
 pub enum SiteSource {
     /// The machine code itself.
     Code(CodeFact),
-    /// Facts outside the machine code ([`Resolutions`]); each names what it
-    /// assumes ([`Fact::assumption`]).
+    /// Facts outside the machine code ([`Resolutions`]).
     Facts(BTreeSet<Fact>),
-}
-
-impl SiteSource {
-    /// What the site's targets assume: none for the machine code's own.
-    pub fn assumptions(&self) -> BTreeSet<Assumption> {
-        match self {
-            Self::Code(_) => BTreeSet::new(),
-            Self::Facts(facts) => facts.iter().filter_map(|fact| fact.assumption()).collect(),
-        }
-    }
 }
 
 /// Why a reachable site or function leaves a bound unknown.
@@ -384,8 +361,7 @@ impl Reason {
             }
             Reason::LoadedCall => {
                 "a read-only table with a constant base and an exact length, known values of \
-                 the loaded word on every path, the waker vtable census, or a static field's \
-                 function type"
+                 the loaded word on every path, or the waker vtable census"
             }
             Reason::RegisterCall => "known values in the target register on every path",
             Reason::NoClassMember => {
@@ -501,11 +477,8 @@ pub struct Bound {
     /// Instructions that can lower the interrupt level in every function the
     /// root reaches over what is resolved.
     pub level_drops: Vec<(Address<Image>, LevelDrop)>,
-    /// What the resolutions the root's walk took assume: a bound with any
-    /// is conditional on them.
-    pub assumptions: BTreeSet<Assumption>,
-    /// Every indirect site the walk took, by site: the facts behind
-    /// [`Self::assumptions`] and the machine code's own resolutions.
+    /// Every indirect site the walk took, by site: the facts and the machine
+    /// code's own resolutions that gave its targets.
     pub sites: BTreeMap<Address<Image>, TakenSite>,
     /// Every function the root reaches over what is resolved, the root
     /// included: what checks of a context's code read.
@@ -1219,7 +1192,6 @@ impl Analysis {
                 .iter()
                 .map(|refused| (refused.at, refused.reason))
                 .collect(),
-            assumptions: BTreeSet::new(),
             sites: BTreeMap::new(),
             root,
             predecessors: BTreeMap::new(),
@@ -1283,7 +1255,6 @@ impl Analysis {
             unresolved: walk.unresolved.into_iter().collect(),
             path,
             level_drops,
-            assumptions: walk.assumptions,
             sites: walk.sites,
             reached,
             predecessors: std::sync::Arc::new(walk.predecessors),
@@ -1366,7 +1337,6 @@ struct Walk<'a> {
     memo: BTreeMap<(Address<Image>, bool), DepthPath>,
     stack: Vec<(Address<Image>, bool)>,
     unresolved: BTreeSet<(Place, Reason)>,
-    assumptions: BTreeSet<Assumption>,
     sites: BTreeMap<Address<Image>, TakenSite>,
     root: Address<Image>,
     predecessors: BTreeMap<Address<Image>, Predecessor>,
@@ -1465,8 +1435,6 @@ impl Walk<'_> {
                         vec![target]
                     }
                     (None, Some(resolved)) if resolved.resolves() => {
-                        self.assumptions
-                            .extend(resolved.facts.iter().filter_map(|fact| fact.assumption()));
                         self.sites
                             .entry(transfer.site)
                             .or_insert_with(|| TakenSite {

@@ -221,7 +221,7 @@ fn an_indirect_self_call_is_not_a_proven_terminal_edge() {
     let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let mut resolutions = Resolutions::new();
-    resolutions.add(at(TEXT + 32), Fact::FieldType, [TEXT].map(at));
+    resolutions.add(at(TEXT + 32), Fact::Classes, [TEXT].map(at));
     let bound = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(bound.bytes, None);
     assert!(

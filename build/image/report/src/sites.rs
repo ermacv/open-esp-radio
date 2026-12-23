@@ -1,6 +1,6 @@
 //! The indirect sites each root's bound takes, as the record holds them:
-//! where each site is, how many targets it reaches, the fact that gives
-//! them and what that fact assumes ([`IndirectSites::render`]).
+//! where each site is, how many targets it reaches and the fact that gives
+//! them ([`IndirectSites::render`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +11,6 @@ pub enum Kind {
     JumpTable,
     ValueAnalysis,
     StageTwoEntry,
-    FieldType,
     Classes,
 }
 
@@ -22,7 +21,6 @@ impl Kind {
             Self::JumpTable => "JumpTable",
             Self::ValueAnalysis => "ValueAnalysis",
             Self::StageTwoEntry => "StageTwoEntry",
-            Self::FieldType => "FieldType",
             Self::Classes => "Classes",
         }
     }
@@ -39,8 +37,6 @@ pub struct Site {
     /// The distinct functions (or exits) the site reaches.
     pub targets: usize,
     pub facts: Vec<Kind>,
-    /// What the facts assume, by name; empty when the targets are proven.
-    pub assumptions: Vec<String>,
 }
 
 /// One root's (or interrupt level's) taken indirect sites.
@@ -49,7 +45,7 @@ pub struct Site {
 pub struct Root {
     pub label: String,
     pub root: String,
-    /// The bound's state: `proven`, `conditional (…)` or `partial`.
+    /// The bound's state: `proven`, `conditional (nesting)` or `partial`.
     pub state: String,
     pub sites: Vec<Site>,
     /// The root's sites by fact, in the facts' order; a site with two facts
@@ -63,10 +59,6 @@ pub struct Root {
 pub struct Totals {
     pub sites: usize,
     pub by_fact: Vec<(Kind, usize)>,
-    /// Sites by assumption, by its name in the assumptions' order; the sites
-    /// without one are proven.
-    pub by_assumption: Vec<(String, usize)>,
-    pub proven: usize,
 }
 
 /// The indirect sites of one ELF's roots.
@@ -81,8 +73,8 @@ impl IndirectSites {
     /// The text report.
     pub fn render(&self) -> String {
         let mut out = String::from(
-            "Indirect sites each root's bound takes: the targets, the fact that gives them \
-             and what it assumes.\nJumpTable and ValueAnalysis are the machine code's own; \
+            "Indirect sites each root's bound takes: the targets and the fact that gives \
+             them.\nJumpTable and ValueAnalysis are the machine code's own; \
              the other facts come from outside it.\n",
         );
         for root in &self.roots {
@@ -96,21 +88,16 @@ impl IndirectSites {
                 counts(&root.by_fact)
             );
             if !root.sites.is_empty() {
-                push_line!(out, "  site\ttargets\tfacts\tassumption\tfunction+offset");
+                push_line!(out, "  site\ttargets\tfacts\tfunction+offset");
             }
             for site in &root.sites {
                 let facts: Vec<&str> = site.facts.iter().map(|kind| kind.name()).collect();
                 push_line!(
                     out,
-                    "  {:#010x}\t{}\t{}\t{}\t{}+{:#x}",
+                    "  {:#010x}\t{}\t{}\t{}+{:#x}",
                     site.site,
                     site.targets,
                     facts.join(","),
-                    if site.assumptions.is_empty() {
-                        "none".to_owned()
-                    } else {
-                        site.assumptions.join(",")
-                    },
                     site.function,
                     site.offset
                 );
@@ -123,13 +110,6 @@ impl IndirectSites {
             totals.sites,
             counts(&totals.by_fact)
         );
-        let mut assumptions: Vec<String> = totals
-            .by_assumption
-            .iter()
-            .map(|(assumption, count)| format!("{assumption} {count}"))
-            .collect();
-        assumptions.push(format!("none {}", totals.proven));
-        push_line!(out, "by assumption: {}", assumptions.join(", "));
         out
     }
 }

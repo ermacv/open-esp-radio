@@ -1,6 +1,6 @@
 use super::*;
 use oer_build_chip_facts::stacks::Stack;
-use oer_build_image_stack::{Assumption, Fact};
+use oer_build_image_stack::Fact;
 use oer_os_files::Memory;
 
 #[path = "handoff_tests.rs"]
@@ -1090,7 +1090,7 @@ fn resolved_through(fact: Fact) -> (CoveragePolicy, StackPolicy, Image) {
 }
 
 #[test]
-fn a_bound_is_proven_only_without_an_assumption() {
+fn a_complete_bound_is_proven() {
     let (reviews, policy, image) = resolved_through(Fact::Classes);
     let mut audit = audit_of(&reviews, &policy, &image);
     audit
@@ -1105,91 +1105,50 @@ fn a_bound_is_proven_only_without_an_assumption() {
         report.contains("allocated from its proven bound with the margin"),
         "{report}"
     );
-    let (reviews, policy, image) = resolved_through(Fact::FieldType);
-    let mut audit = audit_of(&reviews, &policy, &image);
-    audit
-        .size_sources
-        .insert(0, crate::linker::stack::SizeSource::Bound);
-    let report = audit.render();
-    assert!(
-        report.contains("`indirect` needs 48 bytes, conditional (ExecutorInvariant);"),
-        "{report}"
-    );
-    assert!(
-        report.contains("allocated from its proven bound with the margin"),
-        "{report}"
-    );
-    assert!(!report.contains(", proven;"), "{report}");
-    // The gate is unchanged: the admitted assumption passes with a warning.
-    assert_eq!(audit.check().unwrap().len(), 1);
 }
 
 #[test]
-fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
+fn the_site_report_lists_each_taken_site_with_its_fact() {
     let site = TEXT + 4 * (6 + 3 + 3);
-    for (fact, kind, assumptions) in [
-        (
-            Fact::FieldType,
-            oer_build_image_report::sites::Kind::FieldType,
-            vec![Assumption::ExecutorInvariant],
-        ),
-        // The classes hold their premises by their refusals: their sites
-        // are proven.
-        (
-            Fact::Classes,
-            oer_build_image_report::sites::Kind::Classes,
-            vec![],
-        ),
-    ] {
-        let (reviews, policy, image) = resolved_through(fact);
-        let audit = audit_of(&reviews, &policy, &image);
-        let mut gathered = sites::Report::default();
-        for (label, bound) in audit.roots(&policy) {
-            gathered.add(&image, &label, bound);
-        }
-        let report = gathered.part();
-        let [root] = &report.roots[..] else {
-            panic!("one root: {report:?}");
-        };
-        assert_eq!(root.label, format!("CPU{}", 0));
-        assert_eq!(root.root, "indirect");
-        assert_eq!(
-            root.sites,
-            [oer_build_image_report::sites::Site {
-                site,
-                function: "indirect".to_owned(),
-                offset: 0xc,
-                targets: 1,
-                facts: vec![kind],
-                assumptions: assumptions
-                    .iter()
-                    .map(|assumption| assumption.name().to_owned())
-                    .collect(),
-            }]
-        );
-        assert_eq!(report.totals.sites, 1);
-        assert_eq!(report.totals.by_fact, [(kind, 1)]);
-        assert_eq!(report.totals.proven, usize::from(assumptions.is_empty()));
-        let text = report.render();
-        let assumption = if assumptions.is_empty() {
-            "none"
-        } else {
-            "ExecutorInvariant"
-        };
-        assert!(
-            text.contains(&format!(
-                "  {site:#010x}\t1\t{}\t{assumption}\tindirect+0xc\n",
-                kind.name()
-            )),
-            "{text}"
-        );
-        assert!(
-            text.contains(&format!("totals: 1 distinct sites: {} 1\n", kind.name())),
-            "{text}"
-        );
-        let json: serde_json::Value = serde_json::to_value(&report).unwrap();
-        assert_eq!(json["roots"][0]["sites"][0]["facts"][0], kind.name());
+    let kind = oer_build_image_report::sites::Kind::Classes;
+    let (reviews, policy, image) = resolved_through(Fact::Classes);
+    let audit = audit_of(&reviews, &policy, &image);
+    let mut gathered = sites::Report::default();
+    for (label, bound) in audit.roots(&policy) {
+        gathered.add(&image, &label, bound);
     }
+    let report = gathered.part();
+    let [root] = &report.roots[..] else {
+        panic!("one root: {report:?}");
+    };
+    assert_eq!(root.label, format!("CPU{}", 0));
+    assert_eq!(root.root, "indirect");
+    assert_eq!(
+        root.sites,
+        [oer_build_image_report::sites::Site {
+            site,
+            function: "indirect".to_owned(),
+            offset: 0xc,
+            targets: 1,
+            facts: vec![kind],
+        }]
+    );
+    assert_eq!(report.totals.sites, 1);
+    assert_eq!(report.totals.by_fact, [(kind, 1)]);
+    let text = report.render();
+    assert!(
+        text.contains(&format!(
+            "  {site:#010x}\t1\t{}\tindirect+0xc\n",
+            kind.name()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("totals: 1 distinct sites: {} 1\n", kind.name())),
+        "{text}"
+    );
+    let json: serde_json::Value = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["roots"][0]["sites"][0]["facts"][0], kind.name());
     // A site the machine code resolves by itself is not a fact's site.
     let (reviews, policy) = policy_with(BASE, ASM_REVIEW);
     let image = image_with_stack(1024);

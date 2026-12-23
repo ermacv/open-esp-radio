@@ -12,15 +12,12 @@
 //! addr2line's, over sections shared with the same bytes
 //! ([`Symbolizer::shared`]): the caches it grows as it answers are the
 //! library's own, which the working memory does not account.
-use crate::cha::{TypeFacts, TypeWalk};
+use crate::types::{TypeFacts, TypeWalk};
 use oer_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
 use oer_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use oer_portable_values_address_space::{Address, Image};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-pub(crate) mod locations;
-use locations::{LocalLocations, LocationQueries, LocationWalk};
 
 pub(crate) type Reader<'d> = SliceReader<'d>;
 pub(crate) type Unit<'d> = gimli::Unit<Reader<'d>>;
@@ -156,9 +153,7 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 }
 
 /// Read the debug information of `elf`: its DWARF facts and type facts,
-/// admitted in `keep`, which the caller holds while it keeps them. The
-/// PC-specific local/parameter locations are not read here: they need the
-/// instruction pass's [`LocationQueries`] ([`read_locations`]).
+/// admitted in `keep`, which the caller holds while it keeps them.
 pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     let file = oer_analysis_elf::Executable::read(elf).map_err(|_| invalid("invalid ELF"))?;
     let sections =
@@ -195,8 +190,7 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     for (&start, chain) in &mut marked.inlined {
         *chain = lines.inline_chain(start)?;
     }
-    let mut types = types.finish();
-    types.source = Some(elf.clone());
+    let types = types.finish();
     let mut out = Dwarf {
         returns: BTreeMap::new(),
         noreturn: BTreeMap::new(),
@@ -204,55 +198,6 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     };
     returns.finish(&mut out, control)?;
     Ok((out, types))
-}
-
-/// Read the PC-specific local/parameter locations of the ELF `types` came
-/// from into `types`, admitted in `keep`, keeping only the locations
-/// `queries` can ask for ([`LocationQueries::keeps`]). `queries` come from
-/// the instruction pass of the same ELF ([`crate::location_queries`]); the
-/// typed consumers ask nothing outside them. A second read is refused: the
-/// first one's admitted records stay in `keep`.
-pub fn read_locations(
-    types: &mut TypeFacts,
-    queries: &LocationQueries,
-    control: &mut Work,
-) -> Result<()> {
-    if types.locations.is_some() {
-        return Err(Error::new(
-            ErrorCode::Incompatible,
-            "typed locations were already read",
-        ));
-    }
-    let elf = types
-        .source
-        .clone()
-        .ok_or_else(|| Error::new(ErrorCode::Incompatible, "type facts have no source ELF"))?;
-    let file = oer_analysis_elf::Executable::read(&elf).map_err(|_| invalid("invalid ELF"))?;
-    let sections =
-        DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;
-    let dwarf = sections
-        .dwarf()
-        .map_err(|error| invalid(error.to_string()))?;
-    let mut locations = LocalLocations::default();
-    let mut units = dwarf.units();
-    while let Some(header) = units.next().map_err(dwarf_error)? {
-        let unit = dwarf.unit(header).map_err(dwarf_error)?;
-        let mut walk = LocationWalk::new(&mut locations, queries);
-        let mut entries = unit.entries();
-        while let Some(entry) = entries.next_dfs().map_err(dwarf_error)? {
-            control.checkpoint(1)?;
-            let Some(offset) = entry
-                .offset()
-                .to_debug_info_offset(&unit.header)
-                .map(|offset| offset.0)
-            else {
-                continue;
-            };
-            walk.entry(&dwarf, &unit, entry, offset, control)?;
-        }
-    }
-    types.locations = Some(locations);
-    Ok(())
 }
 
 /// Where a subprogram entry's description continues.

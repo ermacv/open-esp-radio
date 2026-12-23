@@ -126,7 +126,6 @@ pub struct StackBound {
     /// Offsets retain separate machine sites; comparison uses source identity
     /// and multiplicity rather than these layout-dependent offsets.
     pub holes: BTreeSet<Hole>,
-    pub assumptions: BTreeSet<String>,
     pub maximum_frame: u64,
 }
 

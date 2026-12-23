@@ -1,29 +1,14 @@
-//! Function-pointer field discovery and shared storage-type matching.
-//! Candidate exclusion is owned by the per-address-use audit, never by a
-//! function declaration. Global and PC-specific field discovery stay distinct.
+//! The types and globals the image's DWARF states, for one question: where a
+//! static holds an object of a type by its name ([`crate::wakers`]).
 use crate::dwarf::{Entry, Reader, Unit, reference, text};
-use crate::{Fact, Resolutions, TransferKind};
 use oer_analysis_elf::dwarf::gimli;
 use oer_analysis_riscv_model::{Result, Work};
 use oer_portable_values_address_space::{Address, Image, Offset};
-use std::collections::{BTreeMap, BTreeSet};
-
-mod audit;
-mod locations;
-mod queries;
-mod references;
-pub use audit::{
-    AddressUseAudit, FunctionPointerAudit, PcRelativeUse, StorageEvidence, TypedStore, UnknownUse,
-    audit_function_addresses,
-};
-pub use queries::location_queries;
+use std::collections::BTreeMap;
 
 /// One type's name and layout.
 #[derive(Debug)]
 struct Type {
-    has_variants: bool,
-    discriminant: Option<(usize, Option<(u64, usize)>)>,
-    variants: Vec<Variant>,
     tag: gimli::DwTag,
     name: Option<String>,
     size: Option<u64>,
@@ -33,80 +18,13 @@ struct Type {
     target: Option<usize>,
 }
 
-#[derive(Debug)]
-struct Variant {
-    members: Vec<(u64, usize)>,
-}
-
-/// A subroutine type's parameter types and result type.
-#[derive(Debug, Default, Clone)]
-struct Signature {
-    /// One slot per formal parameter, including a missing DW_AT_type.
-    parameters: Vec<Option<usize>>,
-    result: Option<usize>,
-}
-
-/// One parameter's or result's type as matching sees it: its byte size and
-/// the name rustc gives it, behind typedefs and qualifiers (`None` when the
-/// DWARF leaves either unknown).
-type Slot = (Option<u64>, Option<String>);
-
-/// A signature's shape: its parameters' slots and its result's.
-type Shape = (Vec<Slot>, Slot);
-
-/// Whether a function's slot can be a field's: neither a known size nor a
-/// known name differs. rustc names each type once, so a type never has two
-/// names; an unknown size or name contradicts nothing.
-fn slot_matches(function: &Slot, field: &Slot) -> bool {
-    fn agree<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
-        match (a, b) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        }
-    }
-    agree(&function.0, &field.0) && agree(&function.1, &field.1)
-}
-
-/// Whether a function's shape can be a field's; `names` compares type names
-/// too, as only a Rust-ABI field may.
-fn shape_matches(function: &Shape, field: &Shape, names: bool) -> bool {
-    let slot = |function: &Slot, field: &Slot| {
-        if names {
-            slot_matches(function, field)
-        } else {
-            slot_matches(&(function.0, None), &(field.0, None))
-        }
-    };
-    function.0.len() == field.0.len()
-        && function.0.iter().zip(&field.0).all(|(a, b)| slot(a, b))
-        && slot(&function.1, &field.1)
-}
-
-/// A function-pointer field: its subroutine type and whether its ABI is
-/// foreign.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct FunctionPointerType {
-    /// Subroutine DIE offset in this audit's ELF.
-    pub subroutine: usize,
-    /// Whether matching may compare sizes only.
-    pub foreign: bool,
-}
-
-type Field = FunctionPointerType;
-
 /// What the image's DWARF states about types and storage.
 #[derive(Debug, Default)]
 pub struct TypeFacts {
-    /// Retain the source identity; DIE offsets are local to this ELF.
-    pub(crate) source: Option<std::sync::Arc<[u8]>>,
-    /// Optional prepared locals, with type DIE identities from this same ELF.
-    pub(crate) locations: Option<crate::dwarf::locations::LocalLocations>,
     types: BTreeMap<usize, Type>,
     /// Pieces of global variables: address, bytes (`None` for the whole
     /// variable), offset in the variable, the variable's type.
     globals: Vec<(Address<Image>, Option<u64>, u64, usize)>,
-    /// Storage subroutine signatures, by DIE.
-    signatures: BTreeMap<usize, Signature>,
 }
 
 /// One unit's walk state of [`TypeWalk`].
@@ -114,11 +32,9 @@ pub struct TypeFacts {
 struct UnitTypes {
     /// The type, subprogram or subroutine type each depth belongs to.
     owners: Vec<(isize, usize, gimli::DwTag)>,
-    variants: Vec<(isize, usize, usize)>,
 }
 
-/// Types collected by the common DWARF walk. No symbol or declaration index
-/// is needed to prove storage provenance.
+/// Types collected by the common DWARF walk.
 #[derive(Default)]
 pub(crate) struct TypeWalk {
     facts: TypeFacts,
@@ -143,7 +59,6 @@ impl TypeWalk {
         let facts = &mut self.facts;
         let state = &mut self.unit;
         state.owners.retain(|(at, ..)| *at < depth);
-        state.variants.retain(|(at, ..)| *at < depth);
         let name = entry
             .attr_value(gimli::DW_AT_name)
             .and_then(|value| text(dwarf, unit, value));
@@ -173,9 +88,6 @@ impl TypeWalk {
                 facts.types.insert(
                     offset,
                     Type {
-                        has_variants: false,
-                        discriminant: None,
-                        variants: Vec::new(),
                         tag,
                         name,
                         size,
@@ -183,15 +95,6 @@ impl TypeWalk {
                         target: type_of,
                     },
                 );
-                if tag == gimli::DW_TAG_subroutine_type {
-                    facts.signatures.insert(
-                        offset,
-                        Signature {
-                            parameters: Vec::new(),
-                            result: type_of,
-                        },
-                    );
-                }
                 state.owners.push((depth, offset, tag));
             }
             gimli::DW_TAG_member => {
@@ -213,39 +116,6 @@ impl TypeWalk {
                 ) && let Some(owner) = facts.types.get_mut(&owner_id)
                 {
                     owner.members.push((location, member));
-                    if let Some((id, place)) = &mut owner.discriminant
-                        && *id == offset
-                    {
-                        *place = Some((location, member));
-                    }
-                    if let Some(&(_, variant_owner, index)) = state.variants.last()
-                        && variant_owner == owner_id
-                        && let Some(variant) = owner.variants.get_mut(index)
-                    {
-                        variant.members.push((location, member));
-                    }
-                }
-            }
-            gimli::DW_TAG_variant_part => {
-                if let Some(&(_, owner, _)) = state.owners.last()
-                    && let Some(owner) = facts.types.get_mut(&owner)
-                {
-                    owner.has_variants = true;
-                    owner.discriminant = entry
-                        .attr_value(gimli::DW_AT_discr)
-                        .and_then(|value| reference(unit, value))
-                        .map(|id| (id, None));
-                }
-            }
-            gimli::DW_TAG_variant => {
-                if let Some(&(_, owner, _)) = state.owners.last()
-                    && let Some(record) = facts.types.get_mut(&owner)
-                {
-                    let index = record.variants.len();
-                    record.variants.push(Variant {
-                        members: Vec::new(),
-                    });
-                    state.variants.push((depth, owner, index));
                 }
             }
             gimli::DW_TAG_variable => {
@@ -256,20 +126,12 @@ impl TypeWalk {
                 if let (Some(gimli::AttributeValue::Exprloc(expression)), Some(ty)) =
                     (entry.attr_value(gimli::DW_AT_location), type_of)
                 {
-                    // Function-local statics still use the global policy;
-                    // local register/stack expressions use optional locations.
+                    // A function's static is one too; its locals are not.
                     facts.add_global(&expression, unit.encoding(), ty, inside_function, control)?;
                 }
             }
             gimli::DW_TAG_subprogram => {
                 state.owners.push((depth, offset, tag));
-            }
-            gimli::DW_TAG_formal_parameter => {
-                if let Some(&(_, owner, gimli::DW_TAG_subroutine_type)) = state.owners.last()
-                    && let Some(signature) = facts.signatures.get_mut(&owner)
-                {
-                    signature.parameters.push(type_of);
-                }
             }
             _ => {}
         }
@@ -450,181 +312,37 @@ impl TypeFacts {
             _ => None,
         })
     }
-
-    /// The function-pointer fields at byte `offset` of the type at `ty`.
-    fn fields_at(&self, ty: usize, offset: u64, depth: u32, out: &mut BTreeSet<Field>) {
-        if depth > 32 {
-            return;
-        }
-        let Some((_, record)) = self.resolve(ty) else {
-            return;
-        };
-        if offset == 0
-            && record.tag == gimli::DW_TAG_pointer_type
-            && let Some((subroutine, pointee)) =
-                record.target.and_then(|target| self.resolve(target))
-            && pointee.tag == gimli::DW_TAG_subroutine_type
-        {
-            let foreign = record
-                .name
-                .as_deref()
-                .is_some_and(|name| name.contains("extern"));
-            out.insert(Field {
-                subroutine,
-                foreign,
-            });
-            return;
-        }
-        for &(at, member) in &record.members {
-            let size = self.size(member).unwrap_or(0);
-            if offset >= at && (offset < at + size || (size == 0 && offset == at)) {
-                self.fields_at(member, offset - at, depth + 1, out);
-            }
-        }
-    }
-
-    /// The function-pointer field a load from `address` reads, when exactly
-    /// one global field there is one.
-    fn field(&self, address: Address<Image>) -> Option<Field> {
-        let mut found = BTreeSet::new();
-        for &(start, bytes, at, ty) in &self.globals {
-            let Some(bytes) = bytes.or_else(|| self.size(ty)) else {
-                continue;
-            };
-            let Some(within) = address
-                .checked_sub(start)
-                .map(|within| u64::from(within.get()))
-            else {
-                continue;
-            };
-            if within >= bytes {
-                continue;
-            }
-            self.fields_at(ty, at + within, 0, &mut found);
-        }
-        (found.len() == 1).then(|| *found.first().expect("one"))
-    }
-
-    /// A signature's shape.
-    fn shape(&self, signature: &Signature) -> Shape {
-        let slot = |ty: usize| -> Slot {
-            let name = self.resolve(ty).and_then(|(_, ty)| ty.name.clone());
-            (self.size(ty), name)
-        };
-        let parameters = signature
-            .parameters
-            .iter()
-            .map(|&ty| ty.map_or((None, None), &slot))
-            .collect();
-        let result = match signature.result {
-            Some(result) => slot(result),
-            None => (Some(0), Some("()".into())),
-        };
-        (parameters, result)
-    }
-}
-
-/// The targets of each unresolved call through a function pointer a static's
-/// field holds. Uses the same audited candidate policy as the local resolver.
-pub fn function_pointer_resolutions(
-    audit: &FunctionPointerAudit<'_, '_>,
-    control: &mut Work,
-) -> Result<Resolutions> {
-    let analysis = audit.analysis;
-    let types = audit.types;
-    let mut resolutions = Resolutions::new();
-    for facts in analysis.functions.values() {
-        if !audit.owns(facts.function.address) {
-            continue;
-        }
-        for transfer in &facts.transfers {
-            if transfer.target.is_some()
-                || !matches!(transfer.kind, TransferKind::Call | TransferKind::Tail)
-            {
-                continue;
-            }
-            let Some(load) = transfer.load else { continue };
-            let address = load.address.or_else(|| {
-                let base = facts.unresolved_registers.get(&transfer.site)?[load.base.get()]?;
-                // The base register's word and the load's offset: its address.
-                Address::new(base).checked_offset_by(load.offset)
-            });
-            let Some(field) = address.and_then(|address| types.field(address)) else {
-                continue;
-            };
-            control.checkpoint(1)?;
-            let targets = audit.candidates(&BTreeSet::from([field]), control)?;
-            resolutions.add(transfer.site, Fact::FieldType, targets);
-        }
-    }
-    Ok(resolutions)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn slot(size: Option<u64>, name: Option<&str>) -> Slot {
-        (size, name.map(String::from))
-    }
-
     #[test]
-    fn only_a_known_difference_excludes_a_function() {
-        let unit = || slot(Some(0), Some("()"));
-        let field: Shape = (vec![slot(Some(4), Some("u32"))], unit());
-        let unknown: Shape = (vec![slot(None, None)], unit());
-        let unnamed: Shape = (vec![slot(Some(4), None)], unit());
-        let renamed: Shape = (vec![slot(Some(4), Some("i32"))], unit());
-        let resized: Shape = (vec![slot(Some(8), None)], unit());
-        let arity: Shape = (vec![], unit());
-        assert!(shape_matches(&field, &field, true));
-        assert!(shape_matches(&unknown, &field, true));
-        assert!(shape_matches(&unnamed, &field, true));
-        assert!(!shape_matches(&renamed, &field, true));
-        assert!(!shape_matches(&resized, &field, true));
-        assert!(!shape_matches(&arity, &field, true));
-        // A foreign-ABI field compares sizes only: C names `u32` otherwise.
-        assert!(shape_matches(&renamed, &field, false));
-        assert!(!shape_matches(&resized, &field, false));
-        assert!(!shape_matches(&arity, &field, false));
-    }
-
-    #[test]
-    fn unknown_parameter_types_preserve_arity_and_position() {
-        let mut facts = TypeFacts::default();
-        facts.types.insert(
-            1,
-            Type {
-                has_variants: false,
-                discriminant: None,
-                variants: Vec::new(),
-                tag: gimli::DW_TAG_base_type,
-                name: Some("u32".into()),
-                size: Some(4),
-                members: Vec::new(),
-                target: None,
-            },
-        );
-        let known = Signature {
-            parameters: vec![Some(1); 3],
-            result: Some(1),
+    fn an_object_is_found_in_the_piece_that_holds_it() {
+        let record = |name: &str, size, members| Type {
+            tag: gimli::DW_TAG_structure_type,
+            name: Some(name.into()),
+            size: Some(size),
+            members,
+            target: None,
         };
-        let known_shape = facts.shape(&known);
-        for missing in 0..3 {
-            let mut signature = known.clone();
-            signature.parameters[missing] = None;
-            let mut expected = known_shape.clone();
-            expected.0[missing] = (None, None);
-            let shape = facts.shape(&signature);
-            assert_eq!(shape, expected);
-            let mut shorter = signature.clone();
-            shorter.parameters.remove(missing);
-            for names in [true, false] {
-                assert!(shape_matches(&shape, &known_shape, names));
-                assert!(shape_matches(&known_shape, &shape, names));
-                assert!(!shape_matches(&facts.shape(&shorter), &known_shape, names));
-            }
-        }
+        // A variable of 24 bytes with the object at 8, in two pieces: its
+        // first 8 bytes at one address, the rest at another.
+        let facts = TypeFacts {
+            types: BTreeMap::from([
+                (1, record("Table", 16, Vec::new())),
+                (2, record("Holder", 24, vec![(8, 1)])),
+            ]),
+            globals: vec![
+                (Address::new(0x2000), Some(8), 0, 2),
+                (Address::new(0x3000), Some(16), 8, 2),
+            ],
+        };
+        let found = facts
+            .static_objects("Table", &mut Work::new(u64::MAX))
+            .unwrap();
+        assert_eq!(found, [Address::new(0x3000)]);
     }
 
     #[test]
@@ -675,8 +393,3 @@ mod tests {
         assert!(collect(&nop, true).is_empty());
     }
 }
-
-#[cfg(test)]
-mod audit_tests;
-#[cfg(test)]
-mod pcrel_tests;

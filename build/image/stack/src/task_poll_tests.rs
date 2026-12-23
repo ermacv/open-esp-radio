@@ -36,7 +36,7 @@ fn instances(elf: &[u8], boundary: &str) -> BTreeSet<Address<Image>> {
 }
 
 #[test]
-fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
+fn the_direct_task_polls_are_the_cut() {
     let elf = marked_image();
     let polls = instances(&elf, "poll_task");
     // The unpolled task's boundary is not linked.
@@ -65,7 +65,6 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     let bound = analysis.bound_with(at(root), &resolutions).unwrap();
     assert!(bound.bytes.is_some(), "{bound:?}");
     assert!(bound.unresolved.is_empty());
-    assert!(bound.assumptions.is_empty(), "{:?}", bound.assumptions);
     for poll in &polls {
         assert!(bound.reached.contains(poll));
     }

@@ -51,10 +51,8 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 | `build --diagnostic` (only `hil/probes` packages) | None (`Enforced::Reported`, as already used by `run`) | All requested checks |
 | `flash` | Uses the existing bundle without rerunning checks | Uses its recorded results |
 
-An interrupt stack without a proven bound (`partial + ?`), above its budget,
-or dependent on an assumption outside `ADMITTED` fails `build`, and so CI.
-A bound conditional only on the admitted executor invariant passes with a
-warning. A task stack without a proven bound and without the image's
+An interrupt stack without a proven bound (`partial + ?`) or above its budget
+fails `build`, and so CI. A task stack without a proven bound and without the image's
 declared size (`stack`) fails the link; an image whose task stack its
 bound sizes retains its task/bootstrap stack gate. Frame and panic limits are
 reports under every policy: `build` prints runtime/bootstrap frame excesses

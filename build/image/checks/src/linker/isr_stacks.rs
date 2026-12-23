@@ -117,8 +117,7 @@ pub(crate) fn select(
         .map(|hart| {
             // A bound is proven where it is complete, drops no level and
             // reaches no function of unknown frame: the stack check's
-            // coverage, as a task stack's. Every assumption is admitted
-            // (`crate::stack::ADMITTED`, held at compile time).
+            // coverage, as a task stack's.
             let frames = unknown_frames(hart, unknown);
             let proven = hart
                 .bytes

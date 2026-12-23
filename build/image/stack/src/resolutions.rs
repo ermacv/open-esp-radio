@@ -5,19 +5,15 @@
 //! one site unite. An empty set never resolves a site: it is a hole (a
 //! no-candidate hole), never a site that reaches nothing.
 use oer_portable_values_address_space::{Address, Image};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Where a site's targets come from.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Fact {
-    /// The functions whose type can be a static field's function pointer.
-    FieldType,
     /// The compiler's classes: a site in a function with a
     /// body of ours reaches every function whose address the program takes
     /// in a class of the indirect calls of that function's MIR closure, the
-    /// classes closed over the retypings ([`crate::classes`]). It names no
-    /// [`Assumption`]: its premises (the optimiser moves code only along
+    /// classes closed over the retypings ([`crate::classes`]). Its premises (the optimiser moves code only along
     /// calls; the prebuilt part is read in its archive) are held by the
     /// refusals of [`crate::classes`] and by the census, not assumed by a
     /// bound.
@@ -29,49 +25,6 @@ pub enum Fact {
     StageTwoEntry,
 }
 
-/// What a resolution takes for granted that the analysis does not prove: a
-/// bound resting on one is conditional, and names it.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub enum Assumption {
-    /// The executor invariant: a pointer erased to `()` or to bytes is read
-    /// back as its own type. Every fact found from the image's types but not
-    /// enumerated whole rests on it: a field's function reaches a site only
-    /// if no reinterpreted memory puts another function there. The points-to
-    /// analysis of the interrupt-reachable sites is to prove it.
-    ExecutorInvariant,
-}
-
-impl Assumption {
-    /// The assumption's short name, for a report's label.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ExecutorInvariant => "ExecutorInvariant",
-        }
-    }
-}
-
-impl std::fmt::Display for Assumption {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::ExecutorInvariant => {
-                "the executor invariant (an erased pointer is read back as its own type)"
-            }
-        })
-    }
-}
-
-impl Fact {
-    /// What a resolution from this fact assumes: the stage-two entry is
-    /// checked and the classes hold their premises by their refusals; the
-    /// field types rest on the executor invariant.
-    pub fn assumption(self) -> Option<Assumption> {
-        match self {
-            Self::StageTwoEntry | Self::Classes => None,
-            Self::FieldType => Some(Assumption::ExecutorInvariant),
-        }
-    }
-}
-
 /// One site's targets and the facts that gave them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Resolution {
@@ -80,9 +33,8 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// Whether the site reaches exactly `targets`: a nonempty set. Waker
-    /// vtables and field types are found, not listed, so their empty set is
-    /// a hole.
+    /// Whether the site reaches exactly `targets`: a nonempty set. A
+    /// waker vtable is found, not listed, so an empty set is a hole.
     pub fn resolves(&self) -> bool {
         !self.targets.is_empty()
     }
