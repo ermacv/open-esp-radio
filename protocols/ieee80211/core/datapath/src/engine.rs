@@ -121,13 +121,14 @@ pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sen
 /// each end. A generic parameter of its sections, so its set is closed.
 pub trait Rates<'id, K> {
     /// The plan of a single MPDU of a publication's `plan`, asked at each
-    /// publication (its stage) and settlement (its transmissions); `None`
-    /// when the policy gives none now, and the frame waits in its list until
-    /// a plan, its lifetime or its link's end.
-    fn single<const PEERS: usize>(
-        &mut self,
-        plan: PpduPlan<PEERS>,
-    ) -> Option<RetryPlan<PortRate<'id, K>>>;
+    /// publication (its stage) and settlement (its transmissions).
+    ///
+    /// There is always one. A linked peer has a rate that both sides have and the channel
+    /// carries: an association without one is refused as it is made. So a policy whose own
+    /// rates the channel carries none of ends with the slowest that it does. A queue that
+    /// could not go would hold its category: it has the least air, and its frame that waits
+    /// bars the others.
+    fn single<const PEERS: usize>(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
 
     /// The rates of an aggregate of a publication's `plan`; `None` when the
     /// policy sends no aggregate now, and the list's head goes as a single
@@ -151,7 +152,7 @@ pub trait Rates<'id, K> {
 struct Planned<'a, R>(&'a mut R);
 
 impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for Planned<'_, R> {
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> Option<RetryPlan<PortRate<'id, K>>> {
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>> {
         self.0.single(plan)
     }
 

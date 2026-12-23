@@ -129,10 +129,11 @@ BSS address as `Bssid` before it can enter Join. Authentication, Association,
 SAE, the handshake, the connected link and station frame encoders keep those
 roles. Wire writers unwrap the octets at the encoding boundary, so beginning
 an attempt cannot uncover a previously unchecked address.
-Association also retains every advertised legacy rate from Supported and
-Extended Supported Rates in `StaAssociatedPeer::rate_peer`, alongside the
-separate basic-rate set for protection. A response cannot create a peer from
-an advertisement containing no usable legacy rate.
+Association also retains the advertised legacy rates from Supported and
+Extended Supported Rates that the port sends on the channel, in
+`StaAssociatedPeer::rate_peer`, alongside the
+separate basic-rate set for protection. With none of them there is no association
+(`StaAssociatedPeerError::NoCommonRate`), so a linked access point always has a rate.
 A network's profile holds what the station asks its access points for
 (`StaProfile::phy`, an `association::StaPhyRequest<K>`): the set of formats
 it admits and its widest width, checked against the chip's `K::CAPS` when it

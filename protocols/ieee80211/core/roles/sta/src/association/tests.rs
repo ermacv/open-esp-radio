@@ -65,8 +65,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
-        )
+            oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(), |_| true)
         .unwrap();
         assert_eq!(
             peer.phy,
@@ -88,9 +87,32 @@ mod associated_peer {
                 width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
+            |_| true,
         )
         .unwrap();
         assert!(ht.he_capabilities.is_some() && ht.he_peer_state.is_none());
+    }
+
+    /// An access point is associated with only by a rate both sides have on the channel, and the
+    /// link has no other.
+    #[test]
+    fn an_association_has_a_rate_that_the_channel_carries() {
+        let derive = |carried: fn(oer_protocols_ieee80211_wire::phy::LegacyRate) -> bool| {
+            StaAssociatedPeer::derive(
+                &he_access_point(),
+                ErpProtection::NONE,
+                &response(0),
+                ht_mode(),
+                carried,
+            )
+        };
+        assert_eq!(
+            derive(oer_protocols_ieee80211_wire::phy::LegacyRate::is_ofdm),
+            Err(StaAssociatedPeerError::NoCommonRate),
+            "it names DSSS and CCK alone"
+        );
+        let peer = derive(|rate| rate.kbps() > 2_000).unwrap();
+        assert_eq!(peer.legacy_rates.slowest().kbps(), 5_500);
     }
 
     /// The HE Capabilities element with Nominal Packet Padding code 3, the
@@ -114,7 +136,7 @@ mod associated_peer {
             &HE20_OPERATION,
         )
         .unwrap();
-        StaAssociatedPeer::derive(&access_point, ErpProtection::NONE, &response, phy)
+        StaAssociatedPeer::derive(&access_point, ErpProtection::NONE, &response, phy, |_| true)
     }
 
     fn he_mode() -> oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode {
@@ -153,8 +175,7 @@ mod associated_peer {
                 &he_access_point(),
                 oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
                 &response(17),
-                oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(),
-            ),
+                oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::He { power_capability: oer_protocols_ieee80211_wire::station::StaPowerCapability::new(oer_protocols_ieee80211_wire::power::Dbm::new(0), oer_protocols_ieee80211_wire::power::Dbm::new(20)).unwrap(), he_ul_mu_power: oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability::from_rate_power_indices([20; 10]).unwrap() }.mode(), |_| true),
             Err(StaAssociatedPeerError::Rejected(oer_protocols_ieee80211_wire::status::StatusCode::DENIED_NO_MORE_STAS))
         );
     }
@@ -190,6 +211,7 @@ mod associated_peer {
                 width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
+            |_| true,
         )
         .unwrap();
         let rate_peer = peer.rate_peer();

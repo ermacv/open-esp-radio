@@ -244,8 +244,7 @@ pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> 
     /// The link's retry rule of a missed aggregate's frame, when a record is
     /// of its queue's link that still holds.
     current: C,
-    /// The transmissions a single's retry plan makes now; `None` while
-    /// the policy gives the queue no plan.
+    /// The transmissions a single's retry plan makes now.
     budget: T,
     events: &'a mut E,
     tally: Tally,
@@ -387,7 +386,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         self.settled(record, BufferIs::Here)
@@ -426,7 +425,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
 {
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
     fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
@@ -510,12 +509,9 @@ where
             _ if expired(record, now, edca.msdu_lifetime(self.queue.category())) => {
                 Some(DataLoss::Expired)
             }
-            // A single's plan: its transmissions ran out. A frame the
-            // policy gives no plan now stays; its lifetime or its link's
-            // end takes it.
-            Sent::Single { .. } => (self.budget)(self.queue)
-                .filter(|&transmissions| u16::from(record.singles) >= transmissions)
-                .map(|_| DataLoss::RetryLimit),
+            // A single's plan: its transmissions ran out.
+            Sent::Single { .. } => (u16::from(record.singles) >= (self.budget)(self.queue))
+                .then_some(DataLoss::RetryLimit),
             Sent::Aggregate { .. } => retry
                 .is_none_or(|retry| record.attempts >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
@@ -663,7 +659,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
     E: EventSink<DataEvent>,
 {
     port.settle(

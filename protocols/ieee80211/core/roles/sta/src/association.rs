@@ -7,6 +7,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PhyMode};
 use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 /// Whether `access_point` admits an HE association: it advertises HT
@@ -255,8 +256,9 @@ pub struct StaAssociatedPeer {
 pub enum StaAssociatedPeerError {
     /// The Association Response refused the association with this status.
     Rejected(StatusCode),
-    /// The association contains no usable non-HT rate for control/fallback.
-    NoLegacyRates,
+    /// The access point has no non-HT rate that the station's port sends on their channel:
+    /// nothing could go to it, control frames and retries among it.
+    NoCommonRate,
     /// An HE association whose Association Response's HE Capabilities do
     /// not parse.
     HeCapabilities(oer_protocols_ieee80211_wire::he::HeElementError),
@@ -319,11 +321,20 @@ impl StaAssociatedPeer {
     /// as the scanned ones did; the scan's HE elements serve other modes. The
     /// packet padding is the HE association's, read with its peer state; an
     /// association without HE reads none.
+    ///
+    /// Of its non-HT rates the station keeps those `carried`, which its port sends on the
+    /// channel. So a linked access point always has a rate (`Rates::single` of the data
+    /// engine answers a plan and no refusal).
+    ///
+    /// # Errors
+    ///
+    /// What the association lacks: a rate both sides have among it.
     pub fn derive(
         access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
         phy: PhyMode,
+        carried: impl Fn(LegacyRate) -> bool,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
             extensions::wmm::WmmParameterSet,
@@ -402,7 +413,8 @@ impl StaAssociatedPeer {
                     access_point.supported_rates_bytes(),
                     access_point.extended_supported_rates_bytes(),
                 )
-                .ok_or(StaAssociatedPeerError::NoLegacyRates)?,
+                .and_then(|rates| rates.carried(carried))
+                .ok_or(StaAssociatedPeerError::NoCommonRate)?,
             ht_capabilities: access_point.ht_peer_capabilities(),
             ht_ampdu_parameters,
             he_capabilities,

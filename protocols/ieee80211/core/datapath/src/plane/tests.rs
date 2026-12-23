@@ -140,12 +140,12 @@ fn once<R>(rate: R) -> RetryPlan<R> {
 /// The rates a test's plane publishes at: the single's plan and the
 /// aggregate's rates, each answering its own kind.
 struct Both<'id> {
-    single: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
+    single: RetryPlan<PortRate<'id, ModelCaps>>,
     aggregate: Option<AmpduRate<'id, ModelCaps>>,
 }
 
 impl<'id> PlanRates<'id, ModelCaps, 1> for Both<'id> {
-    fn single(&mut self, _plan: PpduPlan<1>) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
+    fn single(&mut self, _plan: PpduPlan<1>) -> RetryPlan<PortRate<'id, ModelCaps>> {
         self.single
     }
 
@@ -233,9 +233,8 @@ struct World<'id> {
     /// sends none.
     aggregate: Option<AmpduRate<'id, ModelCaps>>,
     /// The plan the rate selection answers for a single: once at
-    /// [`Self::single`] unless a test sets another; none while the
-    /// selection has no plan.
-    plan: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
+    /// [`Self::single`] unless a test sets another.
+    plan: RetryPlan<PortRate<'id, ModelCaps>>,
     /// The station's pairwise key and its packet numbers.
     key: Option<CcmpTxPacketNumber>,
     /// The numbers that left the port's book and were not read yet.
@@ -265,7 +264,7 @@ impl<'id> World<'id> {
             plane,
             single,
             aggregate: Some(aggregate),
-            plan: Some(once(single)),
+            plan: once(single),
             key: None,
             left: Vec::new(),
             costs: Vec::new(),
@@ -478,7 +477,6 @@ cases! {
     an_aggregate_is_bound_by_the_port_s_length_at_its_rate => port_length_of_the_rate,
     an_aggregate_at_the_port_s_shorter_rate_is_shorter => port_length_of_the_short_rate,
     an_aggregate_the_policy_gives_no_rate_sends_its_head_alone => no_aggregate_rate,
-    a_list_whose_single_has_no_plan_waits_whatever_the_aggregate_s_answer => single_has_no_plan,
     an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
     a_set_announced_between_two_publications_bounds_the_second => txop_limit_changed,
     short_frames_are_spaced_by_the_octets_a_fast_rate_sends_in_the_recipient_s_time => short_frames_fast,
@@ -490,7 +488,7 @@ cases! {
     a_single_goes_one_stage_a_publication_and_leaves_when_its_plan_s_transmissions_ran_out => single_stages,
     a_single_that_never_reaches_the_air_keeps_its_retry_bit_clear_and_ends_expired => single_unreached,
     an_aggregate_s_cts_timeout_leaves_its_members_retry_bit_clear => aggregate_unreached,
-    a_single_without_a_plan_stays_and_the_publication_withdraws_it_expired => single_without_plan,
+    a_single_that_waits_past_its_lifetime_is_withdrawn_expired => single_expired,
     a_member_that_goes_alone_starts_its_single_plan_at_the_first_stage => member_alone,
     a_head_whose_plan_shrank_below_its_transmissions_is_withdrawn_at_its_retry_limit => plan_shrank,
     a_chain_that_ends_with_no_link_releases_its_frames_as_an_ended_link_s => ended_unlinked,
@@ -544,7 +542,7 @@ fn expired_owes(model: Installed<'_>) {
 fn exhausted_owes(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
-    world.plan = Some(times(world.single, 3));
+    world.plan = times(world.single, 3);
     world.taken(0, BE);
     // Alone, the head goes single under the agreement; twice unanswered.
     for _ in 0..2 {
@@ -560,7 +558,7 @@ fn exhausted_owes(model: Installed<'_>) {
     assert_eq!(world.plane.bar_owed(QueueId::of_tid(BE)), None);
     // The plan is one transmission now: the publication withdraws the head
     // at its retry limit, and the window passes it.
-    world.plan = Some(once(world.single));
+    world.plan = once(world.single);
     let (went, told) = world.publish_told();
     assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::RetryLimit]);
@@ -608,7 +606,7 @@ fn last_backoff(world: &World<'_>) -> u16 {
 fn window_moves(model: Installed<'_>) {
     // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
     let mut world = World::new(model, link(LinkProtection::Open));
-    world.plan = Some(times(world.single, 8));
+    world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
     let first = world.port.published().last().unwrap();
@@ -637,7 +635,7 @@ fn window_moves(model: Installed<'_>) {
 
 fn edca_while_on_air(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    world.plan = Some(times(world.single, 8));
+    world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
     world.answer(Air::NoAck);
@@ -708,7 +706,7 @@ fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCa
 fn edca_holds_the_window(model: Installed<'_>) {
     // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
     let mut world = World::new(model, link(LinkProtection::Open));
-    world.plan = Some(times(world.single, 8));
+    world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
     world.answer(Air::NoAck);
@@ -744,7 +742,7 @@ fn times<R>(rate: R, transmissions: u8) -> RetryPlan<R> {
 
 fn plan_shrank(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    world.plan = Some(times(world.single, 3));
+    world.plan = times(world.single, 3);
     world.taken(0, BE);
     // Two transmissions of a plan of three: kept each time.
     for _ in 0..2 {
@@ -756,7 +754,7 @@ fn plan_shrank(model: Installed<'_>) {
     // The plan is one transmission now: the head has spent it. The
     // publication sends nothing and withdraws it, so it does not stand at
     // the head until its lifetime.
-    world.plan = Some(once(world.single));
+    world.plan = once(world.single);
     let (went, told) = world.publish_told();
     assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::RetryLimit]);
@@ -791,7 +789,7 @@ fn single_stages(model: Installed<'_>) {
         .port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .unwrap();
-    world.plan = Some(two_then_one(world.single, slow));
+    world.plan = two_then_one(world.single, slow);
     world.taken(0, BE);
     // Each publication is one transmission at the stage its transmissions
     // so far pick; an unanswered one keeps the frame at the head, its
@@ -863,23 +861,16 @@ fn aggregate_unreached(model: Installed<'_>) {
     assert!(frames.iter().all(|frame| retried(frame)));
 }
 
-fn single_without_plan(model: Installed<'_>) {
+fn single_expired(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = times(world.single, 3);
     world.taken(0, BE);
     world.publish();
     world.answer(Air::NoAck);
-    // The selection has no plan now: no limit is read, the frame stays.
-    world.plan = None;
     assert!(world.settle().lost.is_empty());
     assert_eq!(world.listed(), [0]);
-    // A publication without a plan sends nothing and keeps it.
-    let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
-    assert!(told.lost.is_empty());
-    assert_eq!(world.listed(), [0]);
-    // Its lifetime runs out while it waits: the publication finds it at
-    // the head and withdraws it expired, plan or none.
-    world.plan = Some(once(world.single));
+    // Its lifetime runs out while it waits for its next transmission: the
+    // publication finds it at the head and withdraws it expired.
     world.micros += 100_000;
     let (went, told) = world.publish_told();
     assert_eq!(went, Publishing::Dropped);
@@ -894,7 +885,7 @@ fn member_alone(model: Installed<'_>) {
         .port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .unwrap();
-    world.plan = Some(two_then_one(world.single, slow));
+    world.plan = two_then_one(world.single, slow);
     world.agree(BE, 64);
     for tag in 0..2 {
         world.taken(tag, BE);
@@ -1577,25 +1568,6 @@ fn no_aggregate_rate(model: Installed<'_>) {
     assert_eq!(world.listed().len(), 3);
 }
 
-/// Only a single's plan holds a list back: with none, frames that do not
-/// aggregate wait, and frames that do go.
-fn single_has_no_plan(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    let aggregate = world.aggregate.take();
-    world.plan = None;
-    world.agree(BE, 64);
-    for tag in 0..2 {
-        world.taken(tag, BE);
-    }
-    let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
-    assert!(told.lost.is_empty());
-    assert_eq!(world.listed(), [0, 1]);
-    world.aggregate = aggregate;
-    let (went, frames) = world.publish();
-    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
-}
-
 /// The time an A-MPDU of `frames` at MCS 0 takes with
 /// its BlockAck.
 fn air_of(frames: &[Vec<u8>]) -> u64 {
@@ -1954,16 +1926,14 @@ fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<P
             world.taken(tag, BE);
         }
         let single = world.port.rate(rate).unwrap();
-        world.plan = Some(
-            once(single)
-                .then(RetryStage {
-                    rate: single,
-                    transmissions: NonZeroU8::MIN,
-                    protection: Protection::None,
-                })
-                .ok()
-                .unwrap(),
-        );
+        world.plan = once(single)
+            .then(RetryStage {
+                rate: single,
+                transmissions: NonZeroU8::MIN,
+                protection: Protection::None,
+            })
+            .ok()
+            .unwrap();
         let (went, _) = world.publish();
         assert_eq!(
             went,
@@ -2003,16 +1973,14 @@ fn an_he_ppdu_names_its_links_color() {
                     world.agree(BE, 64);
                 }
                 let single = world.port.rate(rate).unwrap();
-                world.plan = Some(
-                    once(single)
-                        .then(RetryStage {
-                            rate: single,
-                            transmissions: NonZeroU8::MIN,
-                            protection: Protection::None,
-                        })
-                        .ok()
-                        .unwrap(),
-                );
+                world.plan = once(single)
+                    .then(RetryStage {
+                        rate: single,
+                        transmissions: NonZeroU8::MIN,
+                        protection: Protection::None,
+                    })
+                    .ok()
+                    .unwrap();
                 for tag in 0..frames {
                     world.taken(tag, BE);
                 }
