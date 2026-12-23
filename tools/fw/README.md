@@ -47,15 +47,15 @@ the runtime to the chip's `[placement]` contract (`placement.txt`).
 
 | Mode | Required checks | Reported checks |
 | --- | --- | --- |
-| `build` | Interrupt stacks (`Enforced::Only({Interrupts})`) | Frames, panic budgets, task stacks, bootstrap stack and placement |
+| `build` | Interrupt stacks, task stacks and the bootstrap's, the runtime's large copies (`Enforced::Only({Interrupts, Stack, Copies})`) | Frames, panic budgets and placement |
 | `run` | None (`Enforced::Reported`) | All requested checks |
 | `build --diagnostic` (only `hil/probes` packages) | None (`Enforced::Reported`, as already used by `run`) | All requested checks |
 | `flash` | Uses the existing bundle without rerunning checks | Uses its recorded results |
 
 An interrupt stack without a proven bound (`partial + ?`) or above its budget
 fails `build`, and so CI. A task stack without a proven bound and without the image's
-declared size (`stack`) fails the link; an image whose task stack its
-bound sizes retains its task/bootstrap stack gate. Frame and panic limits are
+declared size (`stack`) fails the link; a declared size smaller than the known
+part of the stack's need fails `build`, and what is not known is reported. Frame and panic limits are
 reports under every policy: `build` prints runtime/bootstrap frame excesses
 and panic counts by layer and hardware context, with their sites. Missing or
 malformed panic-budget declarations remain configuration errors. The goal

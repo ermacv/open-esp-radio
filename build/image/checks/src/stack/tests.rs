@@ -760,6 +760,12 @@ fn reserved_task(policy: &StackPolicy) -> Root<'_> {
     (&stack.root, StackBounds::runtime(0, Stack::Main), 512)
 }
 
+/// Hart 0's task stack as an image has it: no reserve.
+fn task(policy: &StackPolicy) -> Root<'_> {
+    let (root, bounds, _) = reserved_task(policy);
+    (root, bounds, 0)
+}
+
 /// The bootstrap stack with its own reserve.
 fn bootstrap(policy: &StackPolicy) -> Root<'_> {
     let stack = policy.bootstrap_stack.as_ref().unwrap();
@@ -936,6 +942,41 @@ fn a_bound_over_its_budget_fails() {
             .check()
             .is_err()
     );
+}
+
+#[test]
+fn a_declared_stack_holds_the_known_part_of_its_need_and_reports_the_rest() {
+    use crate::linker::stack::SizeSource;
+
+    let (reviews, policy) = policy_with(BASE, ASM_REVIEW);
+    let declared = |reviews: &CoveragePolicy, code: &[Code], bytes: u32| {
+        let mut audit = audit(reviews, &policy, &stack_image(code, bytes), task).unwrap();
+        audit.size_sources.insert(0, SizeSource::Declared);
+        audit
+    };
+    // `runtime_main` calls `indirect`, whose call is not resolved: 32 + ?.
+    let mut code = program(false);
+    code[0].words[2] = call(TEXT + 8, TEXT + 4 * (6 + 3));
+    let error = declared(&reviews, &code, 16)
+        .check()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("needs 32 + ? bytes"), "{error}");
+    assert!(error.contains("16-byte budget"), "{error}");
+    let warnings = declared(&reviews, &code, 32).check().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("32 + ? bytes"), "{warnings:?}");
+    // `runtime_main` calls `asm_entry`, whose frame nothing says: the known
+    // part is the caller's 16 bytes, and the function is named.
+    let (unreviewed, _) = policy_with(BASE, "");
+    code[0].words[2] = call(TEXT + 8, TEXT + 4 * (6 + 3 + 7));
+    let warnings = declared(&unreviewed, &code, 16).check().unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("asm_entry at"), "{warnings:?}");
+    // No stack declared: the same function refuses the image.
+    let mut proven = declared(&unreviewed, &code, 16);
+    proven.size_sources.insert(0, SizeSource::Bound);
+    assert!(proven.check().is_err());
 }
 
 #[test]

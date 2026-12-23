@@ -57,6 +57,12 @@ the path that reached it. The ROM's code is the `rom` row of the chip's
 address map (`[pma-chain]` of `chip.toml`, `Facts::rom_code`); a chip whose
 facts name a mask ROM (`[rom]`) without that row does not load.
 
+`cargo fw build` requires the stack check. A task stack whose size the image
+declares is held to the part of its need the analysis knows: a smaller size is
+refused with both figures and the path. The rest is reported, the unresolved
+sites and the linked functions without a frame record or its review; an image
+that declares no stack is refused for such a function.
+
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`
 (0 bytes). An unused stack fails the build when the image links a core starter
