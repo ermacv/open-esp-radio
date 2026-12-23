@@ -282,9 +282,12 @@ with it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read
   and written by its accessors and lies under no slice.
 
-The HAL also promises, of a task's line, that its disable stops the line's
-entries before it returns (`TaskLineControl`, `TaskController`): the place of a
-level's task rests on it.
+The HAL also promises, of a task's line, that after its disable the line is
+entered no more, but for an entry the controller took before the store reached
+it, which comes within a few instructions (`TaskLineControl`,
+`TaskController`). The place of a level's task rests on it: the owner empties
+the place of an ended task alone, and that late entry finds it ended, or empty,
+and touches nothing else.
 
 ### Entries: the interrupt table
 
