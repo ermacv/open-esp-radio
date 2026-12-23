@@ -185,6 +185,8 @@ pub enum Check {
     Interrupts,
     /// The panic sites each root reaches, by layer, against the image's reporting budget.
     Panics,
+    /// The runtime's copies of a constant size, against the policy's limit.
+    Copies,
 }
 
 /// Which requested checks must pass for the build to succeed.
@@ -212,6 +214,7 @@ impl Enforced {
                     INTERRUPTS => Check::Interrupts,
                     PLACEMENT => Check::Placement,
                     PANICS => Check::Panics,
+                    COPIES => Check::Copies,
                     _ => return false,
                 };
                 checks.contains(&check)
@@ -238,6 +241,9 @@ pub struct Gates {
     /// The panic sites of the stack and interrupt roots, by layer, compared
     /// with the image's reporting budget ([`panics`]).
     pub panics: bool,
+    /// The runtime's copies of a constant size, held to the policy's limit
+    /// ([`copies::held`]).
+    pub copies: bool,
     /// The caller's own audit of the runtime ELF.
     pub audit: Option<Audit>,
 }
@@ -252,6 +258,7 @@ impl Gates {
             placement: true,
             interrupts: Some(interrupts),
             panics: true,
+            copies: true,
             audit: None,
         }
     }
@@ -267,6 +274,7 @@ impl Gates {
                 .contains(&Check::Interrupts)
                 .then_some(Required::Product),
             panics: checks.contains(&Check::Panics),
+            copies: checks.contains(&Check::Copies),
             audit: None,
         }
     }
@@ -278,6 +286,7 @@ const FRAMES: &str = "frames";
 const INTERRUPTS: &str = "interrupts";
 const PLACEMENT: &str = "placement";
 const PANICS: &str = "panics";
+const COPIES: &str = "copies";
 const AUDIT: &str = "audit";
 
 /// The code sections of the mask ROM, from `profile`'s pinned `[rom]` ELF at
@@ -632,6 +641,7 @@ impl Gates {
                 (self.interrupts.is_some(), INTERRUPTS),
                 (self.placement, PLACEMENT),
                 (self.panics, PANICS),
+                (self.copies, COPIES),
                 (self.audit.is_some(), AUDIT),
             ]
             .into_iter()
@@ -813,11 +823,11 @@ impl Gates {
             if stack_runs {
                 threads.push(scope.spawn(|| context.timed("runtime: stack", stack_check)));
             }
-            if self.panics {
+            if self.panics || self.copies {
                 let roots = match (stack_runs && interrupts_run, &stack_roots, &interrupt_roots) {
                     (false, _, _) => Err(missing(
-                        "the panic check counts the roots of the stack and interrupts \
-                         checks, which do not both run"
+                        "the panic and copy checks read the roots of the stack and \
+                         interrupts checks, which do not both run"
                             .to_owned(),
                     )),
                     (true, Some(stack), Some(interrupts)) => {
@@ -833,7 +843,7 @@ impl Gates {
                 threads.push(scope.spawn(move || {
                     context.timed("runtime: copies", move |context, piece| {
                         // A report beside the panic sites, from the same analysis
-                        // and roots; it decides nothing.
+                        // and roots, and the check of the copies' size.
                         match copies::part(
                             context.image,
                             input.root,
@@ -848,27 +858,44 @@ impl Gates {
                                         piece.warnings.push(format!("runtime-futures.txt: {error}"))
                                     }
                                 }
+                                if self.copies {
+                                    let limit = context.policy.max_copy_bytes;
+                                    let result = match &reach {
+                                        Ok(_) => ran(copies::held(&copies, limit)),
+                                        Err(missing) => missing.clone(),
+                                    };
+                                    piece.results.push((COPIES.to_owned(), result));
+                                }
                                 piece.add(Part::Copies { copies });
                             }
                             Err(error) => {
-                                piece.warnings.push(format!("runtime-copies.txt: {error}"))
+                                let error = format!("runtime-copies.txt: {error}");
+                                if self.copies {
+                                    piece
+                                        .results
+                                        .push((COPIES.to_owned(), CheckResult::Failed(error)));
+                                } else {
+                                    piece.warnings.push(error);
+                                }
                             }
                         }
                         Ok(())
                     })
                 }));
-                threads.push(scope.spawn(move || {
-                    context.timed("runtime: panics", move |context, piece| {
-                        panics_of(
-                            context.image,
-                            input.panics,
-                            CheckedElf::Runtime,
-                            roots,
-                            piece,
-                        );
-                        Ok(())
-                    })
-                }));
+                if self.panics {
+                    threads.push(scope.spawn(move || {
+                        context.timed("runtime: panics", move |context, piece| {
+                            panics_of(
+                                context.image,
+                                input.panics,
+                                CheckedElf::Runtime,
+                                roots,
+                                piece,
+                            );
+                            Ok(())
+                        })
+                    }));
+                }
             }
             threads
                 .into_iter()
@@ -1227,9 +1254,10 @@ mod enforcement_tests {
             (Check::Interrupts, INTERRUPTS),
             (Check::Placement, PLACEMENT),
             (Check::Panics, PANICS),
+            (Check::Copies, COPIES),
         ] {
             let enforced = Enforced::Only([check].into());
-            for requested in [FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, AUDIT] {
+            for requested in [FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, AUDIT] {
                 assert_eq!(enforced.requires(requested), requested == name);
                 assert!(Enforced::All.requires(requested));
                 assert!(!Enforced::Reported.requires(requested));

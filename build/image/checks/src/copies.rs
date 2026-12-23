@@ -24,8 +24,8 @@
 //! variable ones, whose nearest loop or hot function lies at most
 //! [`NEAREST_CALLS`] calls above them are listed one by one. How often
 //! a site runs is not known statically: a mark says where it may repeat,
-//! never how often. The report decides nothing: it is not a check and fails
-//! no build.
+//! never how often. Of all this one thing is a check ([`held`]): no copy of a
+//! constant size above the policy's limit in a function a root reaches.
 //!
 //! The record's part ([`oer_build_image_report::copies::Copies`]) holds
 //! every site with its return address, its caller's code range and its
@@ -42,6 +42,46 @@ use oer_build_image_stack::{Analysis, Reason, Resolutions, TransferKind};
 
 use crate::Result;
 use crate::panics::Root;
+
+/// The check of `copies`: no site copies a constant size above `limit` in a
+/// function a root reaches. What is larger is a state moved, built in a frame
+/// and written to its place. A size the analysis does not know exactly, and a
+/// copy the source writes as a loop, are no such site.
+///
+/// # Errors
+///
+/// Each such site, largest first, with its size, its function, its source
+/// innermost first and the roots that reach it.
+pub fn held(copies: &recorded::Copies, limit: u32) -> Result<()> {
+    let mut above: Vec<(u32, &recorded::CopySite)> = copies
+        .sites
+        .iter()
+        .filter(|site| !site.roots.is_empty())
+        .filter_map(|site| Some((site.bytes.filter(|bytes| *bytes > limit)?, site)))
+        .collect();
+    if above.is_empty() {
+        return Ok(());
+    }
+    above.sort_by_key(|&(bytes, site)| (std::cmp::Reverse(bytes), site.site));
+    let sites: Vec<String> = above
+        .into_iter()
+        .map(|(bytes, site)| {
+            format!(
+                "  {bytes} bytes in {} at {:#010x}, reached from {}\n    {}",
+                site.caller.name,
+                site.site,
+                site.roots.join(", "),
+                site.source.join(" <- ")
+            )
+        })
+        .collect();
+    Err(format!(
+        "copies above {limit} bytes (`max_copy_bytes`): each is a state moved; build it where \
+         it stays and lend it from there:\n{}",
+        sites.join("\n")
+    )
+    .into())
+}
 
 /// Inline frames printed for each listed site.
 const FRAMES: usize = 4;
