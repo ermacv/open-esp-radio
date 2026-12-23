@@ -38,7 +38,7 @@ pub enum RecoveryStep {
     /// Its hub port's power cycled and, as soon as its USB returned, a reset
     /// into the ROM's download mode through its USB Serial/JTAG.
     DownloadEntry,
-    /// Its chip's recovery image (`boot-smoke`) flashed, and it answered.
+    /// An image that is known to run on its chip flashed, and it answered.
     Reflash,
 }
 

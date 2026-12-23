@@ -35,7 +35,6 @@ members = [
     "hil/probes/esp32s31-profile-shares",
     "hil/probes/esp32s31-case-c-sender",
     "hil/probes/esp32s31-rx-ring",
-    "hil/probes/esp32s31-peer-overdue",
     "hil/probes/esp32s31-timer-facts",
     "hil/probes/esp32s31-hart-extensions",
     "hil/probes/esp32s31-flash-reset",
@@ -67,8 +66,10 @@ members = [
     "hil/scenarios/hart-extensions",
     "hil/services/flash-reset",
     "hil/services/last-boot",
+    "hil/services/hart-1",
     "hil/scenarios/flash-reset",
     "hil/scenarios/last-boot",
+    "hil/scenarios/hart-1",
     "hil/agent",
     "hil/scenarios/radio-pair",
     "hil/scenarios/aes",
@@ -224,7 +225,7 @@ members = [
     "soc/espressif/esp32s31/platform/board",
     "soc/espressif/esp32s31/bootstrap",
     "soc/espressif/esp32s31/platform/layout",
-    "hil/probes/esp32s31-boot-smoke",
+    "hil/probes/esp32s31-hart-1",
 ]
 # Host builds and tests: every member but the chip-only firmware packages.
 default-members = [
@@ -256,8 +257,10 @@ default-members = [
     "hil/scenarios/hart-extensions",
     "hil/services/flash-reset",
     "hil/services/last-boot",
+    "hil/services/hart-1",
     "hil/scenarios/flash-reset",
     "hil/scenarios/last-boot",
+    "hil/scenarios/hart-1",
     "hil/agent",
     "hil/scenarios/radio-pair",
     "hil/scenarios/aes",

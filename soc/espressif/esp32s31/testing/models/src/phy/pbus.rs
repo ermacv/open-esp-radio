@@ -37,8 +37,8 @@ pub enum PbusScript {
     StuckFrom(usize),
     /// The command counted from 0 busy for `busy` from its publication,
     /// then idle; every other command idle at its first read. A command
-    /// written over it while its transaction bit stays set (its wait ran
-    /// out) is no new command: it finds the status as that one leaves it.
+    /// written over it while its transaction bit is set is no new command:
+    /// it finds the status as that one leaves it.
     BusyAfter { command: usize, busy: Duration },
 }
 
@@ -68,7 +68,7 @@ impl Published {
 /// - A write of the command word whose transaction bit rises (set where the
 ///   word as last written held it clear) publishes a force test; a write
 ///   that carries the bit along, set before and after (a mode's write, or a
-///   command written over one whose wait ran out), publishes none. Any
+///   command written over one still open), publishes none. Any
 ///   write of the word is the command the script's time counts from.
 /// - The status word's busy bit reads as the script says at the read's
 ///   time.
@@ -80,8 +80,8 @@ impl Published {
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test` at `0x2f824228`: the
 /// publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the clear of the
 /// transaction bit after each command, so that each command is the bit's
-/// rise; the rise as the start is the model's reading of that order, no
-/// stand run tells it from a level; `phy_pbus_rd` reads the BB group's
+/// rise), HW_S31_PBUS_STARTS_ON_THE_RISE_20261223 (a command over the set
+/// bit is not taken), ROM_REV0_PHY_PBUS (`phy_pbus_rd` reads the BB group's
 /// results from
 /// `READ_RESULT_0`), ROM_REV0_PHY_RX_DCO (each code forced at its point and
 /// measured under it).

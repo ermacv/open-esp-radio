@@ -135,7 +135,8 @@ fn the_iq_correction_enables_both_modes_of_both_directions() {
 }
 
 #[test]
-fn the_front_end_update_sets_two_bits_then_both_rate_bits_high() {
+fn the_front_end_update_sets_two_bits_both_rate_bits_and_the_dac_scale() {
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, its tail `phy_dac_scale_set(1)`.
     same(
         |hardware| {
             super::update_front_end(hardware);
@@ -151,6 +152,12 @@ fn the_front_end_update_sets_two_bits_then_both_rate_bits_high() {
             bb.fe.modify_adc_rate_and_front_end_control(|w| {
                 w.set_bit_0_opaque(Bit0Opaque::High)
                     .set_bit_1_opaque(Bit1Opaque::High);
+            });
+            bb.fe.modify_dac_scale_control(|w| {
+                w.set_bits_16_23_opaque(0xff);
+            });
+            bb.fe.modify_dac_scale_control(|w| {
+                w.set_bits_8_15_opaque(0xff);
             });
         },
     );

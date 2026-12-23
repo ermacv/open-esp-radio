@@ -18,9 +18,9 @@ record: the value the case left, four words, how it ended (returned, or
 trapped with `mcause`, `mepc` and `mtval`) and the interrupts it took.
 
 Hart 1 runs every case. It adopts its own interrupt context, binds the
-software line `FROM_CPU1` (its line 40, level 1) and serves the boot hart's
-request slot (`oer_portable_memory_hand_over::RequestSlot`) in a loop, without an
-executor and with `mstatus.MIE` clear. The boot hart's owner posts the
+software line `FROM_CPU1` (its line 40, level 1) and looks for the boot hart's
+questions (`oer_portable_memory_hand_over::exchange`) in a loop, without an
+executor and with `mstatus.MIE` clear. The boot hart's owner asks the
 case and waits for the record by its executor's timer, 1 ms at a time, up
 to 100 ms; a case hart 1 does not answer in that bound is refused as
 `Unanswered`, and so is a later one while hart 1 is held in it. An answer that

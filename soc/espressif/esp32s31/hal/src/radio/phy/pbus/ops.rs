@@ -70,7 +70,7 @@ pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: supe
     });
 }
 
-/// Clear the force-test transaction bit after one completed observation.
+/// Clear the force-test transaction bit once the command's wait has ended.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
 pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {

@@ -41,3 +41,13 @@ description = "SOURCE: s31-a rev v0.0 receiving, s31-b sending, esp32s31-rx-ring
 id = "HW_S31_TX_DC_SEARCH_STARTS_20261212"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev v0.0 as in HW_S31_TX_DC_DENSE_SCAN_20261212 at f82e27cc3 (branch measure/657-loud2), five registrations, the first after a verified power cycle, 2026-12-12: the vendor's scan starts both components of each of the six TX DC searches at 256 and ends at 257 to 259 and 253 to 255 in Wi-Fi's three rows, 252 to 260 and 247 to 256 in the Bluetooth step's three. So a registration's search starts at most 9 codes from its least. points.json SHA-256 1ebe2e7e200d0864e9bc7451ad7d2cf661687431ae1c5c6a982a7686a9458ac7."
+
+[[sources]]
+id = "HW_S31_PBUS_STARTS_ON_THE_RISE_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, branch measure/743-two-phy-faults at ec4218b02, an image built from that commit, RF open after a run of Wi-Fi, PBUS in its debug mode, the point of selector BB on the first path, its result read as phy_pbus_rd reads it. Three pairs of values (0x055 and 0x1aa, 0x0f0 and 0x10f, 0x001 and 0x0fe). The control: after a force test closed as the ROM closes it the result is its value, 6 of 6. A command written over a clear transaction bit and left open: the result is its value, 3 of 3. Another value written over the set bit: the result is still the first value 20 us later, and still after the bit is cleared alone, 3 of 3; the same command after that clear is taken, 3 of 3. So PBUS takes a command on the rise of its transaction bit, not on its level and not on a write. The busy bit read 0 in each of the first 32 reads after every one of the six writes: the test ends before the first read. Not told by it: what a command withdrawn while busy leaves, since none was seen busy. evidence/743/phy-ec4218b02: results SHA-256 078d2be179df0321f44497976f77f22d55cae2a01523de9f9f580144242cd565."
+
+[[sources]]
+id = "HW_S31_DAC_SCALE_ABOUT_THE_FRONT_END_UPDATE_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: the same run and image, FE+0xc04 (DAC_SCALE_CONTROL) read before and after phy_fe_reg_update with its phy_dac_scale_set(1). At the registration after a reset by the harness: 0x00000000 before, 0x00ffff00 after. At each of the first seven wakes after it, RF closed between: 0x00ffff00 before and after. The run made 49 wakes, of which the words of seven were kept. evidence/743/phy-ec4218b02: results SHA-256 078d2be179df0321f44497976f77f22d55cae2a01523de9f9f580144242cd565."

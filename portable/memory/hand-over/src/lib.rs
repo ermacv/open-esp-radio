@@ -16,8 +16,6 @@
 //!   up by a latch; neither end refuses, by the brand of a [`Grant`].
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`exchange`]: a question and its answer over two such places.
-//! - [`RequestSlot`]: one request at a time from a client to a server and its
-//!   answer back, in one place the server works in.
 //! - [`PriorityWaker`]: the notify of a consumer that may preempt the one that
 //!   tells it.
 
@@ -30,7 +28,6 @@ pub mod one_context;
 mod priority;
 mod question;
 mod queue;
-mod request_slot;
 mod waking;
 mod word;
 
@@ -46,7 +43,6 @@ pub use queue::{
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Tickets, Whole,
     generation,
 };
-pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
 pub use waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,
     WakingSpscSender,

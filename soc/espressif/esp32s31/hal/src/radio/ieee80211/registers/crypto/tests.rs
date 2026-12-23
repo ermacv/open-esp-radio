@@ -291,6 +291,25 @@ fn clearing_an_entry_invalidates_it_and_zeroes_its_ten_words() {
     );
 }
 
+#[test]
+fn an_erased_table_holds_no_word_of_any_entry_and_nothing_else_is_written() {
+    // Every bit a field names: an entry's control word keeps the two others.
+    let mut words = HostWords::filled(0xcfff_ffff);
+    let before = words.clone();
+    words.owners().registers.erase_mac_key_table();
+    let expected: std::vec::Vec<_> = (0..entry_peer_low::COUNT)
+        .flat_map(entry_words)
+        .map(|offset| ("wifi_mac_key_table", offset))
+        .collect();
+    assert_eq!(changed(&before, &words), expected);
+    assert!(
+        before
+            .changes(&words)
+            .iter()
+            .all(|(_, _, after)| *after == 0)
+    );
+}
+
 /// A key's installation writes the SPP decision it is given, as the vendor
 /// passes the association's: nothing is read back from the interface.
 #[test]

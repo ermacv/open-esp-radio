@@ -1259,12 +1259,12 @@ fn a_function_that_runs_for_good_is_no_site_and_one_that_ends_is() {
 fn metadata_requires_an_admitted_owner_and_fault_class() {
     for metadata in [
         "{ owner = 'protocols/wire', classes = ['rust-panic'] }",
-        "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = [] }",
-        "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['impossible-because-named-fault'] }",
-        "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['hardware-impossible'] }",
-        "{ owner = 'hil/probes/esp32s31-peer-overdue', classes = ['rust-panic'] }",
+        "{ owner = 'hil/probes/esp32s31-hart-1', classes = [] }",
+        "{ owner = 'hil/probes/esp32s31-hart-1', classes = ['impossible-because-named-fault'] }",
+        "{ owner = 'hil/probes/esp32s31-hart-1', classes = ['hardware-impossible'] }",
+        "{ owner = 'hil/probes/esp32s31-flash-reset', classes = ['rust-panic'] }",
     ] {
-        assert!(registry(&format!("version = 1\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {metadata}\n")).is_err());
+        assert!(registry(&format!("version = 1\n[sites]\n'hil/probes/esp32s31-hart-1/src/main.rs:crate::run:panic-macro:panic:1' = {metadata}\n")).is_err());
     }
 }
 
@@ -1274,7 +1274,7 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
 fn a_site_says_its_step_and_why_it_stays() {
     let read = |tables: &str, classes: &str, says: &str| {
         registry(&format!(
-            "version = 1\n{tables}\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {{ owner = 'hil/probes/esp32s31-boot-smoke', classes = [{classes}]{says} }}\n"
+            "version = 1\n{tables}\n[sites]\n'hil/probes/esp32s31-hart-1/src/main.rs:crate::run:panic-macro:panic:1' = {{ owner = 'hil/probes/esp32s31-hart-1', classes = [{classes}]{says} }}\n"
         ))
         .map(|_| ())
     };
@@ -1425,7 +1425,7 @@ fn aliases_macro_expansions_and_new_retained_variants_are_inventoried() {
 
 #[test]
 fn nonterminal_reviews_cannot_hide_panic_sites_or_survive_removed_calls() {
-    let id = "hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:reset-method:reset:1";
+    let id = "hil/probes/esp32s31-hart-1/src/main.rs:crate::run:reset-method:reset:1";
     let recorded = registry(&format!(
         "version = 1\n[sites]\n[nonterminal]\n'{id}' = 'parser clears its frame and returns'\n"
     ))
@@ -1434,14 +1434,14 @@ fn nonterminal_reviews_cannot_hide_panic_sites_or_survive_removed_calls() {
         differences(&ScannedSites::new(), &recorded),
         [format!("stale: {id}")]
     );
-    assert!(registry("version = 1\n[sites]\n[nonterminal]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = 'hide panic'\n").is_err());
+    assert!(registry("version = 1\n[sites]\n[nonterminal]\n'hil/probes/esp32s31-hart-1/src/main.rs:crate::run:panic-macro:panic:1' = 'hide panic'\n").is_err());
 }
 
 #[test]
 fn duplicate_registry_keys_and_overlapping_nonterminal_reviews_are_rejected() {
-    let id = "hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:reset-method:reset:1";
+    let id = "hil/probes/esp32s31-hart-1/src/main.rs:crate::run:reset-method:reset:1";
     let entry = format!(
-        "'{id}' = {{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['requested-reset'] }}\n"
+        "'{id}' = {{ owner = 'hil/probes/esp32s31-hart-1', classes = ['requested-reset'] }}\n"
     );
     assert!(registry(&format!("version = 1\n[sites]\n{entry}{entry}")).is_err());
     assert!(

@@ -44,8 +44,6 @@ impl Wakes for TestBinding {
     fn refuse_crossed_level_wake(current: usize) {
         crate::level::tests::refuse_crossed(current);
     }
-    // A host test runs one hart: every wake is on its executor's.
-    fn admit_wake(_: SoftwareInterrupt) {}
     fn pend_task(executor: SoftwareInterrupt) {
         pend(executor as u8);
     }

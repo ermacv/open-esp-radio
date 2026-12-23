@@ -20,10 +20,10 @@
 //!   handler, whose table entry names the type `Round<Tasks>`, at that interrupt's level.
 //!   Signal declarations check
 //!   their direction against the entries' levels and harts when the image compiles.
-//! - [`peer`]: a request from a task on one hart to a task on another over
-//!   one in-place request slot, both directions notified by raising the
-//!   other executor's signal (`FromPeerHart`); wakers never cross harts.
-//!   [`peer::liveness`] supervises a peer hart with a periodic such request.
+//! - A wake of a task works from any hart: it marks the task and raises its
+//!   executor's software interrupt, the one way from hart to hart. So a task asks
+//!   one on another hart as one on its own, through a hand-over of
+//!   `oer-portable-memory-hand-over`.
 //! - The time driver (`init`, `bind`, and `grant` for an executor on
 //!   another hart than the writer's) gives each executor its own timer
 //!   queue and SYSTIMER comparator, whose alarm (`alarm_interrupt::<B, N, _>`) only
@@ -65,8 +65,6 @@ pub use fault::Fault;
 pub use given::Given;
 #[cfg(feature = "chip")]
 mod hart_binding;
-#[cfg(any(feature = "chip", test))]
-pub mod peer;
 #[cfg(any(feature = "chip", test))]
 mod software_line;
 #[cfg(feature = "chip")]

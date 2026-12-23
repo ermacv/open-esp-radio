@@ -58,6 +58,10 @@ id = "ROM_REV0_PHY_OPEN_FE_BB_CLK"
 description = "_oracles/esp32s31_rev0_rom.elf phy_open_fe_bb_clk at 0x2f823ec0, complete 0x38-byte body"
 
 [[sources]]
+id = "ROM_REV0_PHY_FE_REG_UPDATE"
+description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_fe_reg_update at 0x2f8288a8 size 0x36: the three updates of libphy's function of that name, then a tail jump to phy_dac_scale_set(1). ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7 components/esp_rom/esp32s31/ld/esp32s31.rom.phy.ld assigns the name to the ROM's jump-table slot 0x2f8015a8, so the vendor's firmware runs this function in phy_rf_init and phy_wakeup_init and never the library's."
+
+[[sources]]
 id = "ROM_REV0_PHY_FE_REG_INIT"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_fe_reg_init at 0x2f827740 size 0xf6"
 

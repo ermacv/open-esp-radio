@@ -820,11 +820,11 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."BASEBAND_WATCHDOG_STATUS"]
-sources = ["ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW11_S31_BB_20261027", "BX12_S31_BB_WATCHDOG_API_LANES_20261027"]
+sources = ["HW_S31_BASEBAND_WATCHDOG_TRACE_20261223", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW11_S31_BB_20261027", "BX12_S31_BB_WATCHDOG_API_LANES_20261027"]
 completeness = "unknown"
 
 [review.entity."BASEBAND_WATCHDOG_STATUS.STATUS"]
-sources = ["ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "BX12_S31_BB_WATCHDOG_API_LANES_20261027"]
+sources = ["HW_S31_BASEBAND_WATCHDOG_TRACE_20261223", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "BX12_S31_BB_WATCHDOG_API_LANES_20261027"]
 
 [review.entity."WORD_0C14_OPAQUE"]
 sources = ["ROM_REV0_PHY_CFO_SPUR_CONTROLS"]
@@ -901,9 +901,14 @@ sources = ["ROM_REV0_BB_WATCHDOG_LANES_20261026", "ROM_REV0_PHY_REGISTER_INITIAL
 accuracy = "unknown"
 completeness = "unknown"
 
-[review.entity."BASEBAND_WATCHDOG_ENABLE.BITS_0_28_OPAQUE"]
-sources = ["S31_MMIO_USE_20107C40", "S31_MMIO_DECLARED_20107C40"]
-accuracy = "exact"
+[review.entity."BASEBAND_WATCHDOG_ENABLE.WATCHDOG_TIMED_OUT"]
+sources = ["HW_S31_BASEBAND_WATCHDOG_TRACE_20261223", "S31_MMIO_USE_20107C40", "S31_MMIO_DECLARED_20107C40"]
+accuracy = "approximate"
+completeness = "partial"
+
+[review.entity."BASEBAND_WATCHDOG_ENABLE.WATCHDOG_TIMEOUT_STATE"]
+sources = ["HW_S31_BASEBAND_WATCHDOG_TRACE_20261223", "S31_MMIO_USE_20107C40", "S31_MMIO_DECLARED_20107C40"]
+accuracy = "approximate"
 completeness = "partial"
 
 [review.entity."NOISE_FLOOR_ENABLE_0"]
@@ -2326,13 +2331,13 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "BASEBAND_WATCHDOG_STATUS"
 offset = 0xc08
-description = "Unrestricted full-word value returned by phy_bb_wdt_get_status. Individual cause bits and the relation to source123, BB+4c and MAC watchdog11 are unestablished. SOURCE: BX12_S31_BB_WATCHDOG_API_LANES_20261027."
+description = "Unrestricted full-word value returned by phy_bb_wdt_get_status. A live word, no latch: while the radio runs it is another at nearly every microsecond, so it does not tell whether the watchdog fired. Individual bits and the relation to source123, BB+4c and MAC watchdog11 are unestablished. SOURCE: BX12_S31_BB_WATCHDOG_API_LANES_20261027, HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
 
 [[registers.fields]]
 name = "STATUS"
 bits = "31:0"
 class = "read-only"
-description = "Unrestricted full-word value returned by phy_bb_wdt_get_status. Individual cause bits and the relation to source123, BB+4c and MAC watchdog11 are unestablished. SOURCE: BX12_S31_BB_WATCHDOG_API_LANES_20261027."
+description = "Unrestricted full-word value returned by phy_bb_wdt_get_status. A live word, no latch: while the radio runs it is another at nearly every microsecond, so it does not tell whether the watchdog fired. Individual bits and the relation to source123, BB+4c and MAC watchdog11 are unestablished. SOURCE: BX12_S31_BB_WATCHDOG_API_LANES_20261027, HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
 
 [[registers]]
 name = "WORD_0C14_OPAQUE"
@@ -2415,14 +2420,14 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "BASEBAND_WATCHDOG_ENABLE"
 offset = 0xc40
-description = "BB watchdog reset-enable (31), interrupt-enable (30), and timeout-clear request (29). Hardware resets BB on timeout when reset-enable is set; reset extent is not measured. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026."
+description = "BB watchdog reset-enable (31), interrupt-enable (30), timeout-clear request (29), and the trace a timeout leaves (28:0). Hardware resets BB on timeout when reset-enable is set; reset extent is not measured. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026."
 
 [[registers.fields]]
 name = "WATCHDOG_TIMEOUT_CLEAR_REQUEST"
 bits = "29"
 class = "plain"
 values = [{ name = "IDLE", value = 0x0, description = "No clear of the watchdog timeout is requested." }, { name = "REQUESTED", value = 0x1, description = "Request clearing the watchdog timeout." }]
-description = "Request clearing the watchdog timeout. In the cited quiet stand mode a set reads back zero; self-clear versus read-zero and clearing a positively pending timeout remain unresolved. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026, HW11_S31_BB_20261027."
+description = "Request clearing the watchdog timeout. A set reads back zero; self-clear versus read-zero remains unresolved. It takes back WATCHDOG_TIMED_OUT and leaves WATCHDOG_TIMEOUT_STATE. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026, HW11_S31_BB_20261027, HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
 
 [[registers.fields]]
 name = "WATCHDOG_INTERRUPT_ENABLE"
@@ -2439,10 +2444,16 @@ values = [{ name = "DISABLED", value = 0x0, description = "A watchdog timeout do
 description = "Enable hardware BB reset on watchdog timeout; this is not a counter run gate. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026."
 
 [[registers.fields]]
-name = "BITS_0_28_OPAQUE"
-bits = "28:0"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+name = "WATCHDOG_TIMED_OUT"
+bits = "28"
+class = "read-only"
+description = "Project-assigned name. Rises at a timeout with the reset off; the clear request takes it back. With the reset on the watchdog's own reset clears it, so a later read does not tell whether one happened. SOURCE: HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
+
+[[registers.fields]]
+name = "WATCHDOG_TIMEOUT_STATE"
+bits = "27:0"
+class = "read-only"
+description = "Project-assigned name. Written by the hardware at a timeout: a snapshot shaped as BASEBAND_WATCHDOG_STATUS is at that time, its bits' meaning unknown. The clear request leaves it; the watchdog's own reset clears it. SOURCE: HW_S31_BASEBAND_WATCHDOG_TRACE_20261223."
 
 [[registers]]
 name = "NOISE_FLOOR_ENABLE_0"

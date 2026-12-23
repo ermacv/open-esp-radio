@@ -230,6 +230,11 @@ powered. The brownout's threshold field is the detector's IP block's
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
 
+`boot::RadioPower` holds the PMU's radio words and switches the RF circuits off
+at every start (`PMU.RF_PWC`): the software reset keeps the word, and a program
+that leaves the radio off would run with all sixteen circuits powered. The
+vendor's start makes no such store.
+
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements
 `drivers::{cores,access_control,entropy}` ports. The family SoC-init driver
 keeps containment → APM filters → TRNG and its single initial deadline check.

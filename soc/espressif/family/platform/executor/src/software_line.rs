@@ -10,12 +10,13 @@
 //! fence, and the line's owner does both: a raise is `fence w, o`, then the
 //! store ([`SoftwareLine::raise`]); a lower is the store, then `fence o, rw`
 //! ([`SoftwareLine::lower`]), after which the handler takes the facts
-//! ([`serve`]). Across harts the order is conditional on two hardware
-//! preconditions the repository does not establish: the core honors the I/O
-//! bits of FENCE and both harts' writes of one `HP_CPU_INT_FROM_CPU_n` word
-//! are serialized (H1), and a level last written 1 eventually pends on the
-//! receiving hart (H2). On one hart the line already orders behind program
-//! order.
+//! ([`serve`]). Across harts the order rests on two facts of the hardware:
+//! the core honors the I/O bits of FENCE and both harts' writes of one
+//! `HP_CPU_INT_FROM_CPU_n` word are serialized (H1), and a level last written
+//! 1 eventually pends on the receiving hart (H2). No text of the vendor's
+//! states them; a million wakes each way at once lost none
+//! (SOURCE: HW_S31_FROM_CPU_ACROSS_HARTS_20261223). On one hart the line
+//! already orders behind program order.
 
 /// One software interrupt line, shared by every context that raises it: the
 /// platform port's contract.

@@ -26,8 +26,11 @@ use oer_portable_memory_waker::AtomicWaker;
 /// - Told by a task the end may interrupt: never that cell
 ///   ([why](oer_portable_memory_waker)), but a [`PriorityWaker`](crate::PriorityWaker)
 ///   or a notify that stores no waker.
-/// - Told from another hart or by an interrupt's handler: a notify that stores no
-///   waker. No waker crosses harts, and a handler calls none.
+/// - Told by a task of another hart: an [`AtomicWaker`] too. Neither interrupts the
+///   other, and a waker reaches its task from any hart. The cell may then be found in
+///   the middle of the other hart's wake: the end asks again until that is over.
+/// - Told by an interrupt's handler: a notify that stores no waker, since a handler
+///   calls none.
 ///
 /// The composition names the notifies' types, so every call is direct.
 pub trait QueueNotify {
@@ -103,15 +106,14 @@ type Endpoints<'a, T, const DEPTH: usize, C, P, W> = (
 
 impl<T, const DEPTH: usize> WakingSpscQueue<T, DEPTH> {
     pub const fn new() -> Self {
-        Self::across_harts(AtomicWaker::new(), AtomicWaker::new())
+        Self::with_notifies(AtomicWaker::new(), AtomicWaker::new())
     }
 }
 
 impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscQueue<T, DEPTH, C, P> {
     /// A queue whose ends wake through `consumer` when a value is
-    /// published and through `producer` when a cell is freed: for ends on
-    /// different harts, each the waiting end's executor signal.
-    pub const fn across_harts(consumer: C, producer: P) -> Self {
+    /// published and through `producer` when a cell is freed.
+    pub const fn with_notifies(consumer: C, producer: P) -> Self {
         Self::of(consumer, producer)
     }
 }

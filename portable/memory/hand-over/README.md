@@ -49,16 +49,18 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 
 - `WakingSpscQueue`: the queue with a notify for each end (`QueueNotify`): a waker's
   cell, the default; a waker's cell for a wake from below (`PriorityWaker`); a level's
-  pend or an executor's signal. A freed cell tells the sender only while it waits.
+  pend. A freed cell tells the sender only while it waits.
 - `exchange::Exchange`: a question and its answer, two queues of depth one. Each end is
   spent while a question is in work, so nothing waits for room and nothing is refused.
+  An asker with a deadline waits for the answer's arrival beside its own timer
+  (`Asked::arrived`): when the deadline comes first the question is still in work, and
+  what then is its program's to say.
+
+Ends on two harts wake as ends on one do: a waker reaches its task from any hart. The
+place then lies in SRAM, as every static that two harts write does.
 
 ## Beside the forms
 
-- `RequestSlot`: one request at a time from a client to a server and its answer back,
-  in one place. The server works on the request where it lies, under a borrow that ends
-  before the answer is published; the slot stores no waker. An end let go keeps its
-  seat; both idle ends give it back.
 - `PriorityWaker`: the notify of a consumer that may preempt the one that tells it.
   Which notify an end takes says `QueueNotify`.
 
@@ -76,12 +78,11 @@ each have a data cache brings its own layout with that fact.
 
 ## `unsafe`
 
-The queue and the request slot are this crate's `unsafe` homes. The queue's slots are `UnsafeCell`s
+The queue is this crate's `unsafe` home. Its slots are `UnsafeCell`s
 entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
 circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). The request slot's one place is entered by the side its state names, and it
-is `Sync` for `T: Send`. The latch, the question, the circulation and the priority
+`DEPTH`). The latch, the question, the circulation and the priority
 waker forbid `unsafe`
 (`#![forbid(unsafe_code)]` in their modules).

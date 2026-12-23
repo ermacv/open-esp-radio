@@ -125,9 +125,9 @@ mod tests {
     }
 
     #[test]
-    fn the_boot_smoke_image_declares_hart_1() {
+    fn the_hart_1_probe_declares_hart_1() {
         let manifest: toml::Value = toml::from_str(include_str!(
-            "../../../../hil/probes/esp32s31-boot-smoke/Cargo.toml"
+            "../../../../hil/probes/esp32s31-hart-1/Cargo.toml"
         ))
         .unwrap();
         let package = &manifest["package"];
@@ -137,7 +137,7 @@ mod tests {
         }]});
         let profile = Profile::tracked("esp32s31").unwrap();
         assert_eq!(
-            of_metadata(&metadata, "oer-hil-probes-esp32s31-boot-smoke", &profile).unwrap(),
+            of_metadata(&metadata, "oer-hil-probes-esp32s31-hart-1", &profile).unwrap(),
             [0, 1]
         );
     }
