@@ -56,6 +56,22 @@ fn registering_leaves_pending_facts_to_the_service_and_clears_delivered_ones() {
 }
 
 #[test]
+fn a_task_is_woken_once_until_it_polls_again() {
+    let (signal, list, token) = storage();
+    let mut woken = Vec::new();
+    assert_eq!(signal.poll_take(4, list, &token), Poll::Pending);
+    for facts in [0b01, 0b10] {
+        signal.raise(facts);
+        list.service(&token, |task| woken.push(task));
+    }
+    assert_eq!(woken, [4], "the second raise finds it woken already");
+    assert_eq!(signal.poll_take(4, list, &token), Poll::Ready(Ok(0b11)));
+    signal.raise(0b1);
+    list.service(&token, |task| woken.push(task));
+    assert_eq!(woken, [4, 4], "it polled since");
+}
+
+#[test]
 fn borrowed_list_refuses_registration_without_publishing_a_partial_link() {
     let (signal, list, token) = storage();
     signal.raise(0b10);
