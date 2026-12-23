@@ -7,7 +7,7 @@ use std::path::Path;
 pub use oer_build_image_build::images::{CHIP, bundle, package};
 use oer_build_image_build::{Enforced, Result, images};
 use oer_build_image_bundle::ImageBundle;
-use oer_tools_os_durable::{FileSystem, Host};
+use oer_os_files::{FileSystem, Host};
 
 /// The features a build asks of the image package, in Cargo's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -23,7 +23,7 @@ pub struct Choice {
 
 /// Build `image` into its bundle.
 pub fn build(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     enforced: Enforced,
@@ -31,7 +31,7 @@ pub fn build(
     choice: &Choice,
 ) -> Result<ImageBundle> {
     // The tree and the bundle are the host's.
-    let profile = oer_build_image_build::profile(&oer_tools_os_durable::Host, root, CHIP)?;
+    let profile = oer_build_image_build::profile(&oer_os_files::Host, root, CHIP)?;
     let oer_build_image_build::Built { bundle, report } = oer_build_image_build::build(
         parent,
         &specification(&Host, root, &profile, image, enforced, binary, choice)?,
@@ -100,7 +100,7 @@ mod tests {
     use super::*;
     use oer_build_image_build::images::output;
     use oer_build_image_bundle::Purpose;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";

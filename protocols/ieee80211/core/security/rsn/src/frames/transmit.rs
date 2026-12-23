@@ -6,7 +6,7 @@ use super::{
     RsnKeyConfirmationKey,
 };
 use crate::{AkmKeys, authenticator::RsnApSuite};
-use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{

@@ -16,11 +16,11 @@ execute its typed transmit and key-install requests.
 | `bip`, `management_ccmp` | BIP replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
-| `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_engine::random::RandomSource` |
+| `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_contracts_engine::random::RandomSource` |
 | `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), and their owned copies; an AES-CMAC MIC runs on the caller's engine |
 | `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and owned security elements; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
 | `state` | The transition errors of both four-way handshakes |
-| `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
+| `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
 | `authenticator` | The access point's four-way handshake with one client: PTK derivation from the PMK lent to the step, Message 2 and 4 MIC verification, the binding of the station's security IEs, and Message 1 and 3 built over the caller's engine with the key data the access point supplies |
 | `pmksa` | The PMKSA cache of both roles: per peer and, for a station, per SSID |
 | `sa_query` | The SA Query procedure of both roles, its numbers its owner's: a station asks its access point after an open disconnect, an access point its client after an association request |
@@ -29,7 +29,7 @@ execute its typed transmit and key-install requests.
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
 the software AES-128 engine is `oer-portable-crypto-software-aes`'s, and the CCM,
-AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-engine`'s. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
+AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-modes`'. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
 and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
 call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
@@ -41,7 +41,7 @@ are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bou
 stations, a sum by how far each is. The access point's role composes it.
 
 - **It computes nothing on the curve.** It asks a curve engine for one
-  operation at a time (`oer_portable_crypto_engine::curve`) and takes the completion
+  operation at a time (`oer_portable_crypto_contracts_engine::curve`) and takes the completion
   as an input. How long an operation takes on a chip is **not measured**, in
   hardware or in software; the form does not depend on it.
 - **The sequence is the method's, not the password's.** Hash to element: a

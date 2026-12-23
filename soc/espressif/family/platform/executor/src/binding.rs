@@ -9,8 +9,8 @@
 use core::task::RawWakerVTable;
 
 use oer_portable_memory_placement::OnceValue;
-use oer_soc_espressif_family_platform_interrupt_table::HandlerCell;
-use oer_soc_espressif_family_platform_port::{ExecutorPlatform, Platform};
+use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
+use oer_soc_espressif_family_interrupt_table::HandlerCell;
 
 use crate::static_ref::StaticRef;
 use static_cell::StaticCell;
@@ -30,7 +30,7 @@ pub trait Binding: Sized + 'static {
     fn waker_vtable() -> &'static RawWakerVTable;
     /// The pend of a level task's line on hart 0, as the chip's controller
     /// gives it.
-    type LevelPend: oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<0>;
+    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
 }
 
 /// The blocks the executor owns, published once each: the counter latch

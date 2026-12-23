@@ -3,6 +3,7 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
+use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -15,7 +16,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadines
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
 use crate::{
@@ -175,8 +175,8 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
 
 #[test]
 fn the_dcode_s_order_is_the_vendor_s() {
+    use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    use oer_tools_test_journal::compare_runs_by;
     fn marked(
         log: &mut JournalLog<Devices, Mark>,
         body: impl FnOnce(&Marking<'_, Devices>, &mut MarkedHardware<'_, '_>),

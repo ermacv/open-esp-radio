@@ -1,7 +1,7 @@
 use super::NegotiatedPhy;
 use crate::seq;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_wire::{
     scan::ScanRecord,
     security::{AssociationAkm, Spp},

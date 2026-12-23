@@ -4,7 +4,7 @@ extern crate std;
 
 use std::vec::Vec;
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;

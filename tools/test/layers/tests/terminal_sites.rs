@@ -25,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{Attribute, ReturnType, Type, spanned::Spanned, visit::Visit};
 
@@ -670,14 +670,22 @@ fn image_file(path: &str) -> bool {
         || (path.starts_with("soc/")
             && !path.starts_with("soc/espressif/family/")
             && path.ends_with("/bootstrap"))
-        || path.starts_with("soc/espressif/esp32s31/platform/bootstrap/")
+        || path.starts_with("soc/espressif/esp32s31/bootstrap/")
 }
 
 /// The terminal sites of the tree `fs` holds below `root`.
 fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
     let root = fs.canonicalize(root).expect("source root");
     let mut files = Vec::new();
-    for directory in ["soc", "examples", "hil", "oer", "portable", "protocols"] {
+    for directory in [
+        "portable",
+        "ip",
+        "protocols",
+        "soc",
+        "oer",
+        "examples",
+        "hil",
+    ] {
         sources(fs, &root.join(directory), &mut files);
     }
     let packages: BTreeSet<_> = files
@@ -838,7 +846,7 @@ fn admitted_owner(id: &str) -> Option<&str> {
     let (home, _) = file.split_once("/src/")?;
     if [
         "soc/espressif/esp32s31/hal",
-        "soc/espressif/esp32s31/platform/runtime",
+        "soc/espressif/esp32s31/composition",
         "soc/espressif/family/platform/runtime",
         "soc/espressif/family/platform/bootstrap",
         "soc/espressif/family/platform/executor",
@@ -917,7 +925,15 @@ fn proof_differences(cited: &BTreeSet<String>, proofs: &BTreeSet<String>) -> Vec
 fn every_hardware_proof_is_cited_at_its_site_and_every_citation_has_a_proof() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut files = Vec::new();
-    for directory in ["soc", "hil", "oer", "portable", "protocols"] {
+    for directory in [
+        "portable",
+        "ip",
+        "protocols",
+        "soc",
+        "oer",
+        "examples",
+        "hil",
+    ] {
         sources(&Host, &root.join(directory), &mut files);
     }
     let cited = files

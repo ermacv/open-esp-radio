@@ -2,7 +2,7 @@
 
 `oer-protocols-ieee80211-core-installation`: one sans-IO machine a port,
 which decides every transition of the port's installation for every role,
-over the radio's life of the [port contract](../../contracts/port/README.md):
+over the radio's life of the [port contract](../../contracts/lower-mac/README.md):
 start, retune, halt and release, through the port's start, retune and stop,
 the data plane's stop, the controller's tokens, the network's stop, the
 units' return, the retirement and the release. It forbids unsafe code, has

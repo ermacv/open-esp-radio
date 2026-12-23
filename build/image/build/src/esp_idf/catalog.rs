@@ -22,7 +22,7 @@ use serde::Deserialize;
 use crate::Result;
 use oer_build_image_bundle::Content;
 use oer_build_image_esp_idf as idf;
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 /// Manifest file of a catalog entry.
 const MANIFEST: &str = "firmware.toml";
@@ -142,8 +142,8 @@ pub fn entry<'a>(entries: &'a [Entry], image: &str) -> Result<&'a Entry> {
 
 /// Build the catalog entry `image` of the tree at `root` against its pinned
 /// ESP-IDF.
-pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> Result<idf::Build> {
-    let entries = entries(&oer_tools_os_durable::Host, root)?;
+pub fn build(parent: oer_os_process::Parent, root: &Path, image: &str) -> Result<idf::Build> {
+    let entries = entries(&oer_os_files::Host, root)?;
     let entry = entry(&entries, image)?;
     idf::build(parent, root, &entry.pins, &[entry.project(root)])?
         .pop()
@@ -335,11 +335,11 @@ fn only_boot_files(fs: &dyn FileSystem, build: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     #[test]
     fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {
-        use oer_tools_os_durable::{Errno, Fault, Operation};
+        use oer_os_files::{Errno, Fault, Operation};
         let fs = Memory::new();
         let peers = Path::new("/r/lab/peers");
         for name in ["a", "b"] {
@@ -571,7 +571,7 @@ mod tests {
         assert!(error.contains("past the module's"), "{error}");
         // Without its second stage, a chip has no bundle.
         fs.put(&file, text.as_bytes()).unwrap();
-        fs.remove_file(&root.join(oer_build_boot_chain::second_stage::file("esp32c5")))
+        fs.remove_file(&root.join(oer_build_chip_boot_chain::second_stage::file("esp32c5")))
             .unwrap();
         assert!(Chip::of(&fs, root, "esp32c5").is_err());
     }

@@ -59,7 +59,7 @@ pub(super) fn bluetooth_tx_gain_init<T, R>(
     depth: ForceTxRxDepth,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
     // The byte the registration's analog I2C configuration wrote into the
@@ -140,7 +140,7 @@ pub(super) fn publish_gain<K, R>(
     image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
     depth: ForceTxRxDepth,
 ) where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let Ok(()) = crate::scope::within(
@@ -197,7 +197,7 @@ impl<'a, K: ?Sized, R> BluetoothTxPowerLevel<'a, K, R> {
 
 impl<K, R> BluetoothTxPowerLevel<'_, K, R>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     /// One operation of the analog control, whole. Its polls, an observation
@@ -272,7 +272,7 @@ where
 
 impl<K, R> Level for BluetoothTxPowerLevel<'_, K, R>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     type SetUpFault = PhyFault;
@@ -316,7 +316,7 @@ pub(super) fn bluetooth_tx_power<K, R>(
     dco: [u16; 4],
 ) -> Result<PhyBluetoothTxPowerOutcome, PhyFault>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let level = BluetoothTxPowerLevel::<K, R> {

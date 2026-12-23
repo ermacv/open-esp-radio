@@ -6,8 +6,8 @@ use oer_lab_model::equipment::{Fixture, interfaces_or_names, radio_switch};
 
 /// The fixtures of this host the stand file at `lab` uses: its Wi-Fi radios
 /// and its Bluetooth adapter; the radios' probe starts under `parent`.
-pub(crate) fn probe_local(parent: oer_tools_os_process::Parent, lab: &Path) -> Vec<Fixture> {
-    let adapter = oer_lab_model::Stand::load(&oer_tools_os_durable::Host, lab)
+pub(crate) fn probe_local(parent: oer_os_process::Parent, lab: &Path) -> Vec<Fixture> {
+    let adapter = oer_lab_model::Stand::load(&oer_os_files::Host, lab)
         .ok()
         .and_then(|stand| stand.bluetooth)
         .map(|bluetooth| bluetooth.adapter);
@@ -17,7 +17,7 @@ pub(crate) fn probe_local(parent: oer_tools_os_process::Parent, lab: &Path) -> V
 }
 
 /// This host's Wi-Fi radios, claimed by their sysfs path.
-fn local_radios(parent: oer_tools_os_process::Parent) -> Vec<Fixture> {
+fn local_radios(parent: oer_os_process::Parent) -> Vec<Fixture> {
     let Ok(entries) = std::fs::read_dir("/sys/class/ieee80211") else {
         return Vec::new();
     };
@@ -45,9 +45,9 @@ fn local_radios(parent: oer_tools_os_process::Parent) -> Vec<Fixture> {
                 })
                 .collect::<Vec<_>>()
                 .join("; ");
-            let probed = oer_tools_os_process::output(
+            let probed = oer_os_process::output(
                 parent,
-                oer_tools_os_process::Program::new("sh").args(["-c", &script]),
+                oer_os_process::Program::new("sh").args(["-c", &script]),
                 Duration::from_secs(5),
             )
             .ok()

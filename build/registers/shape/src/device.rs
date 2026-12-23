@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -189,21 +189,21 @@ impl ModeEntry {
     /// The mode's value in the command port's crate.
     const fn rendered(self) -> &'static str {
         match self {
-            Self::Single => "oer_portable_ports_command_port::SpiMode::Single",
-            Self::DualOutput => "oer_portable_ports_command_port::SpiMode::DualOutput",
-            Self::DualIo => "oer_portable_ports_command_port::SpiMode::DualIo",
-            Self::QuadOutput => "oer_portable_ports_command_port::SpiMode::QuadOutput",
-            Self::QuadIo => "oer_portable_ports_command_port::SpiMode::QuadIo",
-            Self::OctalDdr => "oer_portable_ports_command_port::OctalDdr",
+            Self::Single => "oer_portable_bus_contracts_command_port::SpiMode::Single",
+            Self::DualOutput => "oer_portable_bus_contracts_command_port::SpiMode::DualOutput",
+            Self::DualIo => "oer_portable_bus_contracts_command_port::SpiMode::DualIo",
+            Self::QuadOutput => "oer_portable_bus_contracts_command_port::SpiMode::QuadOutput",
+            Self::QuadIo => "oer_portable_bus_contracts_command_port::SpiMode::QuadIo",
+            Self::OctalDdr => "oer_portable_bus_contracts_command_port::OctalDdr",
         }
     }
 
     /// The type of the mode's transactions.
     const fn kind(self) -> &'static str {
         match self {
-            Self::OctalDdr => "oer_portable_ports_command_port::OctalDdr",
+            Self::OctalDdr => "oer_portable_bus_contracts_command_port::OctalDdr",
             Self::Single | Self::DualOutput | Self::DualIo | Self::QuadOutput | Self::QuadIo => {
-                "oer_portable_ports_command_port::SpiMode"
+                "oer_portable_bus_contracts_command_port::SpiMode"
             }
         }
     }
@@ -607,12 +607,12 @@ impl Device {
         let review = &self.file.review;
         let mut output = String::from(
             "/// A register's index.\n\
-             pub use oer_portable_values_byte_registers::ByteIndex as Address;\n\
+             pub use oer_portable_bus_byte_registers::ByteIndex as Address;\n\
              /// One field of a byte register, whose values are `V`: a code, or the\n\
              /// dictionary of its named values.\n\
-             pub type Field<V = u8> = oer_portable_values_byte_registers::ByteField<Address, V>;\n\
+             pub type Field<V = u8> = oer_portable_bus_byte_registers::ByteField<Address, V>;\n\
              /// A value placed in one field of a byte register.\n\
-             pub type Placed = oer_portable_values_byte_registers::FieldValue<Address>;\n\n",
+             pub type Placed = oer_portable_bus_byte_registers::FieldValue<Address>;\n\n",
         );
         names::push_doc(&mut output, &header.description, "");
         crate::line(
@@ -653,8 +653,8 @@ impl Device {
                 format_args!(
                     "/// The chip select's times the device needs around a transaction:\n\
                  /// setup {}, hold {} and hold delay {} bus clock cycles.\n///\n\
-                 /// SOURCE: {}.\npub const CHIP_SELECT: oer_portable_ports_command_port::ChipSelectTiming =\n\
-                 oer_portable_ports_command_port::ChipSelectTiming::constant::<{}, {}, {}>();\n",
+                 /// SOURCE: {}.\npub const CHIP_SELECT: oer_portable_bus_contracts_command_port::ChipSelectTiming =\n\
+                 oer_portable_bus_contracts_command_port::ChipSelectTiming::constant::<{}, {}, {}>();\n",
                     timing.setup,
                     timing.hold,
                     timing.hold_delay,
@@ -683,7 +683,7 @@ impl Device {
              /// dummy cycles of the commands whose dummy is the caller's and the\n\
              /// latency codes that agree with them.\n\
              pub mod speeds {\n\
-             use oer_portable_ports_command_port::Dummy;\n\n\
+             use oer_portable_bus_contracts_command_port::Dummy;\n\n\
              /// One speed's row.\n\
              #[derive(Clone, Copy, Debug, Eq, PartialEq)]\n\
              pub struct Speed {\n",
@@ -779,7 +779,7 @@ fn render_mapped(output: &mut String, mapped: &MappedEntry) {
         "/// How a cache-side port reaches the device's memory.\n\
          pub mod mapped {\n\
          use oer_portable_values_bounded::Index;\n\
-         use oer_portable_ports_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
+         use oer_portable_bus_contracts_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
     );
     match &mapped.write {
         Some(write) => crate::line(
@@ -821,7 +821,7 @@ fn render_mapped_reads(output: &mut String, commands: &[CommandEntry]) {
          /// read it may send.\n\
          pub mod mapped {\n\
          use oer_portable_values_bounded::Index;\n\
-         use oer_portable_ports_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
+         use oer_portable_bus_contracts_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
     );
     for command in reads {
         let cycles = match command.dummy {
@@ -858,7 +858,7 @@ fn render_mapped_reads(output: &mut String, commands: &[CommandEntry]) {
 ///
 /// The device does not load or render, or the module is not written.
 pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 2], Error> {
-    let device = Device::load(&oer_tools_os_durable::Host, directory)?;
+    let device = Device::load(&oer_os_files::Host, directory)?;
     let path = out.join("device.rs");
     std::fs::write(&path, device.render()?)
         .map_err(|error| Error::new(&path.display().to_string(), error))?;
@@ -920,7 +920,7 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) -> Result<(),
         "/// The device's commands: each a function that builds its transaction.\n\
          pub mod commands {\n\
          use oer_portable_values_bounded::Index;\n\
-         use oer_portable_ports_command_port::{AddressPhase, Data, Dummy, Opcode, Transaction};\n\n",
+         use oer_portable_bus_contracts_command_port::{AddressPhase, Data, Dummy, Opcode, Transaction};\n\n",
     );
     for command in commands {
         let mut parameters = Vec::new();
@@ -954,8 +954,9 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) -> Result<(),
                 direction: Direction::In,
                 bits: DataBits::Named(DummyName::Caller),
             }) => {
-                parameters
-                    .push("last_bit: Index<{ oer_portable_ports_command_port::INPUT_WORDS * 32 }>");
+                parameters.push(
+                    "last_bit: Index<{ oer_portable_bus_contracts_command_port::INPUT_WORDS * 32 }>",
+                );
                 "Data::In { last_bit }".to_owned()
             }
             Some(DataEntry {

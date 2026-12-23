@@ -211,7 +211,7 @@ pub struct PhyState {
     wifi: WifiPhyState,
     /// The instant of the last tracking pass; none until the first. It
     /// outlives a close, as the calibration does.
-    tracked_at: Option<oer_portable_values_time::Instant>,
+    tracked_at: Option<oer_portable_time_values::Instant>,
     /// The PHY's diagnostic record.
     record: crate::record::PhyRecord,
 }
@@ -307,12 +307,12 @@ impl PhyState {
     }
 
     /// The instant of the last tracking pass, none before the first.
-    pub const fn tracked_at(&self) -> Option<oer_portable_values_time::Instant> {
+    pub const fn tracked_at(&self) -> Option<oer_portable_time_values::Instant> {
         self.tracked_at
     }
 
     /// A tracking pass completed at `now`.
-    pub(crate) const fn mark_tracked(&mut self, now: oer_portable_values_time::Instant) {
+    pub(crate) const fn mark_tracked(&mut self, now: oer_portable_time_values::Instant) {
         self.tracked_at = Some(now);
     }
 
@@ -442,8 +442,8 @@ impl PhyState {
     pub(crate) fn apply_observed_temperature_outcome(
         &mut self,
         outcome: crate::PhyTemperatureOutcome,
-        started: oer_portable_values_time::Instant,
-        completed: oer_portable_values_time::Instant,
+        started: oer_portable_time_values::Instant,
+        completed: oer_portable_time_values::Instant,
     ) {
         self.apply_temperature_outcome(outcome);
         self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
@@ -474,7 +474,7 @@ impl PhyState {
     pub const fn tracking_inputs(
         &self,
         measured: &crate::tracking::decision::Measured,
-        now: oer_portable_values_time::Instant,
+        now: oer_portable_time_values::Instant,
     ) -> crate::tracking::decision::TrackingInputs {
         self.tracking_inputs_at(measured.temperature(), now)
     }
@@ -486,7 +486,7 @@ impl PhyState {
     pub const fn tracking_inputs_at(
         &self,
         temperature: crate::tracking::temperature::Temperature,
-        now: oer_portable_values_time::Instant,
+        now: oer_portable_time_values::Instant,
     ) -> crate::tracking::decision::TrackingInputs {
         use crate::tracking::temperature::Temperature;
         let references = &self.common.references;

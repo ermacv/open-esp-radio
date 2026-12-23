@@ -1,6 +1,7 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -25,7 +26,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
@@ -35,7 +35,7 @@ use crate::{
 use crate::target_port::baseband::{channel, receive, transmit};
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// The models of a whole baseband: every wait over at its first read, the
 /// SAR's sample moving, the TX DC's comparators cycling, the estimator
@@ -164,7 +164,7 @@ fn over<A: Answers, T>(
 
 #[test]
 fn the_success_trace_is_the_vendor_s() {
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         models,
         |log| assert_eq!(program(log), Ok(())),
         |log| {
@@ -179,9 +179,9 @@ fn the_success_trace_is_the_vendor_s() {
 
 /// Where an access went, and which way.
 type Place = (
-    oer_tools_test_journal::Region,
+    oer_portable_machine_model::Region,
     usize,
-    oer_tools_test_journal::Direction,
+    oer_portable_machine_model::Direction,
 );
 
 /// The places of `writes`' accesses on a journal of its own.
@@ -415,7 +415,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         .collect();
     let take_down = places_of(make, |hardware| {
         crate::target_port::owner::take_down_phy_registers::<_>(
-            &super::Stepping(&oer_tools_test_time_virtual::VirtualCounter::new(0, 1)),
+            &super::Stepping(&oer_portable_time_model::VirtualCounter::new(0, 1)),
             hardware,
         );
     });
@@ -478,13 +478,13 @@ enum Branch {
 fn atom_writes(
     fill: u32,
     atom: impl FnOnce(&mut Hardware<'_, '_, AsWritten>),
-) -> std::vec::Vec<(oer_tools_test_journal::Region, usize, u32)> {
+) -> std::vec::Vec<(oer_portable_machine_model::Region, usize, u32)> {
     let mut log = JournalLog::new(AsWritten);
     let memories = RadioMemories::new(&mut log, fill);
     with_sensed_hardware(&log, memories, atom).expect("each memory holds its block's window");
     log.accesses()
         .iter()
-        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
         .map(|access| {
             (
                 access.region,
@@ -499,8 +499,8 @@ fn atom_writes(
 /// for each word it found, read from its own writes over a memory of zeros
 /// and one of ones; and the place it writes first (its marker).
 struct Atom {
-    marker: (oer_tools_test_journal::Region, usize),
-    word: (oer_tools_test_journal::Region, usize),
+    marker: (oer_portable_machine_model::Region, usize),
+    word: (oer_portable_machine_model::Region, usize),
     set: u32,
     kept: u32,
 }
@@ -546,7 +546,7 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
     let writes: std::vec::Vec<_> = log
         .accesses()
         .iter()
-        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
         .map(|access| {
             (
                 access.region,
@@ -603,7 +603,7 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
     for access in log
         .accesses()
         .iter()
-        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
     {
         let place = (access.region, usize::try_from(access.offset.get()).unwrap());
         if place == off.marker {
@@ -633,7 +633,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
     let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>| {
         memory::configure_table_memory_base_index(hardware, 0xfa);
     };
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         models,
         |log| {
             over(log, async |_timer, hardware, _state| {
@@ -662,12 +662,12 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
     let data_writes = log
         .accesses()
         .iter()
-        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
         .count();
     let reads_before_first_write = log
         .accesses()
         .iter()
-        .take_while(|access| access.direction == oer_tools_test_journal::Direction::Read)
+        .take_while(|access| access.direction == oer_portable_machine_model::Direction::Read)
         .count();
     // Each entry: the data word, then three read-modify-writes of the
     // command (index, commit set, commit clear).
@@ -726,7 +726,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
         devices.analog = AnalogMaster::new(
             HostScript::BusyAfter {
                 commands,
-                busy: oer_portable_values_time::Duration::from_micros(1_000),
+                busy: oer_portable_time_values::Duration::from_micros(1_000),
             },
             AnalogAsWritten::new(0),
         );

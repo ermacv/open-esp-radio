@@ -1,6 +1,6 @@
 #![no_std]
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{RadioPort, Running, StopFrom};
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{RadioPort, Running, StopFrom};
 use oer_protocols_ieee80211_core_installation::{Input, Machine, Step};
 // A pump stops the port only with the right a `Step::Stop` lends: the
 // machine lends it to nothing else.

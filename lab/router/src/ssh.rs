@@ -28,7 +28,7 @@ pub trait Remote {
 /// on its stdin: never prompts, never waits longer than
 /// [`COMMAND_TIMEOUT`]; `ssh` starts under `parent`.
 pub struct Ssh {
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     target: String,
     log: Option<CommandLog>,
 }
@@ -42,7 +42,7 @@ impl fmt::Debug for Ssh {
 impl Ssh {
     /// SSH to `target`: letters, digits, `.`, `_`, `-` and `@`, not starting
     /// with `-`.
-    pub fn new(parent: oer_tools_os_process::Parent, target: &str) -> Result<Self> {
+    pub fn new(parent: oer_os_process::Parent, target: &str) -> Result<Self> {
         if !token(target) {
             return Err(
                 "[router].ssh_target holds characters other than letters, digits, \
@@ -76,9 +76,9 @@ impl Ssh {
     }
 
     /// The command; the script is not in it.
-    fn command(&self) -> oer_tools_os_process::Program {
-        use oer_tools_os_process::Stream;
-        let mut ssh = oer_tools_os_process::Program::new("ssh");
+    fn command(&self) -> oer_os_process::Program {
+        use oer_os_process::Stream;
+        let mut ssh = oer_os_process::Program::new("ssh");
         ssh.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
             .arg(&self.target)
             .args(["sh", "-s"])
@@ -94,15 +94,15 @@ impl Ssh {
     /// ends `ssh` (a timeout, a cancellation) or fails to keeps what was
     /// read, and no reader outlives the answer.
     pub fn output(&self, script: &str, timeout: Duration) -> Result<std::process::Output> {
-        use oer_tools_os_process::ending::Outcome;
+        use oer_os_process::ending::Outcome;
         let captured = self
             .start(script)?
-            .wait_with_output_or_end(oer_tools_os_process::deadline::Deadline::after(
+            .wait_with_output_or_end(oer_os_process::deadline::Deadline::after(
                 std::time::Instant::now(),
                 timeout,
             ))
             .map_err(|error| format!("cannot read ssh's output: {error}"));
-        let oer_tools_os_process::Captured {
+        let oer_os_process::Captured {
             answer,
             stdout,
             stderr,
@@ -123,7 +123,7 @@ impl Ssh {
             ),
             Ok(Outcome::Cancelled(ending)) => (
                 Some(ending.status()),
-                Err(format!("ssh failed: {}", oer_tools_os_process::Cancelled)),
+                Err(format!("ssh failed: {}", oer_os_process::Cancelled)),
             ),
             Err(failed) => (failed.exited(), Err(format!("ssh failed: {failed}"))),
         };
@@ -142,8 +142,8 @@ impl Ssh {
 
     /// Start a script with piped output, owned by the caller until stopped.
     /// Streaming observers consume and filter both streams in memory.
-    pub fn start(&self, script: &str) -> Result<oer_tools_os_process::owned::Child> {
-        let mut child = oer_tools_os_process::owned::Child::spawn(self.parent, &mut self.command())
+    pub fn start(&self, script: &str) -> Result<oer_os_process::owned::Child> {
+        let mut child = oer_os_process::owned::Child::spawn(self.parent, &mut self.command())
             .map_err(|error| {
                 let error = format!("cannot run ssh: {error}");
                 self.observe(script).finish(None, "", Some(&error));
@@ -181,8 +181,8 @@ impl Ssh {
 fn failure(
     diagnosed: Option<&str>,
     waited: &Result<std::process::ExitStatus>,
-    stdout: &oer_tools_os_process::StreamRead,
-    stderr: &oer_tools_os_process::StreamRead,
+    stdout: &oer_os_process::StreamRead,
+    stderr: &oer_os_process::StreamRead,
 ) -> Option<String> {
     let unread = [("stderr", stderr), ("stdout", stdout)]
         .into_iter()
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn a_stream_not_read_to_its_end_after_the_exit_keeps_the_status_in_the_failure() {
         use std::os::unix::process::ExitStatusExt as _;
-        let read = |stopped: Option<std::io::Error>| oer_tools_os_process::StreamRead {
+        let read = |stopped: Option<std::io::Error>| oer_os_process::StreamRead {
             bytes: b"half".to_vec(),
             stopped,
         };
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn the_argument_list_holds_the_target_and_no_other_value() {
         // Not run: only its command line is checked.
-        let command = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET)
+        let command = Ssh::new(oer_os_process::Parent::test_owner(), TARGET)
             .unwrap()
             .command();
         assert_eq!(command.get_program(), "ssh");
@@ -316,26 +316,19 @@ mod tests {
 
     #[test]
     fn the_target_is_a_plain_token_and_never_shown() {
+        assert!(Ssh::new(oer_os_process::Parent::test_owner(), "-oProxyCommand=x").is_err());
+        assert!(Ssh::new(oer_os_process::Parent::test_owner(), "host name").is_err());
+        assert!(Ssh::new(oer_os_process::Parent::test_owner(), "").is_err());
         assert!(
             Ssh::new(
-                oer_tools_os_process::Parent::test_owner(),
-                "-oProxyCommand=x"
-            )
-            .is_err()
-        );
-        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "host name").is_err());
-        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "").is_err());
-        assert!(
-            Ssh::new(
-                oer_tools_os_process::Parent::test_owner(),
+                oer_os_process::Parent::test_owner(),
                 "user@lab-router.local"
             )
             .is_ok()
         );
-        let ssh = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET).unwrap();
+        let ssh = Ssh::new(oer_os_process::Parent::test_owner(), TARGET).unwrap();
         assert!(!format!("{ssh:?}").contains("made-up"));
-        let error =
-            Ssh::new(oer_tools_os_process::Parent::test_owner(), "made-up router").unwrap_err();
+        let error = Ssh::new(oer_os_process::Parent::test_owner(), "made-up router").unwrap_err();
         assert!(!error.contains("made-up"), "{error}");
     }
 }

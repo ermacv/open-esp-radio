@@ -23,7 +23,7 @@ const KEY: &str = "harts";
 /// declaration is malformed, names a hart outside the chip twice or omits the
 /// boot hart.
 pub(crate) fn declared(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     application: &crate::Application,
     profile: &Profile,

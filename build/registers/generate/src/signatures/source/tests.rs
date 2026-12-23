@@ -4,7 +4,7 @@ const PINNED: &[u8] = b"void original(void);\n";
 
 #[test]
 fn a_header_is_pinned_only_when_its_committed_bytes_and_its_file_match_the_pin() {
-    let pin = oer_tools_os_durable::sha256_bytes(PINNED);
+    let pin = oer_os_files::sha256_bytes(PINNED);
     assert!(pinned_bytes("api.h", PINNED, &pin, &pin).is_ok());
     // A commit of other bytes under the old pin.
     let changed = b"void changed(int a);\n";
@@ -15,7 +15,7 @@ fn a_header_is_pinned_only_when_its_committed_bytes_and_its_file_match_the_pin()
             .contains("api.h differs from its pinned committed bytes")
     );
     // A dirty file beside the pinned commit.
-    let dirty = oer_tools_os_durable::sha256_bytes(changed);
+    let dirty = oer_os_files::sha256_bytes(changed);
     assert!(pinned_bytes("api.h", PINNED, &dirty, &pin).is_err());
 }
 

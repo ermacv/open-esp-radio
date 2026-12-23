@@ -126,9 +126,9 @@ pub(crate) enum Attached {
 /// The boot hart's (hart 0's) debugger bit, as the executor's idle reads it before it waits
 /// for an interrupt (`ASSIST_DEBUG` `DEBUG_MODULE_ACTIVE`).
 pub(crate) fn debugger_attached() -> Attached {
-    use oer_soc_espressif_family_platform_port::ExecutorPlatform as _;
+    use oer_soc_espressif_family_contracts_platform::ExecutorPlatform as _;
     if oer_soc_espressif_esp32s31_hal::system::platform::Port::debugger_connected(
-        oer_soc_espressif_family_platform_port::BOOT_HART,
+        oer_soc_espressif_family_contracts_platform::BOOT_HART,
     ) {
         Attached::Yes
     } else {

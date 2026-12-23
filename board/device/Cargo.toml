@@ -12,17 +12,18 @@ description = "One board plugged into this computer: found over USB, its port, c
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 oer-board-identity = { path = "../identity" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
+oer-build-pins-artifacts = { path = "../../build/pins/artifacts" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
-oer-tools-os-durable = { path = "../../tools/os/durable" }
-oer-tools-os-process = { path = "../../tools/os/process" }
-oer-tools-os-serial = { path = "../../tools/os/serial" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process" }
+oer-os-serial = { path = "../../os/serial" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serialport = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
-oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

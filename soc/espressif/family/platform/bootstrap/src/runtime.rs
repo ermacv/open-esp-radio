@@ -2,26 +2,27 @@
 //! The chip bootstrap checks its physical mapping and flash source, reports
 //! progress, publishes the copied code and enters it through [`hand_off`].
 //! Every report goes through the early writer `C` the bootstrap names
-//! ([`EarlyText`](oer_soc_espressif_family_platform_port::EarlyText)), which also
+//! ([`EarlyText`](oer_soc_espressif_family_contracts_platform::EarlyText)), which also
 //! prints its panic ([`panic_handler!`]).
 
 use core::mem::size_of;
 
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
-use oer_portable_ports_clock::Clock;
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
-use oer_soc_espressif_family_platform_layout::{
+use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_contracts_layout::{
     Layout,
-    stage_two::{Header as RuntimeHeader, PayloadCrc},
+    stage_two::{CRC_OFFSET, Header as RuntimeHeader},
 };
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_port::EarlyText;
+use oer_soc_espressif_family_contracts_platform::EarlyText;
 
 /// The bootstrap's panic handler: it prints `OER_BOOT bootstrap=PANIC`
 /// through the early writer `$console`
-/// ([`EarlyText`](oer_soc_espressif_family_platform_port::EarlyText)) and halts. The
+/// ([`EarlyText`](oer_soc_espressif_family_contracts_platform::EarlyText)) and halts. The
 /// bootstrap image invokes it once, naming its chip's writer.
 #[macro_export]
 macro_rules! panic_handler {
@@ -34,7 +35,7 @@ macro_rules! panic_handler {
 }
 
 /// Begin the bootstrap: any hart but
-/// [`oer_soc_espressif_family_platform_layout::boot::BOOT_HART`] stops here; the
+/// [`oer_soc_espressif_family_contracts_layout::boot::BOOT_HART`] stops here; the
 /// boot hart reads the stage the previous boot left in the boot's stage
 /// word, then records [`BootStage::Start`] over it. Call first. The console
 /// is not installed yet, so the previous stage is returned for
@@ -42,7 +43,7 @@ macro_rules! panic_handler {
 #[cfg(target_arch = "riscv32")]
 pub fn start<C: EarlyText>() -> crate::stage_word::Previous {
     let hart = oer_portable_machine_riscv::hart_id();
-    if !oer_soc_espressif_family_platform_layout::boot::may_boot(hart) {
+    if !oer_soc_espressif_family_contracts_layout::boot::may_boot(hart) {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=not-boot-hart\r\n");
     }
     // The previous boot's word is read before this boot's first write.
@@ -170,7 +171,7 @@ impl SlowClockRecord {
 /// constant. A payload too short to hold a header only type-checks (an empty
 /// stand-in): its entry is 0, which no header names, and [`stage`] rejects it.
 pub const fn runtime_entry(payload: &[u8]) -> usize {
-    match oer_soc_espressif_family_platform_layout::stage_two::entry_of(payload) {
+    match oer_soc_espressif_family_contracts_layout::stage_two::entry_of(payload) {
         Some(entry) => entry as usize,
         None => 0,
     }
@@ -181,7 +182,7 @@ pub const fn runtime_entry(payload: &[u8]) -> usize {
 /// secondary. A payload too short to hold a header (an empty stand-in) uses
 /// none, and [`stage`] rejects it.
 pub const fn runtime_harts(payload: &[u8]) -> u32 {
-    match oer_soc_espressif_family_platform_layout::stage_two::harts_of(payload) {
+    match oer_soc_espressif_family_contracts_layout::stage_two::harts_of(payload) {
         Some(harts) => harts,
         None => 0,
     }
@@ -300,12 +301,12 @@ impl<'a> Published<'a> {
 ///
 /// ```compile_fail,E0499
 /// use oer_soc_espressif_family_platform_bootstrap::stage;
-/// use oer_soc_espressif_family_platform_layout::Layout;
+/// use oer_soc_espressif_family_contracts_layout::Layout;
 /// fn rewrite(
 ///     layout: &Layout,
 ///     payload: &[u8],
 ///     psram: &mut [u8],
-///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_ports_clock::Clock>,
+///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_time_contracts_clock::Clock>,
 /// ) {
 ///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
@@ -496,7 +497,7 @@ fn payload_crc32<const BLOCK: usize>(
     payload: &[u8],
     mut check: impl FnMut() -> Result<(), StageError>,
 ) -> Result<u32, StageError> {
-    let mut crc = PayloadCrc::new();
+    let mut crc = RecordCrc32::with_field_at(CRC_OFFSET);
     for (index, byte) in payload.iter().enumerate() {
         if index.is_multiple_of(BLOCK) {
             check()?;

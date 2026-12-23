@@ -347,7 +347,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     for (path, text) in oer_build_chip_facts::tracked::FILES {
         fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
@@ -414,10 +414,9 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         } else {
             "bootstrap-panics.txt"
         };
-        let text = String::from_utf8(
-            oer_tools_os_durable::FileSystem::read(&fs, &directory.join(name)).unwrap(),
-        )
-        .unwrap();
+        let text =
+            String::from_utf8(oer_os_files::FileSystem::read(&fs, &directory.join(name)).unwrap())
+                .unwrap();
         for layer in Layer::ALL {
             assert!(text.contains(&format!("{layer}\t1\t0")), "{text}");
         }
@@ -451,8 +450,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             Path::new("soc/espressif/family/platform/executor"),
         ),
         (
-            "oer-portable-values-time",
-            Path::new("portable/values/time"),
+            "oer-portable-time-values",
+            Path::new("portable/time/values"),
         ),
         (
             "oer-protocols-ieee80211-core-roles-sta",
@@ -479,7 +478,7 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             Layer::Soc,
         ),
         (
-            "<&oer_portable_values_time::Instant as core::fmt::Debug>::fmt",
+            "<&oer_portable_time_values::Instant as core::fmt::Debug>::fmt",
             Layer::Portable,
         ),
         (
@@ -490,7 +489,7 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
         ("oer_hil_images_aes::main", Layer::Firmware),
         ("oer_hil_services_aes::Engine::unwrap_key", Layer::Protocols),
         (
-            "core::ptr::drop_in_place<oer_portable_values_time::Instant>",
+            "core::ptr::drop_in_place<oer_portable_time_values::Instant>",
             Layer::Core,
         ),
         ("compiler_builtins::mem::memcpy", Layer::Core),

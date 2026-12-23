@@ -6,9 +6,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, RfOpen, wait
 /// failure leaves RF out; the view it took is not used after it.
 pub fn after_selection<T>(open: RfOpen<'_, '_, T>, sensor: &PoweredTemperature<'_>)
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
-        + oer_portable_ports_clock::Clock
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
+        + oer_portable_time_contracts_clock::Clock
         + WaitTally,
 {
     let channel = open.channel();

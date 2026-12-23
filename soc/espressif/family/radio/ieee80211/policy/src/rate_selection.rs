@@ -17,7 +17,7 @@
 //!   current schedule record; its terminal adapts the control.
 //!
 //! A record is four `(rate, count)` pairs, so each plan holds at most
-//! four stages ([`oer_protocols_ieee80211_contracts_port::RETRY_STAGES`]); once the ladder has no further rate,
+//! four stages ([`oer_protocols_ieee80211_contracts_lower_mac::RETRY_STAGES`]); once the ladder has no further rate,
 //! the remaining transmissions keep the last one, as the vendor's retry
 //! state does.
 //!
@@ -30,8 +30,8 @@ use crate::rate_record::RateScheduleRef;
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
 
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, Band, BlockAckSnr, Ieee80211Capabilities, Protection,
     RateSample, RetryPlan, RetryStage, SignalMetadata, SingleOutcome, SnrSample, TxOutcome,
 };
@@ -58,14 +58,14 @@ use crate::{
 /// ```compile_fail,E0080
 /// # use oer_portable_values_bounded::Set;
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
-/// # use oer_protocols_ieee80211_contracts_port::*;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
-/// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),
-/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-/// #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: 1 },
 /// #         services: HardwareService::Fcs.set(), tx_queues: 4, max_mpdu_length: 2304,
 /// #         tx_power_ceiling_min_dbm: None,
 /// #         individual_no_ack: PhyFormat::NonHt.set(),
@@ -91,14 +91,14 @@ use crate::{
 /// ```
 /// # use oer_portable_values_bounded::Set;
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
-/// # use oer_protocols_ieee80211_contracts_port::*;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
-/// #         bands, formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported, ht_max_mcs: HtMcs::new(7),
-/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-/// #             he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+/// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: 1 },
 /// #         services: HardwareService::Fcs.set(), tx_queues: 4, max_mpdu_length: 2304,
 /// #         tx_power_ceiling_min_dbm: None,
 /// #         individual_no_ack: PhyFormat::NonHt.set(),
@@ -246,16 +246,16 @@ fn control_plan(
 ///
 /// ```compile_fail,E0277
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
-/// # use oer_protocols_ieee80211_contracts_port::*;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_core_upper_mac::rate_selection::RateSelection;
 /// # struct Caps;
 /// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
-/// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+/// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 /// #         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
 /// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
-/// #         he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: 1 },
 /// #     services: HardwareService::Fcs.set(), tx_queues: 4, max_mpdu_length: 2304,
 /// #     tx_power_ceiling_min_dbm: None,
 /// #     individual_no_ack: PhyFormat::NonHt.set(),
@@ -283,16 +283,16 @@ fn control_plan(
 ///
 /// ```
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
-/// # use oer_protocols_ieee80211_contracts_port::*;
+/// # use oer_protocols_ieee80211_contracts_lower_mac::*;
 /// # use oer_protocols_ieee80211_core_upper_mac::rate_selection::RateSelection;
 /// # struct Caps;
 /// # impl Ieee80211Capabilities for Caps { type SppScope = oer_protocols_ieee80211_wire::security::spp::Association; const CAPS: LowerMacCapabilities = PORT; }
 /// # const PORT: LowerMacCapabilities = LowerMacCapabilities {
-/// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_port::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+/// #     bands: Band::Ghz2_4.set(), formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+/// #     rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
 /// #         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
 /// #         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
-/// #         he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported, spatial_streams: 1 },
+/// #         he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported, he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: 1 },
 /// #     services: HardwareService::Fcs.set(), tx_queues: 4, max_mpdu_length: 2304,
 /// #     tx_power_ceiling_min_dbm: None,
 /// #     individual_no_ack: PhyFormat::NonHt.set(),

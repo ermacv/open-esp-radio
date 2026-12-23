@@ -46,8 +46,8 @@ radio's registers and grant; completing one child does not release it.
 | [Wi-Fi I2C tracking](i2c.rs) | A temperature-band change executes two field writes, each one whole analog-bus transaction whose four waits are each an observation settle of its own. | The new band is written into the state only after both writes. No band change means no writes. The analog bus must have one transaction owner. Safe overlap with active TX/RX is not established. |
 | [Temperature sampling](../analog/temperature.rs) | Reads PHY-I2C range and sensor code; may also write a new range. This is not an unconditional read-only operation. | The sensor transition carries matching completions. Concurrent sensor/range access is not qualified. |
 | [RFPLL correction](rfpll/README.md) | One plain function: the thermal gate, then the grant and the hardware frequency control off as levels around the bounded capacitor search and, for a non-zero delta, the frequency memory's signed correction. Production runs it as the RFPLL child of the pass. | Journal tests hold the vendor's order, the take-downs after a failed search and the gate; timing and physical range limits remain unqualified. |
-| [Common calibration](calibration.rs) | A temperature threshold selects DCODE, RX-gain calibration and channel restoration. | The branch restores MAC baseband and TX gain compensation before committing the common reference or entering the transmit branch. |
-| [Shared TX calibration](calibration.rs) | A shared TX threshold selects software frequency control, forced gain/TX-RX state, TXDC/PWDET and Wi-Fi's gain publication. | The graph restores its baseband/control and gain-compensation state. This is not proof that every protocol's MAC, key, TSF or DMA context is unchanged. No selected branch means no hardware actions in this child. |
+| [Common calibration](../target_port/tracking.rs) | A temperature threshold selects DCODE, RX-gain calibration and channel restoration. | The branch restores MAC baseband and TX gain compensation before committing the common reference or entering the transmit branch. |
+| [Shared TX calibration](../target_port/tracking.rs) | A shared TX threshold selects software frequency control, forced gain/TX-RX state, TXDC/PWDET and Wi-Fi's gain publication. | The graph restores its baseband/control and gain-compensation state. This is not proof that every protocol's MAC, key, TSF or DMA context is unchanged. No selected branch means no hardware actions in this child. |
 
 The TX power is one plain function. Its levels, each taken down once on
 every way out (`scope::within`), are the vendor's: the BBPLL calibration
@@ -59,8 +59,8 @@ image. Wi-Fi's middle gain table holds three values (0, 0x80, 0x100), each
 a seed row both pinned profiles select (`channel::WifiGainRow`); a row of
 the 32-bit output is none of them, so the publication cannot meet one.
 
-Full cold registration and cache replay belong to
-[calibration/registration](../calibration/registration.rs), not the periodic
+Full cold registration belongs to
+[the registration](../target_port/registration.rs), not the periodic
 pass. A serializable calibration snapshot does not certify hardware
 restoration.
 
@@ -183,7 +183,7 @@ A PHY delay (`wait::delay`) distinguishes minimum hardware settles
 from bus-admission and readiness retry backoff. Named nonzero settles up to
 20 µs use the synchronous short-delay backend, which counts `mcycle` at the
 adopted CPU frequency with interrupts enabled. Longer settles and all retry
-backoffs use the caller's `oer_portable_ports_clock::Timer`, capturing the absolute deadline
+backoffs use the caller's `oer_portable_time_contracts_clock::Timer`, capturing the absolute deadline
 when the wait is created. An elapsed timer deadline needs no wake registration;
 a future deadline uses ordinary timer wake registration. Several completed
 waits may permit more hardware steps in one poll. The maximum

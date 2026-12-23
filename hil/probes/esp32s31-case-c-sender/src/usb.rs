@@ -2,13 +2,13 @@
 //! opens, then the duplex endpoint of the core-0 executor and its interrupt,
 //! which raises the endpoint's static signal.
 
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{
     ConsoleEndpoint, ConsoleInterrupt, RetireError, UsbPads, retire_early_writer,
 };
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt};
+use oer_soc_espressif_family_interrupt_table::{Controller, Router};
 use oer_soc_espressif_family_platform_executor::Executor;
-use oer_soc_espressif_family_platform_interrupt_table::{Controller, Router};
 
 /// The console's endpoint, polled by the core-0 executor's task.
 pub(crate) type Console = Endpoint<Executor<Esp32s31, 0>, ConsoleEndpoint>;

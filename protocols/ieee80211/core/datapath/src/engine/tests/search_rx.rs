@@ -509,10 +509,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     // the port's, which the machine asks home after the
                     // radio's stop.
                     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-                    let _home = oer_protocols_ieee80211_contracts_port::RadioPort::poll_units_home(
-                        &mut self.around.port,
-                        &mut cx,
-                    );
+                    let _home =
+                        oer_protocols_ieee80211_contracts_lower_mac::RadioPort::poll_units_home(
+                            &mut self.around.port,
+                            &mut cx,
+                        );
                 }
                 Some(self.engine.returned(&mut self.around.turn()))
             }

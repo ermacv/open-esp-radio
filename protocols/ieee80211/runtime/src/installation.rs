@@ -20,8 +20,8 @@
 
 use core::task::{Context, Poll};
 
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StopFrom, Stopped};
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{DataPlanePort, RadioPort, StopFrom, Stopped};
 use oer_protocols_ieee80211_core_installation::{
     Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };

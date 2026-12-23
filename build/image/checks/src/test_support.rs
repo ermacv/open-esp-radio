@@ -28,7 +28,7 @@ pub struct InputSection(crate::linker::strict::InputSection);
 /// The input sections of the link `arguments` name, read in `fs`, each
 /// object held against the harts' ISA `isa`.
 pub fn inspect_inputs(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     arguments: &[OsString],
     isa: &str,
 ) -> Result<Vec<InputSection>, String> {
@@ -43,7 +43,7 @@ pub fn inspect_inputs(
 /// The data input sections of the link `arguments` name, read in `fs`,
 /// each object held against the harts' ISA `isa`.
 pub fn inspect_data(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     arguments: &[OsString],
     isa: &str,
 ) -> Result<Vec<InputSection>, String> {

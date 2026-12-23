@@ -16,12 +16,12 @@ path = "src/main.rs"
 oer-build-chip-facts = { path = "../../../build/chip/facts" }
 oer-analysis-cli = { path = "../../../analysis/cli" }
 oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
-oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-os-process = { path = "../../os/process" }
+oer-os-files = { path = "../../../os/files" }
+oer-os-process = { path = "../../../os/process" }
 oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

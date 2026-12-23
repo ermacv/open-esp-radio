@@ -11,16 +11,20 @@
 
 use core::mem::MaybeUninit;
 
+use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_contracts_port::owner::Station;
-use oer_protocols_ieee80211_contracts_port::{AggregatePpdu, PhyRate, Protection, RadioPort as _};
+use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AggregatePpdu, PhyRate, Protection, RadioPort as _,
+};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::{
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
@@ -39,8 +43,6 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
-use oer_tools_test_journal::{AsWritten, JournalLog};
-use oer_tools_vendor_journal_run::planes::Mark;
 
 use super::rates::{Minted, with_port};
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -170,7 +172,7 @@ const fn case(at: usize) -> Case {
 pub const PAIR: Pair<Case> = Pair {
     name: "ampdu-delimiters",
     vendor: "ppProcTxSecFrame",
-    ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::TxFree::link_aggregate",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::TxFree::link_aggregate",
     start: Start::RomInLibrary,
     arguments: |_| vec![(Reg::A0, FRAME.get())],
     structures: Some(Structures { given, left }),

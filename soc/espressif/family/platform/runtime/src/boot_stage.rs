@@ -1,4 +1,4 @@
-//! The boot's stage word ([`oer_soc_espressif_family_platform_layout::boot_stage`])
+//! The boot's stage word ([`oer_soc_espressif_family_contracts_layout::boot_stage`])
 //! as the runtime writes it.
 //!
 //! Two writers take turns on the one word at the chip's fixed address
@@ -8,12 +8,12 @@
 //! [`entry!`](crate::entry)). Each image has its own cell, which its linker
 //! places at that address; neither writes while the other runs.
 
-use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
 crate::__memory::__retained_static! {
     static WORD: u32,
-    in oer_soc_espressif_family_platform_layout::section!(".retained.boot_stage"),
-    held in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "boot_stage");
+    in oer_soc_espressif_family_contracts_layout::section!(".retained.boot_stage"),
+    held in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "boot_stage");
 }
 
 /// Record that the runtime has entered. [`entry!`](crate::entry) calls it
@@ -31,7 +31,7 @@ pub fn entered() {
 
 #[cfg(test)]
 mod tests {
-    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
     fn the_runtime_records_that_it_entered() {

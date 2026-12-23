@@ -15,9 +15,9 @@ oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
-oer-portable-ports-settle = { path = "../../../../../portable/ports/settle" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
-oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]
 workspace = true

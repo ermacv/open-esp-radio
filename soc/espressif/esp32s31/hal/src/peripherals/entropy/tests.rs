@@ -2,8 +2,8 @@
 
 use std::{vec, vec::Vec};
 
+use oer_portable_time_model::VirtualCounter;
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
 
@@ -106,8 +106,8 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
     /// A hundred cycles a microsecond, one cycle each sample: the gap is
     /// 200 samples, far more than a read takes.
     struct Fast(VirtualCounter);
-    impl oer_portable_ports_settle::SettleCounter for Fast {
-        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+    impl oer_portable_time_contracts_settle::SettleCounter for Fast {
+        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
             limit.micros() * 100
         }
         fn sample(&self) -> u32 {

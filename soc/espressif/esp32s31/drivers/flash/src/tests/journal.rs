@@ -15,6 +15,11 @@ use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{
+    Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, Region, Width, Write,
+    offset,
+};
+use oer_portable_time_model::VirtualClock;
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
@@ -46,11 +51,6 @@ use oer_soc_espressif_family_boot::{
     mmu::{FlashImage, MmuFailure},
     wait::{BootDeadline, BootWait},
 };
-use oer_tools_test_journal::{
-    Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, Region, Width, Write,
-    offset,
-};
-use oer_tools_test_time_virtual::VirtualClock;
 
 use crate::{
     Flash, Found, InputTiming, TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion,

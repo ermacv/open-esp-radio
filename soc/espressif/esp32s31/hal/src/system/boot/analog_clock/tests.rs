@@ -70,7 +70,7 @@ fn the_end_writes_the_known_values_whatever_it_found() {
 fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     use super::AnalogBus;
     use crate::system::boot::clock::MEMORY_PLL_IR_CAL_EXT_CAP as FIELD;
-    use oer_portable_values_time::{Duration, Instant};
+    use oer_portable_time_values::{Duration, Instant};
     use oer_soc_espressif_esp32s31_pac::{
         i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
         i2c_ana_mst_mem::PhyI2cCommandRam,
@@ -79,8 +79,8 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
 
     /// The boot's clock over the test's virtual time: each reading one
     /// microsecond on, so a wait that never ends meets its bound.
-    struct Ticking(oer_tools_test_time_virtual::VirtualClock);
-    impl oer_portable_ports_clock::Clock for Ticking {
+    struct Ticking(oer_portable_time_model::VirtualClock);
+    impl oer_portable_time_contracts_clock::Clock for Ticking {
         fn now(&self) -> Instant {
             self.0
                 .advance(Duration::from_micros(1))
@@ -94,7 +94,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
         .expect("the budget lies below the watchdog");
     let wait = BootWait::new("analog", Duration::from_millis(1)).expect("a nonzero bound");
-    let clock = Ticking(oer_tools_test_time_virtual::VirtualClock::new());
+    let clock = Ticking(oer_portable_time_model::VirtualClock::new());
     let deadline = BootDeadline::start(&clock, budget);
     {
         let mut bus = AnalogBus::new(

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 use super::Device;
 
@@ -82,7 +82,7 @@ fn a_device_renders_its_registers_by_index_and_a_function_per_command() {
     assert_eq!(device.name(), "DIE");
     let output = device.render().expect("the device renders");
     assert!(
-        output.contains("pub use oer_portable_values_byte_registers::ByteIndex as Address;"),
+        output.contains("pub use oer_portable_bus_byte_registers::ByteIndex as Address;"),
         "{output}"
     );
     assert!(output.contains("pub mod registers {"), "{output}");
@@ -99,7 +99,7 @@ fn a_device_renders_its_registers_by_index_and_a_function_per_command() {
     assert!(output.contains("Read-only:"), "{output}");
     assert!(
         output.contains(
-            "pub const fn mode_register_read(address: u32, dummy: Dummy) -> Transaction<oer_portable_ports_command_port::OctalDdr> {"
+            "pub const fn mode_register_read(address: u32, dummy: Dummy) -> Transaction<oer_portable_bus_contracts_command_port::OctalDdr> {"
         ),
         "{output}"
     );
@@ -115,7 +115,7 @@ fn a_device_renders_its_registers_by_index_and_a_function_per_command() {
     // dummy cycles are not.
     assert!(
         output
-            .contains("pub const fn mode_register_write(address: u32, word: u32) -> Transaction<oer_portable_ports_command_port::OctalDdr> {"),
+            .contains("pub const fn mode_register_write(address: u32, word: u32) -> Transaction<oer_portable_bus_contracts_command_port::OctalDdr> {"),
         "{output}"
     );
     assert!(
@@ -248,7 +248,7 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
     // The caller's dummy is a parameter; a fixed one is not.
     assert!(
         output.contains(
-            "pub const fn access(sync_read: Dummy) -> MappedAccess<oer_portable_ports_command_port::OctalDdr> {"
+            "pub const fn access(sync_read: Dummy) -> MappedAccess<oer_portable_bus_contracts_command_port::OctalDdr> {"
         ),
         "{output}"
     );
@@ -408,18 +408,18 @@ fn a_flash_renders_its_read_of_the_caller_s_length_and_its_mapped_read() {
         .expect("the flash renders");
     assert!(
         output.contains(
-            "pub const fn dual_io_read(address: u32, last_bit: Index<{ oer_portable_ports_command_port::INPUT_WORDS * 32 }>) -> Transaction<oer_portable_ports_command_port::SpiMode> {"
+            "pub const fn dual_io_read(address: u32, last_bit: Index<{ oer_portable_bus_contracts_command_port::INPUT_WORDS * 32 }>) -> Transaction<oer_portable_bus_contracts_command_port::SpiMode> {"
         ),
         "{output}"
     );
     assert!(
-        output.contains("mode: oer_portable_ports_command_port::SpiMode::DualIo,"),
+        output.contains("mode: oer_portable_bus_contracts_command_port::SpiMode::DualIo,"),
         "{output}"
     );
     assert!(output.contains("data: Data::In { last_bit },"), "{output}");
     assert!(
         output.contains(
-            "pub const fn dual_io_read() -> MappedAccess<oer_portable_ports_command_port::SpiMode> {"
+            "pub const fn dual_io_read() -> MappedAccess<oer_portable_bus_contracts_command_port::SpiMode> {"
         ),
         "{output}"
     );

@@ -1,6 +1,6 @@
 //! The image's fatal paths: a hart that ends ([`fatal_halt`]) and the chip's
 //! reset ([`reset`]), over the image's platform `P`
-//! ([`Platform`](oer_soc_espressif_family_platform_port::Platform): the chip HAL's port).
+//! ([`Platform`](oer_soc_espressif_family_contracts_platform::Platform): the chip HAL's port).
 //!
 //! The platform masks the hart's interrupts (the CLIC threshold at its
 //! maximum, then `mstatus.MIE` clear) before lending its proof
@@ -10,7 +10,7 @@
 //! (`Platform::software_reset`).
 
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_port::{AwaitWatchdog, InvalidHart, Platform};
+use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Platform};
 
 /// End this hart in a fatal path: mask its interrupts for good, lend
 /// `fatal_path` the proof, then wait for good. Boot failures use

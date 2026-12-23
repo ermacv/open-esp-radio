@@ -1,10 +1,10 @@
 //! A file's set, read from the architecture it declares: the names
-//! `oer_portable_values_riscv_isa` reads, turned into what this crate decodes.
+//! `oer_portable_machine_isa` reads, turned into what this crate decodes.
 
 use crate::Extension;
 use core::fmt;
+use oer_portable_machine_isa::{BaseIsa, Isa, IsaError, Name, Xlen};
 use oer_portable_values_bounded::{Member, Set};
-use oer_portable_values_riscv_isa::{BaseIsa, Isa, IsaError, Name, Xlen};
 
 use crate::Extensions;
 

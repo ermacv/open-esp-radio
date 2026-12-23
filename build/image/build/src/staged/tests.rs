@@ -1,7 +1,7 @@
 use super::*;
 use crate::around::tests::given;
 use crate::exclusion::tests::lease;
-use oer_tools_os_durable::{FileSystem, Memory};
+use oer_os_files::{FileSystem, Memory};
 
 /// Byte 2 of an ESP image header: its flash mode.
 fn mode_byte(mode: oer_build_chip_facts::FlashMode) -> u8 {
@@ -264,7 +264,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     for path in [&elf, &linker, &specification] {
         fs.put(path, b"unchanged").unwrap();
     }
-    let digest = oer_tools_os_durable::sha256_bytes(b"unchanged");
+    let digest = oer_os_files::sha256_bytes(b"unchanged");
     let placement = Placement {
         fingerprint: Some(Fingerprint {
             elf_sha256: digest.clone(),
@@ -283,7 +283,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     }
     let builds = std::cell::RefCell::new(Vec::new());
     let error = build(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         super::Environment {
             fs: &fs,
             clock: &std::time::Duration::default,
@@ -361,7 +361,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let text_address = section_headers + 40 + 12;
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
         let error = build(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             super::Environment {
                 fs: &fs,
                 clock: &std::time::Duration::default,
@@ -380,7 +380,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             },
             |input, _bundle| {
                 let bootstrap_elf = input.output.join(files::BOOTSTRAP_ELF);
-                fs.create_new(&bootstrap_elf, oer_tools_os_durable::NEW_FILE_MODE)?
+                fs.create_new(&bootstrap_elf, oer_os_files::NEW_FILE_MODE)?
                     .write_all(&cached)?;
                 Ok(Compiled {
                     bootstrap_elf,

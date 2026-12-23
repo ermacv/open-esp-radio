@@ -94,7 +94,7 @@ pub trait TaskHost: 'static {
 pub trait Wakes: 'static {
     /// The pend of a level task's line on hart 0, as the binding's chip
     /// gives it: what a level waker pends.
-    type LevelPend: oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<0>;
+    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
     /// The binding's one waker vtable.
     fn vtable() -> &'static RawWakerVTable;
     /// The proof that the running hart is hart 0, or the running hart.
@@ -578,17 +578,17 @@ impl Current {
     }
 }
 
-/// The signal side of an executor (`oer_soc_espressif_family_platform_interrupt_table::signal`): the task
+/// The signal side of an executor (`oer_soc_espressif_family_interrupt_table::signal`): the task
 /// its `current` names, when `cx`'s waker is the waker of the task
 /// executor `executor` polls now.
 pub(crate) fn signal_current<W: Wakes>(
     current: &Current,
     executor: u8,
     cx: &Context<'_>,
-) -> Result<TaskId, oer_soc_espressif_family_platform_interrupt_table::signal::ForeignTask> {
+) -> Result<TaskId, oer_soc_espressif_family_interrupt_table::signal::ForeignTask> {
     current
         .matching::<W>(executor, cx.waker())
-        .ok_or(oer_soc_espressif_family_platform_interrupt_table::signal::ForeignTask)
+        .ok_or(oer_soc_espressif_family_interrupt_table::signal::ForeignTask)
 }
 
 /// The signal side's `wake`, in the executor's context before its poll

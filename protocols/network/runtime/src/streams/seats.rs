@@ -6,14 +6,14 @@ use core::mem::{MaybeUninit, replace};
 use core::pin::pin;
 use core::task::{Context, Poll};
 
-use oer_portable_records_events::EventSink;
-use oer_portable_values_time::Instant;
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_values::Instant;
+use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, Group,
     ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NotEnded, Pool, Progress,
     Read, Remote, Serves, Stored, Streams, WindowBlocks,
 };
-use oer_protocols_network_port::FramePort;
 
 use super::lanes::{
     Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, split, up_lane,
@@ -838,10 +838,10 @@ pub(crate) mod sealed {
     use core::mem::{replace, take};
     use core::task::{Context, Poll};
 
-    use oer_portable_records_events::EventSink;
-    use oer_portable_values_time::Instant;
+    use oer_portable_records_contracts_events::EventSink;
+    use oer_portable_time_values::Instant;
+    use oer_protocols_network_contracts_ethernet::FramePort;
     use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Retired, Serves, Streams};
-    use oer_protocols_network_port::FramePort;
 
     use super::super::lanes::Down;
     use super::super::seat::NotOpened;

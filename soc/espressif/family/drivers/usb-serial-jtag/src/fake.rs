@@ -94,9 +94,7 @@ impl EndpointRegisters for Task {
 
     fn enable_events(
         &mut self,
-        _authority: &impl oer_soc_espressif_family_platform_interrupt_table::EventAuthority<
-            Self::Interrupt,
-        >,
+        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
     ) {
         self.0.lock().enabled = true;
     }
@@ -104,19 +102,19 @@ impl EndpointRegisters for Task {
 
 pub(crate) struct Irq(pub(crate) Shared);
 
-impl oer_soc_espressif_family_platform_interrupt_table::InterruptSource for Irq {
+impl oer_soc_espressif_family_interrupt_table::InterruptSource for Irq {
     // Synthetic source in the host controller, independent of chip identities.
-    const SOURCE: oer_soc_espressif_family_platform_interrupt_table::SourceNumber =
-        oer_soc_espressif_family_platform_interrupt_table::SourceNumber::new(0);
+    const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
+        oer_soc_espressif_family_interrupt_table::SourceNumber::new(0);
 }
 
-oer_soc_espressif_family_platform_interrupt_table::__fake_controller!();
+oer_soc_espressif_family_interrupt_table::__fake_controller!();
 
 /// A real router-issued proof over the fake's unrouted source.
-pub(crate) fn silent() -> oer_soc_espressif_family_platform_interrupt_table::Silent<Irq> {
-    oer_soc_espressif_family_platform_interrupt_table::Router::<_, 0, _>::install(
+pub(crate) fn silent() -> oer_soc_espressif_family_interrupt_table::Silent<Irq> {
+    oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(
         FakeController::new(0),
-        oer_soc_espressif_family_platform_interrupt_table::NoBindings,
+        oer_soc_espressif_family_interrupt_table::NoBindings,
     )
     .and_then(|router| router.silent())
     .expect("the empty table leaves the fake USB source silent")

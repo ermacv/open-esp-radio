@@ -5,10 +5,10 @@ use super::{CompileInput, Compiled};
 use crate::encode::stage_two::pack_runtime;
 use crate::{Result, strict};
 use oer_build_image_bundle::{ImageBundle, files};
-use oer_tools_os_durable::Host;
+use oer_os_files::Host;
 
 pub(crate) fn cargo(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     input: &CompileInput<'_>,
     bundle: &mut ImageBundle,
 ) -> Result<Compiled> {
@@ -151,9 +151,9 @@ pub(crate) fn cargo(
         elf
     };
     let runtime_bin = output.join(files::RUNTIME_BIN);
-    let mut objcopy = oer_tools_repository_toolchain::command(
+    let mut objcopy = oer_build_repository_toolchain::command(
         parent,
-        oer_tools_repository_toolchain::Tool::LlvmObjcopy,
+        oer_build_repository_toolchain::Tool::LlvmObjcopy,
     )?;
     objcopy
         .args(["-O", "binary"])
@@ -181,7 +181,7 @@ pub(crate) fn cargo(
                 parent,
                 &crate::CheckInput {
                     // The compile's outputs are cargo's, on the host.
-                    fs: &oer_tools_os_durable::Host,
+                    fs: &oer_os_files::Host,
                     root,
                     profile,
                     policy,

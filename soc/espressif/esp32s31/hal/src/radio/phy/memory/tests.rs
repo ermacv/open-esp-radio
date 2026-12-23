@@ -1,8 +1,8 @@
 //! The PBUS table's operations on the journal of register accesses, each
 //! against the PAC's accessors with literal values on a second journal.
 
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::Index;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
     PbusMemoryCommand, PbusMemoryGroupBoundary, ops::configure_pbus_memory_group_boundary,
@@ -97,7 +97,7 @@ fn the_boundaries_restore_stores_six_whole_words_in_order_without_a_read() {
         .iter()
         .map(|access| (access.offset.get(), access.direction, access.value))
         .collect();
-    let write = oer_tools_test_journal::Direction::Write;
+    let write = oer_portable_machine_model::Direction::Write;
     assert_eq!(
         stores,
         [

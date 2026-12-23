@@ -32,8 +32,8 @@ use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use std::vec::Vec;
 
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
     GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
     KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, LiveRunning, PortBase, PortSink,
@@ -51,7 +51,7 @@ pub const NOW: Instant = Instant::from_micros(0);
 /// A port under the suite, with the levers of its hardware.
 pub trait Harness<'id, L: Layout> {
     /// The port, of the layout `L`.
-    type Port: oer_protocols_ieee80211_contracts_port::Port<'id, Layout = L>;
+    type Port: oer_protocols_ieee80211_contracts_lower_mac::Port<'id, Layout = L>;
     /// What the hardware was asked to program in a run.
     type Record: Eq + core::fmt::Debug;
     /// What the hardware holds that a stop takes down.
@@ -189,7 +189,7 @@ fn run<'id, H, L: Layout>(
     harness: &mut H,
     rights: &mut Rights<'id, L>,
 ) -> (
-    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     LiveRunning<'id>,
 )
 where
@@ -208,7 +208,7 @@ where
 fn stop<'id, H, L: Layout>(
     harness: &mut H,
     rights: &mut Rights<'id, L>,
-    running: oer_protocols_ieee80211_contracts_port::Running<'id>,
+    running: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
 ) where
     H: Harness<'id, L>,
 {
@@ -255,7 +255,7 @@ where
         }
         harness.port().serve(
             TxFacts::DUE,
-            oer_protocols_ieee80211_contracts_port::Signal::Quiet,
+            oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
             NOW,
             &mut ends,
         );
@@ -348,9 +348,9 @@ fn agree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     peer: IndividualAddress,
 ) {
     let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
-    let agreement = oer_protocols_ieee80211_contracts_port::SupportedBlockAck::new(
+    let agreement = oer_protocols_ieee80211_contracts_lower_mac::SupportedBlockAck::new(
         peer,
-        oer_protocols_ieee80211_contracts_port::SupportedTid::new(tid)
+        oer_protocols_ieee80211_contracts_lower_mac::SupportedTid::new(tid)
             .expect("the port acknowledges TID 0"),
         oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
         oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin::<16>::WHOLE,
@@ -618,7 +618,7 @@ pub struct TwoInterfaces<K> {
     /// The access point's own address: the station's key's peer.
     pub access_point: oer_protocols_ieee802_wire::IndividualAddress,
     /// The access point's receive rule.
-    pub access_point_rule: oer_protocols_ieee80211_contracts_port::AccessPointReceive<K>,
+    pub access_point_rule: oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive<K>,
     /// The access point's client: its key's peer.
     pub client: oer_protocols_ieee802_wire::IndividualAddress,
 }

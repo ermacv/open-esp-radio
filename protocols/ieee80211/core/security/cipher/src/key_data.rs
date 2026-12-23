@@ -1,5 +1,5 @@
 //! The RSN key-data bound over the RFC 3394 algorithm of
-//! `oer-portable-crypto-engine`: WPA2 key data lies in an [`RsnKeyData`] of
+//! `oer-portable-crypto-modes`: WPA2 key data lies in an [`RsnKeyData`] of
 //! [`RSN_KEY_DATA_CAPACITY`] bytes, which a step lends to RFC 3394 to work in
 //! place.
 
@@ -8,7 +8,7 @@ pub const RSN_KEY_DATA_CAPACITY: usize = 512;
 
 /// The place of one WPA2 Key Data field, [`RSN_KEY_DATA_CAPACITY`] bytes
 /// erased on drop: the step that wraps or unwraps key data owns one and
-/// lends the slice the data fills to RFC 3394 (`oer_portable_crypto_engine::rfc3394`).
+/// lends the slice the data fills to RFC 3394 (`oer_portable_crypto_modes::rfc3394`).
 #[derive(zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 pub struct RsnKeyData([u8; RSN_KEY_DATA_CAPACITY]);
 

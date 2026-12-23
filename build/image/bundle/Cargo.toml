@@ -11,12 +11,12 @@ description = "The image bundle format: the files one image build made, their ma
 [dependencies]
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-os-files = { path = "../../../os/files" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

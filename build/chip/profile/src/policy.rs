@@ -428,19 +428,15 @@ struct Extension {
 
 impl StackPolicy {
     /// The policy at `path` in `fs`, with the base it extends.
-    pub fn load(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Self> {
-        Self::load_with_inputs(
-            fs,
-            path,
-            &mut oer_tools_os_durable::inputs::Inputs::default(),
-        )
+    pub fn load(fs: &dyn oer_os_files::FileSystem, path: &Path) -> Result<Self> {
+        Self::load_with_inputs(fs, path, &mut oer_os_files::inputs::Inputs::default())
     }
 
     /// Record both this policy and any extended base at their actual reads.
     pub fn load_with_inputs(
-        fs: &dyn oer_tools_os_durable::FileSystem,
+        fs: &dyn oer_os_files::FileSystem,
         path: &Path,
-        inputs: &mut oer_tools_os_durable::inputs::Inputs,
+        inputs: &mut oer_os_files::inputs::Inputs,
     ) -> Result<Self> {
         let source = inputs
             .read_to_string(fs, path)
@@ -949,7 +945,7 @@ fn parent(path: &Path) -> &Path {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
     use std::collections::BTreeSet;
 
     /// The directory the tests' policies lie in, in their `Memory`.
@@ -1040,7 +1036,7 @@ mod tests {
             include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
         )
         .unwrap();
-        let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
+        let mut inputs = oer_os_files::inputs::Inputs::tracked();
         crate::Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
         StackPolicy::load_with_inputs(&fs, &policy, &mut inputs).unwrap();
         let digests = inputs.into_digests();
@@ -1057,7 +1053,7 @@ mod tests {
         for path in layers.into_iter().chain([policy, base]) {
             assert_eq!(
                 digests[&path],
-                oer_tools_os_durable::sha256_file(&fs, &path).unwrap()
+                oer_os_files::sha256_file(&fs, &path).unwrap()
             );
         }
     }
@@ -1716,7 +1712,7 @@ mod launch_tests {
 
     #[test]
     fn the_chip_policy_holds_hart_1_as_a_template() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let path = Path::new("/repository/soc/espressif/esp32s31/facts/stack.toml");
         fs.put(
             path,

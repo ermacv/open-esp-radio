@@ -10,16 +10,16 @@
 //! layers from the ISA to the board), its `LAYOUT` (generated from those
 //! facts and the chip's stack policy; the linker scripts and the bootstrap
 //! read it; its bootstrap SRAM is the vendor SDK's second stage's,
-//! `oer-build-boot-chain`), and the zeroed sections of
-//! `oer-soc-espressif-family-platform-layout`. The stage-two header is compared
+//! `oer-build-chip-boot-chain`), and the zeroed sections of
+//! `oer-soc-espressif-family-contracts-layout`. The stage-two header is compared
 //! with the facts at compile time, in the chip's layout crate.
 
 use std::collections::BTreeSet;
 
-use oer_build_boot_chain::second_stage::{self, SecondStage};
+use oer_build_chip_boot_chain::second_stage::{self, SecondStage};
 use oer_build_chip_facts::{Facts, Region, RegionName};
 use oer_build_chip_profile::Profile;
-use oer_soc_espressif_family_platform_layout::{
+use oer_soc_espressif_family_contracts_layout::{
     Layout, Region as LayoutRegion, zeroed::RUNTIME_ZEROED_REGIONS,
 };
 
@@ -33,7 +33,9 @@ fn profile(id: &str) -> Facts {
 }
 
 fn stage(id: &str) -> SecondStage {
-    oer_build_boot_chain::tracked::second_stage(id).unwrap().0
+    oer_build_chip_boot_chain::tracked::second_stage(id)
+        .unwrap()
+        .0
 }
 
 fn region(region: LayoutRegion) -> Region {

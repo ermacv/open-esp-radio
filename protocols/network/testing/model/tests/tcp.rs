@@ -24,14 +24,14 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
     Interface, ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
     WindowBlocks, claim_with_tcp, with_local_network,
 };
-use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields};

@@ -145,7 +145,7 @@ fn sizes(metadata: &Value, package: &str, key: &str, profile: &Profile) -> Resul
 ///
 /// As [`of_metadata`], or `cargo metadata` fails.
 pub(crate) fn declared(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &std::path::Path,
     package: &str,
     profile: &Profile,

@@ -195,7 +195,7 @@ No image binds the alarm's interrupt today.
 
 LP-fast's source selector is the IP device `LpFastClock` of
 `oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block`, which the split makes for the
-bootstrap. `oer-soc-espressif-esp32s31-platform-bootstrap` generates the selection
+bootstrap. `oer-soc-espressif-esp32s31-bootstrap` generates the selection
 from `lp-fast-source` in tracked chip/profile facts (currently XTAL) and
 supplies its sourced 3 µs settle; `oer-soc-espressif-esp32s31-drivers-lp-clocks`
 writes the selector and holds the settle under the common boot deadline, as
@@ -227,7 +227,7 @@ flash's drivers) is no user of the bus; the PSRAM's driver writes
 powered. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
-thresholds and actions live in `oer-soc-espressif-esp32s31-platform-bootstrap`.
+thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
 
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements
 `drivers::{cores,access_control,entropy}` ports. The family SoC-init driver
@@ -246,8 +246,8 @@ before sampling and after success, and no peripheral takeover authority.
 `oer-soc-espressif-family-drivers-system-timer` owns latch settling and LO/HI/LO verification: 64
 VALID polls per settle and 16 verification rounds, preserving the unverified
 floor. HAL implements only strobe/VALID/LO/HI atoms. The executor reaches the
-owned counter through `platform-port` and its binding requires the family's
-latch port. The generic `Monotonic::start_initial_latch_check` explicitly
+owned counter through the family's `contracts/platform` and its binding requires the
+family's latch port. The generic `Monotonic::start_initial_latch_check` explicitly
 names the initial bounded check, before a `BootDeadline` exists. The reset
 bootstrap binding calls it after opening the timer clock; the runner starts its common
 deadline over the returned monotonic clock.
@@ -342,7 +342,7 @@ and RX-saturation observations, while estimator completion uses READY.
 
 The S31's MAC by what it has once and what it has an interface context, as
 the port contract's model of interfaces reads it
-([the contract's interfaces](../../../../protocols/ieee80211/contracts/port/README.md#interfaces)).
+([the contract's interfaces](../../../../protocols/ieee80211/contracts/lower-mac/README.md#interfaces)).
 Each row is the HAL atom's, with its `SOURCE:`.
 
 | Thing | How many | Per what | Atom and `SOURCE:` |

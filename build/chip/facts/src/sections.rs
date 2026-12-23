@@ -105,7 +105,7 @@ pub enum OutputPlace {
     /// Its region's origin.
     Origin,
     /// The chip's boot stage word, below the second stage's retained tail
-    /// (`oer_build_boot_chain::second_stage::boot_stage_word`).
+    /// (`oer_build_chip_boot_chain::second_stage::boot_stage_word`).
     BootStageWord,
     /// The next page of the image segment, after the segment's header
     /// (`[staged] mmu-page-bytes`, `image-segment-header-bytes`).
@@ -354,7 +354,7 @@ pub enum Carries {
     StrictData,
     /// The zero-filled data it reaches.
     StrictZeroed,
-    /// The hot levels the image takes (`oer-portable-machine-hot`): one section a
+    /// The hot levels the image takes (`oer-portable-memory-hot`): one section a
     /// level, `{level}` in its name.
     HotLevels,
 }

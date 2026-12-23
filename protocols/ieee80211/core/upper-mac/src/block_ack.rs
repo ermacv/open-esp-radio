@@ -1,6 +1,6 @@
 //! Block Ack negotiation and receive reorder owners.
 
-use oer_protocols_ieee80211_contracts_port::BlockAckReport;
+use oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport;
 use oer_protocols_ieee80211_wire::block_ack::{BlockAckAction, parse_block_ack_action};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 

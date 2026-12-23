@@ -29,7 +29,7 @@
 use core::cell::Cell;
 
 use oer_ip_ap_memory_octal_psram_block::commands;
-use oer_portable_ports_command_port::Dummy;
+use oer_portable_bus_contracts_command_port::Dummy;
 
 #[cfg(test)]
 mod tests;

@@ -16,8 +16,8 @@
 //! table does not outlive a reboot (see [`Link`]).
 
 use heapless::Vec;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
-use oer_portable_values_time::{Duration, Instant};
 use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -404,7 +404,7 @@ struct Stray {
 /// address, and the replies owed.
 ///
 /// ```
-/// use oer_portable_values_time::Duration;
+/// use oer_portable_time_values::Duration;
 /// use oer_protocols_network_core::{
 ///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
 /// };

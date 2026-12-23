@@ -27,7 +27,7 @@ use oer_build_image_checks::test_support::{
     Requested, final_sizes, inspect_data, inspect_inputs, same_level_handler_placement, select,
     select_data,
 };
-use oer_tools_os_process::Parent;
+use oer_os_process::Parent;
 
 const FIXTURE: &str = "#![no_std]
 #[unsafe(no_mangle)]
@@ -60,9 +60,9 @@ pub extern \"C\" fn worst_handler() -> u32 {
 fn compiled(directory: &Path, source: &str) -> PathBuf {
     let object = directory.join("fixture.o");
     let mut child = Command::new(
-        oer_tools_repository_toolchain::program(
+        oer_build_repository_toolchain::program(
             Parent::test_owner(),
-            oer_tools_repository_toolchain::Tool::Rustc,
+            oer_build_repository_toolchain::Tool::Rustc,
         )
         .unwrap(),
     )
@@ -163,7 +163,7 @@ fn link(input: &str, strict: &oer_build_chip_render::parts::Strict, output: &Pat
         )
         .as_bytes(),
     );
-    let result = Command::new(oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap())
+    let result = Command::new(oer_build_repository_toolchain::lld(Parent::test_owner()).unwrap())
         .current_dir(build::root())
         .args(["-T", &script.1])
         .arg(input)
@@ -206,12 +206,8 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = same_level_handler_placement(handlers.clone());
-        let sections = inspect_inputs(
-            &oer_tools_os_durable::Host,
-            &[OsString::from(input)],
-            "rv32imac",
-        )
-        .unwrap();
+        let sections =
+            inspect_inputs(&oer_os_files::Host, &[OsString::from(input)], "rv32imac").unwrap();
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {
@@ -286,12 +282,8 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
             (named(&first, "LAST"), "worst_handler"),
             (named(&first, "COUNTS"), "worst_handler"),
         ];
-        let sections = inspect_data(
-            &oer_tools_os_durable::Host,
-            &[OsString::from(input)],
-            "rv32imac",
-        )
-        .unwrap();
+        let sections =
+            inspect_data(&oer_os_files::Host, &[OsString::from(input)], "rv32imac").unwrap();
         let plan = select_data(&reached, &first_bytes, &sections).unwrap();
         assert!(plan.unplaced.is_empty(), "{:?}", plan.unplaced);
         assert_eq!(plan.objects.len(), 3, "{:?}", plan.objects);

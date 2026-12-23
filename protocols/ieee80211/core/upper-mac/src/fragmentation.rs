@@ -21,7 +21,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::{LLC_SNAP_HEADER_LEN, rfc1042_ether_type};

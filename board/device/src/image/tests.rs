@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 use super::*;
 
@@ -23,7 +23,7 @@ fn receipt(image: &str) -> Receipt {
         chip: "chip".into(),
         image: image.into(),
         segments: Vec::new(),
-        digest: oer_tools_os_durable::sha256_bytes(image.as_bytes()),
+        digest: oer_os_files::sha256_bytes(image.as_bytes()),
         by: "test".into(),
         unix_millis: 0,
     }
@@ -124,7 +124,7 @@ fn a_write_replaces_a_receipt_of_another_schema() {
 
 #[test]
 fn a_receipt_cut_short_carries_nothing_and_the_next_write_replaces_it() {
-    use oer_tools_os_durable::{Errno, Fault, Operation};
+    use oer_os_files::{Errno, Fault, Operation};
     let access = device();
     let fs = Memory::new();
     let store = Store::at(Arc::new(fs.clone()), RECEIPTS);
@@ -187,10 +187,8 @@ fn a_clock_that_names_no_time_replaces_no_receipt() {
     let unnamed = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
     let error = store.begin(&access, "test", unnamed).unwrap_err();
     assert_eq!(
-        *error
-            .downcast::<oer_tools_os_durable::ClockError>()
-            .unwrap(),
-        oer_tools_os_durable::ClockError::BeforeEpoch(std::time::Duration::from_secs(1))
+        *error.downcast::<oer_os_files::ClockError>().unwrap(),
+        oer_os_files::ClockError::BeforeEpoch(std::time::Duration::from_secs(1))
     );
     assert_eq!(store.fs.0.read(&store.path(&access)).unwrap(), before);
     assert_eq!(store.started(&access).unwrap(), Some(receipt("a")));

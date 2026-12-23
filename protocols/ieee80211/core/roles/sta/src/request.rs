@@ -7,7 +7,7 @@
 
 use core::{fmt, num::NonZeroU16};
 
-use oer_portable_values_time::{Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 pub use oer_protocols_ieee80211_wire::ssid::{Ssid, SsidError};
 use oer_protocols_radio_regulatory::{Initiate, RegulatoryDomain};
@@ -100,7 +100,9 @@ impl StationScanChannels {
             }
             let permitted = Ghz2_4Channel::mhz20(channel).ok().and_then(|wifi| {
                 domain
-                    .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(wifi))
+                    .permit(
+                        oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(wifi),
+                    )
                     .ok()
             });
             let Some(permitted) = permitted else {
@@ -120,7 +122,9 @@ impl StationScanChannels {
         for channel in 1..=14_u8 {
             if let Some(permitted) = Ghz2_4Channel::mhz20(channel).ok().and_then(|wifi| {
                 domain
-                    .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(wifi))
+                    .permit(
+                        oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(wifi),
+                    )
                     .ok()
             }) {
                 set.insert(channel, permitted.initiate());

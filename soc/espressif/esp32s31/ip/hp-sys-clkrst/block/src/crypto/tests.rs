@@ -4,9 +4,9 @@
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
 use super::*;
 use crypto_ctrl0::RegCryptoClkSrcSel;

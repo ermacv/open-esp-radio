@@ -1,9 +1,9 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_portable_ports_clock::Clock;
-use oer_portable_values_time::Instant;
-use oer_tools_test_time_virtual::VirtualClock;
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::Instant;
 
 use oer_ip_espressif_timg_block::registers::t0config;
 

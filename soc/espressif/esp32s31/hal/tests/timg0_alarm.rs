@@ -14,14 +14,14 @@ use oer_soc_espressif_esp32s31_hal::{
     system::platform::interrupt_controller::facts::LINES,
 };
 use oer_soc_espressif_esp32s31_pac::Interrupt;
-use oer_soc_espressif_family_platform_interrupt_table::{Class, Entry};
+use oer_soc_espressif_family_interrupt_table::{Class, Entry};
 
 pub fn on_timer(_: &mut Timg0AlarmInterrupt) {}
 
 // A test composition only: no production handler, cells, actor or vectors.
 // The alarm's IRQ owner as its readers bind it: a `Hardware` entry, above the
 // level task it pends.
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: LINES,
     handler_attributes: [];
     contexts { radio_irq: 3; }

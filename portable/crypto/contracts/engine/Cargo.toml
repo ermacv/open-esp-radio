@@ -1,0 +1,25 @@
+[package]
+name = "oer-portable-crypto-contracts-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What a protocol and whoever computes for it agree on: the AES-128 key's owner and engine, an operation on the curve P-256, the source of random octets"
+
+[features]
+default = []
+# The curve's generator as a point, which only an engine's answer makes
+# otherwise.
+test-support = []
+
+[dependencies]
+oer-portable-values-bounded = { path = "../../../values/bounded" }
+zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"
+test-feature-sets = ["test-support"]

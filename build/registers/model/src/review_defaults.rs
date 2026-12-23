@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_build_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
+use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::{Deserialize, Serialize};
 
 use oer_build_registers_shape::review::ReviewAnnotation;

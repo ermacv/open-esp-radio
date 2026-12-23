@@ -1,7 +1,7 @@
 # IEEE 802.11 backend conformance
 
 `oer-protocols-ieee80211-testing-conformance`: the shared conformance suite of
-the [IEEE 802.11 port contract](../../contracts/port/README.md). It is a
+the [IEEE 802.11 port contract](../../contracts/lower-mac/README.md). It is a
 testing package: a backend takes it as a test dependency, the reference
 model (`oer-protocols-ieee80211-testing-model`) as a dev-dependency, and no
 product package depends on it (`oer-tools-test-layers`). It takes the port,

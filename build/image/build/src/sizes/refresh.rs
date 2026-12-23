@@ -4,7 +4,7 @@ use crate::Result;
 use oer_build_image_bundle::files;
 use oer_build_image_report::memory::TYPE_MIN_BYTES;
 use oer_build_image_report::{Analysis, Provenance, Report, Sizes};
-use oer_tools_os_durable::Kind;
+use oer_os_files::Kind;
 use std::{collections::BTreeMap, path::Path};
 
 /// A saved build's size summary before the record ([`FILE`]) held it.
@@ -17,8 +17,8 @@ const LEGACY_SCHEMA: u64 = 5;
 /// again. `root` supplies the original image configuration, not binaries.
 /// Every tree is in `fs`.
 pub fn refresh(
-    parent: oer_tools_os_process::Parent,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    parent: oer_os_process::Parent,
+    fs: &dyn oer_os_files::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
@@ -78,7 +78,7 @@ const SOURCE_SCHEMAS: [u64; 2] = [1, 2];
 /// else from its [`LEGACY`] summary ([`source_provenance`], `metadata`
 /// supplying what an old one did not record).
 fn source(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     input: &Path,
     metadata: impl FnOnce() -> Result<serde_json::Value>,
 ) -> Result<(Provenance, Vec<String>)> {
@@ -135,10 +135,7 @@ fn recorded_application(provenance: &serde_json::Value) -> Result<crate::Applica
     })
 }
 
-fn prospective_path(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    path: &Path,
-) -> Result<std::path::PathBuf> {
+fn prospective_path(fs: &dyn oer_os_files::FileSystem, path: &Path) -> Result<std::path::PathBuf> {
     if fs.kind(path)?.is_some() {
         return Ok(fs.canonicalize(path)?);
     }
@@ -153,8 +150,8 @@ fn prospective_path(
 }
 
 fn visit(
-    parent: oer_tools_os_process::Parent,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    parent: oer_os_process::Parent,
+    fs: &dyn oer_os_files::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
@@ -186,8 +183,8 @@ fn visit(
 }
 
 fn one(
-    parent: oer_tools_os_process::Parent,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    parent: oer_os_process::Parent,
+    fs: &dyn oer_os_files::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
@@ -196,7 +193,7 @@ fn one(
         crate::manifest::workspace_metadata(parent, root)
     })?;
     for (name, hash) in &provenance.stack_policy_sources {
-        if oer_tools_os_durable::sha256_file(fs, &root.join(name))? != *hash {
+        if oer_os_files::sha256_file(fs, &root.join(name))? != *hash {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
         }
     }
@@ -213,7 +210,7 @@ fn one(
     let linked = oer_build_image_checks::linker::strict::Spec::read(
         fs,
         &input.join(oer_build_image_checks::linker::strict::SPEC_FILE),
-        &mut oer_tools_os_durable::inputs::Inputs::default(),
+        &mut oer_os_files::inputs::Inputs::default(),
     )?;
     let mut elfs = BTreeMap::new();
     for name in &names {
@@ -270,11 +267,7 @@ fn one(
         steps: Vec::new(),
     };
     super::contents(&mut record.memory, fs, input)?;
-    oer_tools_os_durable::create_directories(
-        fs,
-        output,
-        oer_tools_os_durable::jsonl::Durability::Cached,
-    )?;
+    oer_os_files::create_directories(fs, output, oer_os_files::jsonl::Durability::Cached)?;
     crate::write_over(fs, &output.join(FILE), &record.to_bytes()?)?;
     crate::write_over(
         fs,

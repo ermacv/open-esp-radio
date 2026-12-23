@@ -3,6 +3,11 @@
 //! registration on the same journal and the same `PhyState`. Each side's
 //! view holds what it made after its registration.
 
+use oer_analysis_journal_run::{
+    image::Image,
+    planes::{self, Mark},
+    run,
+};
 use oer_analysis_riscv_execute::{Memory, Reg};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -21,11 +26,6 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, SensorPower, with_powered_sensed_hardware,
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_tools_vendor_journal_run::{
-    image::Image,
-    planes::{self, Mark},
-    run,
-};
 
 use crate::{
     ours::{Counting, to_end},
@@ -204,7 +204,7 @@ fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
 fn inputs_now(state: &PhyState) -> TrackingInputs {
     state.tracking_inputs_at(
         Temperature::from_sensor_units(state.temperature_observation().value),
-        oer_portable_values_time::Instant::from_micros(0),
+        oer_portable_time_values::Instant::from_micros(0),
     )
 }
 
@@ -589,7 +589,7 @@ impl Family {
                     .and_then(|measured| {
                         let inputs = state.tracking_inputs(
                             &measured,
-                            oer_portable_values_time::Instant::from_micros(0),
+                            oer_portable_time_values::Instant::from_micros(0),
                         );
                         let decided =
                             measured.decide(vendor_decision(&inputs, self == Self::PassForced));

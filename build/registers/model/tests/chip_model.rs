@@ -10,9 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem as _, Memory};
+use oer_os_files::{FileSystem as _, Memory};
 
-use oer_build_registers_contracts::{FactAccuracy, NameOrigin};
+use oer_build_registers_evidence::{FactAccuracy, NameOrigin};
 use oer_build_registers_model::{
     RegisterEvidenceSet,
     analog::AnalogAddress,

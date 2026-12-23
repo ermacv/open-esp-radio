@@ -5,9 +5,9 @@
 
 pub(crate) use crate::binding::Binding;
 use crate::{Failure, Fault, SoftwareInterrupt};
+use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart};
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
-use oer_soc_espressif_family_platform_interrupt_table::SourceNumber;
-use oer_soc_espressif_family_platform_port::{ExecutorPlatform, Hart};
+use oer_soc_espressif_family_interrupt_table::SourceNumber;
 
 use crate::software_line::{SoftwareLine, raise, serve};
 
@@ -49,7 +49,7 @@ pub(crate) fn current_hart<B: Binding>() -> Hart {
             // Host type checks have no reset hardware or retained boot record.
             #[cfg(not(target_arch = "riscv32"))]
             {
-                <PortOf<B> as oer_soc_espressif_family_platform_port::Platform>::fatal(|_| ())
+                <PortOf<B> as oer_soc_espressif_family_contracts_platform::Platform>::fatal(|_| ())
             }
         }
     }
@@ -120,9 +120,9 @@ pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
 }
 
 pub(crate) const fn alarm_source<P: ExecutorPlatform>(
-    comparator: oer_soc_espressif_family_platform_port::Comparator,
+    comparator: oer_soc_espressif_family_contracts_platform::Comparator,
 ) -> SourceNumber {
-    use oer_soc_espressif_family_platform_port::Comparator;
+    use oer_soc_espressif_family_contracts_platform::Comparator;
     let [zero, one, two] = P::ALARM_SOURCES;
     match comparator {
         Comparator::Zero => zero,

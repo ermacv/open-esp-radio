@@ -10,15 +10,15 @@ description = "The chip profiles (chip.toml) and the stack policies (stack.toml)
 
 [dependencies]
 oer-build-chip-facts = { path = "../facts" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-os-files = { path = "../../../os/files" }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
-oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
-oer-build-boot-chain = { path = "../../boot-chain" }
+oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
+oer-build-chip-boot-chain = { path = "../boot-chain" }
 
 [lints]
 workspace = true

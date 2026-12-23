@@ -29,9 +29,9 @@
 //! `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
 //! `components/wpa_supplicant/esp_supplicant/src/esp_wpa3.c`.
 
-use oer_portable_crypto_engine::curve::{Completion, Operation};
-use oer_portable_crypto_engine::random::RandomSource;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::{
     Progress, SaeCredential, SaeFailure,

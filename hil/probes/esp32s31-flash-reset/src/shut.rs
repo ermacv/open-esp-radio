@@ -18,8 +18,8 @@ use oer_hil_services_flash_reset::{
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
 use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
 use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
@@ -298,7 +298,7 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
 /// (the image's hot-reach report). Its stack lies in PSRAM, which the data
 /// bus keeps reaching; the record in the retained memory, which no cache
 /// serves. It runs with the hart's interrupts masked.
-#[oer_portable_machine_hot::hot(1)]
+#[oer_portable_memory_hot::hot(1)]
 fn load_shut(
     caches: &mut L1Cache,
     address: u32,

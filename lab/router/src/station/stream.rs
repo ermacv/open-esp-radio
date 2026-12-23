@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use oer_tools_os_process::owned::Child;
+use oer_os_process::owned::Child;
 
 use crate::{
     mac::Mac,
@@ -111,7 +111,7 @@ impl Capture {
         // Incomplete/failed captures remain failures after this bounded drain.
         let waited = self
             .child
-            .wait_until(oer_tools_os_process::deadline::Deadline::after(
+            .wait_until(oer_os_process::deadline::Deadline::after(
                 std::time::Instant::now(),
                 Duration::from_secs(10),
             ));

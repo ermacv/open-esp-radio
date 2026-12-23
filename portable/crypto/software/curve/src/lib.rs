@@ -11,7 +11,7 @@
 )]
 
 //! The RustCrypto P-256 arithmetic as an engine of
-//! `oer_portable_crypto_engine::curve`: [`run`]. A composition that has no curve
+//! `oer_portable_crypto_contracts_engine::curve`: [`run`]. A composition that has no curve
 //! block chooses it; nothing answers a block's stop with it.
 //!
 //! Every operation takes the same steps whatever its operands: the crate's
@@ -25,9 +25,11 @@
 
 use core::ops::{Add, Mul};
 
-use oer_portable_crypto_engine::block::EngineStopped;
-use oer_portable_crypto_engine::curve::procedure::{Decompression, Mapping, Modular, Turn};
-use oer_portable_crypto_engine::curve::{
+use oer_portable_crypto_contracts_engine::block::EngineStopped;
+use oer_portable_crypto_contracts_engine::curve::procedure::{
+    Decompression, Mapping, Modular, Turn,
+};
+use oer_portable_crypto_contracts_engine::curve::{
     Candidate, Completion, FieldElement, LEN, MAP_LEN, Operation, Parity, Point, Scalar, Verdict,
 };
 use p256::{

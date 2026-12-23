@@ -4,9 +4,9 @@
 //! words.
 
 use oer_portable_machine_mmio::{Block, HostTooSmall, hook::Hooked};
+use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
 use oer_soc_espressif_esp32s31_pac as pac;
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
 
 use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
@@ -410,8 +410,8 @@ fn parts<A: Answers, M: Copy>(
 /// tests: what a tool outside the HAL writes an expectation with.
 pub mod words {
     use super::{pac, regions};
+    use oer_portable_machine_model::{Region, offset};
     use oer_portable_values_address_space::Offset;
-    use oer_tools_test_journal::{Region, offset};
 
     /// A word of a block on the journal.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -43,14 +43,13 @@ fn a_field_s_values_are_an_enum_whose_codes_are_built_in_const_blocks() {
     );
     assert!(
         output.contains(
-            "impl oer_portable_values_byte_registers::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
+            "impl oer_portable_bus_byte_registers::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
         ),
         "{output}"
     );
     assert!(
-        output.contains(
-            "Self::Low => const {\nmatch oer_portable_values_byte_registers::Code::new(2)"
-        ),
+        output
+            .contains("Self::Low => const {\nmatch oer_portable_bus_byte_registers::Code::new(2)"),
         "{output}"
     );
     // No second form: no code stands beside the enum as a bare byte.

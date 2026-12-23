@@ -68,12 +68,12 @@ pub fn secondary_rust(vectors: &Vectors) -> String {
         );
     }
     text.push_str(
-        "}\n\n/// The generated entry of secondary hart `H`; `None` for the boot hart\n/// or a hart outside the geometry.\npub(crate) fn secondary_entry<const H: u8>() -> Option<oer_soc_espressif_family_platform_layout::handoff::SecondaryEntry> {\n    match H {\n",
+        "}\n\n/// The generated entry of secondary hart `H`; `None` for the boot hart\n/// or a hart outside the geometry.\npub(crate) fn secondary_entry<const H: u8>() -> Option<oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry> {\n    match H {\n",
     );
     for hart in vectors.secondaries() {
         add_line!(
             text,
-            "        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        {hart} => Some(unsafe {{\n            oer_soc_espressif_family_platform_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}),",
+            "        // SAFETY: `{entry}` is the generated entry of hart {hart} in this\n        // module's assembly: it implements the ROM-entry and launch handshake\n        // contract of `SecondaryEntry::new` and runs only from internal SRAM.\n        {hart} => Some(unsafe {{\n            oer_soc_espressif_family_contracts_layout::handoff::SecondaryEntry::new::<{hart}>(\n                core::ptr::addr_of!({entry}) as usize as u32,\n            )\n        }}),",
             entry = Vectors::secondary_entry(hart),
         );
     }
@@ -178,6 +178,44 @@ pub fn clic_bits(vectors: &Vectors) -> String {
     )
 }
 
+/// The HAL's pending owners, `PendingBanks`: a read-only owner of the pending
+/// sources a hart of the chip's, the choice of a hart's, and the two macros
+/// that make them, of the chip's parts and of a host test's words. `pac` is the
+/// name of the chip's PAC, whose recipe asks.
+pub fn pending_banks(vectors: &Vectors, pac: &str) -> String {
+    let harts = 0..vectors.harts;
+    let of = |row: &dyn Fn(u32) -> String| harts.clone().map(row).collect::<String>();
+    let placements =
+        of(&|hart| format!("P{hart}: Placement = At<instances::InterruptCore{hart}>,\n"));
+    let owners = of(&|hart| {
+        format!("hart{hart}: {pac}::interrupt_core::InterruptCore{hart}Status<P{hart}>,\n")
+    });
+    let bounds = of(&|hart| format!("P{hart}: Placement,"));
+    let names = of(&|hart| format!("P{hart},"));
+    let choices = of(&|hart| {
+        format!("crate::system::platform::Hart::H{hart} => pending_in(&self.hart{hart}, source),\n")
+    });
+    let statuses = of(&|hart| format!("pending_status!(InterruptCore{hart}Status);\n"));
+    let taken = of(&|hart| format!("hart{hart}: $parts.interrupt_core{hart}_status,\n"));
+    let words = of(&|hart| format!("hart{hart},"));
+    let hosts = of(&|hart| {
+        format!(
+            "hart{hart}: {pac}::interrupt_core::InterruptCore{hart}Status::host(hart{hart}).expect(\"host pending bank\"),\n"
+        )
+    });
+    format!(
+        "struct PendingBanks<\n{placements}> {{\n{owners}}}\n\
+         impl<{bounds}> PendingBanks<{names}> {{\n\
+         fn is_pending(&self, hart: crate::system::platform::Hart, source: SourceNumber) -> bool {{\n\
+         match hart {{\n{choices}}}\n}}\n}}\n\
+         {statuses}\
+         macro_rules! take_pending {{ ($parts:ident) => {{ PendingBanks {{\n{taken}}} }}; }}\n\
+         #[cfg(test)]\nmacro_rules! host_pending {{ ($words:expr) => {{{{\n\
+         let [{words}] = $words;\n\
+         $crate::system::platform::interrupt_controller::PendingBanks {{\n{hosts}}}\n}}}}; }}\n"
+    )
+}
+
 /// The runtime's Rust constants: the interrupt table's `LINES` and the
 /// words of one hart's table; the hart geometry is [`crate::hart_geometry`]'s.
 pub fn rust(vectors: &Vectors) -> Result<String> {
@@ -189,12 +227,12 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
          // facts' interrupt contract; edit those, not this.\n\n\
          /// The CPU lines of the chip's CLIC: peripheral sources route to\n\
          /// lines {first} to {last}, a line holds levels 1 to {levels}, on harts 0 to {last_hart}.\n\
-         pub const LINES: oer_soc_espressif_family_platform_interrupt_table::Lines = oer_soc_espressif_family_platform_interrupt_table::Lines {{\n\
+         pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = oer_soc_espressif_family_interrupt_table::Lines {{\n\
          \x20   first: {first},\n\
          \x20   count: {lines},\n\
          \x20   levels: {levels},\n\
          \x20   harts: {harts},\n\
-         \x20   tie_break: oer_soc_espressif_family_platform_interrupt_table::TieBreak::{tie_break},\n\
+         \x20   tie_break: oer_soc_espressif_family_interrupt_table::TieBreak::{tie_break},\n\
          }};\n\n\
          /// The words of one hart's vector table in `_runtime_mtvt`; lines 0 to\n\
          /// {last} have their word.\n\

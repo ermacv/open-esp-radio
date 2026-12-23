@@ -12,12 +12,12 @@ description = "The pins of a chip's vendor artifacts: the one reader of artifact
 oer-build-chip-profile = { path = "../../chip/profile" }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
-oer-tools-os-process = { path = "../../../tools/os/process" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-os-process = { path = "../../../os/process" }
+oer-os-files = { path = "../../../os/files" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 oer-build-chip-facts = { path = "../../chip/facts" }
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }

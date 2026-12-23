@@ -232,7 +232,7 @@ fn the_power_detector_s_fields_are_written_back_to_the_registration_s_values() {
     // Whatever the fields hold, the write-back writes the registration's
     // 0x64 and 0x50, then the SAR control's two bits; it reads nothing to
     // write back (tasks/681).
-    use oer_tools_test_journal::JournalLog;
+    use oer_portable_machine_model::JournalLog;
 
     use crate::radio::phy::on_journal::on_journal;
     for fill in [0, u32::MAX] {
@@ -263,7 +263,7 @@ fn the_power_detector_s_fields_are_written_back_to_the_registration_s_values() {
 fn the_registration_s_power_detector_values_are_what_its_initialization_writes() {
     // The constants the write-back writes are the initialization's: its
     // table image's low byte and its calibration field.
-    use oer_tools_test_journal::JournalLog;
+    use oer_portable_machine_model::JournalLog;
 
     use crate::radio::phy::on_journal::on_journal;
     for fill in [0, u32::MAX] {

@@ -7,7 +7,7 @@ use oer_lab_client::{
 };
 use oer_lab_records::claims::Claim;
 
-use oer_tools_os_process::{
+use oer_os_process::{
     ending::{EndFailed, Ending},
     grace::Grace,
 };
@@ -34,7 +34,7 @@ const BUSY_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) fn client() -> Result<Client> {
     use oer_lab_client::client::Greeting;
     let name = std::env::args().collect::<Vec<_>>().join(" ");
-    let fs = oer_tools_os_durable::Host;
+    let fs = oer_os_files::Host;
     let tool = crate::install::tool_directory()?;
     let run = own_run(&fs)?;
     if !crate::run_dir::published(&fs, &tool)? {
@@ -57,7 +57,7 @@ pub(crate) fn client() -> Result<Client> {
             Greeting::Retiring => {
                 retired += 1;
                 publish(&fs, &tool, &run)?;
-                oer_tools_os_process::sleep(FOLLOW_PAUSE)?;
+                oer_os_process::sleep(FOLLOW_PAUSE)?;
             }
             // Another protocol, and the service holds something: wait for
             // it, as a lease waits in the queue; never a preemption.
@@ -74,7 +74,7 @@ pub(crate) fn client() -> Result<Client> {
                     );
                     waiting_for = Some(holder);
                 }
-                oer_tools_os_process::sleep(BUSY_PAUSE)?;
+                oer_os_process::sleep(BUSY_PAUSE)?;
             }
         }
     }
@@ -86,31 +86,31 @@ pub(crate) fn client() -> Result<Client> {
 }
 
 /// This executable's run, with the files of the tree it was built from.
-fn own_run(fs: &dyn oer_tools_os_durable::FileSystem) -> Result<crate::run_dir::Run> {
+fn own_run(fs: &dyn oer_os_files::FileSystem) -> Result<crate::run_dir::Run> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     crate::run_dir::run(fs, &std::env::current_exe()?, &root)
 }
 
 /// Publish this executable's run below `tool`.
 pub(crate) fn publish_own(tool: &std::path::Path) -> Result<()> {
-    let fs = oer_tools_os_durable::Host;
+    let fs = oer_os_files::Host;
     publish(&fs, tool, &own_run(&fs)?)
 }
 
 /// The variables that place the tool's directory, its lock's among them.
-const PUBLISH_PLACED_BY: [&str; 2] = [oer_tools_os_durable::xdg::Base::Data.variable(), "HOME"];
+const PUBLISH_PLACED_BY: [&str; 2] = [oer_os_files::xdg::Base::Data.variable(), "HOME"];
 
 /// Publish `run` below `tool`, one publisher at a time.
 fn publish(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     tool: &std::path::Path,
     run: &crate::run_dir::Run,
 ) -> Result<()> {
     std::fs::create_dir_all(tool)?;
-    let _publishing = oer_tools_os_process::lock::FileLock::acquire(
+    let _publishing = oer_os_process::lock::FileLock::acquire(
         &tool.join("publish.lock"),
-        oer_tools_os_process::lock::Mode::Exclusive,
-        oer_tools_os_process::lock::Moved::Variables(&PUBLISH_PLACED_BY),
+        oer_os_process::lock::Mode::Exclusive,
+        oer_os_process::lock::Moved::Variables(&PUBLISH_PLACED_BY),
     )?;
     crate::run_dir::publish(fs, tool, run)
 }
@@ -149,12 +149,12 @@ pub(crate) enum Ended {
 /// instead of queueing. It is stopped when the service ends the lease or
 /// this command is cancelled. On a terminal it is the terminal's foreground
 /// job with this command: it reads the terminal and Ctrl-C is its own
-/// (`oer_tools_os_process::foreground`). Otherwise it owns a process group, and
+/// (`oer_os_process::foreground`). Otherwise it owns a process group, and
 /// stopping it stops what it started; the owned child starts under `parent`.
 pub(crate) fn command(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     client: &Client,
-    ctx: &oer_tools_repository_checkout::Checkout,
+    ctx: &oer_build_repository_checkout::Checkout,
     argv: &[std::ffi::OsString],
     owner: &str,
 ) -> Result<Ended> {
@@ -169,12 +169,12 @@ pub(crate) fn command(
             client.token().ok_or("the lease has no token")?,
         );
     let mut child = if std::io::stdin().is_terminal() {
-        Child::Foreground(oer_tools_os_process::foreground::Child::spawn(
+        Child::Foreground(oer_os_process::foreground::Child::spawn(
             &mut command,
             GRACE,
         )?)
     } else {
-        Child::Owned(oer_tools_os_process::owned::Child::spawn_with_grace(
+        Child::Owned(oer_os_process::owned::Child::spawn_with_grace(
             parent,
             &mut command,
             GRACE,
@@ -185,7 +185,7 @@ pub(crate) fn command(
 
 /// How long a stopped command has to end before it is killed: it may be a
 /// tool that ends a session on the stand.
-const GRACE: Grace = oer_tools_os_process::grace::RUNS_A_SESSION_ENDER;
+const GRACE: Grace = oer_lab_client::grace::RUNS_A_SESSION_ENDER;
 
 /// Why a leased command is ended.
 enum Why {
@@ -208,7 +208,7 @@ fn supervise(child: &mut Child, mut revoked: impl FnMut() -> Option<String>) -> 
         }
         match revoked() {
             Some(reason) => break Why::Revoked(reason),
-            None if oer_tools_os_process::cancellation_requested() => break Why::Cancelled,
+            None if oer_os_process::cancellation_requested() => break Why::Cancelled,
             None => std::thread::sleep(std::time::Duration::from_millis(200)),
         }
     };
@@ -249,7 +249,7 @@ where
         .into()),
         (Why::Exited | Why::Cancelled, Err(end)) => Err(end.into()),
         (Why::Exited, Ok(ending)) => Ok(Ended::Exited(
-            oer_tools_os_process::exit_code(ending.status()),
+            oer_os_process::exit_code(ending.status()),
             ending.status().success(),
         )),
         (Why::Revoked(reason), Ok(_)) => Ok(Ended::Revoked(reason)),
@@ -259,8 +259,8 @@ where
 
 /// A command run under a lease.
 enum Child {
-    Foreground(oer_tools_os_process::foreground::Child),
-    Owned(oer_tools_os_process::owned::Child),
+    Foreground(oer_os_process::foreground::Child),
+    Owned(oer_os_process::owned::Child),
 }
 
 impl Child {
@@ -302,8 +302,8 @@ pub(crate) fn run(client: &mut Client, operation: Operation) -> Result<serde_jso
 
 /// The lines of a console stream, each without its line ending; the mailbox
 /// closes with the stream, after the error that ended a read, if one did.
-pub(crate) fn lines(console: Running) -> oer_tools_os_clock::Mailbox<std::io::Result<Vec<u8>>> {
-    let (send, lines) = oer_tools_os_clock::mailbox();
+pub(crate) fn lines(console: Running) -> oer_os_clock::Mailbox<std::io::Result<Vec<u8>>> {
+    let (send, lines) = oer_os_clock::mailbox();
     std::thread::spawn(move || {
         use std::io::BufRead as _;
         for line in std::io::BufReader::new(console).split(b'\n') {

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 use serde::{Deserialize, Serialize};
 
 use oer_build_registers_shape::source::{Source, validate_id};

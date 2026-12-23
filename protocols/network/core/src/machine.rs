@@ -8,11 +8,11 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
-use oer_portable_records_events::{EventSink, report};
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_portable_values_time::Instant;
 use oer_portable_values_wire::Writer;
-use oer_protocols_network_port::{
+use oer_protocols_network_contracts_ethernet::{
     Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -49,7 +49,7 @@ use crate::tcp::{
     ListenOptions, ListenRefused, ListenerId, NoBlock, NotEnded, Pair, Progress, Read, Stored,
     Trouble, WindowBlocks, WriteRefused,
 };
-use oer_protocols_network_port::{Held, Slot};
+use oer_protocols_network_contracts_ethernet::{Held, Slot};
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
 const TIME_TO_LIVE: u8 = 64;
@@ -226,7 +226,7 @@ pub enum Declined {
 }
 
 /// Why the core's own fill of a slot failed, which the port hands back as
-/// [`Unpublished::Fill`](oer_protocols_network_port::Unpublished::Fill).
+/// [`Unpublished::Fill`](oer_protocols_network_contracts_ethernet::Unpublished::Fill).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FillFailed {
     /// The room a port gave does not hold the frame.

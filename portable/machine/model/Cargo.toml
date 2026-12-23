@@ -1,0 +1,18 @@
+[package]
+name = "oer-portable-machine-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The register journal for tests: memories behind portable/machine/mmio's hooked placement, the record of accesses with the test's marks and labels, the device models' contract and the comparison of two runs"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../mmio", features = ["test-support"] }
+oer-portable-time-values = { path = "../../time/values" }
+oer-portable-time-model = { path = "../../time/model" }
+oer-portable-values-address-space = { path = "../../values/address-space" }
+
+[lints]
+workspace = true

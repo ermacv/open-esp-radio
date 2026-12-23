@@ -12,7 +12,7 @@ An input or member it cannot read (an unreadable archive or member, a
 malformed object, a thin archive's member, LLVM bitcode) fails the link
 before LLD runs, named with its reason.
 
-Its `main` routes the process stub of `oer-tools-os-process`: `rust-lld`,
+Its `main` routes the process stub of `oer-os-process`: `rust-lld`,
 and the download of a ROM ELF the store lacks, start under the stub and end
 with the linker. Each `rust-lld` start costs one more exec of the linker
 binary, as the stub, and a socket pair.

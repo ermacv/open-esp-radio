@@ -1,0 +1,15 @@
+error: lifetime may not live long enough
+  --> tests/ui/authority_of_a_longer_brand.rs:10:12
+   |
+ 4 | pub fn shrink<'long: 'short, 'short>(
+   |               -----          ------ lifetime `'short` defined here
+   |               |
+   |               lifetime `'long` defined here
+...
+10 |     return longer; // ui-error: lifetime may not live long enough
+   |            ^^^^^^ function was supposed to return data with lifetime `'long` but it is returning data with lifetime `'short`
+   |
+   = help: consider adding the following bound: `'short: 'long`
+   = note: requirement occurs because of the type `ArbiterAuthority<'_, oer_protocols_radio_contracts_installation::pool::path::Root<oer_protocols_radio_contracts_installation::identity::LocalId<'_>>>`, which makes the generic argument `'_` invariant
+   = note: the struct `ArbiterAuthority<'id, Path>` is invariant over the parameter `'id`
+   = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

@@ -1,16 +1,16 @@
 use super::*;
 #[path = "../../../../boot/tests/support/adoption.rs"]
 mod support;
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_family_boot::adoption::InitError;
-use oer_soc_espressif_family_platform_interrupt_table::{NoBindings, Router};
+use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 use support::{Fake, Hardware, Log, Op};
 
-oer_soc_espressif_family_platform_interrupt_table::__fake_controller!();
+oer_soc_espressif_family_interrupt_table::__fake_controller!();
 
 struct Chip<'a>(core::marker::PhantomData<&'a ()>);
 struct Platform;
-impl oer_soc_espressif_family_platform_port::EarlyText for Platform {
+impl oer_soc_espressif_family_contracts_platform::EarlyText for Platform {
     fn text(_: &[u8]) -> bool {
         true
     }
@@ -29,7 +29,7 @@ impl<'a> Binding for Chip<'a> {
     }
     fn controller(
         interrupts: FakeController,
-    ) -> Result<FakeController, oer_soc_espressif_family_platform_port::ForeignHart> {
+    ) -> Result<FakeController, oer_soc_espressif_family_contracts_platform::ForeignHart> {
         Ok(interrupts)
     }
 }

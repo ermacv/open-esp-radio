@@ -1,13 +1,13 @@
 //! Stage-two adoption, over the same driver API isolated verifiers use.
 use crate::{Adopted, BootError};
 use oer_soc_espressif_family_boot::adoption::{self as driver, Port};
-use oer_soc_espressif_family_platform_interrupt_table::Controller;
+use oer_soc_espressif_family_interrupt_table::Controller;
 
 /// Chip composition of the driver's hardware output and the boot hart's
 /// interrupt grant, which only the boot hart's handoff makes into the
 /// runtime's controller.
 pub trait Binding {
-    type Platform: oer_soc_espressif_family_platform_port::EarlyText;
+    type Platform: oer_soc_espressif_family_contracts_platform::EarlyText;
     type Driver: Port;
     type Hardware;
     /// The boot hart's interrupt grant: its route bank and its own local
@@ -27,11 +27,11 @@ pub trait Binding {
     ///
     /// # Errors
     ///
-    /// [`ForeignHart`](oer_soc_espressif_family_platform_port::ForeignHart) on another
+    /// [`ForeignHart`](oer_soc_espressif_family_contracts_platform::ForeignHart) on another
     /// hart; nothing is written.
     fn controller(
         interrupts: Self::Interrupts,
-    ) -> Result<Self::Controller, oer_soc_espressif_family_platform_port::ForeignHart>;
+    ) -> Result<Self::Controller, oer_soc_espressif_family_contracts_platform::ForeignHart>;
 }
 
 /// Initialized hardware held before mapping/context adoption. Images can
@@ -57,7 +57,7 @@ impl<B: Binding> Prepared<B> {
     pub fn adopt<
         Board: crate::AdoptsBootstrapMapping,
         H,
-        T: oer_soc_espressif_family_platform_interrupt_table::Table,
+        T: oer_soc_espressif_family_interrupt_table::Table,
     >(
         self,
         handoff: crate::Handoff<B::Platform>,
@@ -70,7 +70,7 @@ impl<B: Binding> Prepared<B> {
         })
     }
 
-    fn finish<H, T: oer_soc_espressif_family_platform_interrupt_table::Table, M>(
+    fn finish<H, T: oer_soc_espressif_family_interrupt_table::Table, M>(
         self,
         before_adoption: impl FnOnce(B::Hardware) -> H,
         adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,
@@ -89,16 +89,13 @@ impl<B: Binding> Prepared<B> {
 /// A fully adopted runtime. Only the runner constructs one, after driver
 /// initialization and mapping/context adoption have both succeeded.
 #[must_use = "the runtime retains the adopted mapping and platform owners"]
-pub struct Runtime<H, C: Controller, T: oer_soc_espressif_family_platform_interrupt_table::Table, M>
-{
+pub struct Runtime<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table, M> {
     hardware: H,
     mapping: M,
     interrupts: Adopted<C, T>,
 }
 
-impl<H, C: Controller, T: oer_soc_espressif_family_platform_interrupt_table::Table, M>
-    Runtime<H, C, T, M>
-{
+impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table, M> Runtime<H, C, T, M> {
     pub fn into_parts(self) -> (H, M, Adopted<C, T>) {
         (self.hardware, self.mapping, self.interrupts)
     }
@@ -141,7 +138,7 @@ pub fn run<
     B: Binding,
     Board: crate::AdoptsBootstrapMapping,
     H,
-    T: oer_soc_espressif_family_platform_interrupt_table::Table,
+    T: oer_soc_espressif_family_interrupt_table::Table,
 >(
     handoff: crate::Handoff<B::Platform>,
     owners: driver::Owners<B::Driver>,
@@ -156,7 +153,7 @@ pub fn run<
 
 // The injectable continuation is private: only the real Handoff path above
 // can publish a Runtime outside this crate. Host tests exercise this same order.
-fn complete<B: Binding, H, T: oer_soc_espressif_family_platform_interrupt_table::Table, M>(
+fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table, M>(
     owners: driver::Owners<B::Driver>,
     before_adoption: impl FnOnce(B::Hardware) -> H,
     adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,

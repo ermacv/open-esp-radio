@@ -2,7 +2,7 @@
 //! journal of register accesses, and two runs compared, each on a journal
 //! of its own over fresh models.
 
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
 
 use crate::radio::domain::PhyHardware;
 use crate::radio::phy::registers::journal::JournalPlacement;

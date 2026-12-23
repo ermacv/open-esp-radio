@@ -9,7 +9,7 @@
 )]
 
 //! The RustCrypto AES-128 cipher as a synchronous AES-128 engine
-//! (`oer_portable_crypto_engine::block::Aes128Engine`): [`SoftwareAes128`]. It
+//! (`oer_portable_crypto_contracts_engine::block::Aes128Engine`): [`SoftwareAes128`]. It
 //! cannot stop (its `Stop` is `Infallible`), so its callers have no engine
 //! error path. A composition that has no accelerator, or a protocol's own
 //! software step, chooses it; nothing answers an accelerator's stop with it.
@@ -18,7 +18,7 @@ use ::aes::{
     Aes128,
     cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray},
 };
-use oer_portable_crypto_engine::{
+use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::{Aes128Engine, Block, BlockEngine},
 };
@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn the_software_engine_passes_the_key_unwrap_conformance_cases() {
-        oer_portable_crypto_engine::conformance::key_unwrap_rfc3394(&mut SoftwareAes128);
+        oer_portable_crypto_modes::conformance::key_unwrap_rfc3394(&mut SoftwareAes128);
     }
 
     /// FIPS-197 Appendix C.1: AES-128 one way and back.

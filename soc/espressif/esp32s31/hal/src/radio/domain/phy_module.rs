@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn the_calibration_guard_releases_the_calibration_module() {
         use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
-        use oer_tools_test_journal::{AsWritten, JournalLog};
+        use oer_portable_machine_model::{AsWritten, JournalLog};
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn the_take_down_frame_releases_the_calibration_module() {
         use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
-        use oer_tools_test_journal::{AsWritten, JournalLog};
+        use oer_portable_machine_model::{AsWritten, JournalLog};
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
@@ -314,8 +314,8 @@ mod tests {
         use crate::radio::phy::registers::journal::{
             RadioMemories, modem_bus_clock, with_phy_module,
         };
+        use oer_portable_machine_model::{AsWritten, JournalLog};
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
-        use oer_tools_test_journal::{AsWritten, JournalLog};
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);

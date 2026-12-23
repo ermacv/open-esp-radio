@@ -1,0 +1,22 @@
+[package]
+name = "oer-protocols-radio-contracts-installation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What the contracts of every radio share: an installation's parts, issued once, and the radio clock"
+readme = "README.md"
+
+[dependencies]
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+
+[dev-dependencies]
+oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

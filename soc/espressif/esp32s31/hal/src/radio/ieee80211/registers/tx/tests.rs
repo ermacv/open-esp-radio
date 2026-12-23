@@ -258,15 +258,15 @@ struct TickingClock {
 }
 
 impl TickingClock {
-    fn elapsed(&self) -> oer_portable_values_time::Duration {
-        oer_portable_values_time::Duration::from_micros(u64::from(
+    fn elapsed(&self) -> oer_portable_time_values::Duration {
+        oer_portable_time_values::Duration::from_micros(u64::from(
             self.reads.get().saturating_sub(1),
         ))
     }
 }
 
-impl oer_portable_ports_settle::SettleCounter for TickingClock {
-    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+impl oer_portable_time_contracts_settle::SettleCounter for TickingClock {
+    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {

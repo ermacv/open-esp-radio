@@ -2,8 +2,8 @@
 use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
 use crate::wait::{Polled, WaitTally};
-use oer_portable_ports_settle::SettleCounter;
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_values::Duration;
 
 // MEASUREMENT: s31-a run 1792521908966-002e2465, 21,512 conversions,
 // 100 forced tracking ticks, post-2-us-settle ready observations <= 20 us.
@@ -32,7 +32,7 @@ const _: () = {
         panic!("a tone conversion's poll holds for at least its measured bound");
     }
 };
-const READY_HOLD: oer_portable_ports_settle::SettleLimit = crate::wait::SETTLE_ONE_MICRO;
+const READY_HOLD: oer_portable_time_contracts_settle::SettleLimit = crate::wait::SETTLE_ONE_MICRO;
 
 /// The longest one tone conversion spins: its two settles and every hold
 /// of a poll that never sees ready; the reads are reads.

@@ -8,9 +8,9 @@
 //! `phy_set_channel_rfpll_freq_new` (the table form: rev0 ROM
 //! `phy_set_chan_freq_sw_start`, `phy_wait_freq_set_busy`, `phy_nrx_freq_set`).
 
-use oer_portable_ports_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 #[cfg(test)]
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
@@ -104,15 +104,15 @@ pub(crate) use table_frequency;
 /// `phy_wait_rfpll_cal_end`'s delay before each lock read.
 const LOCK_SETTLE_MICROS: u64 = 20;
 const LOCK_SETTLE: SettleLimit =
-    oer_portable_ports_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
+    oer_portable_time_contracts_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
 /// `phy_rfpll_cap_init_cal_new`'s delay after each capacitor write.
 const CAP_SETTLE_MICROS: u64 = 5;
 const CAP_SETTLE: SettleLimit =
-    oer_portable_ports_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
+    oer_portable_time_contracts_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
 /// `phy_set_chan_freq_sw_start`'s delay after the clear.
 const SWITCH_SETTLE_MICROS: u64 = 10;
 const SWITCH_SETTLE: SettleLimit =
-    oer_portable_ports_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
+    oer_portable_time_contracts_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
 
 /// The frequency-ready poll's samples: the sample comes first, and a
 /// microsecond's settle follows each busy one but the last.

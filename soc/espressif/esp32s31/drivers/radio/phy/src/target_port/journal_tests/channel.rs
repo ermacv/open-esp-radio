@@ -3,6 +3,7 @@
 //! forced TX/RX its callers hold, and a fault inside its scopes with the
 //! take-downs that follow, which are the vendor's own.
 
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -17,7 +18,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadines
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
@@ -28,7 +28,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// Channel 11 at the primary bandwidth.
 const REQUEST: ChannelRequest = ChannelRequest {
@@ -237,8 +237,8 @@ fn compared(
     make: impl Fn() -> PhyDevices<AsWritten>,
     depth: ForceTxRxDepth,
     answers: impl Fn(&Answer),
-) -> Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>> {
-    oer_tools_test_journal::compare_runs(
+) -> Option<oer_portable_machine_model::Difference<oer_portable_machine_model::Unmarked>> {
+    oer_portable_machine_model::compare_runs(
         make,
         |log| answers(&program(log, depth)),
         |log| {
@@ -278,7 +278,7 @@ fn each_width_s_trace_is_the_vendor_s() {
         },
     ] {
         let depth = ForceTxRxDepth::Outermost;
-        let difference = oer_tools_test_journal::compare_runs(
+        let difference = oer_portable_machine_model::compare_runs(
             ready,
             |log| assert_eq!(program_of(log, depth, request).0, Ok(())),
             |log| {
@@ -324,7 +324,7 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
         (eleven, six, PhyChannelPowerCap::None),
     ] {
         let depth = ForceTxRxDepth::Outermost;
-        let difference = oer_tools_test_journal::compare_runs(
+        let difference = oer_portable_machine_model::compare_runs(
             ready,
             |log| {
                 let (answer, state) = over_on(on, log, async |timer, hardware, state| {
@@ -491,9 +491,9 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
 
 /// The places a run's accesses went to.
 type Place = (
-    oer_tools_test_journal::Region,
+    oer_portable_machine_model::Region,
     usize,
-    oer_tools_test_journal::Direction,
+    oer_portable_machine_model::Direction,
 );
 
 fn places<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<Place> {
@@ -556,7 +556,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
     let writes = |places: &[Place]| {
         places
             .iter()
-            .filter(|(_, _, direction)| *direction == oer_tools_test_journal::Direction::Write)
+            .filter(|(_, _, direction)| *direction == oer_portable_machine_model::Direction::Write)
             .count()
     };
     let mut success = JournalLog::new(ready());
@@ -574,7 +574,7 @@ fn channel_14_runs_the_program_and_tunes() {
         width: oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
     };
     let depth = ForceTxRxDepth::Outermost;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         ready,
         |log| {
             let (answer, state) = over(log, async |timer, hardware, state| {
@@ -664,7 +664,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let counter = super::Stepping(log.time());
-        let started = oer_portable_ports_clock::Clock::now(&counter).as_micros();
+        let started = oer_portable_time_contracts_clock::Clock::now(&counter).as_micros();
         let answer = channel::<_, _, _>(
             &counter,
             hardware,
@@ -674,7 +674,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
             REQUEST,
         );
         assert!(answer.is_ok(), "{answer:?}");
-        oer_portable_ports_clock::Clock::now(&counter)
+        oer_portable_time_contracts_clock::Clock::now(&counter)
             .as_micros()
             .saturating_sub(started)
     })
@@ -770,7 +770,7 @@ impl oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace for TxCa
         &self,
         address: crate::analog::i2c::Address,
         byte: u8,
-        now: oer_tools_test_journal::RunInstant,
+        now: oer_portable_machine_model::RunInstant,
     ) {
         self.written.written(address, byte, now);
     }
@@ -778,7 +778,7 @@ impl oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace for TxCa
     fn answer(
         &self,
         address: crate::analog::i2c::Address,
-        now: oer_tools_test_journal::RunInstant,
+        now: oer_portable_machine_model::RunInstant,
     ) -> u8 {
         if address == TX_CAP_ADDRESS {
             self.answer
@@ -829,7 +829,7 @@ fn the_command_memory_takes_the_byte_read_back() {
 fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u32)> {
     log.accesses()
         .iter()
-        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .filter(|access| access.direction == oer_portable_machine_model::Direction::Write)
         .map(|access| {
             (
                 (

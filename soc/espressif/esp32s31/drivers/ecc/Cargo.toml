@@ -11,24 +11,24 @@ readme = "README.md"
 [dependencies]
 embassy-futures = "0.1.2"
 oer-ip-espressif-ecc-block = { path = "../../../../../ip/espressif/ecc/block" }
-oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
-oer-portable-crypto-engine = { path = "../../../../../portable/crypto/engine" }
+oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
-oer-portable-ports-settle = { path = "../../../../../portable/ports/settle" }
-oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../../ip/hp-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-ip-espressif-ecc-model = { path = "../../../../../ip/espressif/ecc/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-portable-crypto-engine = { path = "../../../../../portable/crypto/engine", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
-oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
+oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]
 workspace = true

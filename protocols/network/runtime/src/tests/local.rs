@@ -19,17 +19,18 @@ use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
 use crate::boundary::Sender;
-use oer_portable_ports_clock::Clock;
-use oer_portable_records_events::EventSink;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_network_contracts_ethernet::{
+    EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
+};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, NetEvent, NetworkClaim, NetworkOwner,
     Outcome, Payload, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
     with_local_network,
-};
-use oer_protocols_network_port::{
-    EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
@@ -37,7 +38,6 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
-use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     BLOCKS, Count, DEPTH, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter, dhcp_messages,
@@ -379,14 +379,14 @@ impl FramePort for LocalPort {
     type Refusal = ();
     type Ticket = u32;
 
-    fn leaves((): &()) -> oer_protocols_network_port::WorkLeft {
-        oer_protocols_network_port::WorkLeft::Waits
+    fn leaves((): &()) -> oer_protocols_network_contracts_ethernet::WorkLeft {
+        oer_protocols_network_contracts_ethernet::WorkLeft::Waits
     }
 
     fn publish<E>(
         &mut self,
-        meta: oer_protocols_network_port::FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
+        meta: oer_protocols_network_contracts_ethernet::FrameMeta,
+        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
     ) -> Result<u32, Unpublished<(), E>> {
         let length = meta.length;
         let mut line = self.0.borrow_mut();
@@ -419,11 +419,15 @@ impl FramePort for LocalPort {
             Reply::Full => Err(Unpublished::Port(())),
             Reply::Lazy => Ok(0),
             Reply::Yes => {
-                let _either = fill(&mut oer_protocols_network_port::Slot::new(&mut frame, None));
+                let _either = fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
+                    &mut frame, None,
+                ));
                 Ok(0)
             }
             Reply::Take | Reply::Misreport => {
-                match fill(&mut oer_protocols_network_port::Slot::new(&mut frame, None)) {
+                match fill(&mut oer_protocols_network_contracts_ethernet::Slot::new(
+                    &mut frame, None,
+                )) {
                     Err(error) if reply == Reply::Take => Err(Unpublished::Fill(error)),
                     Err(_) => Err(Unpublished::Port(())),
                     Ok(()) => {
@@ -454,16 +458,16 @@ impl PortWakes for LocalPort {
 
 impl FrameSource for LocalPort {
     type Notice = u32;
-    type Held = oer_protocols_network_port::NeverHeld;
+    type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
 
     fn take_frame(
         &mut self,
         read: impl FnOnce(
             EthernetFrameView<'_>,
-            oer_protocols_network_port::Holding,
-        ) -> oer_protocols_network_port::Keep,
-    ) -> oer_protocols_network_port::Taken<Self::Held> {
-        use oer_protocols_network_port::{CopyReason, Holding, Taken};
+            oer_protocols_network_contracts_ethernet::Holding,
+        ) -> oer_protocols_network_contracts_ethernet::Keep,
+    ) -> oer_protocols_network_contracts_ethernet::Taken<Self::Held> {
+        use oer_protocols_network_contracts_ethernet::{CopyReason, Holding, Taken};
         let frame = self.0.borrow_mut().incoming.pop_front();
         let Some(frame) = frame else {
             return Taken::Empty;

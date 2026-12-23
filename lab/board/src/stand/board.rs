@@ -16,11 +16,11 @@ use std::{
     time::Duration,
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 use oer_board_device::image::{Receipt, Store, Transport};
 use oer_board_identity::DeviceId;
-use oer_build_boot_chain::second_stage::{self, SecondStage};
+use oer_build_chip_boot_chain::second_stage::{self, SecondStage};
 use oer_build_chip_facts::Start;
 use oer_lab_model::{BoardRef, ResetStep, Stand};
 
@@ -50,7 +50,7 @@ const PORT_ACCESS: Duration = Duration::from_secs(3);
 /// programs (`uhubctl`, OpenOCD) start under `parent`.
 #[derive(Clone, Debug)]
 pub struct Board {
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     /// Where the board's last port and its hub's sysfs are looked for. A
     /// port that returns is waited for on the host's serial ports, and
     /// OpenOCD is located in the host's ESP-IDF tools.
@@ -76,11 +76,11 @@ pub struct BoardExamination {
 
 /// The boot's stage word as read by the board's JTAG: the raw word and the
 /// stage it records, none when it records no stage
-/// (`oer_soc_espressif_family_platform_layout::boot_stage`).
+/// (`oer_soc_espressif_family_contracts_layout::boot_stage`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BootStageRead {
     pub word: u32,
-    pub stage: Option<oer_soc_espressif_family_platform_layout::boot_stage::BootStage>,
+    pub stage: Option<oer_soc_espressif_family_contracts_layout::boot_stage::BootStage>,
 }
 
 /// A board whose chip has a profile: the operations of its [`Board`] and
@@ -110,7 +110,7 @@ impl Board {
     /// is not known, which each operation that asks for its power answers.
     /// No chip profile is read; [`Self::profiled`] reads it.
     pub fn new(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         fs: Arc<dyn FileSystem>,
         stand: &Stand,
         board: &oer_lab_model::Board,
@@ -121,7 +121,7 @@ impl Board {
     }
 
     fn with_power(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         fs: Arc<dyn FileSystem>,
         board: &oer_lab_model::Board,
         port: PathBuf,
@@ -140,7 +140,7 @@ impl Board {
     /// The attached board of `stand` that `query` names (an id, a chip with
     /// one board, or a MAC), at its `/dev/serial/by-id` port.
     pub fn attached(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         stand: &Stand,
         query: &str,
     ) -> crate::stand::Result<Self> {
@@ -148,27 +148,18 @@ impl Board {
         let mac = board.device_id()?;
         let port = oer_board_device::discovery::port_of(&mac)?
             .ok_or_else(|| format!("the board {mac} is not attached"))?;
-        Self::new(
-            parent,
-            Arc::new(oer_tools_os_durable::Host),
-            stand,
-            board,
-            port,
-        )
+        Self::new(parent, Arc::new(oer_os_files::Host), stand, board, port)
     }
 
     /// The board with its chip's profile from the repository at `root`;
     /// refused for a chip without one, naming what still works.
     pub fn profiled(self, root: &Path) -> crate::stand::Result<ProfiledBoard> {
-        let profile = oer_build_chip_profile::Profile::load(
-            &oer_tools_os_durable::Host,
-            root,
-            &self.reference.chip,
-        );
-        let mut inputs = oer_tools_os_durable::inputs::Inputs::default();
-        let stage = oer_build_boot_chain::second_stage::read(
+        let profile =
+            oer_build_chip_profile::Profile::load(&oer_os_files::Host, root, &self.reference.chip);
+        let mut inputs = oer_os_files::inputs::Inputs::default();
+        let stage = oer_build_chip_boot_chain::second_stage::read(
             &mut oer_build_chip_profile::Tree {
-                fs: &oer_tools_os_durable::Host,
+                fs: &oer_os_files::Host,
                 root,
                 inputs: &mut inputs,
             },
@@ -192,7 +183,7 @@ impl Board {
     fn with_profile(
         self,
         profile: oer_build_chip_profile::Result<oer_build_chip_profile::Profile>,
-        stage: oer_build_boot_chain::Result<SecondStage>,
+        stage: oer_build_chip_boot_chain::Result<SecondStage>,
         reset_cause: Option<ResetCauseField>,
     ) -> crate::stand::Result<ProfiledBoard> {
         let profile = profile.map_err(|error| {
@@ -650,7 +641,7 @@ impl ProfiledBoard {
                         Ok(word) => return Ok(field.cause(word)),
                         Err(error) => last = Some(error),
                     }
-                    oer_tools_os_process::sleep(RESET_CAUSE_RETRY)?;
+                    oer_os_process::sleep(RESET_CAUSE_RETRY)?;
                 }
                 Err(last.unwrap_or_else(|| "no attempt was made".into()))
             })
@@ -790,7 +781,7 @@ fn boot_stage_at(words: &[(u32, Option<u32>)], address: u32) -> Option<BootStage
         .and_then(|(_, word)| *word)
         .map(|word| BootStageRead {
             word,
-            stage: oer_soc_espressif_family_platform_layout::boot_stage::BootStage::read(word),
+            stage: oer_soc_espressif_family_contracts_layout::boot_stage::BootStage::read(word),
         })
 }
 

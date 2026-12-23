@@ -26,7 +26,7 @@ unsafe extern "C" {
 
 /// The image's identity: the stage-two payload CRC-32 the image packer wrote
 /// into the header and the bootstrap checked before it started the runtime
-/// (`oer_soc_espressif_family_platform_layout::stage_two`). Two builds of different
+/// (`oer_soc_espressif_family_contracts_layout::stage_two`). Two builds of different
 /// payloads differ in it but by chance.
 pub fn payload_crc32() -> u32 {
     // The packer writes the word after the link: never the linked zero.
@@ -48,9 +48,9 @@ pub struct Sections {
     pub dma_data: Range<usize>,
     pub dma_bss: Range<usize>,
     /// Each hart's SRAM interrupt stack.
-    pub isr_stacks: [Range<usize>; oer_soc_espressif_family_platform_port::HARTS],
+    pub isr_stacks: [Range<usize>; oer_soc_espressif_family_contracts_platform::HARTS],
     /// Each hart's PSRAM task stack; an unused range is empty.
-    pub stacks: [Range<usize>; oer_soc_espressif_family_platform_port::HARTS],
+    pub stacks: [Range<usize>; oer_soc_espressif_family_contracts_platform::HARTS],
 }
 
 fn range(start: *const [u8; 0], end: *const [u8; 0]) -> Range<usize> {
@@ -85,6 +85,6 @@ pub(crate) struct HartStacks {
     pub task_guard: Range<usize>,
 }
 
-pub(crate) fn stack_symbols() -> [HartStacks; oer_soc_espressif_family_platform_port::HARTS] {
+pub(crate) fn stack_symbols() -> [HartStacks; oer_soc_espressif_family_contracts_platform::HARTS] {
     stack_addresses!()
 }

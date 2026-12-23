@@ -2528,7 +2528,7 @@ fn table_image(entries: &[TableBinding], relocate_handlers: bool) -> Vec<u8> {
     )
 }
 
-/// `oer_soc_espressif_family_platform_interrupt_table::Binding`, as the chips' contracts give it.
+/// `oer_soc_espressif_family_interrupt_table::Binding`, as the chips' contracts give it.
 const TABLE: TableLayout = TableLayout {
     entry: Offset::new(12),
     source: Field {
@@ -2634,7 +2634,7 @@ fn task_image(tasks: &[(u8, u8, u8, Option<u32>)]) -> Vec<u8> {
     )
 }
 
-/// `oer_soc_espressif_family_platform_interrupt_table::TaskBinding`, as the chips' contracts give it.
+/// `oer_soc_espressif_family_interrupt_table::TaskBinding`, as the chips' contracts give it.
 const TASKS: TaskLayout = TaskLayout {
     entry: Offset::new(8),
     line: Field {

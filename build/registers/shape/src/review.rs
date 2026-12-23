@@ -1,7 +1,7 @@
 //! The review of a register or field: what is asserted of it, from which
 //! sources, and the rules its name follows.
 
-use oer_build_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
+use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::{Deserialize, Serialize};
 
 /// The review of the entity it names.

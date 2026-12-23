@@ -13,10 +13,10 @@ oer-build-registers-model = { path = "../model" }
 oer-build-registers-shape = { path = "../shape" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-tools-os-process = { path = "../../../tools/os/process" }
-oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
-oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+oer-os-process = { path = "../../../os/process" }
+oer-build-repository-checkout = { path = "../../repository/checkout" }
+oer-os-files = { path = "../../../os/files" }
+oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-blobray-domain = { path = "../../../analysis/blobray-domain" }
 oer-analysis-blobray-application = { path = "../../../analysis/blobray-application" }
@@ -29,7 +29,7 @@ tempfile = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

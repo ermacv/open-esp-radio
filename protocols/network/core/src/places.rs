@@ -11,7 +11,7 @@
 //! A chain holds place numbers; who reads one checks the generation against
 //! its own right, a [`CommandId`](crate::CommandId).
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::{Block, Pool};

@@ -1,4 +1,4 @@
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 use super::*;
 use crate::power::HubPort;
@@ -19,7 +19,7 @@ fn with(chip: &str, power: BoardPower) -> Board {
 
 fn with_ladder(chip: &str, reset: &str, power: BoardPower) -> Board {
     Board::with_power(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         Arc::new(Memory::new()),
         &entry(chip, reset),
         PathBuf::from("/dev/serial/by-id/none"),
@@ -49,8 +49,8 @@ fn refused(chip: &str) -> Board {
 }
 
 /// The second stage of `chip` this build compiled in.
-fn stage(chip: &str) -> oer_build_boot_chain::Result<SecondStage> {
-    oer_build_boot_chain::tracked::second_stage(chip).map(|(stage, _)| stage)
+fn stage(chip: &str) -> oer_build_chip_boot_chain::Result<SecondStage> {
+    oer_build_chip_boot_chain::tracked::second_stage(chip).map(|(stage, _)| stage)
 }
 
 /// `board` with the profile of `chip` this build compiled in, without a
@@ -278,7 +278,7 @@ fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
     let port = PathBuf::from("/dev/serial/by-id/usb-Espressif_02:00:00:00:00:01-if00");
     fs.symlink(&port, &port).unwrap();
     let board = Board::with_power(
-        oer_tools_os_process::Parent::test_owner(),
+        oer_os_process::Parent::test_owner(),
         Arc::new(fs),
         &entry("esp32s31", "[\"usb-jtag-rts\", \"power\"]"),
         port.clone(),
@@ -340,7 +340,7 @@ const STAGE: u32 = 0x2e00_7fe4;
 
 #[test]
 fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {
-    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     for word in [
         0,
         0xdead_beef,
@@ -357,7 +357,7 @@ fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {
 
 #[test]
 fn the_stage_is_read_at_its_own_address_never_at_the_reset_cause_s() {
-    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
     let (start, runtime) = (BootStage::Start.word(), BootStage::RuntimeEntered.word());
     for (cause, stage, expected) in [
         (runtime, start, BootStage::Start),

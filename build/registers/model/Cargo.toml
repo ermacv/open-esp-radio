@@ -13,7 +13,7 @@ description = "The register model of a chip: block types, the chip root, layouts
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-build-registers-contracts = { path = "../contracts" }
+oer-build-registers-evidence = { path = "../evidence" }
 # The shape bound to no chip: byte registers, their render, a device's type.
 oer-build-registers-shape = { path = "../shape" }
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
@@ -21,7 +21,7 @@ oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 serde = { workspace = true, features = ["derive"] }
 toml_edit = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-os-files = { path = "../../../os/files" }
 syn = { workspace = true, features = ["full"] }
 
 [features]
@@ -29,10 +29,10 @@ syn = { workspace = true, features = ["full"] }
 # this crate's tests, the build script of
 # `oer-build-registers-model-rendered` and the tests of
 # `oer-build-registers-generate` and `oer-lab-board`.
-test-support = ["oer-tools-os-durable/test-support"]
+test-support = ["oer-os-files/test-support"]
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -550,8 +550,8 @@ struct Spanned<'l, A: Answers> {
     edges: core::cell::RefCell<Vec<(crate::wait::Span, crate::wait::Edge, usize)>>,
 }
 
-impl<A: Answers> oer_portable_ports_settle::SettleCounter for Spanned<'_, A> {
-    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Spanned<'_, A> {
+    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         self.log.time().cycles(limit)
     }
     fn sample(&self) -> u32 {

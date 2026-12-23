@@ -6,10 +6,10 @@ use std::string::{String, ToString};
 use std::vec::Vec;
 use std::{format, vec};
 
-use oer_portable_crypto_engine::block::EngineStopped;
-use oer_portable_crypto_engine::random::RandomRefused;
+use oer_portable_crypto_contracts_engine::block::EngineStopped;
+use oer_portable_crypto_contracts_engine::random::RandomRefused;
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
@@ -140,7 +140,7 @@ impl RandomSource for Random {
 /// An engine that stops at its first key.
 struct Stopped;
 
-impl oer_portable_crypto_engine::block::BlockEngine for Stopped {
+impl oer_portable_crypto_contracts_engine::block::BlockEngine for Stopped {
     type Stop = EngineStopped;
     fn encrypt(&mut self, _: &mut [u8; 16]) -> Result<(), EngineStopped> {
         Err(EngineStopped)
@@ -153,7 +153,10 @@ impl oer_portable_crypto_engine::block::BlockEngine for Stopped {
 impl Aes128Engine for Stopped {
     type Stop = EngineStopped;
     type Keyed<'a> = Self;
-    fn load(&mut self, _: &oer_portable_crypto_engine::Aes128Key) -> Result<Self, EngineStopped> {
+    fn load(
+        &mut self,
+        _: &oer_portable_crypto_contracts_engine::Aes128Key,
+    ) -> Result<Self, EngineStopped> {
         Err(EngineStopped)
     }
 }

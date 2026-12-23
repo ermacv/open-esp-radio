@@ -3,7 +3,7 @@
 //! own expected count of where every block is, and checks it against what
 //! the sockets and the pool's holder see.
 
-use oer_portable_records_events::EventSink;
+use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockPlace;
 use oer_protocols_network_core::NetEvent;

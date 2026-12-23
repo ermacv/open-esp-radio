@@ -6,11 +6,11 @@ use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_values_address_space::{Address, Offset};
-use oer_portable_values_bounded::bits::U32;
-use oer_tools_test_journal::{
+use oer_portable_machine_model::{
     Answers, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
 };
+use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_bounded::bits::U32;
 
 use super::MainWatchdog;
 use crate::registers::{SIZE, Watchdog, wdtconfig0, wdtconfig1, wdtconfig2, wdtwprotect};

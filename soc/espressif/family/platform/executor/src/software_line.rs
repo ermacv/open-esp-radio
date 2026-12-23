@@ -18,7 +18,7 @@
 
 /// One software interrupt line, shared by every context that raises it: the
 /// platform port's contract.
-pub(crate) use oer_soc_espressif_family_platform_port::SoftwareLine;
+pub(crate) use oer_soc_espressif_family_contracts_platform::SoftwareLine;
 
 /// Raise `line` after the caller's published facts: `fence w, o`, then the
 /// raise.

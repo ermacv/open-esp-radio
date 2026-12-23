@@ -1,12 +1,12 @@
 //! The image's interrupt table: [`interrupt_table!`](crate::interrupt_table)
-//! declares it; the hart's [`Router`](oer_soc_espressif_family_platform_interrupt_table::Router) binds its
+//! declares it; the hart's [`Router`](oer_soc_espressif_family_interrupt_table::Router) binds its
 //! entries, and the runtime's vectors call each entry's handler directly.
 
 /// The CPU lines of the chip's CLIC and its harts, generated from the chip
 /// facts' interrupt contract (`[interrupts] lines`, `first-source-line`,
 /// `control-bits`, `level-bits` and `harts`).
 #[cfg(chip_vectors)]
-pub const LINES: oer_soc_espressif_family_platform_interrupt_table::Lines = crate::vectors::LINES;
+pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vectors::LINES;
 
 /// Declare the image's interrupt table, once per image, and hand its
 /// `INTERRUPT_TABLE` to [`adoption::run`](crate::adoption::run):
@@ -24,7 +24,7 @@ pub const LINES: oer_soc_espressif_family_platform_interrupt_table::Lines = crat
 /// handler holds (its type names the source:
 /// [`oer_portable_machine_mmio::InterruptSource`]), the handler (`fn(&mut Part)`), the CPU
 /// line ([`LINES`]: 16 to 47), a named context, the hart and the handler's class
-/// (`oer_soc_espressif_family_platform_interrupt_table::Class`: `Hardware`, `Executor` or
+/// (`oer_soc_espressif_family_interrupt_table::Class`: `Hardware`, `Executor` or
 /// `Task`), which the image gate checks. The macro
 /// checks the declared low-to-high line order at each level against the
 /// facts' tie-break rule and defines the line's handler symbol, which the line's vector calls, the
@@ -49,10 +49,10 @@ macro_rules! interrupt_table {
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
 pub fn reset_binding<
-    P: oer_soc_espressif_family_platform_port::Platform,
-    E: oer_soc_espressif_family_platform_interrupt_table::Entry,
+    P: oer_soc_espressif_family_contracts_platform::Platform,
+    E: oer_soc_espressif_family_interrupt_table::Entry,
 >(
-    held: oer_soc_espressif_family_platform_interrupt_table::Quarantined<E>,
+    held: oer_soc_espressif_family_interrupt_table::Quarantined<E>,
 ) -> ! {
     let held = core::mem::ManuallyDrop::new(held);
     let (code, observations) = held.fault.diagnostic();

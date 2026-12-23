@@ -1,7 +1,7 @@
 #![no_std]
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ChannelRequest, LeasePlace};
-use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
-use oer_portable_values_time::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_portable_time_values::Instant;
 
 pub fn request<'id, 'foreign, K: Ieee80211Capabilities>(
     arbiter: &mut Arbiter<'id, K>,

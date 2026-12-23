@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_test_journal::Width;
+use oer_portable_machine_model::Width;
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -135,12 +135,13 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
         panic!("the writes part before the last start");
     };
     assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
-    let values = |writes: &[(oer_tools_test_journal::EntryIndex, Access)]| -> Vec<(usize, u32)> {
-        writes
-            .iter()
-            .map(|(entry, access)| (entry.get(), access.value))
-            .collect()
-    };
+    let values =
+        |writes: &[(oer_portable_machine_model::EntryIndex, Access)]| -> Vec<(usize, u32)> {
+            writes
+                .iter()
+                .map(|(entry, access)| (entry.get(), access.value))
+                .collect()
+        };
     assert_eq!(values(&parted.ours), [(0, 1), (2, 9), (8, 3), (10, 4)]);
     assert_eq!(values(&parted.vendor), [(0, 1), (3, 2), (6, 3), (9, 4)]);
     // Writes that part after the last start do not.

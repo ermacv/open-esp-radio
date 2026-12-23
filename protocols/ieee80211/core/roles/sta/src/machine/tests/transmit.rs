@@ -2,7 +2,7 @@
 //! the service carries them into the port's attempt unchanged.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     PhyRate, Protection, RetryPlan, RetryStage, TxOperation,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
@@ -51,7 +51,7 @@ impl RateSelection<RxMeta, ()> for TwoStages {
         &mut self,
         _: Instant,
         _: oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally,
-        _: &oer_protocols_ieee80211_contracts_port::AggregateOutcome<(), D>,
+        _: &oer_protocols_ieee80211_contracts_lower_mac::AggregateOutcome<(), D>,
     ) {
     }
 }

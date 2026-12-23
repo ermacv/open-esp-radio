@@ -8,7 +8,7 @@ use super::crypto_clocks::AesClock;
 use oer_ip_espressif_aes_block::{Accelerator, registers::Interrupt};
 use oer_portable_machine_mmio::{At, InterruptSource};
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
-use oer_soc_espressif_family_platform_interrupt_table::Silent;
+use oer_soc_espressif_family_interrupt_table::Silent;
 
 /// The accelerator's named states and its words; a state without a name is
 /// none the driver accepts.

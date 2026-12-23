@@ -15,13 +15,13 @@ use task::{Extends, PollToken, Spawner, Tasks, Thread};
 /// What the module's `chip` items name, synthetic.
 pub trait ChipBinding: 'static {
     fn waker_vtable() -> &'static core::task::RawWakerVTable;
-    type LevelPend: oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<0>;
+    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
 }
 
 /// A level line's pend, synthetic.
 #[derive(Clone)]
 pub struct LinePend;
-impl oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<0> for LinePend {
+impl oer_soc_espressif_family_interrupt_table::TaskLinePend<0> for LinePend {
     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 }
 mod level {

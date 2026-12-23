@@ -168,7 +168,7 @@ pub struct Operate {
     pub let_go: Option<u16>,
 }
 
-/// The operations of `oer_portable_crypto_engine::curve`. A point is given by its
+/// The operations of `oer_portable_crypto_contracts_engine::curve`. A point is given by its
 /// coordinates, and the image has the engine check them first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Operation {

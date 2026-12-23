@@ -4,7 +4,7 @@
 
 use core::ops::{Mul, Neg};
 
-use oer_portable_crypto_engine::curve;
+use oer_portable_crypto_contracts_engine::curve;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeCommitValues};
 use p256::{

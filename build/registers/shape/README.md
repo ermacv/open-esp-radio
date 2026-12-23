@@ -20,7 +20,7 @@ dummy cycles (0 to 64, or `"caller"`) and the data (out up to 32 bits,
 in up to 512). Each cited source is one of `facts/sources.toml`.
 
 A command renders as a `const fn` that builds its
-`oer_portable_ports_command_port::Transaction`, its address, the caller's dummy
+`oer_portable_bus_contracts_command_port::Transaction`, its address, the caller's dummy
 cycles and its output word its parameters where it has them.
 
 A block type (`mmio`) is one hardware block with every register at an

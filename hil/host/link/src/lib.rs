@@ -56,12 +56,12 @@ use std::{
     time::Duration,
 };
 
-use oer_portable_values_time::Instant;
+use oer_os_clock::{WaitClock, span};
+use oer_portable_time_values::Instant;
 use oer_protocols_hil_protocol::{
     DecodeCounters, Endpoint, Envelope, Frame, FrameEncoder, Key, Message,
     base::{GetHello, Hello, Rejected},
 };
-use oer_tools_os_clock::{WaitClock, span};
 use state::State;
 use zeroize::Zeroizing;
 
@@ -506,7 +506,7 @@ impl Link {
         state: std::sync::MutexGuard<'a, State>,
         deadline: Instant,
     ) -> Result<std::sync::MutexGuard<'a, State>, LinkError> {
-        if oer_tools_os_process::cancellation_requested() {
+        if oer_os_process::cancellation_requested() {
             return Err(LinkError::Cancelled);
         }
         let timeout = waiting

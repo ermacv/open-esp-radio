@@ -142,7 +142,7 @@ fn faulty(receiver: Receiver, fault: Fault) -> Devices {
             devices.analog = AnalogMaster::new(
                 HostScript::BusyAfter {
                     commands,
-                    busy: oer_portable_values_time::Duration::from_micros(30),
+                    busy: oer_portable_time_values::Duration::from_micros(30),
                 },
                 AnalogAsWritten::new(0),
             );
@@ -1130,7 +1130,7 @@ fn the_rx_gain_spins_within_its_bound() {
     };
     let mut devices = models(Receiver::Loud);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
-        oer_portable_values_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
+        oer_portable_time_values::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
     )));
     let mut log = JournalLog::marked(devices);
     let ((result, _), _) = marked(&mut log, |counter, hardware, record| {

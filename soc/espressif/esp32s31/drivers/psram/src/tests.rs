@@ -10,9 +10,13 @@ use std::vec::Vec;
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_ports_clock::Clock;
+use oer_portable_machine_model::{
+    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
+};
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -53,10 +57,6 @@ use oer_soc_espressif_family_boot::{
     mmu::{MappedRange, map},
     wait::{BootBudget, BootDeadline, BootWait, WaitFailure},
 };
-use oer_tools_test_journal::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
-};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use crate::sequence::{Mapped, Mmu, WINDOW, start};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
@@ -319,7 +319,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
 /// `offset`.
 fn writes_at(
     log: &Log,
-    region: oer_tools_test_journal::Region,
+    region: oer_portable_machine_model::Region,
     at: oer_portable_values_address_space::Offset,
 ) -> Vec<(usize, u32)> {
     log.accesses()
@@ -822,7 +822,7 @@ fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
 
 /// A block's words as its writes at `region` left them, from zero, after
 /// each write.
-fn replay(log: &Log, region: oer_tools_test_journal::Region, words: usize) -> Vec<Vec<u32>> {
+fn replay(log: &Log, region: oer_portable_machine_model::Region, words: usize) -> Vec<Vec<u32>> {
     let mut memory = std::vec![0; words];
     let mut states = Vec::new();
     for access in log.accesses() {
@@ -885,7 +885,7 @@ fn only_the_memory_pll_s_active_state_power_changes() {
 
 #[test]
 fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
-    let longest = oer_portable_ports_command_port::OctalDdr.longest_cycles();
+    let longest = oer_portable_bus_contracts_command_port::OctalDdr.longest_cycles();
     let bound = crate::TRANSACTION_WAIT.bound().as_micros();
     let cycles = bound * u64::from(crate::PSRAM_CLOCK.get()) / 1_000_000;
     assert!(

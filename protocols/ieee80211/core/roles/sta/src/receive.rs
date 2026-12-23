@@ -13,9 +13,9 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::EtherType;
-use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMetadata};
+use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, RxMetadata};
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::eapol::PAE_GROUP_ADDRESS;

@@ -3,7 +3,7 @@
 
 use std::{env, ffi::OsString, path::Path};
 
-use oer_tools_os_process::{Parent, Program, Stream};
+use oer_os_process::{Parent, Program, Stream};
 
 use crate::Result;
 
@@ -17,7 +17,7 @@ pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";
 /// variables.
 pub fn command(parent: Parent) -> Program {
     command_of(
-        oer_tools_repository_toolchain::cargo_program(parent),
+        oer_build_repository_toolchain::cargo_program(parent),
         env::vars_os().map(|(name, _)| name),
     )
 }
@@ -70,11 +70,9 @@ pub fn ensure_fetched(parent: Parent, root: &Path) -> Result<()> {
         } else {
             command.stdout(Stream::null()).stderr(Stream::null());
         }
-        Ok(
-            oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
-                .wait()?
-                .success(),
-        )
+        Ok(oer_os_process::owned::Child::spawn(parent, &mut command)?
+            .wait()?
+            .success())
     };
     if fetch(false)? || fetch(true)? {
         Ok(())

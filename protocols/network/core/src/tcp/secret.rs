@@ -5,7 +5,7 @@
 //! 3.3.3 (Algorithm 3) for the port; J.-P. Aumasson and D. J. Bernstein,
 //! "SipHash: a fast short-input PRF", 2012, for the function.
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_network_wire::tcp::SequenceNumber;
 
 use crate::machine::Remote;

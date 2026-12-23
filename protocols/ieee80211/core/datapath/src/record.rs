@@ -14,9 +14,9 @@ use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
 use crate::plane::{Publishing, RateLesson};
 use crate::queues::{QueueId, QueueSet};
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ControlCommands, DataPlanePort, Delivery,
     FrameSet, HardwareIs, Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement,
     SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxQueue,

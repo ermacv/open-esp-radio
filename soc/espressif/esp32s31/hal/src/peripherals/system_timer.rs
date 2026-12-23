@@ -12,8 +12,8 @@ use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstSystimer, instances, ownership::SystemTimerPeripherals, systimer,
 };
+use oer_soc_espressif_family_contracts_platform::{AlarmPart, Comparator, Comparators};
 use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
-use oer_soc_espressif_family_platform_port::{AlarmPart, Comparator, Comparators};
 
 #[cfg(test)]
 mod tests;

@@ -7,11 +7,11 @@ use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_protocols_ieee80211_contracts_port::ArbiterPool;
-use oer_protocols_ieee80211_contracts_port::PhyFormat;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_contracts_port::Width;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::ArbiterPool;
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_core_arbiter::{
@@ -20,15 +20,19 @@ use oer_protocols_ieee80211_core_arbiter::{
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
-use oer_protocols_radio_port::{Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::vec::Vec;
 
 /// The arbiter's pools, and an empty pool at the configuration's path.
 type TestPools = (ArbiterPool, ());
-type TestArbiterPath<'id> =
-    oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 0>;
-type TestConfigurationPath<'id> =
-    oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 1>;
+type TestArbiterPath<'id> = oer_protocols_radio_contracts_installation::Child<
+    Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
+    0,
+>;
+type TestConfigurationPath<'id> = oer_protocols_radio_contracts_installation::Child<
+    Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
+    1,
+>;
 
 fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, TestPools>) -> R) -> R {
     let future = core::pin::pin!(branded(async |mint, _grant| body(mint)));
@@ -47,19 +51,19 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
             he: Width::Mhz20.set(),
         },
         rates: RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
 
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             spatial_streams: 1,
         },
         services: HardwareService::Fcs.set(),
@@ -152,38 +156,38 @@ struct CountingBlocks {
 /// [`CountingBlocks`] with a key loaded: the software block, which may
 /// stop only because its engine may.
 struct CountingKeyed(oer_portable_crypto_software_aes::SoftwareAes128Keyed);
-impl oer_portable_crypto_engine::block::BlockEngine for CountingKeyed {
-    type Stop = oer_portable_crypto_engine::block::EngineStopped;
+impl oer_portable_crypto_contracts_engine::block::BlockEngine for CountingKeyed {
+    type Stop = oer_portable_crypto_contracts_engine::block::EngineStopped;
     fn encrypt(
         &mut self,
-        block: &mut oer_portable_crypto_engine::block::Block,
+        block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), Self::Stop> {
         let Ok(()) = self.0.encrypt(block);
         Ok(())
     }
     fn decrypt(
         &mut self,
-        block: &mut oer_portable_crypto_engine::block::Block,
+        block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), Self::Stop> {
         let Ok(()) = self.0.decrypt(block);
         Ok(())
     }
 }
-impl oer_portable_crypto_engine::block::Aes128Engine for CountingBlocks {
-    type Stop = oer_portable_crypto_engine::block::EngineStopped;
+impl oer_portable_crypto_contracts_engine::block::Aes128Engine for CountingBlocks {
+    type Stop = oer_portable_crypto_contracts_engine::block::EngineStopped;
     type Keyed<'a>
         = CountingKeyed
     where
         Self: 'a;
     fn load(
         &mut self,
-        key: &oer_portable_crypto_engine::Aes128Key,
+        key: &oer_portable_crypto_contracts_engine::Aes128Key,
     ) -> Result<Self::Keyed<'_>, Self::Stop> {
         self.loads += 1;
         if self.refuse {
-            return Err(oer_portable_crypto_engine::block::EngineStopped);
+            return Err(oer_portable_crypto_contracts_engine::block::EngineStopped);
         }
-        let Ok(keyed) = oer_portable_crypto_engine::block::Aes128Engine::load(
+        let Ok(keyed) = oer_portable_crypto_contracts_engine::block::Aes128Engine::load(
             &mut oer_portable_crypto_software_aes::SoftwareAes128,
             key,
         );
@@ -195,7 +199,7 @@ fn channel<K: Ieee80211Capabilities>(number: u8) -> SupportedChannel<K> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(
-                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                     Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
                 ),
             )
@@ -256,7 +260,7 @@ fn meta() -> RxMeta {
 fn verified_meta() -> RxMeta {
     let mut meta = meta();
     meta.crypto = RxEvidence::HardwareObserved(
-        oer_protocols_ieee80211_contracts_port::RxCryptoStatus::DecryptedAndIntegrityVerified,
+        oer_protocols_ieee80211_contracts_lower_mac::RxCryptoStatus::DecryptedAndIntegrityVerified,
     );
     meta
 }
@@ -285,7 +289,7 @@ enum Seen {
     InstallGroup(u8),
     RemoveKey,
     Edca(WmmParameterSet),
-    He(oer_protocols_ieee80211_contracts_port::StationHe),
+    He(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
 }
 
 /// A group key the port holds, received above `received`.
@@ -1197,7 +1201,7 @@ impl<'id, const G: usize> World<'id, G> {
         now: Instant,
         frame: &[u8],
         meta: RxMeta,
-    ) -> Result<(), StaRxError<oer_portable_crypto_engine::block::EngineStopped>> {
+    ) -> Result<(), StaRxError<oer_portable_crypto_contracts_engine::block::EngineStopped>> {
         self.station.receive(now, frame, meta, &mut self.losses)
     }
 
@@ -1489,7 +1493,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
         assert_eq!(
             world.take(),
             [
-                Seen::He(oer_protocols_ieee80211_contracts_port::StationHe::Off),
+                Seen::He(oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off),
                 Seen::Configure("bss"),
                 Seen::Transmit {
                     subtype: 0x00b0,
@@ -1677,7 +1681,7 @@ fn a_window_over_before_the_next_poll_builds_no_probe() {
 #[test]
 fn a_probe_reports_what_its_end_says_of_the_air() {
     use crate::events::ScanProbeEnd;
-    use oer_protocols_ieee80211_contracts_port::{IndeterminateCause, WithdrawCause};
+    use oer_protocols_ieee80211_contracts_lower_mac::{IndeterminateCause, WithdrawCause};
     for (outcome, expected) in [
         (Some(ended(End::Delivered)), ScanProbeEnd::Transmitted),
         (Some(ended(End::ContentionLimit)), ScanProbeEnd::Transmitted),
@@ -1701,7 +1705,7 @@ fn a_probe_reports_what_its_end_says_of_the_air() {
             assert_eq!(world.losses.probes, [expected]);
         });
     }
-    let air = oer_protocols_ieee80211_contracts_port::Air {
+    let air = oer_protocols_ieee80211_contracts_lower_mac::Air {
         transmissions: NonZeroU16::MIN,
         rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
     };
@@ -2121,7 +2125,7 @@ fn beside_an_access_point_a_join_elsewhere_moves_it_and_one_too_soon_after_waits
             world.take(),
             [
                 Seen::Retune(6),
-                Seen::He(oer_protocols_ieee80211_contracts_port::StationHe::Off),
+                Seen::He(oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off),
                 Seen::Configure("bss"),
                 Seen::Transmit {
                     subtype: 0x00b0,
@@ -3036,7 +3040,9 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 #[test]
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
-        use oer_protocols_ieee80211_contracts_port::{GateNow, PortPools, RadioPort, StartPoll};
+        use oer_protocols_ieee80211_contracts_lower_mac::{
+            GateNow, PortPools, RadioPort, StartPoll,
+        };
         use oer_protocols_ieee80211_core_datapath::plane::{
             BssData, DataPlane, Intake, Offered, PeerLink,
         };
@@ -3085,7 +3091,9 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 let mut plane = DataPlane::<ModelCaps, 1>::new(BssData::unknown());
                 let access_point = QueueId::<1>::of_tid(WmmUserPriority::UP0).peer();
                 let aggregates =
-                    oer_protocols_ieee80211_contracts_port::RadioPort::ampdu_capabilities(&port);
+                    oer_protocols_ieee80211_contracts_lower_mac::RadioPort::ampdu_capabilities(
+                        &port,
+                    );
                 plane.link(
                     access_point,
                     PeerLink {
@@ -3107,7 +3115,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
                     let priority = WmmUserPriority::new(priority).unwrap();
                     let taken = plane
-                        .intake::<oer_protocols_ieee80211_contracts_port::Station, _, _, _, _>(
+                        .intake::<oer_protocols_ieee80211_contracts_lower_mac::Station, _, _, _, _>(
                             &mut port,
                             |_| true,
                             &ModelLink { protected: false },
@@ -3777,7 +3785,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
             StaInput::FrameEnded {
                 tag: transmit,
                 end: StaFrameEnd::Sent(TxOutcome::Withdrawn(
-                    oer_protocols_ieee80211_contracts_port::WithdrawCause::GateClosed,
+                    oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::GateClosed,
                 )),
             },
         );
@@ -4201,17 +4209,17 @@ enum End {
 }
 
 /// A terminal on the tests' port, whose ACK evidence is empty.
-type Outcome = oer_protocols_ieee80211_contracts_port::SingleOutcome<(), ()>;
+type Outcome = oer_protocols_ieee80211_contracts_lower_mac::SingleOutcome<(), ()>;
 
 fn ended(status: End) -> Outcome {
-    let air = oer_protocols_ieee80211_contracts_port::Air {
+    let air = oer_protocols_ieee80211_contracts_lower_mac::Air {
         transmissions: NonZeroU16::MIN,
         rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
     };
     TxOutcome::Ended(match status {
         End::Delivered => SingleEnd::Delivered {
             air,
-            response: oer_protocols_ieee80211_contracts_port::SingleResponse::Ack(()),
+            response: oer_protocols_ieee80211_contracts_lower_mac::SingleResponse::Ack(()),
         },
         End::AckTimeout => SingleEnd::AckTimeout(air),
         End::ContentionLimit => SingleEnd::ContentionLimit(Some(air)),
@@ -4433,7 +4441,7 @@ fn connected_eapol_rejects_changed_m3_and_unprotected_group_message1() {
 #[test]
 fn a_frame_withdrawn_for_a_key_of_an_earlier_installation_ends_the_link_without_a_deauthentication()
 {
-    use oer_protocols_ieee80211_contracts_port::WithdrawCause;
+    use oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause;
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
         world
@@ -4474,7 +4482,7 @@ fn a_frame_withdrawn_for_a_key_of_an_earlier_installation_ends_the_link_without_
 
 #[test]
 fn only_delivered_m4_connects_and_other_terminals_keep_the_original_deadline() {
-    use oer_protocols_ieee80211_contracts_port::{IndeterminateCause, WithdrawCause};
+    use oer_protocols_ieee80211_contracts_lower_mac::{IndeterminateCause, WithdrawCause};
     for (outcome, published) in [
         (ended(End::Delivered), true),
         (ended(End::AckTimeout), true),
@@ -4698,7 +4706,7 @@ fn a_leave_waits_for_the_end_of_the_link_and_of_its_keys() {
 
 #[test]
 fn a_retry_waits_for_the_previous_attempts_end_which_cannot_finish_it() {
-    use oer_protocols_ieee80211_contracts_port::{IndeterminateCause, WithdrawCause};
+    use oer_protocols_ieee80211_contracts_lower_mac::{IndeterminateCause, WithdrawCause};
     for outcome in [
         Some(ended(End::Delivered)),
         Some(ended(End::AckTimeout)),
@@ -5140,7 +5148,7 @@ struct WideCaps;
 impl Ieee80211Capabilities for WideCaps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
             he: Width::Mhz20.set(),
@@ -5153,7 +5161,7 @@ fn wide(number: u8, width: ChannelWidth) -> SupportedChannel<WideCaps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(
-                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                     Channel::ghz2_4(number, width).unwrap(),
                 ),
             )
@@ -5239,11 +5247,11 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
 const PHY_NONE: oer_portable_values_bounded::Set<PhyFormat> =
     oer_portable_values_bounded::Set::<PhyFormat>::EMPTY;
 const PHY_NON_HT: oer_portable_values_bounded::Set<PhyFormat> =
-    oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set();
+    oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::NonHt.set();
 const PHY_HT: oer_portable_values_bounded::Set<PhyFormat> =
-    oer_protocols_ieee80211_contracts_port::PhyFormat::Ht.set();
+    oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht.set();
 const PHY_HE: oer_portable_values_bounded::Set<PhyFormat> =
-    oer_protocols_ieee80211_contracts_port::PhyFormat::He.set();
+    oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He.set();
 const PHY_NON_HT_AND_HT: oer_portable_values_bounded::Set<PhyFormat> = PHY_NON_HT.union(PHY_HT);
 
 /// A request of `formats` up to `widest`, checked against `K`.
@@ -5295,7 +5303,7 @@ mod transmit;
 /// neither alone admits one.
 #[test]
 fn block_ack_agreements_need_both_qos_and_an_ht_format() {
-    use oer_protocols_ieee80211_contracts_port::Width;
+    use oer_protocols_ieee80211_contracts_lower_mac::Width;
     use oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy;
     installed(|mint| {
         let mut world = connected_world(mint);
@@ -5340,13 +5348,12 @@ impl KeyBytes {
 fn software_wrap(
     kek: &oer_protocols_ieee80211_core_security_rsn::Kek,
     plaintext: &[u8],
-) -> Result<KeyBytes, oer_portable_crypto_engine::rfc3394::KeyWrapError<core::convert::Infallible>>
-{
+) -> Result<KeyBytes, oer_portable_crypto_modes::rfc3394::KeyWrapError<core::convert::Infallible>> {
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
-    oer_portable_crypto_engine::rfc3394::wrap(
+    oer_portable_crypto_modes::rfc3394::wrap(
         &mut oer_portable_crypto_software_aes::SoftwareAes128,
-        &oer_portable_crypto_engine::Aes128Key::copy_from(kek.as_bytes()),
+        &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(kek.as_bytes()),
         buffer,
     )?;
     Ok(KeyBytes(buffer.to_vec()))

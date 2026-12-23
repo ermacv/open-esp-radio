@@ -7,15 +7,15 @@ use core::task::{Context, Poll};
 use crate::boundary::{Queue, Receiver};
 use embassy_futures::select::select;
 use embassy_futures::yield_now;
-use oer_portable_ports_clock::Timer;
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_core::{
     Broken, CommandId, CommandState, Connects, Count, Ends, Evicted, Eviction, Group, GroupsFull,
     Intake, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused,
     Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
-use oer_protocols_network_port::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};

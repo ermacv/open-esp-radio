@@ -1,6 +1,6 @@
 #![no_std]
 use oer_soc_espressif_family_platform_executor::{Binding, InterruptExecutor, Round, Tasks, task::Interrupt};
-use oer_soc_espressif_family_platform_interrupt_table::{
+use oer_soc_espressif_family_interrupt_table::{
     Controller, Entry, ExecutorEntry, InterruptSource, Router, Table,
 };
 use oer_soc_espressif_family_platform_runtime::Hart;

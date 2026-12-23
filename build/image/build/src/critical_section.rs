@@ -10,7 +10,7 @@ use crate::Result;
 const KEY: &str = "critical-section-hart";
 
 pub(crate) fn declared(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     package: &str,
     profile: &Profile,

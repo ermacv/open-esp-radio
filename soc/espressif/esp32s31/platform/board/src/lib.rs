@@ -44,7 +44,7 @@ pub const fn wifi_power_limits(
 /// handoff adopts it:
 ///
 /// ```ignore
-/// let ready = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, _, _, _>(
+/// let ready = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
 ///     handoff,
 ///     root.into_runtime(),
 ///     InterruptTable,
@@ -79,14 +79,14 @@ impl PsramMapping {
 #[expect(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
 // SAFETY: `adopt` writes no register: it records the window the bootstrap
 // mapped and leaves PSRAM, the MMU and interrupts as it found them.
-unsafe impl oer_soc_espressif_family_platform_layout::handoff::AdoptsBootstrapMapping
+unsafe impl oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping
     for BootstrapPsram
 {
     type Mapping = PsramMapping;
 
     fn adopt(
         self,
-        _handoff: &oer_soc_espressif_family_platform_layout::handoff::StageTwoHandoff,
+        _handoff: &oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
     ) -> PsramMapping {
         PsramMapping {
             range: PSRAM_BASE_ADDRESS..PSRAM_BASE_ADDRESS + PSRAM_SIZE_BYTES,

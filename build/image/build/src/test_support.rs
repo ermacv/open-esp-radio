@@ -35,7 +35,7 @@ fn forbidden_packages(tree: &str) -> Vec<String> {
 /// Refuse the image `package` for `target` at `root` when its dependencies
 /// enable [`TEST_SUPPORT`].
 pub fn refuse(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     package: &str,
     target: &str,
@@ -70,11 +70,11 @@ pub fn refuse(
 mod tests {
     #[test]
     fn no_image_may_link_test_support_cases() {
-        let tree = "oer-protocols-ieee80211-contracts-port v0.1.0 (/port)|test-support\noer-soc-espressif-esp32s31-hal v0.1.0 (/hal)|test-support\n";
+        let tree = "oer-protocols-ieee80211-contracts-lower-mac v0.1.0 (/port)|test-support\noer-soc-espressif-esp32s31-hal v0.1.0 (/hal)|test-support\n";
         assert_eq!(
             super::forbidden_packages(tree),
             [
-                "oer-protocols-ieee80211-contracts-port v0.1.0",
+                "oer-protocols-ieee80211-contracts-lower-mac v0.1.0",
                 "oer-soc-espressif-esp32s31-hal v0.1.0"
             ]
         );

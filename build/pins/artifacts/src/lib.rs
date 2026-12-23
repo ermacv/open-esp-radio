@@ -22,9 +22,10 @@
     )
 )]
 pub mod artifacts;
+pub mod esp_idf;
 pub mod provenance;
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ pub fn manifest(chip: &str) -> String {
 /// chip profile, so a peer chip outside the supported set (an ESP-IDF
 /// reference board) pins its artifacts the same way.
 pub fn manifest_path(root: &Path, chip: &str) -> Result<String> {
-    manifest_path_in(&oer_tools_os_durable::Host, root, chip)
+    manifest_path_in(&oer_os_files::Host, root, chip)
 }
 
 /// [`manifest_path`] in `fs`.
@@ -298,20 +299,16 @@ impl Manifest {
 
     /// The tracked manifest of `chip` in the repository at `root`.
     pub fn load(root: &Path, chip: &str) -> Result<Self> {
-        Self::load_with_inputs(
-            root,
-            chip,
-            &mut oer_tools_os_durable::inputs::Inputs::default(),
-        )
+        Self::load_with_inputs(root, chip, &mut oer_os_files::inputs::Inputs::default())
     }
 
     /// Include the artifact pins in the computation that consumes an artifact.
     pub fn load_with_inputs(
         root: &Path,
         chip: &str,
-        inputs: &mut oer_tools_os_durable::inputs::Inputs,
+        inputs: &mut oer_os_files::inputs::Inputs,
     ) -> Result<Self> {
-        Self::load_in(&oer_tools_os_durable::Host, root, chip, inputs)
+        Self::load_in(&oer_os_files::Host, root, chip, inputs)
     }
 
     /// [`Manifest::load_with_inputs`] in `fs`.
@@ -319,7 +316,7 @@ impl Manifest {
         fs: &dyn FileSystem,
         root: &Path,
         chip: &str,
-        inputs: &mut oer_tools_os_durable::inputs::Inputs,
+        inputs: &mut oer_os_files::inputs::Inputs,
     ) -> Result<Self> {
         let manifest = manifest_path_in(fs, root, chip)?;
         Self::parse(&inputs.read_to_string(fs, &root.join(&manifest))?)
@@ -385,12 +382,7 @@ pub struct GitPin {
 pub fn git_pins(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<GitPin>> {
     let Manifest {
         source, artifact, ..
-    } = Manifest::load_in(
-        fs,
-        root,
-        chip,
-        &mut oer_tools_os_durable::inputs::Inputs::default(),
-    )?;
+    } = Manifest::load_in(fs, root, chip, &mut oer_os_files::inputs::Inputs::default())?;
     let artifacts = artifact;
     source
         .into_iter()
@@ -434,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_peer_chip_without_a_profile_resolves_its_pins() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let root = Path::new("/checkout");
         fs.put(
             &root.join("soc/espressif/peer/vendor/artifacts.toml"),
@@ -443,8 +435,7 @@ mod tests {
              [[artifact]]\nid = \"a\"\nsource = \"idf\"\npath = \"p\"\nsha256 = \"00\"\n",
         )
         .unwrap();
-        oer_tools_os_durable::FileSystem::create_dir(&fs, &root.join("soc/espressif/bare"))
-            .unwrap();
+        oer_os_files::FileSystem::create_dir(&fs, &root.join("soc/espressif/bare")).unwrap();
         assert_eq!(
             manifest_path_in(&fs, root, "peer").unwrap(),
             super::manifest("peer")

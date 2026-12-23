@@ -11,7 +11,7 @@ use std::{
 };
 
 use oer_build_image_bundle::Content;
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 use crate::Result;
 
@@ -67,8 +67,8 @@ mod tests {
 
     /// A file system holding the build `/build` whose `flasher_args.json`
     /// is `arguments`.
-    fn build_with(arguments: &str) -> oer_tools_os_durable::Memory {
-        let fs = oer_tools_os_durable::Memory::new();
+    fn build_with(arguments: &str) -> oer_os_files::Memory {
+        let fs = oer_os_files::Memory::new();
         fs.put(Path::new("/build/flasher_args.json"), arguments.as_bytes())
             .unwrap();
         fs

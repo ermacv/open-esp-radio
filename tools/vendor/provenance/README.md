@@ -7,7 +7,7 @@ that function's fingerprint in `soc/<vendor>/<soc>/vendor/facts/provenance.toml`
 
 The fingerprint is the one of
 [`oer-analysis-function-identity`](../../../analysis/function-identity/README.md),
-which [`oer-tools-vendor-lineage`](../lineage/README.md) uses too.
+which [`oer-analysis-lineage`](../../../analysis/lineage/README.md) uses too.
 
 The other modules are the provenance check itself; `cargo vendor-check check
 provenance`, `cargo vendor-check provenance` and `cargo vendor-check diff`

@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::installed;
 use core::num::NonZeroU16;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     IndeterminateCause, Protection, RadioPort, SingleResponse, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
@@ -196,8 +196,9 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
         let aggregate: AggregateOutcome<(), ()> =
             TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);
         assert_eq!(aggregate_cost(PSDU, &aggregate), TxEstimate::Unknown);
-        let withdrawn: SingleOutcome<(), ()> =
-            TxOutcome::Withdrawn(oer_protocols_ieee80211_contracts_port::WithdrawCause::Disabled);
+        let withdrawn: SingleOutcome<(), ()> = TxOutcome::Withdrawn(
+            oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
+        );
         assert_eq!(single_cost(&plan, PSDU, &withdrawn), TxEstimate::NONE);
     });
 }

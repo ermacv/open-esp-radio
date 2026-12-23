@@ -81,7 +81,7 @@ note: required because it appears within the type `InterruptController`
    | pub struct InterruptController<
    |            ^^^^^^^^^^^^^^^^^^^
 note: required because it appears within the type `Router<InterruptController, 0, NoBindings>`
-  --> $WORKSPACE/soc/espressif/family/platform/interrupt-table/src/router.rs
+  --> $WORKSPACE/soc/espressif/family/interrupt-table/src/router.rs
    |
    | pub struct Router<C: Controller, const H: u8, T: Table> {
    |            ^^^^^^

@@ -4,6 +4,7 @@
 //! at each command, read from the journal and the record.
 
 use core::cell::Cell;
+use oer_portable_machine_model::{Access, AsWritten, Entry, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -19,7 +20,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadines
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{
@@ -34,19 +34,19 @@ use crate::{
 };
 
 /// The observation settle's bound, on a counter a microsecond a sample.
-pub(crate) const OBSERVATION_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(20);
+pub(crate) const OBSERVATION_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(20);
 
 /// The settle's last read after its command: a microsecond past its bound
 /// (the command's write and the first sample take no time, the first read
 /// follows the second sample, the read after the sample that sees the
 /// bound is the last).
-pub(crate) const LAST_READ: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
+pub(crate) const LAST_READ: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
 
 /// A host busy a microsecond past the last read: the wait runs out.
-pub(crate) const PAST_LAST_READ: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(LAST_READ.as_micros() + 1);
+pub(crate) const PAST_LAST_READ: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(LAST_READ.as_micros() + 1);
 
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.
@@ -156,11 +156,11 @@ impl<F: Fn(Address, u32) -> Option<u8>> CountedSpace<F> {
 }
 
 impl<F: Fn(Address, u32) -> Option<u8>> AnalogSpace for CountedSpace<F> {
-    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
+    fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
         self.rest.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         let mut reads = self.reads.take();
         let count = reads.entry(address).or_insert(0);
         let earlier = *count;
@@ -864,7 +864,7 @@ pub(crate) type MarkedOver<'h, 'a, A> =
 /// [`vendor_direct`]'s order, the SDM's four values as `sdm` gives them
 /// (its most significant, upper and lower middle bytes and its low
 /// field), over the analog bytes of [`Synthesizer::SHORT`].
-pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
+pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     counter: &crate::journal_runs::Marking<'_, A>,
     hardware: &mut MarkedOver<'_, '_, A>,
     sdm: [u8; 4],
@@ -965,8 +965,8 @@ pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
 #[test]
 fn the_direct_frequency_s_order_is_the_vendor_s() {
     use crate::journal_runs::{Mark, Marking};
+    use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    use oer_tools_test_journal::compare_runs_by;
     fn marked<S: AnalogSpace>(
         log: &mut JournalLog<Devices<S>, Mark>,
         body: impl FnOnce(&Marking<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
@@ -998,7 +998,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
 /// low byte, then the ninth bit from the lock's byte), the search's
 /// enable, each candidate's low byte and ninth bit, 5 µs, its status; the
 /// final code, and no settle after it.
-fn vendor_track<A: oer_tools_test_journal::Answers>(
+fn vendor_track<A: oer_portable_machine_model::Answers>(
     counter: &crate::journal_runs::Marking<'_, A>,
     hardware: &mut MarkedOver<'_, '_, A>,
 ) {
@@ -1068,8 +1068,8 @@ fn vendor_track<A: oer_tools_test_journal::Answers>(
 #[test]
 fn the_tracking_search_s_order_is_the_vendor_s() {
     use crate::journal_runs::{Mark, Marking};
+    use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    use oer_tools_test_journal::compare_runs_by;
     type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
     type Log = JournalLog<Short, Mark>;
     fn short(address: Address, earlier: u32) -> Option<u8> {

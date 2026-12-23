@@ -1,6 +1,6 @@
 //! Each hart's interrupt controller: its interrupt-matrix bank and its own
 //! CLIC, which the interrupt table's router
-//! (`oer_soc_espressif_family_platform_interrupt_table::Router`) writes through the typed blocks.
+//! (`oer_soc_espressif_family_interrupt_table::Router`) writes through the typed blocks.
 //!
 //! The CLIC is context-relative: every hart reaches its own controller at
 //! the same address (SOURCE: `HW1_S31_CLIC_20261026` and
@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer, InterruptCore1},
 };
-use oer_soc_espressif_family_platform_interrupt_table::{
+use oer_soc_espressif_family_interrupt_table::{
     Controller, Error, LineExpectation, LineObservation,
 };
 
@@ -540,7 +540,7 @@ pub struct InterruptGrant<
     bytes: P,
 }
 
-pub use oer_soc_espressif_family_platform_port::ForeignHart;
+pub use oer_soc_espressif_family_contracts_platform::ForeignHart;
 
 impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B, H, C, P> {
     /// The root's pairing of a hart's bank with that hart's CLIC parts and
@@ -667,7 +667,7 @@ impl<'b, const H: u8, P: Placement> PendLines<'b, H, P> {
 /// The handle of one line's pending byte on hart `H`, the line fixed at
 /// build: a level task's raisers pend its line through it, and it reaches
 /// no other line
-/// ([`PendLine`](oer_soc_espressif_family_platform_interrupt_table::PendLine)).
+/// ([`PendLine`](oer_soc_espressif_family_interrupt_table::PendLine)).
 /// The hart's [`PendLines`] give it; outside the HAL a line is pended
 /// through the task's `Pend`.
 pub struct LinePend<'b, const H: u8, const LINE: u8, P: Placement = At<instances::Clic>> {
@@ -695,7 +695,7 @@ impl<'b, const H: u8, const LINE: u8, P: Placement> LinePend<'b, H, LINE, P> {
 }
 
 impl<const H: u8, const LINE: u8, P: Placement>
-    oer_soc_espressif_family_platform_interrupt_table::PendLine<H> for LinePend<'_, H, LINE, P>
+    oer_soc_espressif_family_interrupt_table::PendLine<H> for LinePend<'_, H, LINE, P>
 where
     ClicPending<H, P>: Sync,
 {
@@ -838,14 +838,14 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
 
 /// One task line's pend on hart `H`, its line fixed at the bind: the store
 /// of its pending byte pended, shared by the line's raisers and a level
-/// waker's slot ([`oer_soc_espressif_family_platform_interrupt_table::TaskLinePend`]).
+/// waker's slot ([`oer_soc_espressif_family_interrupt_table::TaskLinePend`]).
 #[derive(Clone)]
 pub struct TaskPend<const H: u8> {
     pending: &'static ClicPending<H>,
     index: Index<{ clic::ip::COUNT }>,
 }
 
-impl<const H: u8> oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<H> for TaskPend<H>
+impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLinePend<H> for TaskPend<H>
 where
     ClicPending<H>: Sync,
 {
@@ -857,16 +857,14 @@ where
 
 /// One task line's control on hart `H`, its line fixed at the bind: the
 /// stores of its enable and pending bytes its one holder makes, given once
-/// by the bind ([`oer_soc_espressif_family_platform_interrupt_table::TaskLineControl`]).
+/// by the bind ([`oer_soc_espressif_family_interrupt_table::TaskLineControl`]).
 pub struct TaskControl<const H: u8> {
     pending: &'static ClicPending<H>,
     enables: &'static ClicEnables<H>,
     index: Index<{ clic::ip::COUNT }>,
 }
 
-impl<const H: u8> oer_soc_espressif_family_platform_interrupt_table::TaskLineControl<H>
-    for TaskControl<H>
-{
+impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H> for TaskControl<H> {
     #[inline(always)]
     fn enable(&mut self, hart: &OnHart<H>) {
         self.enables.enable_line(self.index, hart);
@@ -882,7 +880,7 @@ impl<const H: u8> oer_soc_espressif_family_platform_interrupt_table::TaskLineCon
 }
 
 impl<B: RouteBank, const H: u8, C: Placement>
-    oer_soc_espressif_family_platform_interrupt_table::TaskController<H>
+    oer_soc_espressif_family_interrupt_table::TaskController<H>
     for InterruptController<B, H, C, HartLines<H>>
 where
     ClicPending<H>: Sync,

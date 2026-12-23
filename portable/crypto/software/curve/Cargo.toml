@@ -8,11 +8,11 @@ repository.workspace = true
 description = "The RustCrypto P-256 arithmetic as a curve engine that cannot stop"
 
 [dependencies]
-oer-portable-crypto-engine = { path = "../../engine" }
+oer-portable-crypto-contracts-engine = { path = "../../contracts/engine" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 
 [dev-dependencies]
-oer-portable-crypto-engine = { path = "../../engine", features = ["test-support"] }
+oer-portable-crypto-contracts-engine = { path = "../../contracts/engine", features = ["test-support"] }
 
 [lints]
 workspace = true

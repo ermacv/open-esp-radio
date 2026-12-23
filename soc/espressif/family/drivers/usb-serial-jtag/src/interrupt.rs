@@ -4,7 +4,7 @@
 
 use core::marker::PhantomData;
 
-use oer_soc_espressif_family_platform_interrupt_table::signal::{IrqSignal, SignalExecutor};
+use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
 
 use crate::{Events, InterruptRegisters};
 
@@ -21,15 +21,15 @@ pub struct Interrupt<E: SignalExecutor, R> {
 
 impl<E: SignalExecutor, R: InterruptRegisters> Interrupt<E, R> {
     pub const fn new<
-        Source: oer_soc_espressif_family_platform_interrupt_table::Entry<Part = R>,
-        Target: oer_soc_espressif_family_platform_interrupt_table::Entry,
+        Source: oer_soc_espressif_family_interrupt_table::Entry<Part = R>,
+        Target: oer_soc_espressif_family_interrupt_table::Entry,
     >() -> Self
     where
-        Target::Part: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
+        Target::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
     {
         Self {
             signal: IrqSignal::new::<
-                oer_soc_espressif_family_platform_interrupt_table::signal::FromHandler<Source>,
+                oer_soc_espressif_family_interrupt_table::signal::FromHandler<Source>,
                 Target,
             >(),
             registers: PhantomData,

@@ -4,10 +4,10 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_portable_ports_clock::Clock;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
-use oer_tools_test_time_virtual::VirtualClock;
 
 use super::*;
 

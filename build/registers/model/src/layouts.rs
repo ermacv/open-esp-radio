@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{Error, Result, mark_description, validate_relative_fragment};

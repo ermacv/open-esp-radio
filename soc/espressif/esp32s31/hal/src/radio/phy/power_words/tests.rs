@@ -150,7 +150,7 @@ const OPEN: Baseband = Baseband {
 fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     use crate::radio::modem::ops;
     use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
-    use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     let mut log = JournalLog::new(AsWritten);
     let memories = RadioMemories::new(&mut log, 0);
     let (answer, first) = with_hardware(&log, memories, |hardware| {

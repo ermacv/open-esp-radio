@@ -7,15 +7,15 @@ use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_machine_mmio::Block;
-use oer_portable_ports_settle::SettleCounter;
+use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_address_space::Offset;
-use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
     HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
-use oer_tools_test_journal::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
 
 /// The counter's three words and the target's word, as the journal's offsets.
 const CONFIGURATION: Offset = offset!(rtccalicfg::OFFSET);
@@ -188,7 +188,7 @@ impl Answers for Counter {
 }
 
 /// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t oer_tools_test_time_virtual::VirtualCounter);
+struct Ticking<'t>(&'t oer_portable_time_model::VirtualCounter);
 
 impl Clock for Ticking<'_> {
     fn now(&self) -> Instant {

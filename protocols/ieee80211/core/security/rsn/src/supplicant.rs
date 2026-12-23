@@ -23,11 +23,9 @@ use crate::{
     keys::RsnKeyInstall,
     state::RsnStateError,
 };
-use oer_portable_crypto_engine::{
-    block::Aes128Engine,
-    rfc3394::{self, KeyUnwrapError},
-};
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_modes::rfc3394::{self, KeyUnwrapError};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::KeyInformation;

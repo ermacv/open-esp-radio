@@ -17,7 +17,7 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_ports_settle::{Settle, SettleCounter, hold};
+use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;

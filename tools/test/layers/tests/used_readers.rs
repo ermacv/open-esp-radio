@@ -12,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 
 /// The marker of the reader, in a comment above the attribute.
 const MARKER: &str = "USED-BY:";

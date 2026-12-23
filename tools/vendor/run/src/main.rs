@@ -38,14 +38,14 @@ mod time;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use oer_build_pins_artifacts::{Manifest, Origin};
-use oer_portable_values_address_space::{Address, Image as ImageSpace};
-use oer_tools_repository_checkout::Checkout;
-use oer_tools_vendor_journal_run::{
+use oer_analysis_journal_run::{
     image::Image,
     link::{self, Families},
     report::Verdict,
 };
+use oer_build_pins_artifacts::{Manifest, Origin};
+use oer_build_repository_checkout::Checkout;
+use oer_portable_values_address_space::{Address, Image as ImageSpace};
 
 /// The chip whose ROM is run.
 const CHIP: &str = "esp32s31";

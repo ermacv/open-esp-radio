@@ -73,7 +73,7 @@ impl<const H: u8> PreAdmission<H> {
     /// secondary hart's `SecondaryHandoff`.
     pub(crate) const fn new() -> Self {
         const {
-            if (H as usize) >= oer_soc_espressif_family_platform_port::HARTS {
+            if (H as usize) >= oer_soc_espressif_family_contracts_platform::HARTS {
                 panic!("a hart's number is below the chip's hart count");
             }
         };

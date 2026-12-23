@@ -37,7 +37,7 @@ use alloc::{
     vec::Vec,
 };
 
-use oer_portable_values_riscv_isa::{Isa, Xlen};
+use oer_portable_machine_isa::{Isa, Xlen};
 use serde::Deserialize;
 use toml::{Table, Value};
 

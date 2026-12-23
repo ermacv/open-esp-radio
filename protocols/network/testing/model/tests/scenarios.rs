@@ -33,21 +33,21 @@ use std::task::{Context, Wake, Waker};
 
 use embassy_futures::select::select;
 use oer_portable_memory_hand_over::one_executor::Sender;
-use oer_portable_ports_clock::{Clock, Timer};
-use oer_portable_records_events::EventSink;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_contracts_clock::{Clock, Timer};
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_network_contracts_ethernet::FrameSource;
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Interface, NetEvent, NetworkClaim, NetworkOwner, Outcome, Remote,
     claim, with_local_network,
 };
-use oer_protocols_network_port::FrameSource;
 use oer_protocols_network_runtime::{
     EndCause, Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes,
     StopLane,
 };
 use oer_protocols_network_testing_model::{Medium, PeerSpec, Spent};
 use oer_protocols_network_wire::ip::Dscp;
-use oer_tools_test_time_virtual::VirtualClock;
 
 #[path = "scenarios/work.rs"]
 mod work;

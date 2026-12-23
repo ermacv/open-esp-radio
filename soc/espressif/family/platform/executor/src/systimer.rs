@@ -6,9 +6,9 @@
 
 use crate::binding::Binding;
 use crate::chip::{Comparators as Owner, Counter, PortOf};
-use oer_soc_espressif_family_platform_port::{Comparators as _, ExecutorPlatform};
+use oer_soc_espressif_family_contracts_platform::{Comparators as _, ExecutorPlatform};
 
-pub use oer_soc_espressif_family_platform_port::{AlarmPart, Comparator};
+pub use oer_soc_espressif_family_contracts_platform::{AlarmPart, Comparator};
 
 /// The running timer's comparator and counter owners of port `P`, moved
 /// from the reset root; the alarm parts go to their table entries.

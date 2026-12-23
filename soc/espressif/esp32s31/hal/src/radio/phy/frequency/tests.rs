@@ -3,10 +3,10 @@
 //! accessors with literal values, and what the model holds after it.
 
 use oer_portable_machine_mmio::LayoutWord;
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
     FrequencyMemoryAddress, FrequencyMemoryPayload, clear_channel_switch, read_memory,

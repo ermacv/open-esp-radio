@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_build_registers_contracts::NameOrigin;
+use oer_build_registers_evidence::NameOrigin;
 
 use super::{
     Error, ErrorKind,

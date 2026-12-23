@@ -61,7 +61,7 @@ pub struct Register {
 
 /// `registers`, each a module in `output` named in `modules`, their names
 /// without `prefix`. The module that holds them defines `Address` and
-/// `Field` (`oer_portable_values_byte_registers`'s index and field).
+/// `Field` (`oer_portable_bus_byte_registers`'s index and field).
 ///
 /// # Errors
 ///
@@ -276,17 +276,17 @@ fn render_dictionary(
     crate::line(
         output,
         format_args!(
-            "}}\n\nimpl oer_portable_values_byte_registers::Dictionary for {dictionary} {{\n\
+            "}}\n\nimpl oer_portable_bus_byte_registers::Dictionary for {dictionary} {{\n\
          const WIDTH: u8 = {width};\n}}\n\nimpl {dictionary} {{\n\
          /// The value's code, which fits its field.\n\
-         pub const fn code(self) -> oer_portable_values_byte_registers::Code<Self> {{\nmatch self {{"
+         pub const fn code(self) -> oer_portable_bus_byte_registers::Code<Self> {{\nmatch self {{"
         ),
     );
     for (variant, value) in &variants {
         crate::line(
             output,
             format_args!(
-                "Self::{variant} => const {{\nmatch oer_portable_values_byte_registers::Code::new({}) {{\n\
+                "Self::{variant} => const {{\nmatch oer_portable_bus_byte_registers::Code::new({}) {{\n\
              Some(code) => code,\nNone => panic!(\"the model's value fits its field\"),\n}}\n}},",
                 value.value
             ),

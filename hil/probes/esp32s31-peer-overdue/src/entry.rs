@@ -1,8 +1,8 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
@@ -16,11 +16,11 @@ use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_family_platform_executor::peer::liveness::{self, Beat, Period, Responder, Supervisor};
 use oer_soc_espressif_family_platform_executor::peer::{Obligations, PeerClient, PeerServer};
 use oer_soc_espressif_family_platform_executor::{Executor, InterruptExecutor};
-use oer_soc_espressif_family_platform_interrupt_table::signal::{FromPeerHart, IrqSignal};
+use oer_soc_espressif_family_interrupt_table::signal::{FromPeerHart, IrqSignal};
 use oer_soc_espressif_family_platform_runtime::panic::{self, FaultReason, PreviousFault};
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 use oer_portable_memory_hand_over::RequestSlot;
-use oer_portable_ports_clock::{Clock as _, Timer as _};
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; }
@@ -73,8 +73,8 @@ type LivenessResponder = Responder<Hart1Executor, Hart0Executor>;
 /// The liveness supervision of hart 1, as boot-smoke's: a beat every
 /// 100 ms, each echoed within 50 ms. Stated configuration.
 const LIVENESS: Period = match Period::new(
-    oer_portable_values_time::Duration::from_millis(100),
-    oer_portable_values_time::Duration::from_millis(50),
+    oer_portable_time_values::Duration::from_millis(100),
+    oer_portable_time_values::Duration::from_millis(50),
 ) {
     Ok(period) => period,
     Err(_) => panic!("the liveness deadline lies within its period"),
@@ -82,10 +82,10 @@ const LIVENESS: Period = match Period::new(
 
 /// The abandoned request's deadline after its post: longer than two beat
 /// periods, so beats complete after the post and before the deadline.
-const ABANDON: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(300);
+const ABANDON: oer_portable_time_values::Duration = oer_portable_time_values::Duration::from_millis(300);
 
 /// How often the probe looks for the stand's arming word.
-const ARM_POLL: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(50);
+const ARM_POLL: oer_portable_time_values::Duration = oer_portable_time_values::Duration::from_millis(50);
 
 /// The one watched channel: the supervisor issues its seat 0.
 const WATCHED: usize = 1;
@@ -208,13 +208,13 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
     let ((runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
-        match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, _, _, _>(
+        match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
             handoff,
             root.into_runtime(),
             InterruptTable,
             board::BootstrapPsram,
             |hardware| {
-                let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
+                let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
                 (
                     hardware.system_timer,
                     hardware.software_interrupts,
@@ -292,7 +292,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Ok(Some(mut cores)) = Cores::take() else {
         fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
     };
-    let hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
+    let hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
         reset_causes,

@@ -1,5 +1,5 @@
 use oer_portable_machine_riscv::clic::Control;
-use oer_soc_espressif_family_platform_interrupt_table::{LineExpectation, LineObservation};
+use oer_soc_espressif_family_interrupt_table::{LineExpectation, LineObservation};
 use std::vec;
 use std::vec::Vec;
 
@@ -11,7 +11,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer},
 };
-use oer_soc_espressif_family_platform_interrupt_table::{Controller, Error, NoBindings, Router};
+use oer_soc_espressif_family_interrupt_table::{Controller, Error, NoBindings, Router};
 
 use oer_portable_machine_riscv::OnHart;
 
@@ -521,7 +521,7 @@ impl InterruptSource for WakeIrq {
 
 pub fn on_wake(_: &mut WakeIrq) {}
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: LINES,
     handler_attributes: [];
     contexts { radio: 3; }

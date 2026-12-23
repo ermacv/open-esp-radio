@@ -5,7 +5,9 @@ use oer_hil_services_ecc_facts::{
     Number, Operands, Operate, Operated, Work,
 };
 use oer_portable_machine_riscv::interrupt_free;
-use oer_portable_ports_settle::SettleCounter as _;
+use oer_portable_time_contracts_settle::SettleCounter as _;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::crypto::{EccWaits, ecc_interrupt};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
 };
@@ -15,10 +17,8 @@ use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
     SecurityMode, Status, VerificationResult, WorkMode, split,
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_platform_runtime::crypto::{EccWaits, ecc_interrupt};
+use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_platform_executor::Executor;
-use oer_soc_espressif_family_platform_interrupt_table::signal::{FromHandler, IrqSignal};
 
 use crate::clocks::{self, Group};
 use crate::image::{EccDone, WakeToken};
@@ -191,7 +191,7 @@ impl Bench {
     pub(crate) async fn operate(&mut self, request: &Operate) -> Operated {
         let views = self.group.select(request.source);
         crate::operate::run(
-            &mut oer_soc_espressif_esp32s31_platform_runtime::crypto::EccEngine::new(
+            &mut oer_soc_espressif_esp32s31_composition::crypto::EccEngine::new(
                 &mut self.ecc,
                 views.ecc,
                 &mut self.memories,

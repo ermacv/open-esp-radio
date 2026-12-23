@@ -4,13 +4,13 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_portable_ports_settle::{SettleCounter, SettleLimit};
+use oer_portable_machine_model::{Answers, JournalLog};
+use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     Departure, Edge, Kinds, Polled, Seen, Span, WaitTally, Waited,
 };
-use oer_tools_test_journal::{Answers, JournalLog};
 
-use oer_tools_vendor_journal_run::planes::{self, Asked, Mark};
+use oer_analysis_journal_run::planes::{self, Asked, Mark};
 
 use crate::{registration::Models, span::Analog};
 
@@ -118,15 +118,15 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     }
 }
 
-impl<A: Answers> oer_portable_ports_clock::Clock for Counting<'_, A> {
-    fn now(&self) -> oer_portable_values_time::Instant {
-        oer_portable_values_time::Instant::from_micros(u64::from(self.log.time().now()))
+impl<A: Answers> oer_portable_time_contracts_clock::Clock for Counting<'_, A> {
+    fn now(&self) -> oer_portable_time_values::Instant {
+        oer_portable_time_values::Instant::from_micros(u64::from(self.log.time().now()))
     }
 }
 
-impl<A: Answers> oer_portable_ports_clock::Timer for Counting<'_, A> {
+impl<A: Answers> oer_portable_time_contracts_clock::Timer for Counting<'_, A> {
     /// Moves the journal's time to `at` and ends the wait at once.
-    fn wait_until(&self, at: oer_portable_values_time::Instant) -> impl Future<Output = ()> {
+    fn wait_until(&self, at: oer_portable_time_values::Instant) -> impl Future<Output = ()> {
         let now = u64::from(self.log.time().now());
         let length = at.as_micros().saturating_sub(now);
         self.log
@@ -149,10 +149,10 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_portable_values_time::Duration;
+    use oer_portable_machine_model::Entry;
+    use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
-    use oer_tools_test_journal::Entry;
 
     fn limit(micros: u64) -> SettleLimit {
         SettleLimit::new(Duration::from_micros(micros)).unwrap()
@@ -165,7 +165,10 @@ mod tests {
         ));
         let counter = Counting::new(&log);
         // A hold: its cycles, then its samples.
-        oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(limit(2), &counter));
+        oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
+            limit(2),
+            &counter,
+        ));
         // A tally's conversion: a microsecond's cycles, no sample after.
         counter.cycles(limit(1));
         counter.polled(Polled::PbusForceTest, 3, Seen::Ready, 0);
@@ -202,7 +205,7 @@ mod tests {
         log.answers().analog.space().written(
             address,
             0x2a,
-            oer_tools_test_journal::RunInstant::from_micros(0),
+            oer_portable_machine_model::RunInstant::from_micros(0),
         );
         counter.span(Span::TxDcPowerDetector, Edge::Ended);
         assert_eq!(counter.edges(), [vec![], vec![(address, 0x2a)]]);
@@ -238,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_timer_s_wait_moves_the_time_to_its_instant_and_marks_nothing() {
-        use oer_portable_ports_clock::{Clock, Timer};
+        use oer_portable_time_contracts_clock::{Clock, Timer};
         let log = JournalLog::marked(crate::registration::devices(
             crate::registration::Detector::Quiet,
         ));
@@ -246,19 +249,19 @@ mod tests {
         log.time().advance(3);
         assert_eq!(
             to_end(
-                counter.wait_until(oer_portable_values_time::Instant::from_micros(10)),
+                counter.wait_until(oer_portable_time_values::Instant::from_micros(10)),
                 1
             ),
             Some(())
         );
         assert_eq!(
             counter.now(),
-            oer_portable_values_time::Instant::from_micros(10)
+            oer_portable_time_values::Instant::from_micros(10)
         );
         // An instant passed moves nothing.
         assert_eq!(
             to_end(
-                counter.wait_until(oer_portable_values_time::Instant::from_micros(4)),
+                counter.wait_until(oer_portable_time_values::Instant::from_micros(4)),
                 1
             ),
             Some(())

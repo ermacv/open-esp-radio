@@ -13,8 +13,8 @@ use std::{
 };
 
 use oer_lab_records::owner::Owner;
-use oer_tools_os_durable::{FileSystem, Host, Kind, jsonl::Durability};
-use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
+use oer_os_files::{FileSystem, Host, Kind, jsonl::Durability};
+use oer_os_process::lock::{FileLock, Mode, Moved, Released};
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -104,7 +104,7 @@ impl<'a> Owners<'a> {
     pub fn set(&self, checkout: &Path, owner: Owner) -> Result<Released> {
         let checkout = self.fs.canonicalize(checkout)?;
         if let Some(parent) = self.path.parent() {
-            oer_tools_os_durable::create_directories(self.fs, parent, Durability::Cached)?;
+            oer_os_files::create_directories(self.fs, parent, Durability::Cached)?;
         }
         let lock = FileLock::acquire(
             &self.path.with_extension("lock"),
@@ -123,11 +123,11 @@ impl<'a> Owners<'a> {
         let mut registry = self.registry()?;
         registry.schema = 1;
         registry.checkouts.insert(checkout, owner);
-        oer_tools_os_durable::write(
+        oer_os_files::write(
             self.fs,
             &self.path,
             &serde_json::to_vec_pretty(&registry)?,
-            oer_tools_os_durable::NEW_FILE_MODE,
+            oer_os_files::NEW_FILE_MODE,
         )
         .map_err(|error| format!("write {}: {error}", self.path.display()))?;
         Ok(())
@@ -164,7 +164,7 @@ impl<'a> Owners<'a> {
 /// registered for the checkout, else that of the main checkout of a
 /// worktree that registered none. Nothing is derived from directory names.
 pub fn resolve(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     explicit: Option<&str>,
     root: &Path,
 ) -> Result<Owner> {
@@ -192,8 +192,8 @@ pub fn resolve(
 
 /// The main checkout of the worktree at `root`: the directory holding the
 /// repository's common `.git`.
-fn main_checkout(parent: oer_tools_os_process::Parent, root: &Path) -> Option<PathBuf> {
-    let common = oer_tools_repository_checkout::git::text(
+fn main_checkout(parent: oer_os_process::Parent, root: &Path) -> Option<PathBuf> {
+    let common = oer_build_repository_checkout::git::text(
         parent,
         root,
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -229,7 +229,7 @@ pub fn from_environment() -> Result<Owner> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+    use oer_os_files::{Errno, Fault, Memory, Operation};
 
     /// The registry in `fs`, in its directory.
     fn registry(fs: &Memory) -> Owners<'_> {

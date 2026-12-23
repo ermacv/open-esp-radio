@@ -2,8 +2,14 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
+use oer_analysis_journal_run::{
+    image::{Image, LoadError},
+    planes::{self, Mark, Viewed},
+    run,
+};
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_portable_machine_mmio::HostTooSmall;
+use oer_portable_machine_model::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
@@ -29,12 +35,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_test_journal::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
-use oer_tools_vendor_journal_run::{
-    image::{Image, LoadError},
-    planes::{self, Mark, Viewed},
-    run,
-};
 
 use crate::{
     ours::{Counting, to_end},
@@ -362,7 +362,7 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 /// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<
     R: PhyInitializationAccess + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
-    A: oer_tools_test_journal::Answers + Models,
+    A: oer_portable_machine_model::Answers + Models,
 >(
     counter: &Counting<'_, A>,
     hardware: &mut R,
@@ -545,16 +545,16 @@ mod tests {
         let space = Settled(AnalogAsWritten::new(0));
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
-            space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(0)),
+            space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(0)),
             oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         );
         space.written(
             sdm,
             0x11,
-            oer_tools_test_journal::RunInstant::from_micros(0),
+            oer_portable_machine_model::RunInstant::from_micros(0),
         );
         assert_eq!(
-            space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(1)),
+            space.answer(sdm, oer_portable_machine_model::RunInstant::from_micros(1)),
             oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
             "a write does not unsettle the sample"
         );
@@ -566,19 +566,25 @@ mod tests {
         space.written(
             ADDRESS,
             unlocked,
-            oer_tools_test_journal::RunInstant::from_micros(0),
+            oer_portable_machine_model::RunInstant::from_micros(0),
         );
         assert_eq!(
-            space.answer(ADDRESS, oer_tools_test_journal::RunInstant::from_micros(0)),
+            space.answer(
+                ADDRESS,
+                oer_portable_machine_model::RunInstant::from_micros(0)
+            ),
             0xff
         );
         space.written(
             ADDRESS,
             0,
-            oer_tools_test_journal::RunInstant::from_micros(0),
+            oer_portable_machine_model::RunInstant::from_micros(0),
         );
         assert_eq!(
-            space.answer(ADDRESS, oer_tools_test_journal::RunInstant::from_micros(0)),
+            space.answer(
+                ADDRESS,
+                oer_portable_machine_model::RunInstant::from_micros(0)
+            ),
             CHARGE_PUMP_LOCK_STATUS.place(1).expect("one bit").apply(0)
         );
         // Another address reads as written.
@@ -586,10 +592,13 @@ mod tests {
         space.written(
             other,
             0x2a,
-            oer_tools_test_journal::RunInstant::from_micros(0),
+            oer_portable_machine_model::RunInstant::from_micros(0),
         );
         assert_eq!(
-            space.answer(other, oer_tools_test_journal::RunInstant::from_micros(0)),
+            space.answer(
+                other,
+                oer_portable_machine_model::RunInstant::from_micros(0)
+            ),
             0x2a
         );
     }

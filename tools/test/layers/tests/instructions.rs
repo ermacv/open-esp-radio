@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{TokenStream, TokenTree};
 
 // Only these crates/files may own assembly outside the instruction API.
@@ -88,7 +88,7 @@ fn allowed(package: &str, file: &str, instruction: &str) -> bool {
     ABI_ASSEMBLY
         .iter()
         .any(|(owner, files)| package == *owner && files.contains(&file))
-        || package == "soc/espressif/esp32s31/platform/bootstrap"
+        || package == "soc/espressif/esp32s31/bootstrap"
         || package.starts_with("hil/probes/")
 }
 

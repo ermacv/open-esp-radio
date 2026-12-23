@@ -37,12 +37,12 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_portable_bus_byte_registers::ByteField;
+/// A field's value on its routed byte: what a field write takes.
+pub use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_byte_registers::ByteField;
-/// A field's value on its routed byte: what a field write takes.
-pub use oer_portable_values_byte_registers::FieldValue;
 /// A byte the normal profile routes: its route and its index.
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::Request;
 use oer_soc_espressif_esp32s31_pac::{
@@ -52,7 +52,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
 };
 
-use oer_portable_ports_settle::Wait;
+use oer_portable_time_contracts_settle::Wait;
 
 /// The master lent to one transaction by its owner: the transaction takes the
 /// lend by value, so the lend ends with it.

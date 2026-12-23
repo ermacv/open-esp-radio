@@ -3,12 +3,12 @@
 
 /// Accept only the mapping the staged entry proves is already in use.
 /// The board implementation performs no reset, remap or clock programming.
-/// This contract belongs to platform-layout, not to the staged runtime.
+/// This contract is `contracts/layout`'s, not the staged runtime's.
 pub fn adopt_mapping<
-    B: oer_soc_espressif_family_platform_layout::handoff::AdoptsBootstrapMapping,
+    B: oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping,
 >(
     board: B,
-    proof: &oer_soc_espressif_family_platform_layout::handoff::StageTwoHandoff,
+    proof: &oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
 ) -> B::Mapping {
     board.adopt(proof)
 }

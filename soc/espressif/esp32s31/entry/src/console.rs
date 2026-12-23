@@ -2,13 +2,13 @@
 //! (`embedded_io_async::Read` and `Write`), its interrupt in the
 //! application's context.
 
+use oer_soc_espressif_esp32s31_composition::console::Binding;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_platform_runtime::console::Binding;
 
 use super::{Boot, ConsoleToken, Error, WakeToken};
 
 /// The console's byte stream.
-pub use oer_soc_espressif_esp32s31_platform_runtime::console::Console as UsbConsole;
+pub use oer_soc_espressif_esp32s31_composition::console::Console as UsbConsole;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     static BINDING: Binding = Binding::new::<ConsoleToken, WakeToken>(), in critical_data "sdk_console";

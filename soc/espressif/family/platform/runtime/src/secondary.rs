@@ -35,7 +35,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_ports_clock::Clock;
+use oer_portable_time_contracts_clock::Clock;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_soc_espressif_family_boot::wait::{BootWait, WaitFailure};
@@ -246,7 +246,7 @@ impl<E: Copy> LaunchFailure<E> {
     /// cannot continue.
     pub fn reset<P>(self) -> !
     where
-        P: oer_soc_espressif_family_platform_port::SecondaryStart<StartError = E>,
+        P: oer_soc_espressif_family_contracts_platform::SecondaryStart<StartError = E>,
     {
         let (reason, observations) = self.diagnostic(P::observations);
         crate::panic::reset_fault::<P>(reason, observations)
@@ -257,13 +257,13 @@ impl<E: Copy> LaunchFailure<E> {
 /// owners for later parts, and the stack pointer it reported ready on.
 #[cfg(chip_vectors)]
 #[must_use = "dropping the running hart loses its retained owners"]
-pub struct Running<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8> {
+pub struct Running<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8> {
     released: P::Released,
     ready_sp: u32,
 }
 
 #[cfg(chip_vectors)]
-impl<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8> Running<P, H> {
+impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8> Running<P, H> {
     /// The started hart.
     pub const fn hart(&self) -> u8 {
         H
@@ -323,7 +323,7 @@ pub fn launch<P, C, const H: u8, T>(
     parts: T,
 ) -> Result<Running<P, H>, LaunchFailure<P::StartError>>
 where
-    P: oer_soc_espressif_family_platform_port::SecondaryStart,
+    P: oer_soc_espressif_family_contracts_platform::SecondaryStart,
     C: Clock + ?Sized,
     T: Send,
 {
@@ -331,7 +331,7 @@ where
         if H as usize == crate::BOOT_HART as usize {
             panic!("the boot hart is not launched");
         }
-        if H as usize >= oer_soc_espressif_family_platform_port::HARTS {
+        if H as usize >= oer_soc_espressif_family_contracts_platform::HARTS {
             panic!("the hart lies inside the chip geometry");
         }
         if crate::vectors::USED_HARTS & (1_u32 << H) == 0 {
@@ -451,14 +451,16 @@ where
 /// ```
 #[cfg(chip_vectors)]
 #[must_use = "the handoff holds the hart's interrupt grant"]
-pub struct SecondaryHandoff<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8>
-{
+pub struct SecondaryHandoff<
+    P: oer_soc_espressif_family_contracts_platform::SecondaryStart,
+    const H: u8,
+> {
     admission: crate::PreAdmission<H>,
     interrupts: P::Interrupts,
 }
 
 #[cfg(chip_vectors)]
-impl<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8>
+impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8>
     SecondaryHandoff<P, H>
 {
     /// Make the hart's own interrupt context, interrupts still masked: its
@@ -474,25 +476,24 @@ impl<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8>
     /// [`BootError::WrongHart`](crate::BootError) when the grant or its
     /// controller is another hart's; a controller disagreement with its chip
     /// facts or the table.
-    pub fn adopt<T: oer_soc_espressif_family_platform_interrupt_table::Table>(
+    pub fn adopt<T: oer_soc_espressif_family_interrupt_table::Table>(
         self,
         table: T,
     ) -> Result<crate::Adopted<P::Controller, T, H>, crate::BootError>
     where
-        P::Controller: oer_soc_espressif_family_platform_interrupt_table::Controller,
+        P::Controller: oer_soc_espressif_family_interrupt_table::Controller,
     {
         let controller = P::controller(self.interrupts)?;
-        let actual = usize::from(
-            oer_soc_espressif_family_platform_interrupt_table::Controller::hart(&controller),
-        );
+        let actual = usize::from(oer_soc_espressif_family_interrupt_table::Controller::hart(
+            &controller,
+        ));
         if actual != usize::from(H) {
             return Err(crate::BootError::WrongHart {
                 actual,
                 expected: usize::from(H),
             });
         }
-        let router =
-            oer_soc_espressif_family_platform_interrupt_table::Router::install(controller, table)?;
+        let router = oer_soc_espressif_family_interrupt_table::Router::install(controller, table)?;
         // The hart's CLIC threshold admits every level from here: the ROM's
         // secondary path leaves it unestablished, and interrupts stay masked
         // (`mstatus.MIE`) until `enable_interrupts`.
@@ -526,7 +527,7 @@ pub fn __root<P, const H: u8, T, R>(
     main: impl FnOnce(SecondaryHandoff<P, H>, T) -> R,
 ) -> !
 where
-    P: oer_soc_espressif_family_platform_port::SecondaryStart,
+    P: oer_soc_espressif_family_contracts_platform::SecondaryStart,
 {
     let current = oer_portable_machine_riscv::hart_id();
     if current != usize::from(H) {

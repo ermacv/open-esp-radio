@@ -69,7 +69,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   duration, a frequency, a channel, a width, a rate, a power, a
   temperature, an index of a table, a length) crosses a function as its
   type, never as a bare integer whose name says the unit. A time is
-  `oer-portable-values-time`'s instant or duration of its clock's domain; an index
+  `oer-portable-time-values`'s instant or duration of its clock's domain; an index
   and a length are `oer-portable-values-bounded`'s; a field's code is the register
   model's generated name. A bare integer is such a value only at three
   borders: a register's word, a field of an air or wire format, a record
@@ -310,11 +310,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   instructions), `portable/memory/dma` (volatile words, DMA addresses and
   custody), `portable/memory/placement` (cells and placement), the executor's level
   task's place (`soc/espressif/family/platform/executor`), the interrupt table's
-  handler place (`soc/espressif/family/platform/interrupt-table`),
+  handler place (`soc/espressif/family/interrupt-table`),
   `portable/memory/hand-over` (the slots of the queue and of the request),
-  `portable/memory/waker`, `portable/machine/hot`
+  `portable/memory/waker`, `portable/memory/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
-  `soc/espressif/family/platform/interrupt-table`, the PAC's one root claim, probe
+  `soc/espressif/family/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the PSRAM's driver (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
   each citing its stand record), narrow and with `// SAFETY:`; crates above the
@@ -425,7 +425,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Tests.** Every behavioral change gets a focused regression test beside its
   module (`#[cfg(test)]`) or in the crate's `tests/`. Tests check behavior and
   ownership, never generated register addresses, masks, shifts or layout
-  constants; time comes from `oer-tools-test-time-virtual`. A test is hermetic
+  constants; time comes from `oer-portable-time-model`. A test is hermetic
   and safe in parallel: it lives in its own memory. It creates no file,
   regular or temporary; it depends on no external program and replaces
   none; it starts nothing from outside; it touches no process-wide state,
@@ -462,14 +462,17 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
   (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
   every input section name the code writes but `#[hot]`'s, which is
-  `oer-portable-machine-hot`'s own. What a tool extracts from a vendor's files lies
+  `oer-portable-memory-hot`'s own. What a tool extracts from a vendor's files lies
   under `target/`, made by the tool that reads it; what it is made from is
   named in the tree once, by its pin or by the tool's README. In the tree stay
   `Cargo.lock`, the reviewed fingerprints of the vendor's functions
   (`soc/<vendor>/<soc>/vendor/facts/provenance.toml`), which are never read whole or
   edited by hand, and what a test reads or compares with.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
-  recovered value carries its `SOURCE:`. From sources without a license only
+  recovered value carries its `SOURCE:`. What a stand run showed is a record
+  beside the facts (`registers/evidence/`, a unit's `facts/sources.toml`):
+  its `id`, the board's label, the run, the date and what was seen; code
+  cites the `id`, and a record stands without the raw data. From sources without a license only
   facts, never code or verbatim tables
   ([docs/source-policy.md](docs/source-policy.md)). To find something in vendor libraries, ROM or
   a vendor image, use Blobray (`cargo blobray`,
@@ -506,84 +509,78 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   existing mark of the comparison in product code and a kind of
   admission in the whole run are debt to remove, never a precedent to
   repeat.
-- **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
-  `build/` how an image comes of facts and code: the facts' model and its
-  renders, the register model, the link's scripts, the image's pipeline and
-  its checks, the pins of what comes from outside; it stands on `portable/`,
-  `analysis/` and the two domains under all host code, `tools/os` and
-  `tools/repository`,
-  `analysis/` the analyzer of binaries, which names no vendor, no chip and
-  nothing of this repository but `portable/`,
-  `board/` what the host does with one board plugged into it, which knows
-  of no laboratory,
-  `lab/` which boards a laboratory has, who uses them and since when, and
-  its equipment; it asks nothing of who has none,
-  `tools/<domain>/` the rest of the developer's machine: the program over
-  the roots before it (`fw`), the comparison with the vendor, the checks of
-  the repository, and what all host code stands on,
-  `portable/` libraries bound to no chip, no vendor, no radio and no image,
-  in six groups that answer one question each: `values` (what is data said
-  in?), `ports` (what do the surroundings give?), `records` (what is told
-  outside?), `crypto` (who computes, and by which contract?), `memory`
-  (where does it lie, and who may touch it now?) and `machine` (how is the
-  processor spoken to?); a group stands on `values` and on itself, and what
-  answers none of them lies with its reader,
-  `protocols/` sans-IO protocols,
-  `ip/` the pieces of hardware that name no chip, each a unit
-  (`ip/<vendor>/<unit>`: `facts/`, its registers and commands, how a word
-  is accessed, how its words divide among owners and what it asks of what
-  carries it; `block/`, its devices and operations, whose recipe renders
-  the facts; `model/`, its host model; the block stands on `portable/`
-  alone). A unit is a block inside a SoC, whose instances the chip makes,
-  binds and gives their owners, or a part that a package, a module or a
-  board carries beside the SoC, whose operations are sans-IO over a
-  transport's interface of `portable/` and whose driver, which joins it
-  to a chip's blocks, is the chip's,
-  `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
-  `soc/<vendor>/family` what every chip of the vendor's family shares,
-  `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other
-  blocks of it, `soc/<vendor>/<soc>/entry` its application entry), `oer/` the
-  application entry an image uses, `examples/` examples on it, `hil/` checks
-  on hardware (`agent`, `services`, `images` on the entry, `probes` below
-  it, `scenarios` their host programs, `host` the link, the harness and
-  `cargo hil`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
-  `tools/`, `build/`, `analysis/`, `lab/` and a chip's `bootstrap`. A crate's code and its build recipe
-  are two things. The code (`src/`, `[dependencies]`) runs on the chip;
-  the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
-  thin line that calls a package of `build/`, names no other root, and
-  reaches nothing that opens a network or a vendor's file or starts a
-  program; so no recipe compiles the code of a crate of `soc/`,
-  `protocols/`, `oer/`, `hil/` or `examples/` for the host. `soc/` holds what runs on the chip and
-  the data about the chip (the facts' TOML); the facts' model
-  (`build/chip/facts`), its renders and the links (`build/chip/render`)
-  are the host's. A value derived from the facts is computed once, by the tool,
-  and rendered as a constant the code reads; where the code must compute
-  it too, a check at compile time compares it with the rendered constant.
-  A recipe with logic of its own, a product crate in a recipe's closure
-  and host code behind a feature of a product crate are debt to remove,
-  never a precedent to repeat. Every package is `oer-` plus its whole
-  path (`oer-soc-espressif-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
-  entry is `oer`. A crate never sits inside another; a new crate needs a
-  reason (dependency direction, license, target, independent consumer).
-  A unit is named after its type, never after an instance, under the
-  vendor that defines its registers or commands: the maker, or the body
-  of the standard it follows. A block becomes a unit when it has facts and
-  a render of its own, never before: until then it lies in `soc/<vendor>/<soc>/ip`
-  and its type in the chip's register model.
-  A module read by one crate lives in that crate, unless a rule names its
-  home (a hand-over between contexts is `portable/memory/hand-over`'s, whoever
-  reads it). Any other module enters `portable/` where it answers the
-  question of a group and has two readers in the build, each using it for its own purpose (a crate that only passes on
-  another's types is not a reader), named in the pull request. `portable/` holds no mechanism of the
-  platform: nothing whose contract names an entry, a level, a line, a waker
-  or an executor. An existing module of these kinds is debt to remove,
-  never a precedent to repeat.
+- **Where code goes**
+  ([docs/repository-layout.md](docs/repository-layout.md)): a folder is what
+  its code knows, and a package lies with the most specific thing it knows;
+  what joins two things that do not know each other lies above both. What
+  knows less is used by what knows more, never the reverse, and no two
+  folders of one level use each other in a circle. In doubt: what in the
+  world must change for this code to change? An interface that two sides
+  agree on, so that neither knows the other, is a package under its
+  subject's `contracts/` and is called by no other word; a form that crosses
+  between two programs (a frame, a file, a record) is its subject's format
+  and no contract. What makes a value that proves something lies in that
+  value's package.
+  On the chip: `portable/` knows nothing outside (how a value is said,
+  memory lent, a processor spoken to), `ip/` one piece of hardware whatever
+  carries it, `protocols/` a standard or an agreement of two sides, `soc/` a
+  chip or what a vendor's family shares, `oer/` what an application may ask,
+  `examples/` one application. On the developer's computer: `os/` its
+  system, `analysis/` binaries (it names no vendor and no chip), `build/`
+  how an image is made, `board/` one plugged board, `lab/` a laboratory,
+  `tools/` several of these at once. On both: `hil/` what is checked on
+  hardware, its image and its host program side by side.
+  The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
+  `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`: a
+  package uses its own root and those before it, so no code of a chip uses
+  the computer's; `os/` and `analysis/` stand on `portable/` alone. Its tests
+  keep the order too: a test that joins two packages lies with the one that
+  knows more. A package's role follows from its path and is written nowhere. Data lies
+  with the thing it tells of: a chip's facts in `soc/`, a block's in `ip/`.
+  A group of `portable/` is a subject and answers one question (`values`,
+  `time`, `machine`, `memory`, `bus`, `crypto`, `records`); it stands on
+  `values` and on itself, and holds all of its subject, the interfaces
+  (`contracts/`) and what stands in for it in a test (`model`, which a
+  product takes for tests alone). A module read by one crate lives in that
+  crate, unless a rule names its home (a hand-over between contexts is
+  `portable/memory/hand-over`'s, whoever reads it); it enters `portable/`
+  with two readers in the build, each using it for its own purpose, named in
+  the pull request. `portable/` holds no mechanism of the platform: nothing
+  whose contract names an entry, a level, a line or an executor
+  (`core::task::Waker` is the language's).
+  A unit of `ip/` (`ip/<vendor>/<unit>`) is a block inside a SoC, whose
+  instances the chip makes, binds and gives their owners, or a part carried
+  beside the SoC, whose operations are sans-IO over a transport's interface
+  of `portable/` and whose driver is the chip's. It holds `facts/` (its
+  registers and commands, how a word is accessed, how its words divide among
+  owners, what it asks of what carries it), `block/` (its devices and
+  operations, whose recipe renders the facts; on `portable/` alone) and
+  `model/` (its host model). It is named after its type, never after an
+  instance, under who defines its registers or commands. A block becomes a
+  unit when it has facts and a render of its own; until then it lies in
+  `soc/<vendor>/<soc>/ip`.
+  A crate's code and its build recipe are two things. The recipe
+  (`build.rs`, `[build-dependencies]`) runs on the computer, is a thin line
+  that calls a package of `build/`, names no other root, and reaches nothing
+  that opens a network or a vendor's file or starts a program; no recipe
+  compiles a crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/`. A
+  value derived from the facts is computed once, by the tool, and rendered
+  as a constant the code reads; where the code must compute it too, a check
+  at compile time compares the two.
+  A probe differs from a scenario only in what it is allowed to use: a probe
+  may use an API of any level, `unsafe` and any other means it needs, a
+  scenario only the public API; the host and the chip speak through the HIL
+  protocol and the agent. Executables lie only in `examples/`, `hil/`,
+  `tools/`, `build/`, `analysis/`, `lab/` and a chip's `bootstrap`.
   Only the image pipeline builds images: `cargo fw`, and the HIL harness for
   a scenario's image; an image is named by its directory (a HIL image as
   `hil-<directory>`). An example or HIL image names no chip: it depends on
-  `oer` with the capabilities it needs (`wifi`, `console`, `group`, …), and
-  the pipeline selects the board's chip and links the image for it. Every
-  package builds.
+  `oer` with the capabilities it needs, and the pipeline selects the board's
+  chip. Every package builds, and its name is `oer-` plus its whole path
+  (the entry is `oer`). A crate never sits inside another; a new crate needs
+  a reason (dependency direction, license, target, independent consumer).
+  What departs from this rule is debt to remove, never a precedent to
+  repeat.
 - **Names** of standard mechanisms follow the standard that defines them
   ([Names of standard mechanisms](docs/architecture.md#names-of-standard-mechanisms)).
 - **HIL.** The HIL core (`protocols/hil`, `hil/host/link`) only carries
@@ -603,7 +600,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | Subject | Contract |
 |---|---|
 | Unsafe homes and their exceptions (`ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
-| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/platform/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
+| Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](soc/espressif/family/interrupt-table/README.md), [executor](soc/espressif/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](build/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |
@@ -653,7 +650,10 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   changed, and `cargo test -p oer-tools-test-layers`: nothing else. No
   workspace-wide run, no second configuration (a feature set, a `--cfg`,
   the chip target) and no long check runs on the host: CI's jobs hold
-  them. Mutants run in CI's `mutants` job on a pull request that changes a
+  them. One exception: a pull request that changes code only the chip's
+  target compiles (a probe, an image, the entry, code under that `cfg`) adds
+  Clippy for that target of the packages it changed, and its description
+  says so. Mutants run in CI's `mutants` job on a pull request that changes a
   sans-IO crate, over its diff: a report, never a gate, and nobody runs
   them locally ([mutation testing](tools/README.md#mutation-testing)).
   Images, image checks and sizes are built by CI's chip job, once a day

@@ -3,7 +3,7 @@
 
 use std::vec::Vec;
 
-use oer_portable_ports_command_port::{
+use oer_portable_bus_contracts_command_port::{
     AddressPhase, Data, Dummy, INPUT_WORDS, MappedWrite, OctalDdr, Opcode, Transaction,
 };
 use oer_portable_values_bounded::Index;

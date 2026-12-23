@@ -9,10 +9,10 @@ use core::{
 use std::{boxed::Box, sync::Arc, task::Wake};
 
 use oer_portable_memory_hand_over::RequestSlot;
-use oer_portable_ports_clock::Clock as _;
-use oer_portable_values_time::Duration;
-use oer_soc_espressif_family_platform_interrupt_table::signal::host;
-use oer_tools_test_time_virtual::VirtualClock;
+use oer_portable_time_contracts_clock::Clock as _;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_family_interrupt_table::signal::host;
 
 use super::{PeerError, PostError, pair};
 
@@ -28,8 +28,7 @@ fn slot() -> &'static RequestSlot<Square> {
 }
 
 /// A seat of a fresh obligation table, for a client of executor `C`.
-fn watch<C: oer_soc_espressif_family_platform_interrupt_table::signal::SignalExecutor>()
--> super::Watch<C> {
+fn watch<C: oer_soc_espressif_family_interrupt_table::signal::SignalExecutor>() -> super::Watch<C> {
     let table: &'static super::Obligations<C, 1> = Box::leak(Box::new(super::Obligations::new()));
     table.issue().expect("a fresh table has a seat")
 }
@@ -239,7 +238,7 @@ fn the_largest_deadline_is_watched_unchanged() {
         Box::leak(Box::new(super::Obligations::new()));
     let seat = table.issue().expect("a fresh table has a seat");
     let (mut client, _server) = pair(slot(), request, reply, seat).expect("a fresh slot");
-    let last = oer_portable_values_time::Instant::from_micros(u64::MAX);
+    let last = oer_portable_time_values::Instant::from_micros(u64::MAX);
     assert_eq!(
         client.post(
             Square {
@@ -250,7 +249,7 @@ fn the_largest_deadline_is_watched_unchanged() {
         ),
         Ok(())
     );
-    let before = oer_portable_values_time::Instant::from_micros(u64::MAX - 1);
+    let before = oer_portable_time_values::Instant::from_micros(u64::MAX - 1);
     assert_eq!(
         table.scan(before),
         super::obligation::Scan::Pending(Some(last)),
@@ -315,7 +314,7 @@ fn posted(
 ) -> (
     super::PeerClient<Square, host::Deferred, host::Host>,
     super::PeerServer<Square, host::Deferred, host::Host>,
-    oer_portable_values_time::Instant,
+    oer_portable_time_values::Instant,
 ) {
     let (request, _) = host::deferred_signal();
     let (reply, _) = host::signal();

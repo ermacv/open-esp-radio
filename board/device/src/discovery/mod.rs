@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use oer_tools_os_durable::{FileSystem, Host};
+use oer_os_files::{FileSystem, Host};
 use serde::Serialize;
 
 use crate::host::{self, Unreadable};
@@ -86,7 +86,7 @@ pub fn wait_for(mac: &DeviceId, within: Duration) -> crate::Result<Option<PathBu
         if started.elapsed() >= within {
             return Ok(None);
         }
-        oer_tools_os_process::sleep(Duration::from_millis(250))?;
+        oer_os_process::sleep(Duration::from_millis(250))?;
     }
 }
 
@@ -134,7 +134,7 @@ fn by_id(fs: &dyn FileSystem, directory: &Path, mac: &str) -> Result<Option<Path
 
 #[cfg(test)]
 mod tests {
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     use super::*;
 

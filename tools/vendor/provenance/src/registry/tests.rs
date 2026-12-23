@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 #[test]
 fn identifiers_skip_short_words_and_numbers() {

@@ -6,7 +6,7 @@ error[E0277]: the trait bound `Silent<SystimerAlarm0>: EventAuthority<Timg0Alarm
    |
 help: the trait `EventAuthority<Timg0AlarmInterrupt>` is not implemented for `Silent<SystimerAlarm0>`
       but trait `EventAuthority<SystimerAlarm0>` is implemented for it
-  --> $WORKSPACE/soc/espressif/family/platform/interrupt-table/src/router.rs
+  --> $WORKSPACE/soc/espressif/family/interrupt-table/src/router.rs
    |
    | impl<P: InterruptSources> EventAuthority<P> for Silent<P> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

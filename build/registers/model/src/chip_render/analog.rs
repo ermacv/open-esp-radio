@@ -26,9 +26,9 @@ pub(super) fn render(model: &ChipModel) -> Result<String, Error> {
          pub use oer_soc_espressif_family_registers_analog_i2c::{BlockCode as Block, ByteAddress as Address, CaptureRegister, Host, Route};\n\
          /// One field of an analog-I2C byte, whose values are `V`: a code, or\n\
          /// the dictionary of its named values.\n\
-         pub type Field<V = u8> = oer_portable_values_byte_registers::ByteField<Address, V>;\n\
+         pub type Field<V = u8> = oer_portable_bus_byte_registers::ByteField<Address, V>;\n\
          /// A value placed in one field of an analog-I2C byte.\n\
-         pub type Placed = oer_portable_values_byte_registers::FieldValue<Address>;\n\n\
+         pub type Placed = oer_portable_bus_byte_registers::FieldValue<Address>;\n\n\
          /// The block codes.\npub mod blocks {\nuse super::Block;\n",
     );
     for instance in instances {

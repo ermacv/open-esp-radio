@@ -7,22 +7,22 @@
 
 use core::cell::Cell;
 
+use oer_portable_bus_byte_registers::ByteField;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_machine_model::{
+    Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
+};
+use oer_portable_time_contracts_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_byte_registers::ByteField;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::txrf::byte_0a_opaque::PhySetRateClass;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{self, Address, Host, Request, Route},
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
 };
-use oer_tools_test_journal::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
-};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{
@@ -416,8 +416,8 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
     /// SARADC's register 4 reads 0x3c, BBTOP's register 2 0xc3.
     struct TwoRegisters;
     impl AnalogSpace for TwoRegisters {
-        fn written(&self, _: Address, _: u8, _: oer_tools_test_journal::RunInstant) {}
-        fn answer(&self, address: Address, _: oer_tools_test_journal::RunInstant) -> u8 {
+        fn written(&self, _: Address, _: u8, _: oer_portable_machine_model::RunInstant) {}
+        fn answer(&self, address: Address, _: oer_portable_machine_model::RunInstant) -> u8 {
             match (address.block(), address.index()) {
                 (0x69, 4) => 0x3c,
                 (0x67, 2) => 0xc3,
@@ -787,7 +787,7 @@ impl Transaction {
         counter: &Jumping,
     ) -> (
         Result<Option<u8>, Fault<Unsettled>>,
-        std::vec::Vec<oer_tools_test_journal::Access>,
+        std::vec::Vec<oer_portable_machine_model::Access>,
     ) {
         let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
         let memory = memory(&mut log);
@@ -871,7 +871,7 @@ fn a_control_word_s_access_holds_its_command_alone() {
         Some((ReadWrite::Write, BYTE.address(), 0x5a))
     );
     // The same word of another block (the command memory) holds none.
-    let elsewhere = publishing.map(|access| oer_tools_test_journal::Access {
+    let elsewhere = publishing.map(|access| oer_portable_machine_model::Access {
         region: regions::i2c_ana_mst_mem::REGION,
         ..*access
     });
@@ -952,11 +952,11 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // every other access of the master stays, in its order.
     let control = |offset: oer_portable_values_address_space::Offset| {
         offset
-            == oer_tools_test_journal::offset!(
+            == oer_portable_machine_model::offset!(
                 oer_soc_espressif_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
             )
             || offset
-                == oer_tools_test_journal::offset!(
+                == oer_portable_machine_model::offset!(
                     oer_soc_espressif_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
                 )
     };
@@ -1034,17 +1034,17 @@ fn the_register_file_gives_every_register_written_with_its_last_byte() {
     space.written(
         Address::new(0x69, 4),
         1,
-        oer_tools_test_journal::RunInstant::from_micros(0),
+        oer_portable_machine_model::RunInstant::from_micros(0),
     );
     space.written(
         Address::new(0x67, 2),
         2,
-        oer_tools_test_journal::RunInstant::from_micros(1),
+        oer_portable_machine_model::RunInstant::from_micros(1),
     );
     space.written(
         Address::new(0x69, 4),
         3,
-        oer_tools_test_journal::RunInstant::from_micros(2),
+        oer_portable_machine_model::RunInstant::from_micros(2),
     );
     let written = space.written_bytes();
     assert_eq!(written.len(), 2);
@@ -1127,9 +1127,10 @@ fn a_parallel_wait_that_runs_out_stops_the_pairs_and_restores_the_map() {
             select_parallel_host_map(master);
             parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
             parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
-            let waited = oer_portable_ports_settle::Wait::until_idle(settle(counter), || {
-                !is_busy(master, Host::Host0)
-            });
+            let waited =
+                oer_portable_time_contracts_settle::Wait::until_idle(settle(counter), || {
+                    !is_busy(master, Host::Host0)
+                });
             configure_host_map(master);
             waited.map_err(|_| pair.host_0.0)
         },

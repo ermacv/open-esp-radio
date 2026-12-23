@@ -30,9 +30,9 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
+use oer_portable_machine_model::{Read, Region, Write, offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_s::Memspi3Psram};
-use oer_tools_test_journal::{Read, Region, Write, offset};
 
 #[cfg(test)]
 mod tests;

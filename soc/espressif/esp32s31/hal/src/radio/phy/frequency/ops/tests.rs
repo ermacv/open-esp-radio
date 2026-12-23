@@ -320,7 +320,7 @@ mod operations {
         // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL: the read configuration is
         // taken only from a quiet engine, and its restore writes back the
         // address, the mode and the control alone.
-        use oer_tools_test_journal::JournalLog;
+        use oer_portable_machine_model::JournalLog;
 
         use super::super::{
             FrequencyMemoryAddress, capture_read_configuration, observe, read_memory,
@@ -372,7 +372,7 @@ mod operations {
     #[test]
     fn a_written_word_of_each_kind_is_its_fields_in_the_data_field() {
         // The data field is the low 24 bits; each kind's fields fill it.
-        use oer_tools_test_journal::JournalLog;
+        use oer_portable_machine_model::JournalLog;
 
         use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
         use crate::layouts::PhyFrequencyI2cCommandCommand;

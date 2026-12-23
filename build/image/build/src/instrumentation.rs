@@ -94,7 +94,7 @@ impl Instrumentation {
     /// declaration is malformed (an unknown class, one named twice in a
     /// list, a feature table for a feature the package does not have).
     pub fn declared(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         root: &Path,
         application: &crate::Application,
     ) -> Result<Self> {
@@ -114,7 +114,7 @@ impl Instrumentation {
     ///
     /// As [`Self::declared`].
     pub fn of_build(
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         root: &Path,
         package: &str,
         features: &[String],

@@ -2,9 +2,9 @@
 //! capacitor correction of its memory, the frequency I2C publication, and
 //! the channel frequency's initialization over them and the RFPLL.
 
-use oer_portable_ports_settle::SettleCounter;
+use oer_portable_time_contracts_settle::SettleCounter;
 #[cfg(test)]
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::{radio::phy::frequency, system::owner::SharedPhyAccess};
 
 use super::{

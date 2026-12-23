@@ -10,9 +10,9 @@ description = "Vendor function provenance: the SOURCE citation grammar, the prov
 readme = "README.md"
 
 [dependencies]
-oer-tools-os-process = { path = "../../os/process" }
-oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-repository-checkout = { path = "../../repository/checkout" }
+oer-os-process = { path = "../../../os/process" }
+oer-os-files = { path = "../../../os/files" }
+oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
 oer-build-registers-model = { path = "../../../build/registers/model" }
@@ -20,7 +20,7 @@ oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 
 [dev-dependencies]
 oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
-oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use oer_analysis_blobray_application::{
 };
 use oer_analysis_blobray_domain::ImageRegion;
 use oer_analysis_riscv_model::{AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode};
-use oer_tools_repository_checkout::Checkout;
+use oer_build_repository_checkout::Checkout;
 use std::{
     collections::BTreeSet,
     fs,
@@ -156,13 +156,7 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
             .map(|entry| (entry.artifact, entry.symbol))
             .collect();
     report.prioritize(&cited);
-    write_report(
-        &oer_tools_os_durable::Host,
-        &directory,
-        chip,
-        &report,
-        &resources,
-    )
+    write_report(&oer_os_files::Host, &directory, chip, &report, &resources)
 }
 
 /// The inventory's two reports and its verdict over them.
@@ -220,7 +214,7 @@ pub(super) fn reports(
 /// Write the [`reports`] of `report` to `directory` in `fs`, then answer
 /// their verdict: a refusal comes only after both reports are written.
 pub(super) fn write_report(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     directory: &Path,
     chip: &str,
     report: &inventory::uses::Report,

@@ -7,7 +7,7 @@
 //! Three operations: the map of each of two hashed values, then the sum of
 //! the two points. The number and the kind are the same for every password.
 
-use oer_portable_crypto_engine::curve::{
+use oer_portable_crypto_contracts_engine::curve::{
     Add, Completion, MAP_LEN, Map, Operation, Point, Request, Step as Asks,
 };
 use zeroize::Zeroizing;

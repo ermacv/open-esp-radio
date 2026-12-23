@@ -1,7 +1,7 @@
 //! The application's station vocabulary: lifecycle stages, fault reasons
 //! and the reconnect policy. The station itself is [`crate::machine`].
 
-use oer_portable_values_time::{Duration, Monotonic, NonZeroDomainDuration};
+use oer_portable_time_values::{Duration, Monotonic, NonZeroDomainDuration};
 
 /// A time the policy may not have as none.
 type NonZeroDuration = NonZeroDomainDuration<Monotonic>;

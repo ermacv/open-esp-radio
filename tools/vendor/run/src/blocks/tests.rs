@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_test_journal::{Region, Width};
+use oer_portable_machine_model::{Region, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -32,7 +32,7 @@ fn record(accesses: &[Access]) -> Vec<Item> {
         .iter()
         .copied()
         .enumerate()
-        .map(|(at, access)| (oer_tools_test_journal::EntryIndex::new(at), access))
+        .map(|(at, access)| (oer_portable_machine_model::EntryIndex::new(at), access))
         .collect()
 }
 
@@ -44,7 +44,7 @@ fn marked(
     starts: &[usize],
 ) -> (
     Vec<Item>,
-    Vec<(oer_tools_test_journal::EntryIndex, Address<Image>)>,
+    Vec<(oer_portable_machine_model::EntryIndex, Address<Image>)>,
 ) {
     let mut items = Vec::new();
     let mut calls = Vec::new();
@@ -52,12 +52,12 @@ fn marked(
     for (index, access) in accesses.iter().enumerate() {
         if starts.contains(&index) {
             calls.push((
-                oer_tools_test_journal::EntryIndex::new(entry),
+                oer_portable_machine_model::EntryIndex::new(entry),
                 Address::new(u32::try_from(index).unwrap()),
             ));
             entry = entry.checked_add(1).unwrap();
         }
-        items.push((oer_tools_test_journal::EntryIndex::new(entry), *access));
+        items.push((oer_portable_machine_model::EntryIndex::new(entry), *access));
         entry = entry.checked_add(1).unwrap();
     }
     (items, calls)
@@ -236,12 +236,12 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
     };
     let view = [
         Viewed {
-            at: oer_tools_test_journal::EntryIndex::new(0),
+            at: oer_portable_machine_model::EntryIndex::new(0),
             entry: Planed::Access(read),
             samples: 0,
         },
         Viewed {
-            at: oer_tools_test_journal::EntryIndex::new(2),
+            at: oer_portable_machine_model::EntryIndex::new(2),
             entry: Planed::Access(write(4, 1)),
             samples: 0,
         },
@@ -249,7 +249,7 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
     assert_eq!(super::items(&view, Plane::Accesses).len(), 2);
     assert_eq!(
         super::items(&view, Plane::Writes),
-        [(oer_tools_test_journal::EntryIndex::new(2), write(4, 1))]
+        [(oer_portable_machine_model::EntryIndex::new(2), write(4, 1))]
     );
     assert_eq!(
         calls(&[
@@ -258,7 +258,7 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
             Entry::Access(write(4, 1))
         ]),
         [(
-            oer_tools_test_journal::EntryIndex::new(1),
+            oer_portable_machine_model::EntryIndex::new(1),
             Address::new(0x40)
         )]
     );

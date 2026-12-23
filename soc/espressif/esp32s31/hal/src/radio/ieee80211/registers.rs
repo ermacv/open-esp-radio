@@ -113,12 +113,12 @@ macro_rules! mac_blocks {
         }
 
         #[cfg(any(test, feature = "test-support"))]
-        impl<'a, A: oer_tools_test_journal::Answers, J: Copy>
+        impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
             MacBlocks<crate::radio::phy::registers::journal::JournalPlacement<'a, A, J>>
         {
             /// Every part over its instance's memory of `log`.
             fn hooked(
-                log: &'a oer_tools_test_journal::JournalLog<A, J>,
+                log: &'a oer_portable_machine_model::JournalLog<A, J>,
                 memories: crate::radio::phy::registers::journal::RadioMemories,
             ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
                 Ok(Self {

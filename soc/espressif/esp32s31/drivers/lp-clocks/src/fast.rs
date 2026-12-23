@@ -5,7 +5,7 @@
 //! nothing read back.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_ports_clock::Clock;
+use oer_portable_time_contracts_clock::Clock;
 pub use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{LpFastClock, LpFastSource};
 use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 

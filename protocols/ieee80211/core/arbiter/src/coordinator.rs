@@ -35,8 +35,8 @@ use core::num::NonZeroU8;
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_wire::channel::Band;
 
-use oer_portable_values_time::{Duration, Instant, Monotonic};
-use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
+use oer_portable_time_values::{Duration, Instant, Monotonic};
+use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
@@ -127,7 +127,7 @@ impl ApFollowPolicy {
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSearchPolicy;
 /// let policy = ApSearchPolicy::DEFAULT;
-/// assert!(policy.sparse_interval > oer_portable_values_time::Duration::ZERO);
+/// assert!(policy.sparse_interval > oer_portable_time_values::Duration::ZERO);
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApSearchPolicy {
@@ -258,10 +258,10 @@ pub enum JoinAway {
 /// publishing an AP fact:
 /// ```compile_fail,E0308
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
-/// use oer_protocols_ieee80211_contracts_port::SupportedChannel;
+/// use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
 /// fn raw_interval<K>(channel: SupportedChannel<K>) -> ApSchedule<K> {
-///     ApSchedule { channel, next_tbtt: oer_portable_values_time::Instant::from_micros(0),
-///         beacon_interval: oer_portable_values_time::Duration::ZERO }
+///     ApSchedule { channel, next_tbtt: oer_portable_time_values::Instant::from_micros(0),
+///         beacon_interval: oer_portable_time_values::Duration::ZERO }
 /// }
 /// ```
 ///
@@ -270,7 +270,7 @@ pub enum JoinAway {
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_wire::channel::Channel;
 /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-/// use oer_portable_values_time::Instant;
+/// use oer_portable_time_values::Instant;
 /// fn raw_schedule<K>(channel: Channel) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
@@ -282,9 +282,9 @@ pub enum JoinAway {
 /// A checked channel is carried unchanged into the schedule:
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
-/// use oer_protocols_ieee80211_contracts_port::SupportedChannel;
+/// use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
 /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-/// use oer_portable_values_time::Instant;
+/// use oer_portable_time_values::Instant;
 /// fn checked_schedule<K>(channel: SupportedChannel<K>) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
@@ -367,7 +367,7 @@ enum AccessPoint<K> {
 /// ```compile_fail,E0308
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ChannelCoordinator;
 /// use oer_protocols_ieee80211_wire::channel::Channel;
-/// fn raw_fact<K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities>(
+/// fn raw_fact<K: oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities>(
 ///     coordinator: &mut ChannelCoordinator<K>, channel: Channel,
 /// ) {
 ///     let _ = coordinator.station_connected(channel);
@@ -377,8 +377,8 @@ enum AccessPoint<K> {
 /// The arbiter owns search timing; the coordinator has no independent poll loop:
 /// ```compile_fail,E0599
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ChannelCoordinator;
-/// use oer_portable_values_time::Instant;
-/// fn separate_loop<K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities>(
+/// use oer_portable_time_values::Instant;
+/// fn separate_loop<K: oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities>(
 ///     coordinator: &mut ChannelCoordinator<K>, now: Instant,
 /// ) {
 ///     coordinator.poll(now);
@@ -396,7 +396,7 @@ enum AccessPoint<K> {
 /// One owner can consume facts and move its coordinator:
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::{ApFollowPolicy, ChannelCoordinator};
-/// use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
+/// use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
 /// fn accept<K: Ieee80211Capabilities>(channel: SupportedChannel<K>) {
 ///     let mut coordinator = ChannelCoordinator::new(ApFollowPolicy::DEFAULT);
 ///     let actions = coordinator.station_connected(channel);

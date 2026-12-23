@@ -5,7 +5,7 @@ extern crate std;
 
 use std::vec::Vec;
 
-use oer_protocols_network_port::Holding;
+use oer_protocols_network_contracts_ethernet::Holding;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::echo::icmp_frame;
@@ -288,7 +288,7 @@ fn every_kind_of_socket_hears() {
         assert_eq!(heard!(stack, &lending), Some(word));
         assert_eq!(stack.next_undelivered(&local), Some(word));
         assert_eq!(stack.next_undelivered(&local), None);
-        let copied = Holding::Copied(oer_protocols_network_port::CopyReason::Format);
+        let copied = Holding::Copied(oer_protocols_network_contracts_ethernet::CopyReason::Format);
         let frame = super::udp_frame(7, PORT, b"data");
         stack.port_mut().received.push_back((frame, copied));
         let _read = stack.take_frame(at(0), &mut (), &());

@@ -905,8 +905,8 @@ impl MacHtAmpduCompletionObservation {
 ///
 /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit` (`PROMOTED_LMAC_TX`)
 /// forces CCA to three and delays 16 us before it samples VALID.
-pub const MAC_TX_ABORT_SETTLE: oer_portable_ports_settle::SettleLimit =
-    oer_portable_ports_settle::SettleLimit::constant::<16>();
+pub const MAC_TX_ABORT_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
+    oer_portable_time_contracts_settle::SettleLimit::constant::<16>();
 
 /// How one queue's abort ([`WifiRadioRegisters::abort_mac_tx`]) ended.
 #[derive(Debug, Eq, PartialEq)]
@@ -1706,7 +1706,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit`
     /// (`PROMOTED_LMAC_TX`): CCA forced, the 16 us delay, VALID sampled and
     /// cleared, CCA released, the queue disabled only if it was valid.
-    pub fn abort_mac_tx<'registers, K: oer_portable_ports_settle::SettleCounter + ?Sized, R>(
+    pub fn abort_mac_tx<
+        'registers,
+        K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
+        R,
+    >(
         &'registers mut self,
         timed_out: MacTxTimedOut,
         counter: &K,
@@ -1718,7 +1722,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let _ = queue::set_cca_force(common, U32::constant::<3>());
         oer_portable_machine_riscv::fence();
         // The vendor's fixed delay.
-        oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(
+        oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
             MAC_TX_ABORT_SETTLE,
             counter,
         ));

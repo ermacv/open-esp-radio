@@ -13,12 +13,12 @@ fn memory(size: usize, fill: u32) -> Vec<u32> {
 #[test]
 fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
     use oer_portable_machine_mmio::Block;
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_pac::{
         dictionaries::Reset, hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, lp_apm::LpApmFilter,
         lp_peri_clkrst::LpPericlkrstRngInit,
     };
     use oer_soc_espressif_family_boot::drivers::entropy;
-    use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
     use oer_soc_espressif_esp32s31_testing_models::regions;
 

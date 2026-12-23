@@ -55,7 +55,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 mod agreement;
 pub mod analog;
@@ -208,9 +208,9 @@ pub fn render_into(
     chip: &str,
     out: &Path,
 ) -> std::result::Result<Vec<PathBuf>, ChipError> {
-    let chip = Chip::load(&oer_tools_os_durable::Host, root, chip)?;
+    let chip = Chip::load(&oer_os_files::Host, root, chip)?;
     let path = out.join("pac.rs");
-    std::fs::write(&path, chip.pac(&oer_tools_os_durable::Host)?)
+    std::fs::write(&path, chip.pac(&oer_os_files::Host)?)
         .map_err(|source| ChipError::Write { path, source })?;
     Ok(chip.inputs)
 }
@@ -364,9 +364,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 fn mark_description(
     description: &mut Option<String>,
-    naming: Option<&oer_build_registers_contracts::NameOrigin>,
+    naming: Option<&oer_build_registers_evidence::NameOrigin>,
 ) {
-    use oer_build_registers_contracts::NameOrigin;
+    use oer_build_registers_evidence::NameOrigin;
 
     let marker = match naming {
         Some(NameOrigin::Opaque) => "Opaque: meaning not established.",
@@ -396,7 +396,7 @@ pub(crate) fn validate_relative_fragment(value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     #[test]
     fn a_model_file_is_utf8_text_and_other_bytes_are_invalid_data() {

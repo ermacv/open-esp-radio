@@ -1,7 +1,7 @@
 //! The die answers its commands as its facts say.
 
 use oer_ip_ap_memory_octal_psram_block::commands;
-use oer_portable_ports_command_port::{Data, Dummy};
+use oer_portable_bus_contracts_command_port::{Data, Dummy};
 
 use super::*;
 
