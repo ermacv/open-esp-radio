@@ -201,7 +201,7 @@ type Device<'a, 'm, 'id, K> =
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
-oer_soc_espressif_family_contracts_layout::dma_static! {
+oer_soc_espressif_esp32s31_hal::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =

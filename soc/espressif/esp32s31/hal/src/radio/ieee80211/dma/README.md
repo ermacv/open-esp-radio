@@ -40,8 +40,8 @@ ring's table (`RxTable::new`), its buffers, an arena over a placed static, and a
 transmit installation's place (`TxInstallation::claim`). A placed value comes with
 its address, and what is published is that address or a part's, made of the
 value's type; a host model's value has a synthetic one. The
-link keeps every placed static in the DMA window and off an address with zero
-low DMA address bits (the rendered `runtime.x`), so no published address is checked
+render gives every placed static a region of the DMA window, and the script keeps
+it off an address with zero low DMA address bits (`runtime.x`), so no published address is checked
 against the window at run time; what the walker reports back (NEXT, LAST) is
 resolved against the ring. Test support supplies models of the hardware (a synthetic
 address, the ring's model walker), never bypasses of these checks.

@@ -1,5 +1,5 @@
 //! Statics in the sections whose first content the boot decides: zeroed at
-//! every boot, in the DMA window or outside it, or kept over a reset. A static's initializer says nothing of
+//! every boot, or kept over a reset. A static's initializer says nothing of
 //! what such a section holds, so the macros write the section's name
 //! themselves: a caller names a place of a closed set, and no code that forbids
 //! `unsafe` puts a value where the last boot's bytes lie.
@@ -92,46 +92,6 @@ macro_rules! retained_static {
     };
 }
 
-/// Statics in the DMA window: each a [`DmaStatic`](oer_portable_memory_dma::placed::DmaStatic)
-/// in the `.dma.bss.<block>` section of the block it names, which starts as
-/// all zero bytes. The runtime's script gathers every such section into its
-/// `.dma.bss` output, which lies in the region whose facts give it the DMA
-/// property (the render refuses it elsewhere), and asserts that it holds no
-/// address whose low DMA address bits are zero.
-///
-/// The window is the value's: its layout names it
-/// ([`DmaLayout::Window`](oer_portable_memory_dma::DmaLayout::Window)), and a
-/// chip has one, which its register model gives a type.
-///
-/// ```ignore
-/// oer_soc_espressif_family_contracts_layout::dma_static! {
-///     /// The receive ring's descriptors.
-///     static RX_TABLE: RxDescriptors<32> = zeroed in block "wifi_rx";
-/// }
-/// ```
-#[macro_export]
-macro_rules! dma_static {
-    () => {};
-    (
-        $(#[$meta:meta])*
-        $vis:vis static $name:ident: $ty:ty = zeroed in block $block:literal;
-        $($rest:tt)*
-    ) => {
-        $(#[$meta])*
-        // The section is sound: the caller names its tail alone, and the
-        // static's one initializer is zero bytes, as the boot leaves them.
-        #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
-        $vis static $name: $crate::statics::__dma::placed::DmaStatic<$ty> =
-            // SAFETY: the static is in a `.dma.bss.<block>` section, which
-            // the runtime's script places in `.dma.bss` and asserts inside
-            // the chip's DMA window, the one its register model gives a type.
-            unsafe { $crate::statics::__dma::placed::DmaStatic::placed() };
-        $crate::dma_static! { $($rest)* }
-    };
-}
-
 /// What the macros' expansions name.
-#[doc(hidden)]
-pub use oer_portable_memory_dma as __dma;
 #[doc(hidden)]
 pub use oer_portable_memory_placement as __placement;

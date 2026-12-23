@@ -41,7 +41,8 @@ routes have no claimed observer and its lines are reachable only from it. Ordina
 `system_timer`, `timg0_alarm`, `timg1_alarm`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the memory map's
-windows (`memory`) and the bootstrap's owners (`boot`). `power` holds the
+windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
+exported at the crate root) and the bootstrap's owners (`boot`). `power` holds the
 modem clock accounting (`clock`), the platform clocks it holds (`platform`),
 the radio's clients (`radio`) and the PMU sleep (`sleep`). `radio` holds the shared domain
 (`domain`), the modem (`modem`), coexistence (`coex`), the PHY's registers

@@ -284,8 +284,9 @@ with it.
 - An address the hardware is given is a `DmaRef` or a `DmaWindowAddress`. Only a
   placed value gives one: its own, or that of a part, made of the value's type.
 - A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
-  macro names the section, the runtime's script places it in the window and
-  asserts it, and the claim gives the value once. A value the hardware writes is
+  macro names the section, whose output the render gives only a region with the
+  DMA property, and asks that the value's type names that window; the claim gives
+  the value once. A value the hardware writes is
   shared from the claim on (`SharedPlaced`, an arena's place): an exclusive
   reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read

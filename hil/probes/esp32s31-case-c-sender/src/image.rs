@@ -60,10 +60,10 @@ const BYTES: usize = BUFFERS * SIZE;
 oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
     pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
-        placed by oer_soc_espressif_family_contracts_layout::dma_static
+        placed by oer_soc_espressif_esp32s31_hal::dma_static
         in block "case_c_sender_rx";
 }
-oer_soc_espressif_family_contracts_layout::dma_static! {
+oer_soc_espressif_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table";
 }
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;

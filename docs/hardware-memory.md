@@ -243,7 +243,7 @@ to hardware-shared memory.
 
 ### 3. Placement: platform and HAL
 
-A DMA static is declared with the family layout's `dma_static!`: a zeroed
+A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
 `DmaStatic<T>` in the `.dma.bss.<block>` section of the block it names (the
 macro takes the name from the layout's `section!`, so no other section can
 be written), claimed once: as a `Placed<T>` where the hardware only reads the
@@ -286,7 +286,7 @@ Wi-Fi DMA splits by what each part answers:
 | Concern | Question | Home |
 | --- | --- | --- |
 | Format | Which bits mean what | Register model and PAC (`layouts/`) |
-| Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section in the family's layout, the chip's window in its register model |
+| Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section and the chip's window by the HAL's `dma_static!` |
 | Ownership | Who may touch this descriptor now | HAL `radio::ieee80211::dma`: ring and storage |
 | Engine | Which registers start and steer the walker | HAL `radio::ieee80211::dma::receive` (the ring holds the walker's registers) and `registers` |
 | Driver | What to do with a frame or a buffer | `drivers/radio/ieee80211` (the ring's keeper) |
@@ -313,9 +313,10 @@ carries no frames.
   methods. Neither the registers nor the arena is reachable apart from it.
   Drivers above see leases, cursors and outcomes, never addresses.
 - **Placement is proved before run time.** An arena is declared through a
-  macro that puts its static into the block's `.dma.bss.<block>` section; a
-  linker `ASSERT` keeps the section inside the DMA window and off a base whose
-  low DMA-address-field bits are zero. `DmaRef<T>` is built only from such a
+  macro that puts its static into the block's `.dma.bss.<block>` section and
+  asks that its type names the chip's window; the render gives the section's
+  output only a region with the DMA property, and a linker `ASSERT` keeps it off
+  a base whose low DMA-address-field bits are zero. `DmaRef<T>` is built only from such a
   placed static, and buffer addresses are typed offsets inside the same arena, so they are
   valid by construction. Size and alignment are compile-time checks. The
   run-time address checks (`descriptor_address_valid`, the run-time part of
@@ -328,7 +329,8 @@ carries no frames.
   whose cell the generated layouts are made of; there too the CPU's view of a
   buffer is made, from the buffer's one handle. The one placement
   constructor lies there too, called by the macro that names the section
-  (justified by the linker assertion and a single claim); the HAL makes
+  (justified by
+  the region the render gives that section and a single claim); the HAL makes
   the release proofs that give a handle back. Which packages hold `unsafe` is
   listed in [unsafe](unsafe.md#the-boundary).
 

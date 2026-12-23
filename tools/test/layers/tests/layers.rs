@@ -8612,7 +8612,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/contracts/layout/src/statics.rs",
-        2,
+        1,
         "correct: what the statics' macros name in their caller",
     ),
     ("oer/src/print.rs", 1, BY_PUMP),

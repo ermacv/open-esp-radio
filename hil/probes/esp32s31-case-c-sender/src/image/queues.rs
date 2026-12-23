@@ -53,7 +53,7 @@ const PHASE: u32 = 38;
 
 type Installation = TxInstallation<2, OCTETS>;
 
-oer_soc_espressif_family_contracts_layout::dma_static! {
+oer_soc_espressif_esp32s31_hal::dma_static! {
     static PLACE: TxPlace<2, OCTETS> = zeroed in block "case_c_sender_queues";
 }
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =

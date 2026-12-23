@@ -27,7 +27,7 @@ through its header failure path.
 | `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the place of the payload's CRC-32 (`CRC_OFFSET`), which `oer-portable-values-checksum`'s `RecordCrc32` computes with that field read as zero |
 | `handoff` | The stage-two handoff proof, a board's mapping adoption and `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
 | `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
-| `statics` | `zeroed_static!`, `dma_static!` and `retained_static!`: a static in a section that every boot zeroes, that lies in the DMA window and is zeroed too, or that a reset keeps, by a name of a closed set |
+| `statics` | `zeroed_static!` and `retained_static!`: a static in a section that every boot zeroes or that a reset keeps, by a name of a closed set |
 | `section!` | The input section names the code writes, rendered from the family's link rows by this crate's recipe (`build.rs`) into its build directory: an arm a name an output places, and none for a name no row places |
 
 The bootstrap links all code and ordinary constants into internal SRAM,
