@@ -2,7 +2,7 @@
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
-use oer_soc_espressif_family_boot::adoption::{self, InitError, Owners, Port};
+use oer_soc_espressif_family_boot::adoption::{self, Owners, Port};
 use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,16 +21,14 @@ pub enum Op {
 pub struct Log {
     pub clock: VirtualClock,
     pub events: RefCell<Vec<(Instant, Op)>>,
-    pub refusal: Option<InitError>,
     /// What the CPU clock's sample answers.
     pub cpu: adoption::CpuRate,
 }
 impl Log {
-    pub fn new(refusal: Option<InitError>) -> Self {
+    pub fn new() -> Self {
         Self {
             clock: VirtualClock::new(),
             events: RefCell::new(Vec::new()),
-            refusal,
             cpu: adoption::CpuRate::Integer(
                 adoption::CpuHz::new(160_000_000).expect("a test rate is nonzero"),
             ),
@@ -66,6 +64,8 @@ pub struct Hardware<'a> {
     /// The CPU clock's owner, at rest after its sample.
     pub cpu_clock: Part<'a>,
     pub resources: Part<'a>,
+    /// What the core control's installation made.
+    pub cores: Part<'a>,
     pub watchdogs: Part<'a>,
 }
 
@@ -78,37 +78,25 @@ impl<'a> Port for Fake<'a> {
     type CpuClock = Part<'a>;
     type Console = Part<'a>;
     type CoreControl = Part<'a>;
+    type Cores = Part<'a>;
     type Debug = Part<'a>;
     type Resources = Part<'a>;
     type Watchdogs = Part<'a>;
     type ArmedWatchdogs = Part<'a>;
     type Output = Hardware<'a>;
-    fn install_console(part: Part<'a>) -> Result<(), InitError> {
+    fn install_console(part: Part<'a>) {
         part.log.push(Op::Console);
-        if part.log.refusal == Some(InitError::ConsoleInstalled) {
-            Err(InitError::ConsoleInstalled)
-        } else {
-            Ok(())
-        }
     }
-    fn install_core_control(part: Part<'a>) -> Result<(), InitError> {
+    fn install_core_control(part: Part<'a>) -> Part<'a> {
         part.log.push(Op::Cores);
-        if part.log.refusal == Some(InitError::CoreControlInstalled) {
-            Err(InitError::CoreControlInstalled)
-        } else {
-            Ok(())
-        }
+        part
     }
-    fn publish_debug_status(part: Part<'a>) -> Result<(), InitError> {
+    fn publish_debug_status(part: Part<'a>) {
         part.log.push(Op::Debug);
-        if part.log.refusal == Some(InitError::DebugStatusPublished) {
-            Err(InitError::DebugStatusPublished)
-        } else {
-            Ok(())
-        }
     }
     fn finish(
         resources: Part<'a>,
+        cores: Part<'a>,
         watchdogs: Part<'a>,
         cpu: adoption::CpuHz,
         cpu_clock: Part<'a>,
@@ -118,6 +106,7 @@ impl<'a> Port for Fake<'a> {
             resources,
             cpu,
             cpu_clock,
+            cores,
             watchdogs,
         }
     }

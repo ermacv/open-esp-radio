@@ -92,8 +92,9 @@ const LINES: [Line; clic::ip::COUNT] = {
     }
     lines
 };
+use crate::system::root::rights::{PendingSources, RouteObserver};
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
-use oer_portable_memory_placement::{ClaimCell, OnceValue};
+use oer_portable_memory_placement::{ClaimCell, OnceValue, Right};
 
 use crate::system::cores::{StopTheWorld, key};
 use oer_portable_machine_mmio::{At, Placement, SourceNumber};
@@ -136,10 +137,12 @@ pub(crate) struct MatrixParts {
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status,
     pub(crate) interrupt_core1_status:
         oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1Status,
+    pub(crate) pending_right: Right<PendingSources>,
+    pub(crate) observer_right: Right<RouteObserver>,
 }
 
 /// Every hart's read-only pending sources, published once at partition split.
-static PENDING: OnceValue<PendingBanks> = OnceValue::new();
+static PENDING: OnceValue<PendingBanks, Right<PendingSources>> = OnceValue::new();
 
 /// Whether `source` is pending at the checked hart's bank;
 /// `false` before the blocks are split or for a
@@ -207,18 +210,19 @@ impl InterruptBlocks {
             clic_enables,
             interrupt_core0,
             interrupt_core0_observer,
+            pending_right,
+            observer_right,
             ..
         } = peripherals;
-        // The root splits this partition once, so nothing is published yet;
-        // a refused second value would name the same banks as the first.
-        let _published = PENDING.set(pending);
+        PENDING.fill(pending_right, pending);
         set_level_bits(&mut clic_observer);
-        // Published beside the pending sources, as once: the observers are
-        // not installed either.
-        let _installed = OBSERVER.install(Observer {
-            routes: interrupt_core0_observer,
-            lines: clic_observer,
-        });
+        OBSERVER.fill(
+            observer_right,
+            Observer {
+                routes: interrupt_core0_observer,
+                lines: clic_observer,
+            },
+        );
         Self {
             grant: InterruptGrant::new(
                 Hart0Routes::new(interrupt_core0),
@@ -247,7 +251,7 @@ fn level_bits<C: Placement>(config: &ClicObserver<C>) -> u8 {
 /// Hart 0's route and line observers, published once by
 /// [`InterruptBlocks::new`] and held for good by the first fatal path that
 /// reads them.
-static OBSERVER: ClaimCell<Observer> = ClaimCell::new();
+static OBSERVER: ClaimCell<Observer, Right<RouteObserver>> = ClaimCell::new();
 
 /// The observers of hart 0's route words and of the CLIC's line words.
 struct Observer<M: Placement = At<instances::InterruptCore0>, C: Placement = At<instances::Clic>> {

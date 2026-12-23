@@ -1,18 +1,20 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::{
-    CacheCounters, ConsoleRegisters, CoreControlRegisters, EfuseRegisters, EntropyRegisters,
-    InterruptBlocks, MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters,
-    SoftwareInterrupts, SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters,
-    WifiInterruptBanks,
+    CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, InterruptBlocks,
+    MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters, SoftwareInterrupts,
+    SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
-use crate::system::cores;
+use crate::peripherals::usb_serial_jtag::{self, ConsoleSetup};
+use crate::system::cores::{self, Cores};
+use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
 use oer_soc_espressif_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
-use oer_soc_espressif_family_boot::adoption::{self, InitError, Port};
+use oer_soc_espressif_family_boot::adoption::{self, Port};
+use oer_soc_espressif_family_interrupt_table::TableRight;
 
 /// The HAL's adoption port over the root's unique parts.
 pub struct RuntimePort;
@@ -21,9 +23,14 @@ pub struct RuntimePort;
 pub struct CoreParts {
     pub(super) core: CoreControlRegisters,
     pub(super) uart0: Uart0ClockRegisters,
+    pub(super) core_right: Right<super::rights::CoreControl>,
+    pub(super) uart0_right: Right<super::rights::Uart0Clock>,
 }
 /// Unpublished per-hart debug observers.
-pub struct DebugParts(pub(super) DebugPeripherals);
+pub struct DebugParts(
+    pub(super) DebugPeripherals,
+    pub(super) Right<super::rights::DebugStatus>,
+);
 
 /// The watchdogs and the timer groups' clock words as the runtime's split
 /// gives them, unwritten: the composition's arming step takes them.
@@ -51,6 +58,7 @@ pub struct Watchdogs {
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
     pub(super) rights: super::ProgramRights,
+    pub(super) table: Right<TableRight>,
     pub(super) aes: crate::peripherals::aes::AesParts,
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
     pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
@@ -94,6 +102,12 @@ pub struct PlatformParts {
 pub struct Hardware {
     /// The program's rights to its places.
     pub rights: super::ProgramRights,
+    /// The right to the tokens of the program's interrupt table
+    /// ([`Table::tokens`](oer_soc_espressif_family_interrupt_table::Table::tokens)).
+    pub table: Right<TableRight>,
+    /// The owner of the cores: a secondary hart's state, park and start. It stays
+    /// on the boot hart.
+    pub cores: Cores,
     /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
     /// The gates, the resets and the source of the crypto blocks.
@@ -142,33 +156,40 @@ pub struct Hardware {
 
 impl Port for RuntimePort {
     type CpuClock = crate::system::boot::RuntimeCpuClock;
-    type Console = ConsoleRegisters;
+    type Console = ConsoleSetup;
     type CoreControl = CoreParts;
+    type Cores = Cores;
     type Debug = DebugParts;
     type Resources = RuntimeResources;
     type Watchdogs = WatchdogParts;
     type ArmedWatchdogs = Watchdogs;
     type Output = PlatformParts;
 
-    fn install_console(console: ConsoleRegisters) -> Result<(), InitError> {
-        crate::peripherals::usb_serial_jtag::install(console)
-            .map_err(|_| InitError::ConsoleInstalled)
+    fn install_console(console: ConsoleSetup) {
+        usb_serial_jtag::install(console);
     }
-    fn install_core_control(parts: CoreParts) -> Result<(), InitError> {
-        cores::install(parts.core, parts.uart0).map_err(|_| InitError::CoreControlInstalled)
+    fn install_core_control(parts: CoreParts) -> Cores {
+        let CoreParts {
+            core,
+            uart0,
+            core_right,
+            uart0_right,
+        } = parts;
+        cores::install((core, core_right), (uart0, uart0_right))
     }
-    fn publish_debug_status(debug: DebugParts) -> Result<(), InitError> {
-        crate::system::platform::port::publish_debug_status(debug.0)
-            .map_err(|_| InitError::DebugStatusPublished)
+    fn publish_debug_status(debug: DebugParts) {
+        crate::system::platform::port::publish_debug_status(debug.0, debug.1);
     }
     fn finish(
         resources: RuntimeResources,
+        cores: Cores,
         watchdogs: Watchdogs,
         cpu: adoption::CpuHz,
         cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {
             rights,
+            table,
             aes,
             crypto_clocks,
             reference_240,
@@ -195,6 +216,8 @@ impl Port for RuntimePort {
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
                 rights,
+                table,
+                cores,
                 aes,
                 crypto_clocks,
                 reference_240,

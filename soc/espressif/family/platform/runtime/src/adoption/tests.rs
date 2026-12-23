@@ -2,7 +2,7 @@ use super::*;
 #[path = "../../../../boot/tests/support/adoption.rs"]
 mod support;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_family_boot::adoption::InitError;
+use oer_soc_espressif_family_boot::adoption::{CpuRate, UnsupportedCpuClock};
 use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 use support::{Fake, Hardware, Log, Op};
 
@@ -43,7 +43,7 @@ fn context(controller: FakeController) -> Adopted<FakeController, NoBindings> {
 
 #[test]
 fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
-    let log = Log::new(None);
+    let log = Log::new();
     let ready = complete::<Chip<'_>, _, _, _>(
         log.owners(),
         |hardware| {
@@ -76,26 +76,24 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
 }
 
 #[test]
-fn initialization_failure_never_reaches_mapping_or_the_image_callback() {
-    for error in [
-        InitError::DebugStatusPublished,
-        InitError::ConsoleInstalled,
-        InitError::CoreControlInstalled,
-    ] {
-        let log = Log::new(Some(error));
-        let result = complete::<Chip<'_>, _, NoBindings, ()>(
-            log.owners(),
-            |_| panic!("no image callback before successful initialization"),
-            |_| panic!("no adoption on initialization failure"),
-        );
-        assert!(matches!(result, Err(Error::Initialization(actual)) if actual == error));
-        assert!(!log.operations().contains(&Op::Arm));
-    }
+fn an_unsupported_cpu_clock_never_reaches_mapping_or_the_image_callback() {
+    let unsupported = UnsupportedCpuClock::FractionalDivider;
+    let log = Log {
+        cpu: CpuRate::Unsupported(unsupported),
+        ..Log::new()
+    };
+    let result = complete::<Chip<'_>, _, NoBindings, ()>(
+        log.owners(),
+        |_| panic!("no image callback before successful initialization"),
+        |_| panic!("no adoption on initialization failure"),
+    );
+    assert!(matches!(result, Err(Error::CpuClock(actual)) if actual == unsupported));
+    assert!(!log.operations().contains(&Op::Arm));
 }
 
 #[test]
 fn context_failure_returns_the_original_observation_without_replaying_initialization() {
-    let log = Log::new(None);
+    let log = Log::new();
     let failure = BootError::WrongHart {
         actual: 1,
         expected: 0,
@@ -112,18 +110,15 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
     );
     assert_eq!(log.operations().last(), Some(&Op::Mapping));
     assert_eq!(Error::Context(failure).name().as_str(), "interrupt-hart");
-    assert_eq!(
-        Error::Initialization(InitError::ConsoleInstalled)
-            .name()
-            .as_str(),
-        "console-installed"
-    );
-    assert_eq!(
-        Error::Initialization(InitError::CoreControlInstalled)
-            .name()
-            .as_str(),
-        "core-control-installed"
-    );
+    for (clock, name) in [
+        (UnsupportedCpuClock::UnknownRate, "cpu-clock-rate-unknown"),
+        (
+            UnsupportedCpuClock::FractionalDivider,
+            "cpu-clock-fractional",
+        ),
+    ] {
+        assert_eq!(Error::CpuClock(clock).name().as_str(), name);
+    }
 }
 
 #[test]
@@ -131,7 +126,7 @@ fn early_reset_and_retained_output_survives_context_admission_failure() {
     use core::cell::RefCell;
     use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
 
-    let log = Log::new(None);
+    let log = Log::new();
     let output = RefCell::new(Vec::new());
     let mut previous = Record::encode(
         Class::ConfigurationBoot,

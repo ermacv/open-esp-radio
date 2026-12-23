@@ -16,7 +16,7 @@
 //! ```compile_fail,E0308
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! let tokens = Interrupts::take().unwrap();
+//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! // The timer's entry binds the timer's part, not the radio's.
 //! let _ = router.bind(tokens.timer, RadioIrq);
 //! ```
@@ -24,7 +24,7 @@
 //! ```compile_fail,E0382
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! # let tokens = Interrupts::take().unwrap();
+//! # let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! // A part moves into its one binding.
 //! let part = TimerIrq::default();
 //! let _ = router.bind(tokens.timer, part);
@@ -41,7 +41,7 @@
 //! ```compile_fail,E0382
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! // A token is unique: it is neither `Copy` nor `Clone`.
-//! let tokens = Interrupts::take().unwrap();
+//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
 //! let first = tokens.timer;
 //! let second = tokens.timer;
 //! ```
@@ -51,19 +51,17 @@
 //! ```
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! # let mut router = fake_router::<0>();
-//! let tokens = Interrupts::take().unwrap();
-//! let bound = router.bind(tokens.timer, TimerIrq::default()).unwrap();
+//! let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+//! let bound = router.bind(tokens.timer, TimerIrq::default());
 //! fn enable_timer_interrupt(_bound: &oer_soc_espressif_family_interrupt_table::Bound<TimerToken>) {}
 //! enable_timer_interrupt(&bound);
 //! ```
 #![no_std]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
-mod binding;
 mod context_cell;
 mod execution_context;
 mod link;
-pub use binding::{BindFault, Quarantined};
 pub use context_cell::{ContextCell, ContextProof};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
@@ -86,6 +84,7 @@ pub use router::{
 pub mod signal;
 
 pub use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
+use oer_portable_memory_placement::{Program, Right};
 
 /// What an entry's handler may do. The image gate checks each interrupt
 /// context's code by the classes of its entries; [`interrupt_table!`] checks
@@ -227,6 +226,32 @@ const _: () = {
 /// none. Sealed: only the macro and this crate implement it, so an entry's
 /// table ([`Entry::Table`]) is the one its declaration lists it in.
 pub trait Table: __private::SealedTable + Copy + 'static {
+    /// The table's tokens, one an entry.
+    type Tokens;
+    /// The tokens, for the program's one right to them: a program has one table,
+    /// and one hart's start asks for its tokens.
+    ///
+    /// The right is used up, so no token comes twice:
+    ///
+    /// ```compile_fail,E0382
+    /// use oer_portable_memory_placement::Right;
+    /// use oer_soc_espressif_family_interrupt_table::{Table, TableRight};
+    /// fn twice<T: Table>(table: T, right: Right<TableRight>) {
+    ///     let first = table.tokens(right);
+    ///     let second = table.tokens(right);
+    /// }
+    /// ```
+    ///
+    /// Another right of the program's does not give them:
+    ///
+    /// ```compile_fail,E0308
+    /// use oer_portable_memory_placement::{Next, Right};
+    /// use oer_soc_espressif_family_interrupt_table::{Table, TableRight};
+    /// fn asked<T: Table>(table: T, right: Right<Next<TableRight>>) {
+    ///     let tokens = table.tokens(right);
+    /// }
+    /// ```
+    fn tokens(self, right: Right<TableRight>) -> Self::Tokens;
     /// Every entry of the table, as its declaration lists it.
     #[doc(hidden)]
     const DECLARED: &'static [__private::Declared];
@@ -238,6 +263,10 @@ pub trait Table: __private::SealedTable + Copy + 'static {
     fn bindings(self) -> &'static [Binding];
 }
 
+/// Which of the program's rights gives its table's tokens: the first. A right of
+/// any other place would let a program ask twice.
+pub type TableRight = Program;
+
 /// The table with no entry: a session or an image that binds nothing.
 #[derive(Clone, Copy, Debug)]
 pub struct NoBindings;
@@ -245,6 +274,10 @@ pub struct NoBindings;
 impl __private::SealedTable for NoBindings {}
 
 impl Table for NoBindings {
+    type Tokens = ();
+    fn tokens(self, right: Right<TableRight>) {
+        drop(right);
+    }
     const DECLARED: &'static [__private::Declared] = &[];
     const TASKS: &'static [TaskBinding] = &[];
     fn bindings(self) -> &'static [Binding] {
@@ -264,7 +297,7 @@ impl Table for NoBindings {
 /// [`Router::bind`] checks table metadata, class and the proof's handler/cell
 /// identity before placement. The entry's cell enforces memory safety
 /// independently of token origin; an occupied one is refused in quarantine.
-pub trait Entry: Sized {
+pub trait Entry: __private::Single + Sized + 'static {
     /// Type-specific declaration proof, issued only by the table macro.
     #[doc(hidden)]
     const PROOF: __private::EntryProof<Self>;
@@ -370,7 +403,7 @@ pub struct Lines {
 /// is a `fn(&mut Part)` or, for an `Executor` entry, a type implementing
 /// [`ExecutorHandler<Token>`](ExecutorHandler) that the token states
 /// ([`ExecutorEntry`]), and the macro defines the token type `Token`, while
-/// `Interrupts::take` hands out every token once. `CLASS` is a [`Class`]:
+/// [`Table::tokens`] gives every token once. `CLASS` is a [`Class`]:
 /// `Hardware`, `Executor` or `Task` (a level's task).
 ///
 /// A level's task is an entry of class `LevelTask` whose part lists no
@@ -728,7 +761,7 @@ macro_rules! interrupt_table {
                 type Part = $part;
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::__private::ClaimCell<$part> =
+                    static CELL: $crate::__private::ClaimCell<$part, $token> =
                         $crate::__private::ClaimCell::new();
                     $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
                     // SAFETY: the vector is this entry's, made above for its
@@ -740,6 +773,11 @@ macro_rules! interrupt_table {
                 const HART: u8 = $hart;
                 const CLASS: $crate::Class = $crate::__class!($class);
             }
+
+            $(#[cfg($cfg)])*
+            // SAFETY: a token is made in `InterruptTable::tokens` alone, which runs
+            // once: it uses up the program's one right to its table.
+            unsafe impl $crate::__private::Single for $token {}
 
             $(#[cfg($cfg)])*
             $crate::__executor_entry!($class, $token, $handler);
@@ -784,33 +822,8 @@ macro_rules! interrupt_table {
         };
 
         /// Every token of the image's interrupt table.
-        #[expect(dead_code, reason = "an image without bindings takes no token")]
         pub struct Interrupts {
             $($(#[cfg($cfg)])* pub $field: $token,)*
-        }
-
-        #[allow(
-            dead_code,
-            clippy::allow_attributes,
-            reason = "an image without bindings takes no token, and one with them would leave an expectation unfulfilled"
-        )]
-        impl Interrupts {
-            /// The tokens, once per image.
-            pub fn take() -> ::core::option::Option<Self> {
-                static TAKEN: ::core::sync::atomic::AtomicBool =
-                    ::core::sync::atomic::AtomicBool::new(false);
-                // ORDERING: AcqRel, stronger than it needs: the tokens are
-                // taken once and never given back, so no earlier holder's
-                // writes are to be seen; only one swap answers `false`.
-                if TAKEN.swap(true, ::core::sync::atomic::Ordering::AcqRel) {
-                    return ::core::option::Option::None;
-                }
-                ::core::option::Option::Some(Self {
-                    // SAFETY: the gate above admits one token an entry and
-                    // image.
-                    $($(#[cfg($cfg)])* $field: $token(unsafe { $crate::__private::Unique::new() }),)*
-                })
-            }
         }
 
         /// The bindings of the table: one per source of each entry the
@@ -828,6 +841,15 @@ macro_rules! interrupt_table {
         impl $crate::Table for InterruptTable {
             const DECLARED: &'static [$crate::__private::Declared] = __OER_DECLARED;
             const TASKS: &'static [$crate::TaskBinding] = __OER_TASKS;
+            type Tokens = Interrupts;
+            fn tokens(self, right: $crate::__private::Right<$crate::TableRight>) -> Interrupts {
+                drop(right);
+                Interrupts {
+                    // SAFETY: the right used up above is the program's one, so each
+                    // token is made here once.
+                    $($(#[cfg($cfg)])* $field: $token(unsafe { $crate::__private::Unique::new() }),)*
+                }
+            }
             fn bindings(self) -> &'static [$crate::Binding] {
                 &__OER_BINDINGS
             }
@@ -1022,7 +1044,7 @@ pub mod __private {
     use crate::{Binding, Class, Lines, SourceNumber};
 
     pub use oer_portable_machine_riscv::{OnHart, clic};
-    pub use oer_portable_memory_placement::ClaimCell;
+    pub use oer_portable_memory_placement::{ClaimCell, Right, Rights, Single};
 
     /// The entry point of a level task's vector: the witness of the call
     /// ([`Here`](crate::Here)) to its host.
@@ -1064,7 +1086,7 @@ pub mod __private {
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
         vector: crate::Vector,
-        cell: &'static ClaimCell<E::Part>,
+        cell: &'static ClaimCell<E::Part, E>,
         _entry: core::marker::PhantomData<fn(E) -> E>,
     }
     impl<E: crate::Entry> EntryProof<E> {
@@ -1077,7 +1099,7 @@ pub mod __private {
         #[expect(unsafe_code, reason = "the mapping is the table's by contract")]
         pub const unsafe fn new(
             vector: unsafe extern "C" fn(),
-            cell: &'static ClaimCell<E::Part>,
+            cell: &'static ClaimCell<E::Part, E>,
         ) -> Self {
             Self {
                 vector: crate::Vector(vector),
@@ -1092,7 +1114,7 @@ pub mod __private {
         /// The cell the entry's handler borrows the part from: only this
         /// crate reaches it, the router to place the part and the vector's
         /// entry point to lend it.
-        pub(crate) fn cell(&self) -> &'static ClaimCell<E::Part> {
+        pub(crate) fn cell(&self) -> &'static ClaimCell<E::Part, E> {
             self.cell
         }
     }
@@ -1487,8 +1509,9 @@ pub mod __private {
         ///
         /// # Safety
         ///
-        /// The caller is [`interrupt_table!`](crate::interrupt_table)'s once
-        /// gate: one token an entry and image.
+        /// The caller is [`Table::tokens`](crate::Table::tokens) of
+        /// [`interrupt_table!`](crate::interrupt_table), which uses up the program's
+        /// one right: one token an entry and program.
         #[doc(hidden)]
         #[expect(unsafe_code, reason = "a token is unique by contract")]
         pub const unsafe fn new() -> Self {
@@ -1508,6 +1531,20 @@ macro_rules! __enter {
         // SAFETY: the test stands in for the line, one call at a time.
         unsafe { <$token as $crate::Entry>::PROOF.vector().enter() }
     };
+}
+
+/// The tokens of the `InterruptTable` in scope, in a test of a crate that forbids
+/// unsafe code: the test program begins its rights here, once. Tests alone reach it
+/// (`test-support`).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __tokens {
+    () => {{
+        // SAFETY: the test program begins its series here alone, once.
+        let (right, _rest) = unsafe { $crate::__private::Rights::begin() }.next();
+        <InterruptTable as $crate::Table>::tokens(InterruptTable, right)
+    }};
 }
 
 /// Four fake interrupt parts and the fake's [`Lines`] (`FAKE_LINES`: lines
@@ -1539,24 +1576,6 @@ macro_rules! __fake_parts {
         impl $crate::InterruptSources for PairIrq {
             const SOURCES: &'static [$crate::SourceNumber] =
                 &[$crate::SourceNumber::new(4), $crate::SourceNumber::new(7)];
-        }
-        /// A part whose handler cell a test occupies before its binding,
-        /// source 2; it counts the calls of its handler, and its own drop
-        /// where a test asks.
-        #[derive(Default)]
-        pub struct OccupiedIrq {
-            pub handled: u32,
-            pub dropped: Option<&'static ::core::sync::atomic::AtomicU32>,
-        }
-        impl Drop for OccupiedIrq {
-            fn drop(&mut self) {
-                if let Some(dropped) = self.dropped {
-                    dropped.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);
-                }
-            }
-        }
-        impl $crate::InterruptSource for OccupiedIrq {
-            const SOURCE: $crate::SourceNumber = $crate::SourceNumber::new(2);
         }
         /// A part every build leaves out, source 6.
         pub struct AbsentIrq;
@@ -1875,10 +1894,6 @@ macro_rules! __fake_table {
         pub fn on_pair(part: &mut PairIrq) {
             part.handled += 1;
         }
-        /// The handler of the occupied entry: one more call on its part.
-        pub fn on_occupied(part: &mut OccupiedIrq) {
-            part.handled += 1;
-        }
         /// The handler of the keeper's level task: one more run on its
         /// part.
         pub fn on_keeper(part: &mut KeeperPart) {
@@ -1892,9 +1907,6 @@ macro_rules! __fake_table {
             timer: TimerToken = TimerIrq => on_timer, line 16, context app_wake, hart 0, Hardware;
             radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 1, Executor;
             pair: PairToken = PairIrq => on_pair, line 18, context app_wake, hart 0, Hardware;
-            /// An entry whose handler cell a test occupies before its
-            /// binding.
-            occupied: OccupiedToken = OccupiedIrq => on_occupied, line 19, context app_wake, hart 0, Hardware;
             /// A level task on hart 0, between the radio's executor and the
             /// handlers above it.
             keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;

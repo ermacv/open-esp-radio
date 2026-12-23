@@ -6,7 +6,6 @@ use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::AesEngine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
-use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesPolled};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, CryptoClocksOn, CryptoSource, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag;
@@ -212,7 +211,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     };
     let (
         (
-            runtime_system_timer,
+            table, cores, runtime_system_timer,
             runtime_software_interrupts,
             runtime_watchdogs,
             mut diagnostics,
@@ -246,7 +245,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                 let _ = diagnostics::previous_panic(&mut diagnostics, &record);
             }
             (
-                hardware.system_timer,
+hardware.table, hardware.cores,                 hardware.system_timer,
                 hardware.software_interrupts,
                 hardware.watchdogs,
                 diagnostics,
@@ -261,9 +260,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Ok(adopted) => adopted.into_parts(),
         Err(error) => fail(error.name()),
     };
-    let Some(interrupts) = Interrupts::take() else {
-        fail(oer_portable_records_diagnostics::name!("interrupt-table"; 32));
-    };
+    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     let software = runtime_software_interrupts;
     // Hart 1's executor owns `FROM_CPU1`'s line from here, so the boot
     // hart's raise reaches it once hart 1 routes the line's source.
@@ -299,15 +296,13 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         interrupts.alarm,
         timer.alarm0,
     )
-    .unwrap_or_else(|failure| failure.reset());
+    .unwrap_or_else(|fault| fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>());
     let hart1_alarm =
         oer_soc_espressif_family_platform_executor::grant::<Esp32s31, 1, _>(&mut timers, interrupts.hart1_alarm, timer.alarm1);
     // Hart 1 starts before any executor: it installs its own stacks and
     // exception path, then its own interrupt context, timer and executor; a
     // failure after its release resets.
-    let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
-    };
+    let mut cores = cores;
     let hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
@@ -357,8 +352,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                     fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
             },
-        )
-        .unwrap_or_else(|failure| failure.reset()) {}
+        ) {}
 }
 
 /// Hart 1's main, on its own stacks with its interrupt stack and exception
@@ -383,9 +377,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         Err(error) => fail(error.name()),
     };
     let (hart, router) = adopted.parts();
-    alarm
-        .bind(hart, router)
-        .unwrap_or_else(|failure| failure.reset());
+    alarm.bind(hart, router);
     // No entry of the table binds the AES interrupt and hart 1's router
     // silenced its own bank at install: the engine polls.
     let Ok(silent) = router.silent::<AesInterrupt>() else {
@@ -397,8 +389,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         cycles,
     };
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
-        .unwrap_or_else(|failure| failure.reset());
+        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq);
     let id = u16::from(hart.id());
     if Hart1Tasks::respond(&spawner, (exchange, id)).is_err()
         || Hart1Tasks::unwrap(&spawner, (unwrap, aes, id)).is_err()

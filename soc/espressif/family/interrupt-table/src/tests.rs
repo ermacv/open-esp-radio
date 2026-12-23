@@ -118,16 +118,6 @@ fn a_level_task_is_laid_out_in_its_own_table_and_never_in_the_source_table() {
 }
 
 #[test]
-fn a_binding_fault_records_its_line_and_hart_in_its_first_word() {
-    for (line, hart) in [(34, 0), (17, 1), (47, 1)] {
-        assert_eq!(
-            crate::BindFault { line, hart }.observations(),
-            [u32::from(line) | u32::from(hart) << 8, 0, 0, 0]
-        );
-    }
-}
-
-#[test]
 fn a_task_line_s_record_names_its_kind_apart_from_a_routed_line() {
     let control = Control::level::<3, 3>();
     assert_eq!(LineExpectation::Disabled.record(), 0);
@@ -232,23 +222,11 @@ fn enter(vector: crate::Vector) {
     unsafe { vector.enter() }
 }
 
-/// The private part of a token beside the table's once gate.
-#[expect(
-    unsafe_code,
-    reason = "the test checks that a second token binds nothing"
-)]
-fn forged() -> crate::__private::Unique {
-    // SAFETY: the router refuses the second token's binding, which these tests
-    // check; no part is placed twice.
-    unsafe { crate::__private::Unique::new() }
-}
-
 // The only test that takes the tokens and binds: both are once per image.
 #[test]
 fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     let timer_handler = INTERRUPT_TABLE[0].handler.unwrap();
-    let tokens = Interrupts::take().unwrap();
-    assert!(Interrupts::take().is_none());
+    let tokens = crate::__tokens!();
 
     // The radio's entry is hart one's: binding it on hart zero's router
     // fails to compile (`Router::bind`).
@@ -260,7 +238,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert!(<TimerToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
     enter(timer_handler);
 
-    let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default()).unwrap();
+    let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default());
     assert_eq!(crate::Bound::<TimerToken>::SOURCE, SourceNumber::new(3));
     assert_eq!(
         zero.controller.writes[before..],
@@ -297,7 +275,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     // it; its line's symbol runs its handler on the bound part.
     let pair_handler = INTERRUPT_TABLE[2].handler.unwrap();
     let before = zero.controller.writes.len();
-    let _bound: crate::Bound<PairToken> = zero.bind(tokens.pair, PairIrq::default()).unwrap();
+    let _bound: crate::Bound<PairToken> = zero.bind(tokens.pair, PairIrq::default());
     assert_eq!(
         zero.controller.writes[before..],
         [
@@ -322,16 +300,6 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
         Ok(1)
     );
 
-    // Bypassing the once gate cannot replace a bound part or write a route.
-    let before = zero.controller.writes.len();
-    let fault = zero
-        .bind(TimerToken(forged()), TimerIrq::default())
-        .unwrap_err();
-    assert_eq!((fault.fault.line, fault.fault.hart), (16, 0));
-    assert_eq!(zero.controller.writes.len(), before);
-    enter(timer_handler);
-    assert_eq!(TimerToken::PROOF.cell().lend(|part| part.handled), Ok(3));
-
     // The keeper's level task: its part placed, its line bound as a task's
     // and nothing routed; before its binding its handler runs nothing.
     let keeper_handler = LEVEL_TASK_TABLE[0].handler.unwrap();
@@ -339,8 +307,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert!(<KeeperToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
     let before = zero.controller.writes.len();
     let routes = zero.controller.routes;
-    let _bound: crate::Bound<KeeperToken> =
-        zero.bind(tokens.keeper, KeeperPart::default()).unwrap();
+    let _bound: crate::Bound<KeeperToken> = zero.bind(tokens.keeper, KeeperPart::default());
     assert_eq!(crate::Bound::<KeeperToken>::LEVEL, 3);
     assert_eq!(
         zero.controller.writes[before..],
@@ -360,17 +327,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
         Ok(2)
     );
 
-    // A second binding of a level task's entry is named as any: by its line
-    // and hart.
-    let before = zero.controller.writes.len();
-    let fault = zero
-        .bind(KeeperToken(forged()), KeeperPart::default())
-        .unwrap_err();
-    assert_eq!((fault.fault.line, fault.fault.hart), (34, 0));
-    assert_eq!(zero.controller.writes.len(), before);
-
     let mut one = fake_router::<1>();
-    let _bound = one.bind(token, radio_part).unwrap();
+    let _bound = one.bind(token, radio_part);
     assert_eq!(one.controller.routes[5], Some(17));
     assert_eq!(
         one.controller.lines[17],
@@ -381,10 +339,9 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
 
 #[test]
 fn the_table_lays_out_each_entry_as_the_tools_read_it() {
-    let [timer, radio, pair_4, pair_7, occupied, absent] = INTERRUPT_TABLE else {
-        panic!("six bindings");
+    let [timer, radio, pair_4, pair_7, absent] = INTERRUPT_TABLE else {
+        panic!("five bindings");
     };
-    assert_eq!((occupied.source, occupied.line), (SourceNumber::new(2), 19));
     assert_eq!(
         (
             timer.source,
@@ -436,31 +393,4 @@ fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
             line: 30
         })
     );
-}
-
-#[test]
-fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing() {
-    static DROPPED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    let part = || OccupiedIrq {
-        handled: 0,
-        dropped: Some(&DROPPED),
-    };
-    let mut router = fake_router::<0>();
-    // A part another context installed in the entry's cell before it.
-    assert!(OccupiedToken::PROOF.cell().install(part()).is_ok());
-    let token = OccupiedToken(forged());
-    let before = router.controller.writes.len();
-    // The refused part is kept, also past the failure's own end.
-    {
-        let error = router.bind(token, part()).unwrap_err();
-        assert_eq!((error.fault.line, error.fault.hart), (19, 0));
-        assert_eq!(error.fault.observations(), [19, 0, 0, 0]);
-    }
-    assert_eq!(DROPPED.load(core::sync::atomic::Ordering::Relaxed), 0);
-    // Nothing written and nothing routed; the installed part stays.
-    assert_eq!(router.controller.writes.len(), before);
-    assert_eq!(router.controller.routes[2], None);
-    let vector = INTERRUPT_TABLE[4].handler.unwrap();
-    enter(vector);
-    assert_eq!(OccupiedToken::PROOF.cell().lend(|part| part.handled), Ok(1));
 }

@@ -2,7 +2,7 @@
 //! without its driver: the early writer of the bootstrap and a runtime's
 //! early boot, and the fatal path.
 //!
-//! The chip's root installs the console's parts once ([`Ownership::install`])
+//! The chip's root installs the console's parts once ([`Ownership::fill`])
 //! in one [`ClaimCell`], whose compare-and-swap of the block's state makes
 //! each caller its only holder. Nothing waits for a state:
 //!
@@ -27,7 +27,7 @@
 //! there is nothing to yield to, so it waits for room within the chip's
 //! [`Console::PATIENCE`] per record. A fatal note never waits.
 
-use oer_portable_memory_placement::{Claim, ClaimCell};
+use oer_portable_memory_placement::{Asked, Claim, ClaimCell, Single};
 use oer_portable_records_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
 
 use crate::EndpointRegisters;
@@ -64,8 +64,8 @@ pub enum RetireError {
 }
 
 /// The block's holder and the bytes the writers without the driver dropped.
-pub struct Ownership<T> {
-    parts: ClaimCell<T>,
+pub struct Ownership<T, G = Asked> {
+    parts: ClaimCell<T, G>,
     lost: Lost,
 }
 
@@ -97,13 +97,6 @@ impl<T: Console> oer_portable_records_diagnostics::Fifo for Fifo<'_, T> {
 }
 
 impl<T: Console> Ownership<T> {
-    pub const fn new() -> Self {
-        Self {
-            parts: ClaimCell::new(),
-            lost: Lost::new(),
-        }
-    }
-
     /// Install the console's parts, once: the block is free from now on.
     ///
     /// # Errors
@@ -111,6 +104,23 @@ impl<T: Console> Ownership<T> {
     /// Parts were installed before: `parts` comes back unchanged.
     pub fn install(&self, parts: T) -> Result<(), T> {
         self.parts.install(parts)
+    }
+}
+
+impl<T: Console, G: Single> Ownership<T, G> {
+    /// Install the console's parts, for the one right to it: the block is free from
+    /// now on.
+    pub fn fill(&self, right: G, parts: T) {
+        self.parts.fill(right, parts);
+    }
+}
+
+impl<T: Console, G> Ownership<T, G> {
+    pub const fn new() -> Self {
+        Self {
+            parts: ClaimCell::new(),
+            lost: Lost::new(),
+        }
     }
 
     /// Runs `write` with a writer over the endpoint, if the block is free;
@@ -183,7 +193,7 @@ impl<T: Console> Ownership<T> {
     }
 }
 
-impl<T: Console> Default for Ownership<T> {
+impl<T: Console, G> Default for Ownership<T, G> {
     fn default() -> Self {
         Self::new()
     }

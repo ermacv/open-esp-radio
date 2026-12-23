@@ -1,0 +1,65 @@
+//! What the root spends the first of the program's rights on: the places and the
+//! cells of this crate that the root fills once.
+//!
+//! The first right is the interrupt table's ([`TableRight`]), whose tokens the
+//! program's start takes. The rest of the series is the program's.
+
+use oer_portable_memory_placement::{Next, Program, Right, Rights};
+use oer_soc_espressif_family_interrupt_table::TableRight;
+
+/// The place of the harts' pending and enable bytes.
+pub(crate) type PendingBytes = Next<TableRight>;
+/// The console's parts, for the early writer, the fatal note and the driver.
+pub(crate) type ConsoleParts = Next<PendingBytes>;
+/// The core-control words, for the cores' owner and the fatal paths.
+pub(crate) type CoreControl = Next<ConsoleParts>;
+/// UART0's clock word, for the fatal paths.
+pub(crate) type Uart0Clock = Next<CoreControl>;
+/// Each hart's debug status.
+pub(crate) type DebugStatus = Next<Uart0Clock>;
+/// Every hart's pending sources.
+pub(crate) type PendingSources = Next<DebugStatus>;
+/// Hart 0's routes and lines, as a fatal path reads them.
+pub(crate) type RouteObserver = Next<PendingSources>;
+
+/// The first right the root leaves to its program.
+pub type ProgramRight = Next<RouteObserver>;
+/// The rights the root leaves to its program.
+pub type ProgramRights = Rights<ProgramRight>;
+
+/// The program's rights, told apart.
+pub(super) struct Told {
+    pub(super) table: Right<TableRight>,
+    pub(super) pending_bytes: Right<PendingBytes>,
+    pub(super) console: Right<ConsoleParts>,
+    pub(super) core_control: Right<CoreControl>,
+    pub(super) uart0_clock: Right<Uart0Clock>,
+    pub(super) debug_status: Right<DebugStatus>,
+    pub(super) pending_sources: Right<PendingSources>,
+    pub(super) route_observer: Right<RouteObserver>,
+    pub(super) program: ProgramRights,
+}
+
+impl Told {
+    pub(super) const fn of(rights: Rights<Program>) -> Self {
+        let (table, rights) = rights.next();
+        let (pending_bytes, rights) = rights.next();
+        let (console, rights) = rights.next();
+        let (core_control, rights) = rights.next();
+        let (uart0_clock, rights) = rights.next();
+        let (debug_status, rights) = rights.next();
+        let (pending_sources, rights) = rights.next();
+        let (route_observer, program) = rights.next();
+        Self {
+            table,
+            pending_bytes,
+            console,
+            core_control,
+            uart0_clock,
+            debug_status,
+            pending_sources,
+            route_observer,
+            program,
+        }
+    }
+}

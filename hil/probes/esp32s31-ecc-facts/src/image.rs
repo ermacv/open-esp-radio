@@ -66,6 +66,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     };
     let (
         (
+            table,
             aes,
             ecc,
             crypto_clocks,
@@ -89,6 +90,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             (
+                hardware.table,
                 hardware.aes,
                 hardware.ecc,
                 hardware.crypto_clocks,
@@ -106,9 +108,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Ok(adopted) => adopted.into_parts(),
         Err(error) => fail(error.name()),
     };
-    let Some(interrupts) = Interrupts::take() else {
-        fail(name!("interrupts"; 32));
-    };
+    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     let _timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
         oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
@@ -118,7 +118,9 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         interrupts.alarm,
         timer.alarm0,
     )
-    .unwrap_or_else(|failure| failure.reset());
+    .unwrap_or_else(|fault| {
+        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
+    });
     let Some(micro) = SettleLimit::new(Duration::from_micros(1)) else {
         fail(name!("settle-limit"; 32));
     };
@@ -138,12 +140,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     ) else {
         fail(name!("status"; 32));
     };
-    let _bound = adopted
-        .router()
-        .bind(interrupts.ecc, done)
-        .unwrap_or_else(|error| {
-            oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
-        });
+    let _bound = adopted.router().bind(interrupts.ecc, done);
     let Some(sampler) = SAMPLER.init(sampled, adopted.router(), interrupts.sample) else {
         fail(name!("sampler"; 32));
     };
@@ -179,22 +176,20 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Ok(value) => value,
         Err(error) => fail(error.name()),
     };
-    match Executor::<Esp32s31, 0>::new(software.line0)
-        .run(
-            &hart,
-            &mut router,
-            interrupts.wake,
-            software.irq0,
-            (),
-            move |spawner| {
-                if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
-                    || AppTasks::host(spawner, host).is_err()
-                {
-                    fail(name!("task"; 32));
-                }
-            },
-        )
-        .unwrap_or_else(|failure| failure.reset()) {}
+    match Executor::<Esp32s31, 0>::new(software.line0).run(
+        &hart,
+        &mut router,
+        interrupts.wake,
+        software.irq0,
+        (),
+        move |spawner| {
+            if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
+                || AppTasks::host(spawner, host).is_err()
+            {
+                fail(name!("task"; 32));
+            }
+        },
+    ) {}
 }
 
 pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {

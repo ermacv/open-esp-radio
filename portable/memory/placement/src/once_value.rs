@@ -2,15 +2,19 @@
 
 use core::{
     cell::UnsafeCell,
+    marker::PhantomData,
     mem::MaybeUninit,
     sync::atomic::{AtomicU8, Ordering},
 };
+
+use crate::{Asked, Single};
 
 const EMPTY: u8 = 0;
 const WRITING: u8 = 1;
 const READY: u8 = 2;
 
-/// One value retained by the first writer.
+/// One value retained by the first writer: by whoever sets it first
+/// ([`Self::set`]), or by the one right `G` the cell names ([`Self::fill`]).
 ///
 /// A higher-priority reader never waits for a preempted writer: `get` returns
 /// `None` until publication completes, while `is_requested` already reports
@@ -18,37 +22,25 @@ const READY: u8 = 2;
 /// exclusive access, after every endpoint of the previous epoch ended.
 #[derive(bytemuck::Zeroable)]
 #[zeroable(bound = "")]
-pub struct OnceValue<T> {
+pub struct OnceValue<T, G = Asked> {
     state: AtomicU8,
     value: UnsafeCell<MaybeUninit<T>>,
+    right: PhantomData<fn(G)>,
 }
 
 #[expect(
     unsafe_code,
     reason = "one immutable value follows Release publication"
 )]
-// SAFETY: only the winning EMPTY -> WRITING CAS writes the value. Readers
+// SAFETY: only the winning EMPTY -> WRITING CAS, or the one right the cell
+// names, writes the value. Readers
 // borrow a Sync payload only after Acquire observes READY. An owner that is
 // not Sync remains opaque until exclusive destruction or reset. No shared
 // operation mutates a published payload. Exclusive reset cannot overlap any
 // shared access, and T: Send permits its cross-context ownership transfer.
-unsafe impl<T: Send> Sync for OnceValue<T> {}
+unsafe impl<T: Send, G> Sync for OnceValue<T, G> {}
 
 impl<T> OnceValue<T> {
-    pub const fn new() -> Self {
-        Self {
-            state: AtomicU8::new(EMPTY),
-            value: UnsafeCell::new(MaybeUninit::uninit()),
-        }
-    }
-
-    /// Whether a writer claimed publication, including while preempted.
-    pub fn is_requested(&self) -> bool {
-        // ORDERING: Acquire, stronger than it needs: the answer reads no
-        // payload; `get` takes its own `Acquire` before it reads.
-        self.state.load(Ordering::Acquire) != EMPTY
-    }
-
     /// Publish once. A competing or later writer gets its whole value back.
     pub fn set(&self, value: T) -> Result<(), T> {
         self.initialize(|| value).map_err(|make| make())
@@ -77,6 +69,41 @@ impl<T> OnceValue<T> {
         // `Acquire` load finds READY.
         self.state.store(READY, Ordering::Release);
         Ok(())
+    }
+}
+
+impl<T, G: Single> OnceValue<T, G> {
+    /// Publish the value, for the right the cell names. There is one such right, so
+    /// nothing refuses it.
+    pub fn fill(&self, right: G, value: T) {
+        drop(right);
+        #[expect(unsafe_code, reason = "the one right writes the unpublished cell")]
+        // SAFETY: a value of `G` comes to be once in the program's life (`Single`)
+        // and is used up here, and nothing else writes a cell that names one; no
+        // reader reaches the place before READY.
+        unsafe {
+            (*self.value.get()).write(value)
+        };
+        // ORDERING: Release: the value written above is seen by a reader whose
+        // `Acquire` load finds READY.
+        self.state.store(READY, Ordering::Release);
+    }
+}
+
+impl<T, G> OnceValue<T, G> {
+    pub const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(EMPTY),
+            value: UnsafeCell::new(MaybeUninit::uninit()),
+            right: PhantomData,
+        }
+    }
+
+    /// Whether a writer claimed publication, including while preempted.
+    pub fn is_requested(&self) -> bool {
+        // ORDERING: Acquire, stronger than it needs: the answer reads no
+        // payload; `get` takes its own `Acquire` before it reads.
+        self.state.load(Ordering::Acquire) != EMPTY
     }
 
     /// The published value, or `None` at once before it is ready; never
@@ -122,13 +149,13 @@ impl<T> OnceValue<T> {
     }
 }
 
-impl<T> Default for OnceValue<T> {
+impl<T, G> Default for OnceValue<T, G> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T> Drop for OnceValue<T> {
+impl<T, G> Drop for OnceValue<T, G> {
     fn drop(&mut self) {
         self.reset();
     }

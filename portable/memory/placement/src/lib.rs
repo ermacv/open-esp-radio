@@ -25,9 +25,9 @@ pub mod retained;
 mod right;
 pub mod zeroed;
 
-pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
+pub use claim_cell::{Asked, Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use occupied::Occupied;
 pub use once_value::OnceValue;
 #[cfg(any(test, feature = "test-support"))]
 pub use right::Test;
-pub use right::{Next, Place, Placed, Program, Right, Rights};
+pub use right::{Next, Place, Placed, Program, Right, Rights, Single};

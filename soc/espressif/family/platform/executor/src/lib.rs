@@ -82,7 +82,7 @@ mod fault;
 #[cfg(any(feature = "chip", test))]
 mod given;
 #[cfg(any(feature = "chip", test))]
-pub use fault::{Failure, Fault};
+pub use fault::Fault;
 #[cfg(any(feature = "chip", test))]
 pub use given::Given;
 #[cfg(feature = "chip")]
@@ -127,7 +127,7 @@ pub use executor::{
 #[cfg(any(feature = "chip", test))]
 pub use task::{AlreadyStarted, Root, Roots, Spawner, TaskId, Tasks};
 #[cfg(feature = "chip")]
-pub use time_driver::{AlarmGrant, TimeDriverReady, TimeSetup, alarm_interrupt, bind, grant, init};
+pub use time_driver::{AlarmGrant, TimeDriverReady, alarm_interrupt, bind, grant, init};
 
 /// What the expansion of [`bind!`] names in this crate.
 #[cfg(feature = "chip")]

@@ -21,6 +21,7 @@ network = ["dep:oer-protocols-network-core", "dep:oer-protocols-network-runtime"
 group = []
 
 [dependencies]
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-entry = { path = "../../family/entry" }
 

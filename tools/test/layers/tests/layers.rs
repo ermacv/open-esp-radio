@@ -8403,11 +8403,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_installed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
         1,
         "correct: the bind is the place's one by its contract, so the end's sender finds its cell empty",
@@ -8416,11 +8411,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/platform/executor/src/level/place.rs::_sent",
         1,
         "correct: the entry alone borrows the end's sender, one entry at a time",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
-        1,
-        BY_PUMP,
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/platform/port.rs::_unmade",
@@ -8474,11 +8464,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/executor/src/peer/obligation.rs::_held",
-        1,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/router.rs::_consumed",
         1,
         BY_PUMP,
     ),
@@ -8590,49 +8575,14 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/family/platform/executor/src/executor.rs",
-        2,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/fault.rs",
-        4,
-        BY_PUMP,
-    ),
-    (
         "soc/espressif/family/platform/executor/src/given.rs",
         1,
         "correct: the handle's one word, spent by the take that gives its start to the caller; nothing is kept",
     ),
     (
-        "soc/espressif/family/platform/executor/src/time_driver.rs",
-        4,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/binding.rs",
-        7,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        1,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/router.rs",
-        3,
-        BY_PUMP,
-    ),
-    (
         "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
         BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/interrupts.rs",
-        2,
-        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/family/platform/runtime/src/retained_fault.rs",
@@ -10654,12 +10604,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "R2 (tasks/323) removes it",
     ),
     (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "a macro's attribute, of which only some expansions have a use",
-    ),
-    (
         "soc/espressif/family/platform/executor/src/task.rs",
         "clippy::allow_attributes",
         1,
@@ -10969,19 +10913,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/platform/executor/src/executor.rs",
         "clippy::infinite_loop",
         1,
-        "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal",
+        "the executor runs for good; `Infallible` says so to a caller, as `!` is a terminal path's",
     ),
     (
         "soc/espressif/family/platform/executor/src/executor.rs",
         "unsafe_code",
         3,
         "the executor's signal context contract / zero wake flags are zero bytes",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/fault.rs",
-        "clippy::disallowed_types",
-        3,
-        "kept owners: removed by step 17",
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
@@ -11038,12 +10976,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a level task's place is a static that its line's entry and its owner enter at disjoint times",
     ),
     (
-        "soc/espressif/family/interrupt-table/src/binding.rs",
-        "clippy::disallowed_types",
-        3,
-        "kept binding: removed by step 17",
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/hart.rs",
         "unsafe_code",
         1,
@@ -11078,12 +11010,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        "dead_code",
-        2,
-        "an image without bindings takes no token / no build binds the absent part",
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
@@ -11126,12 +11052,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::panic",
         1,
         "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
-    ),
-    (
-        "soc/espressif/family/platform/runtime/src/interrupts.rs",
-        "clippy::disallowed_types",
-        1,
-        "kept binding: removed by step 17",
     ),
     (
         "soc/espressif/family/platform/runtime/src/layout.rs",
@@ -11496,8 +11416,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/once_value.rs",
         "unsafe_code",
-        5,
-        "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
+        6,
+        "the one right writes the unpublished cell / Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
     ),
     (
         "portable/memory/hand-over/src/request_slot.rs",
@@ -11526,8 +11446,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/right.rs",
         "unsafe_code",
-        3,
-        "a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
+        5,
+        "that a value is single is its maker's contract / a program's series gives each right once / a program's series begins once by contract / the place gives its value for its one right / the one right gives the only reference",
     ),
     (
         "portable/machine/mmio/src/volatile.rs",

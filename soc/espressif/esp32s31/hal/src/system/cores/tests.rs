@@ -85,11 +85,6 @@ impl Memory {
 
 #[test]
 fn the_owner_s_operations_borrow_the_words_until_a_fatal_path_holds_them() {
-    let empty = ClaimCell::<HostRegisters<'_>>::new();
-    assert_eq!(
-        operate(&empty, |words| state(words, Hart::SECONDARIES[0])),
-        Err(CoresError::NotInstalled)
-    );
     let mut memory = Memory::new(0);
     let cell = memory.cell();
     assert_eq!(
@@ -658,12 +653,20 @@ mod launch {
     }
 
     #[test]
-    fn unavailable_words_refuse_before_any_write() {
-        let empty = ClaimCell::<HostRegisters<'_>>::new();
+    fn words_a_fatal_path_holds_refuse_before_any_write() {
+        let mut memory = held();
+        let cell = memory.cell();
+        assert!(
+            cell.hold(
+                crate::system::cores::key(crate::system::platform::BOOT_HART),
+                |_| ()
+            )
+            .is_ok()
+        );
         let mut permit = Permit::new(&[9]);
         assert_eq!(
-            start_with(&empty, permit.permit(), causes(0x17), entry()).err(),
-            Some(StartError::Cores(CoresError::NotInstalled))
+            start_with(&cell, permit.permit(), causes(0x17), entry()).err(),
+            Some(StartError::Cores(CoresError::Stopped))
         );
         assert_eq!(permit.routed(), 1);
     }

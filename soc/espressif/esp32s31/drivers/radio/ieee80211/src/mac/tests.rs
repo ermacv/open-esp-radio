@@ -115,24 +115,20 @@ fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, u32) {
 fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names() {
     let mut router = Router::<_, 0, _>::install(FakeController::new(0), InterruptTable)
         .expect("a fresh fake installs");
-    let tokens = Interrupts::take().expect("the tokens, once");
-    let keeper = router
-        .bind(tokens.keeper, KeeperPart::default())
-        .expect("the keeper binds");
+    let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+    let keeper = router.bind(tokens.keeper, KeeperPart::default());
     let (raise, mut seen) = mac_hand_over(
         Box::leak(Box::new(Latch::new())),
         Box::leak(Box::new(AffineSpscQueue::new())),
         Pend::new(&keeper, KeeperLine),
     );
-    let _mac = router
-        .bind(
-            tokens.mac,
-            WithPend {
-                part: Bank,
-                pend: raise,
-            },
-        )
-        .expect("the MAC entry binds");
+    let _mac = router.bind(
+        tokens.mac,
+        WithPend {
+            part: Bank,
+            pend: raise,
+        },
+    );
     let none = MacInterruptSeenSet::default();
 
     // A receive: latched, its STATUS sample acknowledged, the keeper pended.

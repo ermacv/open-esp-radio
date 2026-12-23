@@ -1,6 +1,5 @@
-//! Executor failures retain their observations and quarantine every owner.
+//! Executor failures, each with its observations.
 
-use core::marker::PhantomData;
 use oer_soc_espressif_family_interrupt_table::Error;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
@@ -31,7 +30,6 @@ pub enum Fault {
         executor: u8,
         comparator: u8,
     },
-    Binding(oer_soc_espressif_family_interrupt_table::BindFault),
     Route {
         executor: u8,
         error: Error,
@@ -56,13 +54,6 @@ impl Fault {
                 owner,
                 current,
             })
-    }
-
-    #[cfg(feature = "chip")]
-    pub(crate) fn binding<E: oer_soc_espressif_family_interrupt_table::Entry>(
-        held: &oer_soc_espressif_family_interrupt_table::Quarantined<E>,
-    ) -> Self {
-        Self::Binding(held.fault)
     }
 
     /// A bounded diagnostic, without formatting or loss of source words.
@@ -108,7 +99,6 @@ impl Fault {
                 [executor.into(), comparator.into(), 0, 0],
             ),
             Self::Route { executor, error } => route_diagnostic(executor, error),
-            Self::Binding(fault) => (FaultReason::BindingHandlerOccupied, fault.observations()),
         }
     }
 
@@ -125,51 +115,6 @@ impl Fault {
         // Host type checks have no reset hardware or retained boot record.
         #[cfg(not(target_arch = "riscv32"))]
         P::fatal(|_| ())
-    }
-}
-
-/// A refused setup keeps its inputs permanently quarantined, even if the
-/// caller drops the failure. No retry or owner-recovery authority is issued.
-/// `P` is the platform whose fatal path [`Failure::reset`] takes.
-pub struct Failure<P, T> {
-    pub fault: Fault,
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
-    owners: core::mem::ManuallyDrop<T>,
-    platform: PhantomData<fn() -> P>,
-}
-
-impl<P, T> Failure<P, T> {
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
-    pub(crate) fn new(fault: Fault, owners: T) -> Self {
-        Self {
-            fault,
-            owners: core::mem::ManuallyDrop::new(owners),
-            platform: PhantomData,
-        }
-    }
-
-    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
-    pub(crate) fn map_owners<U>(self, map: impl FnOnce(T) -> U) -> Failure<P, U> {
-        Failure::new(
-            self.fault,
-            map(core::mem::ManuallyDrop::into_inner(self.owners)),
-        )
-    }
-}
-
-#[cfg(feature = "chip")]
-impl<P: oer_soc_espressif_family_contracts_platform::Platform, T> Failure<P, T> {
-    /// The image terminates setup while retaining every refused input.
-    pub fn reset(self) -> ! {
-        self.fault.reset::<P>()
-    }
-}
-
-impl<P, T> core::fmt::Debug for Failure<P, T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Failure")
-            .field("fault", &self.fault)
-            .finish_non_exhaustive()
     }
 }
 
@@ -215,26 +160,6 @@ fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
 mod tests {
     extern crate std;
     use super::*;
-    use core::cell::Cell;
-
-    #[test]
-    fn refused_and_remapped_inputs_are_never_released() {
-        struct Owner<'a>(&'a Cell<u32>);
-        impl Drop for Owner<'_> {
-            fn drop(&mut self) {
-                self.0.set(self.0.get() + 1);
-            }
-        }
-        let drops = Cell::new(0);
-        let failure = Failure::<(), _>::new(Fault::CounterLatchStuck, Owner(&drops));
-        let failure = failure.map_owners(|owner| (owner, 7));
-        assert_eq!(failure.fault, Fault::CounterLatchStuck);
-        assert_eq!(
-            drops.get(),
-            0,
-            "dropping a refusal cannot release its owner"
-        );
-    }
 
     #[test]
     fn a_wake_on_another_hart_than_its_executors_is_a_fault() {

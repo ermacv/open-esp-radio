@@ -25,7 +25,7 @@ use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_machine_mmio::At;
 
-use oer_portable_memory_placement::{Next, Occupied, Place, Program, Rights};
+use oer_portable_memory_placement::{Occupied, Place, Right};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -83,15 +83,8 @@ type PendingPlace = (
     ),
 );
 
-static PENDING: Place<PendingRight, MaybeUninit<PendingPlace>> = Place::new(MaybeUninit::uninit());
-
-/// The program's first right, which the root spends on the pending bytes' place.
-type PendingRight = Program;
-
-/// The first right the root leaves to its program.
-pub type ProgramRight = Next<PendingRight>;
-/// The rights the root leaves to its program.
-pub type ProgramRights = Rights<ProgramRight>;
+static PENDING: Place<rights::PendingBytes, MaybeUninit<PendingPlace>> =
+    Place::new(MaybeUninit::uninit());
 
 /// The chip's reset root: every claimed part, once.
 #[must_use = "dropping the root permanently loses every register authority"]
@@ -99,26 +92,52 @@ pub struct Root {
     partitions: Partitions,
     /// The place of the pending bytes, claimed with the root.
     pending: &'static mut MaybeUninit<PendingPlace>,
+    table: Right<oer_soc_espressif_family_interrupt_table::TableRight>,
+    console: Right<rights::ConsoleParts>,
+    core_control: Right<rights::CoreControl>,
+    uart0_clock: Right<rights::Uart0Clock>,
+    debug_status: Right<rights::DebugStatus>,
+    pending_sources: Right<rights::PendingSources>,
+    route_observer: Right<rights::RouteObserver>,
     /// The program's rights to its own places.
     rights: ProgramRights,
 }
 
 mod adoption;
+pub(crate) mod rights;
 pub use adoption::{
     FlashParts, Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
 };
+pub use rights::{ProgramRight, ProgramRights};
 
 impl Root {
     /// The root, the first time it is called in an image; `None` after.
-    /// The pending bytes' static place comes with it, by the first of the
-    /// program's rights.
+    /// The pending bytes' static place comes with it, by one of the program's
+    /// rights ([`rights`]).
     pub fn take() -> Option<Self> {
         let (partitions, rights) = oer_soc_espressif_esp32s31_pac::take()?;
-        let (pending, rights) = rights.next();
+        let rights::Told {
+            table,
+            pending_bytes,
+            console,
+            core_control,
+            uart0_clock,
+            debug_status,
+            pending_sources,
+            route_observer,
+            program,
+        } = rights::Told::of(rights);
         Some(Self {
             partitions,
-            pending: PENDING.take(pending),
-            rights,
+            pending: PENDING.take(pending_bytes),
+            table,
+            console,
+            core_control,
+            uart0_clock,
+            debug_status,
+            pending_sources,
+            route_observer,
+            rights: program,
         })
     }
 
@@ -175,7 +194,7 @@ impl Root {
             hp_sys_clkrst_timg1: _,
         } = watchdog;
         Bootstrap {
-            console,
+            console: (console, self.console),
             timer,
             soc: Soc::new(
                 lp_apm_filter,
@@ -327,6 +346,8 @@ impl Root {
             interrupt_core0_observer,
             interrupt_core0_status,
             interrupt_core1_status,
+            pending_right: self.pending_sources,
+            observer_right: self.route_observer,
         };
         // The runtime writes neither the PLLs' immediate ties and PSRAM
         // supply nor the PLLs' gates: their partitions end here.
@@ -336,12 +357,14 @@ impl Root {
                 BootClocks::new(boot.hp_sys_clkrst_boot_clock),
                 CpllDivider::new(boot.lp_aon_clkrst_cpll),
             ),
-            console: ConsoleRegisters::new(usb_serial_jtag),
+            console: (ConsoleRegisters::new(usb_serial_jtag), self.console),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
                 uart0: Uart0ClockRegisters::new(uart0_clock),
+                core_right: self.core_control,
+                uart0_right: self.uart0_clock,
             },
-            debug: adoption::DebugParts(debug),
+            debug: adoption::DebugParts(debug, self.debug_status),
             watchdogs: adoption::WatchdogParts {
                 main0: MainWatchdog::new(timg0_wdt),
                 main1: MainWatchdog::new(timg1_wdt),
@@ -358,6 +381,7 @@ impl Root {
             },
             resources: RuntimeResources {
                 rights: self.rights,
+                table: self.table,
                 aes: crate::peripherals::aes::AesParts::new(aes),
                 crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
                     crypto_clock.crypto_clock,
@@ -419,7 +443,7 @@ impl Root {
 #[must_use = "the bootstrap's owners bring the chip up"]
 pub struct Bootstrap {
     /// The early writer's parts, not yet installed.
-    pub console: ConsoleRegisters,
+    pub console: crate::peripherals::usb_serial_jtag::ConsoleSetup,
     /// The timer clock and latch, not yet started.
     pub timer: BootstrapTimer,
     /// The SoC initialization.

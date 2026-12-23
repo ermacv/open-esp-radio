@@ -19,7 +19,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_esp32s31_platform_board as board;
@@ -82,33 +81,35 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
-    let ((timer, software, watchdogs, reset_causes, hart1, cycles, entropy), _psram, mut adopted) =
-        match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
-            handoff,
-            root.into_runtime(),
-            InterruptTable,
-            board::BootstrapPsram,
-            |hardware| {
-                let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(
-                    hardware.reset_cause,
-                );
-                (
-                    hardware.system_timer,
-                    hardware.software_interrupts,
-                    hardware.watchdogs,
-                    reset_causes,
-                    hardware.hart1,
-                    hardware.cycles,
-                    hardware.entropy,
-                )
-            },
-        ) {
-            Ok(adopted) => adopted.into_parts(),
-            Err(error) => fail(error.name()),
-        };
-    let Some(interrupts) = Interrupts::take() else {
-        fail(name!("interrupts"; 32));
+    let (
+        (table, cores, timer, software, watchdogs, reset_causes, hart1, cycles, entropy),
+        _psram,
+        mut adopted,
+    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
+        handoff,
+        root.into_runtime(),
+        InterruptTable,
+        board::BootstrapPsram,
+        |hardware| {
+            let reset_causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
+            (
+                hardware.table,
+                hardware.cores,
+                hardware.system_timer,
+                hardware.software_interrupts,
+                hardware.watchdogs,
+                reset_causes,
+                hardware.hart1,
+                hardware.cycles,
+                hardware.entropy,
+            )
+        },
+    ) {
+        Ok(adopted) => adopted.into_parts(),
+        Err(error) => fail(error.name()),
     };
+    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     let timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
         oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
@@ -118,7 +119,9 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         interrupts.alarm,
         timer.alarm0,
     )
-    .unwrap_or_else(|failure| failure.reset());
+    .unwrap_or_else(|fault| {
+        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
+    });
     let mut rng =
         oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
     let boot = match (rng.random(), rng.random()) {
@@ -133,9 +136,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Some((client, server)) = SLOT.claim_in_place() else {
         fail(name!("slot"; 32));
     };
-    let Ok(Some(mut cores)) = Cores::take() else {
-        fail(name!("cores"; 32));
-    };
+    let mut cores = cores;
     let _hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
@@ -170,22 +171,20 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Ok(value) => value,
         Err(error) => fail(error.name()),
     };
-    match Executor::<Esp32s31, 0>::new(software.line0)
-        .run(
-            &hart,
-            &mut router,
-            interrupts.wake,
-            software.irq0,
-            (),
-            move |spawner| {
-                if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
-                    || AppTasks::host(spawner, host).is_err()
-                {
-                    fail(name!("task"; 32));
-                }
-            },
-        )
-        .unwrap_or_else(|failure| failure.reset()) {}
+    match Executor::<Esp32s31, 0>::new(software.line0).run(
+        &hart,
+        &mut router,
+        interrupts.wake,
+        software.irq0,
+        (),
+        move |spawner| {
+            if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
+                || AppTasks::host(spawner, host).is_err()
+            {
+                fail(name!("task"; 32));
+            }
+        },
+    ) {}
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
@@ -220,9 +219,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         Ok(adopted) => adopted,
         Err(error) => fail(error.name()),
     };
-    let _pended = adopted.router().bind(token, irq).unwrap_or_else(|error| {
-        oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
-    });
+    let _pended = adopted.router().bind(token, irq);
     let pend = Pend(line);
     loop {
         let _served = server.service(|exchange| {

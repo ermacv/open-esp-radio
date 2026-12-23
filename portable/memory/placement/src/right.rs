@@ -34,6 +34,20 @@ pub enum Program {}
 #[derive(Debug)]
 pub struct Next<N>(Of<N>);
 
+/// A type of which one value at most comes to be in the life of a program: whoever
+/// holds it holds a right. A [`Right`] of the program's own series is one.
+///
+/// # Safety
+///
+/// No code makes a second value of the type, whatever became of the first.
+#[expect(unsafe_code, reason = "that a value is single is its maker's contract")]
+pub unsafe trait Single {}
+
+#[expect(unsafe_code, reason = "a program's series gives each right once")]
+// SAFETY: `N` is of the program's own series (sealed), which begins once and gives
+// each right once.
+unsafe impl<N: Placed> Single for Right<N> {}
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for super::Program {}
@@ -196,6 +210,7 @@ impl<T> Rights<Test<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Claim, ClaimCell, OnceValue};
     use core::mem::MaybeUninit;
 
     /// The one series of this test program: no other test begins one.
@@ -203,6 +218,8 @@ mod tests {
     fn a_place_gives_the_value_it_was_made_with_and_keeps_what_is_written() {
         type Counts = Program;
         type Blocks = Next<Counts>;
+        type Kept = Next<Blocks>;
+        type Said = Next<Kept>;
         static COUNTS: Place<Counts, [u32; 2]> = Place::new([3, 4]);
         // Neither `Send` nor made of zeroes by its type: the place asks for none.
         static BLOCKS: Place<Blocks, MaybeUninit<*const u8>> = Place::new(MaybeUninit::uninit());
@@ -210,12 +227,25 @@ mod tests {
         // SAFETY: this test alone begins a series, and it runs once.
         let rights = unsafe { Rights::begin() };
         let (counts, rights) = rights.next();
-        let (blocks, _rest) = rights.next();
+        let (blocks, rights) = rights.next();
+        let (kept, rights) = rights.next();
+        let (said, _rest) = rights.next();
         let counts = COUNTS.take(counts);
         assert_eq!(*counts, [3, 4]);
         counts[0] += 1;
         assert_eq!(*counts, [4, 4]);
         assert!(blocks_of(BLOCKS.take(blocks)).is_null());
+        // A cell its right filled lends as one that was asked.
+        let cell = ClaimCell::<u32, Right<Kept>>::new();
+        assert_eq!(cell.lend(|_| ()), Err(Claim::Empty));
+        cell.fill(kept, 7);
+        assert_eq!(cell.lend(|value| core::mem::replace(value, 8)), Ok(7));
+        assert_eq!(cell.take(), Ok(8));
+        assert_eq!(cell.take(), Err(Claim::Kept));
+        let once = OnceValue::<u32, Right<Said>>::new();
+        assert_eq!((once.is_requested(), once.get()), (false, None));
+        once.fill(said, 9);
+        assert_eq!((once.is_requested(), once.get()), (true, Some(&9)));
     }
 
     fn blocks_of(place: &mut MaybeUninit<*const u8>) -> *const u8 {

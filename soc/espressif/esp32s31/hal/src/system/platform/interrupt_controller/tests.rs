@@ -546,10 +546,8 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
     {
         let mut router = Router::<_, 0, _>::install(memory.controller(), InterruptTable)
             .expect("a host controller installs");
-        let tokens = Interrupts::take().expect("the test takes the tokens once");
-        let _bound = router
-            .bind(tokens.wake, WakeIrq)
-            .expect("the wake entry is the table's");
+        let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
+        let _bound = router.bind(tokens.wake, WakeIrq);
     }
     // The router's own check of the lines it bound reads the CLIC: the
     // stored enable bytes are in it once settled, and the lines are checked

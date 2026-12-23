@@ -567,15 +567,12 @@ mod tests {
     #[test]
     fn every_numeric_fault_preserves_exact_words() {
         let retired = [
-            1, 5, 6, 10, 13, 19, 22, 23, 25, 26, 30, 31, 32, 256, 257, 259, 260,
+            1, 5, 6, 10, 13, 19, 22, 23, 25, 26, 30, 31, 32, 256, 257, 258, 259, 260,
         ];
         for code in retired {
             assert_eq!(FaultReason::from_code(code), None);
         }
-        for code in (1..=40)
-            .chain(256..=260)
-            .filter(|code| !retired.contains(code))
-        {
+        for code in (1..=40).filter(|code| !retired.contains(code)) {
             let reason = FaultReason::from_code(code).unwrap();
             let words = [u32::MAX, 0x80000000, 17, 42];
             let record =

@@ -51,15 +51,16 @@ twice fails to compile. For each entry the macro defines:
   `fn(&mut Part, Here<'_, Token>)`; the caller of an entry point promises to
   be that vector, which has no name, and an entry's handler cell is the
   crate's own;
-- a token type, neither `Copy` nor `Clone`, which `Interrupts::take` hands out
-  once per image. `Entry` is a safe trait: its mandatory `EntryProof<Self>`,
+- a token type, neither `Copy` nor `Clone`, which `Table::tokens` hands out for the
+  program's one right to them (`TableRight`). `Entry` is a safe trait: its mandatory `EntryProof<Self>`,
   which binds its vector to the cell that vector reads, and a token's private
   part have `unsafe` constructors, which the macro calls, and another entry's
   proof does not type-check. The macro also declares the table's type,
   `InterruptTable`, and makes it every entry's `Entry::Table`: an entry, its
   table element, its class and its handler and cell come from one
   declaration, so `Router::bind` asks nothing of the table at run time.
-  A part of an earlier binding in the entry's cell is refused in quarantine;
+  A token is the one right to its entry's cell (`Single`), so a binding fills the
+  cell and nothing refuses it;
 - with `#[cfg(...)]` before its doc comment, nothing at all in a build that
   leaves the entry out: its table element has no handler (a zero word).
 
@@ -174,8 +175,7 @@ entry binds is routed on no bank:
   is routed to it), and returns
   `Bound<Entry>`, carrying `LEVEL`, `HART` and `CONTEXT` from that entry, the proof a driver takes before it enables the peripheral's
   interrupt. An entry of another table or another hart than the router's
-  fails to compile. What `bind` can still answer is that the entry's cell is
-  occupied, with its owners in `Quarantined`;
+  fails to compile, and nothing else refuses a binding;
 - `Router::silent` returns `Silent<Part>`, the proof that each of the part's
   sources is routed nowhere (read from the hardware) and no entry of the
   table binds it (at compile time), which a driver that
@@ -194,10 +194,7 @@ entry binds is routed on no bank:
   (`LineExpectation::Task`, its control byte made at compile time from the
   table), and every other line is disabled.
 
-A faulted binding records four words (`BindFault::observations`): the binding
-(the line in bits 0..8, the hart in 8..16; a line on a hart has one entry,
-so they name it, a level task's as any other), then three zero words; the
-reason names the fault. A wrong line `verify` finds is
+A wrong line `verify` finds is
 reported with the line's register word as the chip read it
 (`LineObservation`) and what the table expected of it
 (`LineExpectation::record`: 0 disabled, bit 8 and the control byte bound,

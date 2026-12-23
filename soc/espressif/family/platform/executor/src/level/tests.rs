@@ -179,7 +179,7 @@ fn bound() -> (
             InterruptTable,
         )
         .expect("a fresh fake installs");
-        let tokens = Interrupts::take().expect("the tests take the tokens once");
+        let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
         let (line, resting, _bound) = bind::<TestLevel, _, 0, _>(&mut router, tokens.task);
         (line, resting, log)
     });

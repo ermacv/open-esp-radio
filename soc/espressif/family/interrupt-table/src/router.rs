@@ -19,7 +19,7 @@
 
 use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
-use crate::{__private::Declared, BindFault, Binding, Entry, Quarantined, Table, TaskBinding};
+use crate::{__private::Declared, Binding, Entry, Table, TaskBinding};
 
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
 
@@ -522,7 +522,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// }
     /// // A router of the table of no entry.
     /// fn bind(router: &mut oer_soc_espressif_family_interrupt_table::Router<FakeController, 0, oer_soc_espressif_family_interrupt_table::NoBindings>) {
-    ///     let tokens = Interrupts::take().unwrap();
+    ///     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
     ///     let _ = router.bind(tokens.timer, TimerIrq::default());
     /// }
     /// ```
@@ -541,23 +541,15 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// }
     /// // Hart zero's router.
     /// fn bind(router: &mut oer_soc_espressif_family_interrupt_table::Router<FakeController, 0, InterruptTable>) {
-    ///     let tokens = Interrupts::take().unwrap();
+    ///     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
     ///     let _ = router.bind(tokens.timer, TimerIrq::default());
     /// }
     /// # bind(&mut oer_soc_espressif_family_interrupt_table::Router::install(FakeController::new(0), InterruptTable).unwrap());
     /// ```
     ///
-    /// # Errors
-    ///
-    /// A binding that cannot claim storage or install its handler returns
-    /// its [`Quarantined`] owners: the image must record the fault and
-    /// reset. Nothing else refuses it: the controller's writes name only its
-    /// own line and sources, at compile time.
-    pub fn bind<E: Entry<Table = T>>(
-        &mut self,
-        token: E,
-        part: E::Part,
-    ) -> Result<Bound<E>, Quarantined<E>> {
+    /// Nothing refuses it: the token is the one right to its entry's cell, and the
+    /// controller's writes name only its own line and sources, at compile time.
+    pub fn bind<E: Entry<Table = T>>(&mut self, token: E, part: E::Part) -> Bound<E> {
         const {
             // A level task's part lists no source (the table's rule).
             if !matches!(E::CLASS, crate::Class::LevelTask)
@@ -573,13 +565,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
             }
         };
         let sources = <E::Part as InterruptSources>::SOURCES;
-        if let Err(part) = E::PROOF.cell().install(part) {
-            let fault = BindFault {
-                line: E::LINE,
-                hart: H,
-            };
-            return Err(Quarantined::new(fault, token, part));
-        }
+        E::PROOF.cell().fill(token, part);
         let line = const {
             match nth(C::LINES, E::LINE as usize) {
                 Some(line) => line,
@@ -601,10 +587,9 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
         for (source, _) in sources_of::<C>(sources) {
             self.controller.route(source, line);
         }
-        let _consumed = token;
-        Ok(Bound {
+        Bound {
             _part: core::marker::PhantomData,
-        })
+        }
     }
 
     /// Bind level task `E`'s line as a task's and leave it disabled: its

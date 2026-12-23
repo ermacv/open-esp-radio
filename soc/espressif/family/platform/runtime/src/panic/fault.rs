@@ -56,12 +56,9 @@ pub enum FaultReason {
     /// Observations: the executor's software interrupt, the executor's hart,
     /// the waking hart and zero.
     WakerCrossedHarts = 40,
-    // 257 named a binding that found its entry's storage claimed. An older
-    // image's record may hold it, so no reason takes it again.
-    /// A binding found its entry's cell occupied. Observations
-    /// (`BindFault::observations`): the binding (the line in bits 0..8, the
-    /// hart in 8..16), then three zero words.
-    BindingHandlerOccupied = 258,
+    // 257 and 258 named a binding that found its entry's storage claimed and its
+    // cell occupied. An older image's record may hold them, so no reason takes them
+    // again.
 }
 
 impl FaultReason {
@@ -131,9 +128,6 @@ impl FaultReason {
             Self::WakerCrossedHarts => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::BindingHandlerOccupied => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
             Self::SignalContext => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
@@ -169,7 +163,6 @@ impl FaultReason {
             38 => Some(Self::LivenessOverdue),
             39 => Some(Self::LivenessBroken),
             40 => Some(Self::WakerCrossedHarts),
-            258 => Some(Self::BindingHandlerOccupied),
             _ => None,
         }
     }
@@ -204,7 +197,6 @@ impl FaultReason {
             Self::LivenessOverdue => "LivenessOverdue",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
             Self::LivenessBroken => "LivenessBroken",
-            Self::BindingHandlerOccupied => "BindingHandlerOccupied",
         }
     }
 }

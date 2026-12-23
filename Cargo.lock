@@ -3617,6 +3617,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-riscv",
+ "oer-portable-memory-placement",
  "oer-portable-memory-waker",
  "oer-portable-records-diagnostics",
  "oer-portable-records-trace",

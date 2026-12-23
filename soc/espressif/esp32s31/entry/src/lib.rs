@@ -530,8 +530,6 @@ async fn run_net(net: impl NetTask) {
 pub enum Error {
     /// A peripheral's service was started twice.
     AlreadyStarted,
-    /// The interrupt table's entry was taken.
-    InterruptTaken,
     /// A peripheral's interrupt could not be held silent.
     InterruptRouted,
     /// A static storage was taken already.
@@ -554,9 +552,6 @@ impl Error {
         match self {
             Self::AlreadyStarted => {
                 oer_portable_records_diagnostics::name!("sdk-already-started"; 32)
-            }
-            Self::InterruptTaken => {
-                oer_portable_records_diagnostics::name!("sdk-interrupt-taken"; 32)
             }
             Self::InterruptRouted => {
                 oer_portable_records_diagnostics::name!("sdk-interrupt-routed"; 32)
@@ -629,6 +624,9 @@ pub fn start<S: Started, H: GroupStarted>(
                 );
             }
             Owned {
+                table: hardware.table,
+                #[cfg(feature = "group")]
+                cores: hardware.cores,
                 #[cfg(feature = "network")]
                 rights: hardware.rights,
                 reset_cause: causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
@@ -654,9 +652,8 @@ pub fn start<S: Started, H: GroupStarted>(
         Err(error) => fail(error.name()),
     };
     oer_soc_espressif_esp32s31_composition::exception::report_stack_guard();
-    let Some(interrupts) = Interrupts::take() else {
-        fail(Error::InterruptTaken.name());
-    };
+    let interrupts =
+        oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, hardware.table);
     let software: SoftwareInterrupts = hardware.software;
     let setup = Boot {
         adopted,
@@ -709,7 +706,9 @@ pub fn start<S: Started, H: GroupStarted>(
             alarm,
             timer.alarm1,
         )
-        .unwrap_or_else(|failure| failure.reset());
+        .unwrap_or_else(|fault| {
+            fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
+        });
         #[cfg(feature = "group")]
         {
             setup.timers = Some((ready, timer.alarm2));
@@ -747,6 +746,7 @@ pub fn start<S: Started, H: GroupStarted>(
             timers,
             hart1::Launch {
                 permit: hardware.hart1,
+                cores: hardware.cores,
                 causes: hardware.causes,
                 line: software.line1,
                 irq: software.irq1,
@@ -791,18 +791,16 @@ pub fn start<S: Started, H: GroupStarted>(
     );
     #[cfg(feature = "group")]
     let roots = oer_soc_espressif_family_platform_executor::Root::new(app.as_mut());
-    match executor
-        .run(
-            &hart,
-            &mut router,
-            interrupts.wake,
-            software.irq0,
-            roots,
-            |spawner| {
-                starts.spawn(spawner);
-            },
-        )
-        .unwrap_or_else(|failure| failure.reset()) {}
+    match executor.run(
+        &hart,
+        &mut router,
+        interrupts.wake,
+        software.irq0,
+        roots,
+        |spawner| {
+            starts.spawn(spawner);
+        },
+    ) {}
 }
 
 /// The library's tasks the executor starts.
@@ -822,6 +820,10 @@ impl Starts {
 
 /// The parts the boot keeps from the runtime's hardware.
 struct Owned {
+    table:
+        oer_portable_memory_placement::Right<oer_soc_espressif_family_interrupt_table::TableRight>,
+    #[cfg(feature = "group")]
+    cores: oer_soc_espressif_esp32s31_hal::system::cores::Cores,
     #[cfg(feature = "network")]
     rights: ProgramRights,
     reset_cause: ResetCause,

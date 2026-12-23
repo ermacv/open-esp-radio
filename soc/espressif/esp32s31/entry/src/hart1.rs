@@ -105,6 +105,7 @@ pub struct Hart1Parts {
 /// What hart 0 launches hart 1 with.
 pub(crate) struct Launch {
     pub(crate) permit: LaunchPermit,
+    pub(crate) cores: Cores,
     pub(crate) causes: ResetCauses,
     pub(crate) line: FromCpu1,
     pub(crate) irq: FromCpu1Irq,
@@ -128,9 +129,7 @@ pub(crate) fn launch(
         launch.alarm,
         comparator,
     );
-    let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_records_diagnostics::name!("hart1-cores"; 32));
-    };
+    let mut cores = launch.cores;
     let running = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         launch.permit,
@@ -180,9 +179,7 @@ pub fn hart1_main<H: GroupStarted>(
         .unwrap_or_else(|error| fail(error.name()));
     {
         let (hart, router) = adopted.parts();
-        alarm
-            .bind(hart, router)
-            .unwrap_or_else(|failure| failure.reset());
+        alarm.bind(hart, router);
     }
     // Hart 1's counters are made here, on the hart they count.
     let peripherals = GroupPeripherals {
@@ -208,7 +205,5 @@ pub fn hart1_main<H: GroupStarted>(
     let mut second = core::pin::pin!(run_app(second.as_mut()));
     observed_root!(second, Group);
     let roots = (Root::new(net.as_mut()), Root::new(second.as_mut()));
-    match executor
-        .run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {})
-        .unwrap_or_else(|failure| failure.reset()) {}
+    match executor.run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {}) {}
 }
