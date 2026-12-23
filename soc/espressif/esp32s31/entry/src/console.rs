@@ -1,10 +1,9 @@
 //! The USB Serial/JTAG console over the table's entry.
 
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Console, NotOpened, Pads};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::usb_serial_jtag::ConsoleInterrupt, system::platform::InterruptController,
-};
-use oer_soc_espressif_family_interrupt_table::Router;
+use oer_soc_espressif_esp32s31_composition::start::Hart0;
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
+use oer_soc_espressif_family_interrupt_table::Leaves;
 
 use crate::{ConsoleToken, InterruptTable, WakeToken};
 
@@ -13,8 +12,8 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 }
 
 /// The console's interrupt raises its endpoint's signal.
-pub(crate) fn on_usb(part: &mut ConsoleInterrupt) {
-    BINDING.interrupt(part);
+pub(crate) fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
+    BINDING.interrupt(part)
 }
 
 /// Open the console over the block the early writer used until now, its interrupt
@@ -25,8 +24,8 @@ pub(crate) fn on_usb(part: &mut ConsoleInterrupt) {
 /// # Errors
 /// [`NotOpened`], with the token: the early writer kept the block.
 pub fn open(
-    router: &mut Router<InterruptController, 0, InterruptTable>,
+    hart: &Hart0<InterruptTable>,
     token: ConsoleToken,
 ) -> Result<(Console, Pads), NotOpened<ConsoleToken>> {
-    BINDING.open(router, token)
+    BINDING.open(&hart.on_hart(), hart.router(), token)
 }

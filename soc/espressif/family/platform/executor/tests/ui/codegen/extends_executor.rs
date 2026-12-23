@@ -10,7 +10,7 @@ pub use given::Given;
 #[path = "__SRC__/task.rs"]
 pub mod task;
 
-use task::{Extends, PollToken, Spawner, Tasks, Thread};
+use task::{Extends, PollToken, Spawner, Tasks};
 
 /// What the module's `chip` items name, synthetic.
 pub trait ChipBinding: Sized + 'static {
@@ -48,7 +48,6 @@ impl ChipBinding for Chip {
 pub struct Base;
 impl Tasks for Base {
     type Binding = Chip;
-    type Mode = Thread;
     const EXECUTOR: u8 = 0;
     const COUNT: u8 = 1;
     fn poll(_: u8, _: &PollToken<Self>, _: &mut core::task::Context<'_>) {}
@@ -57,7 +56,6 @@ impl Tasks for Base {
 pub struct Extending;
 impl Tasks for Extending {
     type Binding = Chip;
-    type Mode = Thread;
     #[cfg(ui_reject)]
     const EXECUTOR: u8 = 1;
     #[cfg(not(ui_reject))]

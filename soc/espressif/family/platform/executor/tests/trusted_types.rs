@@ -19,7 +19,6 @@ fn what_the_blocks_trust_no_safe_code_forges() {
             ),
         ],
         &[
-            "soc/espressif/family/platform/executor/tests/chip-ui/round_needs_its_vector.rs",
             "soc/espressif/family/platform/executor/tests/chip-ui/waker_functions.rs",
             "soc/espressif/family/platform/executor/tests/chip-ui/level_place.rs",
             "soc/espressif/family/platform/executor/tests/chip-ui/level_rest.rs",

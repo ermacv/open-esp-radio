@@ -13,7 +13,7 @@ use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacInterruptSeen, MacInterruptSeenSet,
 };
-use oer_soc_espressif_family_interrupt_table::{Here, Pend, PendLine, Router, WithPend};
+use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, PendLine, Router, WithPend};
 
 use super::{MacEvents, MacRaise, mac_hand_over, wifi_interrupt};
 
@@ -84,17 +84,20 @@ impl PendLine<0> for KeeperLine {
 pub type MacPart = WithPend<Bank, MacRaise<KeeperToken, MacToken, RadioToken, KeeperLine>>;
 
 /// The MAC entry's handler: the port's, with the entry's witness.
-pub fn on_mac(part: &mut MacPart, here: Here<'_, MacToken>) {
-    wifi_interrupt(&mut part.part, &mut part.pend, here);
+pub fn on_mac(part: &mut MacPart, here: Here<'_, MacToken>) -> Leaves {
+    wifi_interrupt(&mut part.part, &mut part.pend, here)
 }
 
-pub fn on_keeper(_: &mut KeeperPart) {}
+pub fn on_keeper(_: &mut KeeperPart) -> Leaves {
+    Leaves::Over
+}
 
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [];
+    byte: [FakeByte];
     contexts { radio_executor: 2; keeper: 3; mac: 4; }
-    radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
+    radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
     mac: MacToken = MacPart => on_mac, with here, line 21, context mac, hart 0, Hardware;
     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 }
@@ -113,7 +116,7 @@ fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, u32) {
 
 #[test]
 fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names() {
-    let mut router = Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
+    let router = Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
     let tokens = oer_soc_espressif_family_interrupt_table::__tokens!();
     let keeper = router.bind(tokens.keeper, KeeperPart::default());
     let (raise, mut seen) = mac_hand_over(

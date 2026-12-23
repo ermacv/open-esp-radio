@@ -8,7 +8,6 @@ use super::crypto_clocks::AesClock;
 use oer_ip_espressif_aes_block::{Accelerator, registers::Interrupt};
 use oer_portable_machine_mmio::{At, InterruptSource};
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
-use oer_soc_espressif_family_interrupt_table::Silent;
 
 /// The accelerator's named states and its words; a state without a name is
 /// none the driver accepts.
@@ -42,8 +41,7 @@ pub trait Registers {
 
 /// AES, split once from Root. The image's composition places it: the boot
 /// hart keeps it in `Hardware`, or the image moves it to a secondary hart
-/// through that hart's launch parts, whose router then gives the polling engine
-/// its `Silent` proof. Its gate and its reset are the crypto clocks'
+/// through that hart's launch parts. Its gate and its reset are the crypto clocks'
 /// (`Hardware::crypto_clocks`), whose owner goes with it and lends them there.
 pub struct AesParts {
     accelerator: Accelerator<AesPlacement>,
@@ -60,24 +58,22 @@ impl AesParts {
         }
     }
 
-    /// The accelerator for an owner that polls it: its interrupt is proven
-    /// silent and stays unbound.
-    pub fn into_polled(self, silent: Silent<AesInterrupt>) -> AesPolled {
+    /// The accelerator for an owner that polls it: its interrupt stays unbound, and an
+    /// interrupt nobody binds reaches no line.
+    pub fn into_polled(self) -> AesPolled {
         AesPolled {
             accelerator: self.accelerator,
             _interrupt: self.interrupt,
-            _silent: silent,
         }
     }
 }
 
-/// The accelerator with the proof that no CPU line receives its interrupt,
+/// The accelerator that is polled,
 /// before the crypto clocks are lent to it. It may go to the task that owns
 /// them.
 pub struct AesPolled {
     accelerator: Accelerator<AesPlacement>,
     _interrupt: AesInterrupt,
-    _silent: Silent<AesInterrupt>,
 }
 
 impl AesPolled {
@@ -91,8 +87,7 @@ impl AesPolled {
 }
 
 /// The AES interrupt, the end of a transfer by DMA (TRM_S31_V01_AES): the
-/// polling owner keeps it unbound, and a composition proves by it that the
-/// source is silent.
+/// polling owner keeps it unbound.
 pub struct AesInterrupt {
     _part: Interrupt<AesPlacement>,
 }

@@ -76,7 +76,7 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     })?;
 
     // The pads stay held by this frame, which lives as long as the program.
-    let (mut console, _pads) = console::open(hart.router(), console_usb)?;
+    let (mut console, _pads) = console::open(&hart, console_usb)?;
     let mut carrier = Carrier::new(services::Host(host));
     let mut asks = services::Asks(asks);
 

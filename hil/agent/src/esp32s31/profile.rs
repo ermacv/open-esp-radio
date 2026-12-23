@@ -6,34 +6,23 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::sampler::{
     self as chip, Idle, Opened, Period, Runs, SamplerTimer, Timer,
 };
-use oer_soc_espressif_family_interrupt_table::Entry;
 
-/// The chip's sampler on the timer `T`, bound to the table's entry `I`, with
-/// room for `N` ticks.
-pub struct Sampler<I, T, const N: usize>(chip::Sampler<'static, Timer<I, T>, N>)
-where
-    I: Entry<Part = T::Interrupt> + 'static,
-    T: SamplerTimer;
+/// The chip's sampler on the timer `T`, with room for `N` ticks.
+pub struct Sampler<T: SamplerTimer, const N: usize>(chip::Sampler<'static, Timer<T>, N>);
 
 /// What [`served`] gives: the image's sampler as its service.
-pub type Serving<I, T, const N: usize> = Served<Sampler<I, T, N>>;
+pub type Serving<T, const N: usize> = Served<Sampler<T, N>>;
 
 /// The service over a sampler the image opened (`sampler::Storage::init`): an
 /// observing value of the image's console.
-pub fn served<I, T, const N: usize>((sampler, idle): Opened<I, T, N>) -> Served<Sampler<I, T, N>>
-where
-    I: Entry<Part = T::Interrupt> + 'static,
-    T: SamplerTimer,
-{
+pub fn served<T: SamplerTimer, const N: usize>(
+    (sampler, idle): Opened<T, N>,
+) -> Served<Sampler<T, N>> {
     Served::new(Sampler(sampler), idle)
 }
 
-impl<I, T, const N: usize> Service for Sampler<I, T, N>
-where
-    I: Entry<Part = T::Interrupt> + 'static,
-    T: SamplerTimer,
-{
-    type Idle = Idle<Timer<I, T>>;
+impl<T: SamplerTimer, const N: usize> Service for Sampler<T, N> {
+    type Idle = Idle<Timer<T>>;
     type Runs = Runs;
 
     fn start(&mut self, idle: Self::Idle, period_micros: u32) -> Result<Runs, Self::Idle> {

@@ -44,17 +44,13 @@ pub struct TaskLayout {
     pub handler: Offset,
 }
 
-/// What an entry's handler may do, as the image declares it: the first
-/// two by the interrupt table's class byte
-/// (`oer_soc_espressif_family_interrupt_table::Class`, whose discriminants
-/// these are), a level task by its own table.
+/// What an entry's handler may do, as the image declares it: a handler by the
+/// interrupt table's class byte
+/// (`oer_soc_espressif_family_interrupt_table::Class`), a level task by its own table.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Class {
-    /// Strict code throughout: no task poll, no waker call, never on the
-    /// level of its core's executor.
+    /// Strict code throughout: no task poll, no waker call.
     Hardware,
-    /// An executor's interrupt: strict up to its task polls.
-    Executor,
     /// A level's one task: strict code as [`Class::Hardware`], alone on its
     /// level of its core. No class byte names it: the task table is its
     /// class.
@@ -69,7 +65,6 @@ impl Class {
     fn of(value: u32) -> Option<Self> {
         match value {
             0 => Some(Self::Hardware),
-            1 => Some(Self::Executor),
             _ => None,
         }
     }
@@ -79,7 +74,6 @@ impl std::fmt::Display for Class {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         out.write_str(match self {
             Self::Hardware => "hardware",
-            Self::Executor => "executor",
             Self::LevelTask => "level task",
         })
     }

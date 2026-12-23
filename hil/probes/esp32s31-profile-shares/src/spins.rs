@@ -10,9 +10,7 @@ use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,
 };
-use oer_soc_espressif_family_interrupt_table::Bound;
-
-use crate::image::SpinToken;
+use oer_soc_espressif_family_interrupt_table::Leaves;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The hart's cycles of [`HANDLER_MICROS`], which the task lays before it
@@ -43,31 +41,25 @@ fn handler_spins(cycles: u32) {
 }
 
 /// The timer's handler.
-pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) {
+pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) -> Leaves {
     let _seen = part.acknowledge();
     // ORDERING: Relaxed: the task on this hart laid it before it armed the
     // alarm that brought this handler.
     handler_spins(HANDLER_CYCLES.load(Ordering::Relaxed));
+    Leaves::Over
 }
 
 /// The timer the task arms once a turn.
 pub(crate) struct Spins<'t> {
     program: Timg0AlarmProgram,
-    bound: Bound<SpinToken>,
     per_micro: u32,
     timer: Timer<'t>,
 }
 
 impl<'t> Spins<'t> {
-    pub(crate) const fn new(
-        program: Timg0AlarmProgram,
-        bound: Bound<SpinToken>,
-        per_micro: u32,
-        timer: Timer<'t>,
-    ) -> Self {
+    pub(crate) const fn new(program: Timg0AlarmProgram, per_micro: u32, timer: Timer<'t>) -> Self {
         Self {
             program,
-            bound,
             per_micro,
             timer,
         }
@@ -85,7 +77,7 @@ impl<'t> Spins<'t> {
         let mut rounds = 0_u32;
         for _ in 0..request.turns {
             rounds = rounds.wrapping_add(thread_spins(self.per_micro.wrapping_mul(THREAD_MICROS)));
-            self.program.arm_after(AT_ONCE, &self.bound);
+            self.program.arm_after(AT_ONCE);
             due = due.saturating_add(Duration::from_micros(u64::from(TURN_MICROS)));
             self.timer.wait_until(due).await;
         }

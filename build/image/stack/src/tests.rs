@@ -2468,7 +2468,7 @@ const TABLE: TableLayout = TableLayout {
 #[test]
 fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
     let elf = table_image(
-        &[(25, 16, 1, 0, 0, Some(TEXT)), (67, 20, 8, 1, 1, None)],
+        &[(25, 16, 1, 0, 0, Some(TEXT)), (67, 20, 8, 0, 1, None)],
         true,
     );
     let entries = interrupt_table(&elf, "__OER_INTERRUPT_TABLE", &TABLE).unwrap();
@@ -2488,7 +2488,7 @@ fn the_interrupt_table_reads_each_binding_and_its_relocated_handler() {
             TableEntry {
                 kind: Kind::Routed {
                     source: 67,
-                    class: Class::Executor
+                    class: Class::Hardware
                 },
                 line: 20,
                 level: 8,

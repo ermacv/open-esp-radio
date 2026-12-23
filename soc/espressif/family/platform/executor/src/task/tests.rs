@@ -126,26 +126,25 @@ impl<F: Future<Output = ()> + 'static, B: FnOnce() -> F + 'static> TaskHost for 
 /// it: `$set::slot(index)`. Each start is a boxed closure, `Send` when the
 /// set names `Send`.
 macro_rules! probe_set {
-    ($set:ident, $mode:ty) => {
-        probe_set!($set, $mode, Probe);
+    ($set:ident) => {
+        probe_set!($set, Probe);
     };
-    ($set:ident, $mode:ty, $future:ty $(, $send:ident)?) => {
+    ($set:ident, $future:ty) => {
         struct $set;
         std::thread_local! {
-            static SLOTS: [&'static Task<Boxed<$future, Box<dyn FnOnce() -> $future $(+ $send)?>>, $set>; 3] = [
+            static SLOTS: [&'static Task<Boxed<$future, Box<dyn FnOnce() -> $future >>, $set>; 3] = [
                 Box::leak(Box::new(Task::new::<0>())),
                 Box::leak(Box::new(Task::new::<1>())),
                 Box::leak(Box::new(Task::new::<2>())),
             ];
         }
         impl $set {
-            fn slot(index: u8) -> &'static Task<Boxed<$future, Box<dyn FnOnce() -> $future $(+ $send)?>>, $set> {
+            fn slot(index: u8) -> &'static Task<Boxed<$future, Box<dyn FnOnce() -> $future >>, $set> {
                 SLOTS.with(|slots| slots[usize::from(index)])
             }
         }
         impl Tasks for $set {
             type Binding = TestBinding;
-            type Mode = $mode;
             const EXECUTOR: u8 = EXECUTOR;
             const COUNT: u8 = 3;
             fn poll(index: u8, token: &PollToken<Self>, cx: &mut Context<'_>) {
@@ -179,7 +178,7 @@ fn current() -> &'static Current {
 
 #[test]
 fn a_round_polls_each_ready_task_once_and_a_wake_during_it_waits_for_the_next() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let spawner = Spawner::<Set>::new();
     let seen: [Rc<Seen>; 3] = Default::default();
@@ -209,7 +208,7 @@ fn a_round_polls_each_ready_task_once_and_a_wake_during_it_waits_for_the_next() 
 
 #[test]
 fn the_polled_task_is_current_and_its_waker_names_it() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let seen: [Rc<Seen>; 3] = Default::default();
     Spawner::<Set>::new()
@@ -247,7 +246,7 @@ fn the_polled_task_is_current_and_its_waker_names_it() {
 
 #[test]
 fn a_waker_marks_its_task_ready_and_pends_its_executor() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let seen: [Rc<Seen>; 3] = Default::default();
     Spawner::<Set>::new()
@@ -271,7 +270,7 @@ fn a_waker_marks_its_task_ready_and_pends_its_executor() {
 
 #[test]
 fn a_second_start_is_refused_and_keeps_the_first_arguments() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let spawner = Spawner::<Set>::new();
     let first = Rc::new(Seen::default());
@@ -312,62 +311,9 @@ fn a_second_start_is_refused_and_keeps_the_first_arguments() {
     assert_eq!(second.polls.get(), 0);
 }
 
-/// A `Send` task's future for an interrupt-mode executor: it records its
-/// argument and its polls in atomics the test leaks.
-struct Recorder {
-    argument: u32,
-    seen: &'static (AtomicU32, AtomicU32),
-}
-
-impl Future for Recorder {
-    type Output = ();
-    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
-        self.seen.0.store(self.argument, Ordering::Relaxed);
-        self.seen.1.fetch_add(1, Ordering::Relaxed);
-        Poll::Pending
-    }
-}
-
-#[test]
-fn a_start_preempted_by_its_executor_is_polled_only_once_published() {
-    // The radio executor (P2) preempts a start from the application (P1)
-    // between its claim and its publication.
-    probe_set!(Set, Interrupt, Recorder, Send);
-    fn send<S: Send>(_: &S) {}
-    let spawner = Spawner::<Set>::new();
-    send(&spawner);
-    let current = current();
-    let seen: &'static (AtomicU32, AtomicU32) =
-        Box::leak(Box::new((AtomicU32::new(0), AtomicU32::new(0))));
-    let claim = Set::slot(1).claim().expect("the empty slot");
-
-    // P2 runs: even a ready mark finds no task to poll, and a second start
-    // is refused.
-    ready(EXECUTOR).expect("a test executor").mark(1);
-    assert!(!round::<Set>(current));
-    assert_eq!(
-        spawner.start(
-            Set::slot(1),
-            Box::new(move || Recorder { argument: 8, seen })
-        ),
-        Err(AlreadyStarted)
-    );
-
-    // P1 resumes: it publishes the future with its arguments, then marks it.
-    claim.publish(Box::new(move || Recorder { argument: 7, seen }));
-    assert_eq!(seen.1.load(Ordering::Relaxed), 0);
-    wake::<TestBinding>(TaskId {
-        executor: SoftwareInterrupt::constant::<EXECUTOR>(),
-        index: 1,
-    });
-    assert!(!round::<Set>(current));
-    assert_eq!(seen.1.load(Ordering::Relaxed), 1);
-    assert_eq!(seen.0.load(Ordering::Relaxed), 7);
-}
-
 #[test]
 fn a_task_is_not_polled_again_from_inside_its_own_poll() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let seen = Rc::new(Seen::default());
     Spawner::<Set>::new()
@@ -393,7 +339,7 @@ fn a_task_is_not_polled_again_from_inside_its_own_poll() {
 
 #[test]
 fn a_task_makes_its_future_at_its_first_poll() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let seen = Rc::new(Seen::default());
     let made = Rc::new(Cell::new(false));
@@ -413,76 +359,6 @@ fn a_task_makes_its_future_at_its_first_poll() {
     assert_eq!((seen.polls.get(), seen.argument.get()), (1, Some(4)));
 }
 
-/// What [`Local`] saw when its executor polled it: whether it was made in
-/// the polling thread, and the thread-local value it cloned.
-static LOCAL_SEEN: std::sync::Mutex<Option<(bool, u32)>> = std::sync::Mutex::new(None);
-
-std::thread_local! {
-    /// A value of the thread that holds it: the starter's is 1, the
-    /// executor's 2.
-    static LOCAL: Rc<Cell<u32>> = Rc::new(Cell::new(0));
-}
-
-/// The reproduction of the review: a future that clones a thread-local
-/// `Rc` when it is made, so it must be made, and stay, in the context that
-/// polls it.
-struct Local {
-    local: Rc<Cell<u32>>,
-    made_in: std::thread::ThreadId,
-}
-
-impl Future for Local {
-    type Output = ();
-    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
-        *LOCAL_SEEN.lock().expect("one poller") = Some((
-            self.made_in == std::thread::current().id(),
-            self.local.get(),
-        ));
-        Poll::Ready(())
-    }
-}
-
-struct LocalSet;
-type LocalHost = Boxed<Local, fn() -> Local>;
-static LOCAL_TASK: Task<LocalHost, LocalSet> = Task::new::<0>();
-impl Tasks for LocalSet {
-    type Binding = TestBinding;
-    type Mode = Interrupt;
-    const EXECUTOR: u8 = EXECUTOR;
-    const COUNT: u8 = 1;
-    fn poll(_: u8, token: &PollToken<Self>, cx: &mut Context<'_>) {
-        LOCAL_TASK.poll(token, cx);
-    }
-}
-
-#[test]
-fn an_interrupt_mode_start_makes_its_future_in_its_executors_context() {
-    // The start captures nothing, so it is `Send`; the future it makes is
-    // not. It is made by the executor, on its own thread, never moved.
-    fn make() -> Local {
-        Local {
-            local: LOCAL.with(Rc::clone),
-            made_in: std::thread::current().id(),
-        }
-    }
-    LOCAL.with(|local| local.set(1));
-    Spawner::<LocalSet>::new()
-        .start(&LOCAL_TASK, make as fn() -> Local)
-        .expect("first start");
-    std::thread::spawn(|| {
-        LOCAL.with(|local| local.set(2));
-        <LocalSet as Tasks>::poll(
-            0,
-            &PollToken::new(),
-            &mut Context::from_waker(Waker::noop()),
-        );
-    })
-    .join()
-    .expect("the executor's thread polls the task");
-    assert_eq!(*LOCAL_SEEN.lock().expect("one poller"), Some((true, 2)));
-    assert_eq!(LOCAL_TASK.state.load(Ordering::Acquire), DONE);
-}
-
 mod declared {
     use crate::Given;
     use core::sync::atomic::{AtomicU32, Ordering};
@@ -500,7 +376,7 @@ mod declared {
 
     crate::tasks! {
         /// A set with a task its build leaves out.
-        pub(super) Declared: InterruptExecutor<super::TestBinding, 2> {
+        pub(super) Declared: Executor<super::TestBinding, 2> {
             #[cfg(any())]
             absent: u32 = no_such_body;
             /// The first declared task.
@@ -556,7 +432,7 @@ mod extended {
 
     crate::tasks! {
         /// The library's tasks.
-        pub(super) Library: InterruptExecutor<super::TestBinding, 2> {
+        pub(super) Library: Executor<super::TestBinding, 2> {
             service: &'static AtomicU32 = library;
             other: &'static AtomicU32 = library;
         }
@@ -564,7 +440,7 @@ mod extended {
 
     crate::tasks! {
         /// The image's tasks, after the library's.
-        pub(super) Application: InterruptExecutor<super::TestBinding, 2> extends Library {
+        pub(super) Application: Executor<super::TestBinding, 2> extends Library {
             main: &'static AtomicU32 = application;
         }
     }
@@ -652,7 +528,6 @@ mod thread_signals {
         type Task = TaskId;
         const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
             oer_soc_espressif_family_interrupt_table::SourceNumber::new(5);
-        const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {
             pend(EXECUTOR);
         }
@@ -740,7 +615,7 @@ mod thread_signals {
 #[test]
 fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
     use thread_signals::{SIGNAL, Waits, run_round};
-    probe_set!(Set, Thread, Waits);
+    probe_set!(Set, Waits);
     let taken: &'static AtomicU32 = Box::leak(Box::new(AtomicU32::new(0)));
     Spawner::<Set>::new()
         .start(Set::slot(0), Box::new(move || Waits(taken)))
@@ -765,7 +640,7 @@ fn a_signal_raised_for_a_thread_executor_task_wakes_it() {
 fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_signals() {
     use oer_soc_espressif_family_interrupt_table::signal::ForeignContext;
     use thread_signals::{PREEMPTED_SIGNAL, Preempted, Seized, run_round};
-    probe_set!(Set, Thread, Preempted);
+    probe_set!(Set, Preempted);
     let seized: &'static core::cell::RefCell<Seized> = Box::leak(Box::default());
     Spawner::<Set>::new()
         .start(
@@ -815,7 +690,7 @@ impl Future for Counted<'_> {
 
 #[test]
 fn roots_are_tasks_after_the_set_and_a_finished_root_is_not_polled_again() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let (first_polls, second_polls) = (Cell::new(0), Cell::new(0));
     let (first_named, second_named) = (Cell::new(None), Cell::new(None));
@@ -858,7 +733,7 @@ fn roots_are_tasks_after_the_set_and_a_finished_root_is_not_polled_again() {
 
 #[test]
 fn a_root_polls_beside_the_sets_started_tasks_in_index_order() {
-    probe_set!(Set, Thread);
+    probe_set!(Set);
     let current = current();
     let seen: [Rc<Seen>; 3] = Default::default();
     Spawner::<Set>::new()
@@ -900,13 +775,8 @@ fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
     }
 }
 
-// A spawner of this mode starts a task whose start is not `Send`: it stays
-// with its executor.
-assert_not_impl_any!(Thread: Send, Sync);
-
-// The start of an interrupt's task is written by one context and read by
-// another.
-assert_not_impl_any!(Interrupt: Admits<*mut ()>);
+// A start that is not `Send` stays with its executor, as the right to give one does.
+assert_not_impl_any!(Spawner<declared::Declared>: Send, Sync);
 
 // A task's future is polled under this right alone: a second one, or one that
 // left its executor, would poll it twice at once.

@@ -623,14 +623,8 @@ mod terminal {
     }
 
     #[test]
-    fn an_executor_s_or_a_level_task_s_cached_data_is_not_this_gate_s() {
-        let (_, references) = references(
-            &[
-                (Some(Class::Executor), EXECUTOR),
-                (Some(Class::LevelTask), TASK),
-            ],
-            "other",
-        );
+    fn a_level_task_s_cached_data_is_not_this_gate_s() {
+        let (_, references) = references(&[(Some(Class::LevelTask), TASK)], "other");
         assert!(references.is_empty(), "{references:x?}");
     }
 

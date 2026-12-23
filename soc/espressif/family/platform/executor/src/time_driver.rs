@@ -1,7 +1,7 @@
 //! The Embassy time driver: one timer queue and one SYSTIMER comparator per
 //! executor, and our own sole writer of the SYSTIMER comparator registers.
 //!
-//! - Each executor bound with [`bind`] owns a queue that only its own context
+//! - Each executor given a comparator ([`init`], [`grant`]) owns a queue that only its own context
 //!   touches: a timer is registered while the executor polls the task, and
 //!   expired timers are dispatched before it polls. The queue holds one
 //!   deadline per task, by the task's index, which the waker names; an
@@ -56,7 +56,7 @@ use core::{marker::PhantomData, task::Waker};
 use crate::{Fault, SoftwareInterrupt};
 use oer_portable_memory_placement::OnceValue;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof};
+use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof, Leaves};
 
 use embassy_time_driver::Driver;
 use oer_soc_espressif_family_interrupt_table::{Entry, SourceNumber};
@@ -270,7 +270,7 @@ fn register<B: Binding, O: oer_portable_records_contracts_observer::Observer>(
 /// Install the time driver over the SoC's system timer: `systimer` is
 /// consumed for the rest of the program. Executor `WRITER` serves the
 /// comparator of `alarm`'s source and writes the SYSTIMER registers for
-/// every executor; bind the others with [`bind`].
+/// every executor; give the others theirs with [`grant`].
 ///
 /// Call it before interrupts are enabled.
 ///
@@ -279,14 +279,16 @@ fn register<B: Binding, O: oer_portable_records_contracts_observer::Observer>(
 /// installation records a fault and resets.
 pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8, IT>(
     systimer: SystemTimer<PortOf<B>>,
-    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
+    hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
+    router: &oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
 ) -> Result<Time<B>, Fault>
 where
-    A: Entry<Table = IT>,
+    A: Entry<Table = IT, Byte = C::Byte>,
     A::Part: AlarmPart,
     C: oer_soc_espressif_family_interrupt_table::Controller,
+    C::Byte: oer_soc_espressif_family_interrupt_table::LineByte<H>,
     IT: oer_soc_espressif_family_interrupt_table::Table,
 {
     let identity = const { SoftwareInterrupt::constant::<WRITER_SWI>() };
@@ -311,34 +313,12 @@ where
     crate::hart_binding::check::<H, A>();
     let mut part = part;
     assign::<B, WRITER_SWI, A>(identity, &mut part);
-    crate::hart_binding::unasked(router.bind(alarm, part));
+    router.bind(alarm, part).open_for_good(&hart.on_hart());
     Ok(Time {
         writer: identity,
         _binding: PhantomData,
         _local: PhantomData,
     })
-}
-
-/// Give executor `SWI` the comparator of `alarm`'s source, whose table entry
-/// names [`alarm_interrupt`] for that comparator on this core.
-///
-/// Borrow the authority returned by [`init`], before interrupts are enabled.
-/// Duplicate assignment or an unavailable timer bank records a fault and resets.
-pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
-    ready: &mut Time<B>,
-    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-    alarm: A,
-    part: A::Part,
-) where
-    A: Entry<Table = IT>,
-    A::Part: AlarmPart,
-    C: oer_soc_espressif_family_interrupt_table::Controller,
-    IT: oer_soc_espressif_family_interrupt_table::Table,
-{
-    crate::hart_binding::check::<H, A>();
-    let mut part = part;
-    assign::<B, SWI, A>(ready.writer, &mut part);
-    crate::hart_binding::unasked(router.bind(alarm, part));
 }
 
 /// Executor `SWI`'s comparator, bound by the writer and ready to be routed
@@ -391,16 +371,19 @@ where
     /// does not end, and the timer never leaves the hart.
     pub fn bind<const H: u8, C, IT>(
         self,
-        _hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
-        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
+        hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
+        router: &oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     ) -> Timer<'static, B>
     where
-        A: Entry<Table = IT>,
+        A: Entry<Table = IT, Byte = C::Byte>,
         C: oer_soc_espressif_family_interrupt_table::Controller,
+        C::Byte: oer_soc_espressif_family_interrupt_table::LineByte<H>,
         IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         crate::hart_binding::check::<H, A>();
-        crate::hart_binding::unasked(router.bind(self.alarm, self.part));
+        router
+            .bind(self.alarm, self.part)
+            .open_for_good(&hart.on_hart());
         Timer::of(SystemClock::started())
     }
 }
@@ -603,7 +586,7 @@ fn program_published<B: Binding>(writer: &mut Slot) {
 /// (`SYSTIMER_TARGET<COMPARATOR>`), which holds the comparator's alarm part:
 /// it acknowledges the alarm and pends the comparator's executor. It writes
 /// no other register and touches no queue.
-pub fn alarm_interrupt<T: crate::Tasks, const COMPARATOR: u8, P: AlarmPart>(part: &mut P)
+pub fn alarm_interrupt<T: crate::Tasks, const COMPARATOR: u8, P: AlarmPart>(part: &mut P) -> Leaves
 where
     T::Binding: Binding,
 {
@@ -631,6 +614,7 @@ where
     if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get().copied() {
         pend::<T::Binding>(executor);
     }
+    Leaves::Over
 }
 
 impl<B: Binding, O: oer_portable_records_contracts_observer::Observer + Send + Sync + 'static>

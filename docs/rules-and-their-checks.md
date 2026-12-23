@@ -69,6 +69,8 @@ fails it, and so does a stale entry.
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
 | A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
+| | The right to a handler: one value a row of the table, given by the bind, and the one way to open its line (the interrupt table's `line.rs` and its compile-fail cases) | build |
+| | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |
 | | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | Runtime panics | Lints: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `todo`, `unimplemented` | build |
@@ -102,7 +104,10 @@ fails it, and so does a stale entry.
 | | That no other way is open, that a site lies with the value whose private fields it relies on, and that a mechanism is written once | review |
 | | That a change brings no `unsafe` into the tests of a package that is not listed (the layer test reads the roots of libraries and programs), and that the owner alone adds a package to the list | review |
 | | That a move raises no total, and what new `unsafe` replaces | review |
-| Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level | build |
+| Execution | The routes, triggers and levels written once: the router writes them in `install` alone, and no operation of a bound entry reaches them (the interrupt table's `router.rs`) | build |
+| | A handler says what it leaves: its type (`fn(&mut Part) -> Leaves`, the interrupt table's compile-fail cases) | build |
+| | That what it says is so, how often it looks again after its clear, and that it writes no enable of its block | review |
+| | One shared entry for the lines without a row | nothing |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |
 | | No package of the runtime implements `critical-section`: a crate that enters one names two symbols nobody defines, and the image does not link | build |
 | | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
@@ -111,7 +116,7 @@ fails it, and so does a stale entry.
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
 | | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
 | | A declared longest length of each stretch that holds a level off | nothing |
-| | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an `Executor` entry or an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
+| | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
 | | Several tasks of one executor on a level between the handlers and the application | nothing |
 | | The order of service written in the task, the level's state held by `&mut`, and at most one activity that waits in the middle of its work | review |
 | | A stretch counted against the deadline of each live source of each level it holds off, and not against a source of which it holds the proof that it is off | nothing |

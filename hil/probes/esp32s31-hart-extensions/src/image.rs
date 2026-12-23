@@ -26,6 +26,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::Root;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
@@ -34,6 +35,7 @@ use crate::usb;
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
+    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
@@ -92,7 +94,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = hart.start_timer(timer.counter, timer.comparators, alarm, timer.alarm0)?;
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
-    let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
+    let (console, _pads) =
+        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, rights) = chip.rights.next();
     let (cases, rights) = rights.next();
     let (orders, rights) = rights.next();
@@ -153,8 +156,9 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         token,
         mut cases,
     } = parts;
-    let mut adopted = handoff.adopt(InterruptTable);
-    let _pended = adopted.router().bind(token, irq);
+    let adopted = handoff.adopt(InterruptTable);
+    let (hart, router) = adopted.parts();
+    router.bind(token, irq).open_for_good(&hart.on_hart());
     let pend = Pend(line);
     loop {
         if let Some((case, reply)) = cases.try_next() {
@@ -165,7 +169,9 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
 
 /// The handler of the line the masked cases raise: never entered (see the
 /// table).
-fn pended(_part: &mut FromCpu1Irq) {}
+fn pended(_part: &mut FromCpu1Irq) -> Leaves {
+    Leaves::Over
+}
 
 /// The raised line, as the cases see it.
 struct Pend(FromCpu1);
