@@ -260,7 +260,8 @@ fn store_key_words<P: Placement>(
     });
 }
 
-/// Zero all ten words of one key entry, in the vendor's order.
+/// Zero all ten words of one key entry, in the vendor's order
+/// (`libpp.a[hal_crypto.o]::hal_crypto_clr_key_entry`).
 fn clear_key_entry_words<P: Placement>(
     table: &mut WifiMacKeyTable<P>,
     index: Index<KEY_ENTRY_COUNT>,
@@ -546,6 +547,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         publish_key_entry_validity(control, validity);
         clear_key_entry_words(&mut self.mac.wifi_mac_key_table, key_entry(index));
+        oer_portable_machine_riscv::fence();
+    }
+
+    /// Zero the ten words of every key entry, the MAC at its reset: no entry is
+    /// valid, and the validity bitmap is not touched.
+    pub(crate) fn erase_mac_key_table(&mut self) {
+        for index in Index::every() {
+            clear_key_entry_words(&mut self.mac.wifi_mac_key_table, index);
+        }
         oer_portable_machine_riscv::fence();
     }
 }

@@ -152,6 +152,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         .registers
                         .request_mac_channel_stop_without_power_save();
                     radio.reset_wifi_mac_block(width);
+                    access.registers.erase_mac_key_table();
                 })
                 .expect("each memory holds its block's window");
             },

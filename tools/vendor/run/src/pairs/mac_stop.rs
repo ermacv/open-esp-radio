@@ -1,14 +1,16 @@
 //! The pair of `hal_deinit`: the words of the MAC's block the vendor's stop
 //! takes back, against what our stop writes of them itself. Ours is the bank's
-//! mask, the stop's first write; every other word is left to the block's reset, which
-//! ends each of our stops (`RadioDomain::reset_halted_wifi_mac`).
+//! mask, the stop's first write, and the key table's erasure, its last; every
+//! other word is left to the block's reset between the two, which ends each of
+//! our stops (`WifiOn::reset_halted`).
 //!
 //! What the reset leaves in these words is the stand's to show
 //! (`radio-pair`'s case `move`): the models answer what was written.
 
 use oer_analysis_journal_run::planes::{Mark, Time};
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
@@ -39,6 +41,7 @@ pub const PAIR: Pair<Ran> = Pair {
     differences: &[
         "the priorities, the default priority's enable, the statistics' clear, the causes' clear and the cold handshake are left to the block's reset",
         "the bank's part is not cleared before the whole",
+        "the key table is erased",
     ],
     expected,
 };
@@ -51,6 +54,7 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |mut parts| {
         parts.bank.mask_all_mac_interrupts();
+        ResetMac::for_journal(parts.access).erase_keys();
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))
@@ -79,6 +83,14 @@ const LEFT_TO_THE_RESET: [Offset; 5] = [
 ///    zero over it. Ours writes the zero alone. SOURCE: Blobray
 ///    `function-records` of `hal_deinit` on `pin:esp32s31/libpp`, `+0x4c` to
 ///    `+0x52`.
+/// 3. **The key table is erased**, each of its words read and written zero, in
+///    their order, after everything else; an entry's control word keeps its two
+///    bits that no field names. No function of the vendor's stop
+///    writes the table: this item comes from our decision, not from the steps
+///    that were run. The block's reset keeps the words of every entry, the key
+///    among them, and a stopped radio holds no key of a run that ended.
+///    SOURCE: `HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220`; the owner's
+///    word, 2026-12-23.
 ///
 /// Any other word of the vendor's stays in the expectation, and the pair parts
 /// on it.
@@ -103,5 +115,35 @@ fn expected(_case: Ran, vendor: &[Step]) -> Vec<Step> {
             None => true,
         })
         .map(|(_, step)| *step)
+        .chain(erased_keys())
         .collect()
+}
+
+/// The words of a key entry, and the place of its control word.
+const ENTRY_WORDS: u32 = 10;
+const ENTRY_CONTROL: u32 = 1;
+/// The control word's bits that no field names: kept as they were read.
+const KEPT_OF_CONTROL: u32 = 0x3000_0000;
+
+/// The key table's erasure over words that begin as ones.
+fn erased_keys() -> impl Iterator<Item = Step> {
+    (0_u32..).take(words::KEY_TABLE_WORDS).flat_map(|word| {
+        let offset = words::KEY_TABLE
+            .get()
+            .saturating_add(word.saturating_mul(4));
+        let left = if word % ENTRY_WORDS == ENTRY_CONTROL {
+            KEPT_OF_CONTROL
+        } else {
+            0
+        };
+        [(Direction::Read, u32::MAX), (Direction::Write, left)].map(|(direction, value)| {
+            Step::Access(Access {
+                region: words::REGION,
+                offset: Offset::new(offset),
+                width: Width::Word,
+                direction,
+                value,
+            })
+        })
+    })
 }

@@ -220,6 +220,8 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     /// hardware no longer writes: the MAC at its reset is what the receive
     /// ring's release and the transmit half's retirement borrow.
     ///
+    /// The keys of the run go with it ([`ResetMac::erase_keys`]).
+    ///
     /// A running MAC is not reset:
     ///
     /// ```compile_fail,E0308
@@ -236,7 +238,9 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     ) -> ResetMac<M> {
         let HaltedMac { access } = halted;
         self.over.radio().reset_wifi_mac_block(width);
-        ResetMac { access }
+        let mut mac = ResetMac { access };
+        mac.erase_keys();
+        mac
     }
 }
 
@@ -293,6 +297,20 @@ impl<M: MacPlacement> ResetMac<M> {
     /// The MAC's registers, to read.
     pub const fn readings(&self) -> &RadioAccess<M> {
         &self.access
+    }
+
+    /// Erase the key table: the ten words of each of its 25 entries written
+    /// zero. The block's reset makes every entry invalid and keeps its words,
+    /// the key's among them (`HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220`),
+    /// so without it a run's keys lie in the MAC until others are written over
+    /// them. Every stop does it; the first reset does not, for nothing was
+    /// installed. The vendor's stop erases no key: ours departs from it by
+    /// decision (`mac-stop`, `tools/vendor/run`).
+    ///
+    /// 250 words read and written in one stretch, with no wait. An entry's
+    /// control word keeps its two bits that no field names (29:28).
+    pub fn erase_keys(&mut self) {
+        self.access.registers.erase_mac_key_table();
     }
 
     /// The queues, for the transmit half's retirement: its device settles the
