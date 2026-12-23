@@ -23,6 +23,11 @@ name = "WDT"
 description = "A main watchdog stage whose action is an interrupt."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"]
 
+[[interrupt-pairs]]
+status = "INT_ST_TIMERS"
+clear = "INT_CLR_TIMERS"
+sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 provenance = "imported"

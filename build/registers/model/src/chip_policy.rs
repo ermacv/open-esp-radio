@@ -502,6 +502,8 @@ struct Word<'m> {
     unit: bool,
     /// A command register of its type.
     command: bool,
+    /// A write of it clears interrupts and does nothing else.
+    clears: bool,
 }
 
 impl<'m> Word<'m> {
@@ -747,6 +749,7 @@ impl<'m> Index<'m> {
                     .commands
                     .iter()
                     .any(|command| command.register == register.key),
+                clears: block_type.clears(&register.key),
             });
             index
                 .by_identity

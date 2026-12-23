@@ -10,29 +10,29 @@ sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "ESP_IDF_4D80C1B2_S31_TIMER1_LL", "
 
 [[divisions]]
 name = "Timer0"
-description = "Timer 0's configuration, counter, alarm and load words, and the group's one interrupt-enable word, timer 1's and the watchdog's lanes included."
-registers = ["T0CONFIG", "T0LO", "T0HI", "T0UPDATE", "T0ALARMLO", "T0ALARMHI", "T0LOADLO", "T0LOADHI", "T0LOAD", "INT_ENA_TIMERS"]
+description = "Timer 0's configuration, counter, alarm and load words. Its enable lane lies in the group's word."
+registers = ["T0CONFIG", "T0LO", "T0HI", "T0UPDATE", "T0ALARMLO", "T0ALARMHI", "T0LOADLO", "T0LOADHI", "T0LOAD"]
 sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "HW7_S31_TIMG0_20261026"]
 
 [[divisions]]
-name = "Timer0Interrupt"
-description = "The group's whole raw and masked status words and timer 0's acknowledgement strobe: the owner is timer 0's interrupt handler, and enables nothing."
-registers = ["INT_RAW_TIMERS", "INT_ST_TIMERS"]
-triggers = [{ register = "INT_CLR_TIMERS", fields = ["T0_INT_CLR"] }]
-interrupt = "T0"
-sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "HW7_S31_TIMG0_20261026"]
+name = "InterruptEnable"
+description = "The group's one interrupt-enable word, both timers' lanes and the watchdog's: one owner's, who writes it for them all."
+registers = ["INT_ENA_TIMERS"]
+sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "ESP_IDF_4D80C1B2_S31_TIMER1_LL", "HW7_S31_TIMG0_20261026"]
+
+[[divisions]]
+name = "InterruptEvents"
+description = "The group's raw, masked status and clear words, both timers' and the watchdog's: each owner's and each handler's. A clear is a strobe of one lane with zero in the others."
+registers = ["INT_RAW_TIMERS", "INT_ST_TIMERS", "INT_CLR_TIMERS"]
+interrupt = ["T0", "T1", "WDT"]
+shared = true
+copy = true
+sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "ESP_IDF_4D80C1B2_S31_TIMER1_LL", "HW7_S31_TIMG0_20261026"]
 
 [[divisions]]
 name = "Timer1"
-description = "Timer 1's configuration, counter, alarm and load words; its enable lane lies in the word `Timer0` holds. A group with one timer lacks this division."
+description = "Timer 1's configuration, counter, alarm and load words; its enable lane lies in the group's word. A group with one timer lacks this division."
 registers = ["T1CONFIG", "T1LO", "T1HI", "T1UPDATE", "T1ALARMLO", "T1ALARMHI", "T1LOADLO", "T1LOADHI", "T1LOAD"]
-sources = ["ESP_IDF_4D80C1B2_S31_TIMER1_LL"]
-
-[[divisions]]
-name = "Timer1Interrupt"
-description = "Timer 1's acknowledgement strobe alone, zero in the other bits: the owner is timer 1's interrupt handler; the status words stay with timer 0's."
-triggers = [{ register = "INT_CLR_TIMERS", fields = ["T1_INT_CLR"] }]
-interrupt = "T1"
 sources = ["ESP_IDF_4D80C1B2_S31_TIMER1_LL"]
 
 [[divisions]]
@@ -49,5 +49,4 @@ sources = ["ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL"]
 
 [undivided]
 registers = ["WDTCONFIG3", "WDTCONFIG4", "WDTCONFIG5", "NTIMERS_DATE", "REGCLK"]
-triggers = [{ register = "INT_CLR_TIMERS", fields = ["WDT_INT_CLR"] }]
 reason = "No owner yet: no code reaches these words."

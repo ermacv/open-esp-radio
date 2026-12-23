@@ -549,6 +549,19 @@ fn check_parts(
                     )),
                 ));
             }
+            if part.shared
+                && part.copy
+                && !word.clears
+                && word.fields().iter().any(|field| field.class.written())
+            {
+                return Err(context.error(
+                    &entity,
+                    ErrorKind::Shared(format!(
+                        "{} is written and only a clear of interrupts leaves alone what another holder of a copy relies on",
+                        word.identity()
+                    )),
+                ));
+            }
             if part.shared && (word.command || !word.template.shares()) {
                 return Err(context.error(
                     &entity,
