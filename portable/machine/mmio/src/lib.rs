@@ -32,7 +32,10 @@
 //!   (the generator's shared blocks: side-effect-free reads, write-trigger
 //!   strobes and one-field registers stored whole) is written through
 //!   `&self` with [`Block::write_shared`]; at an instance ([`At`]) it is
-//!   `Sync`, so one owner in a `static` serves every execution context.
+//!   `Sync`, so one owner in a `static` serves every execution context. Its
+//!   generated owner may be `Copy` instead, over a [`Copies`]
+//!   ([`Block::into_copies`]): each holder has its own value and needs no
+//!   static.
 //! - **Who may lend a block.** A block whose words list [`LentRegisters`] is
 //!   written through `&self` with [`Block::change_lent`], one
 //!   read-modify-write of named bits with no code of a caller between the
@@ -71,10 +74,14 @@ mod sealed {
         fn reading(self) -> Self::Reading;
     }
 
-    /// A placement's read-only handle; private to this crate.
+    /// A placement's handle that is copied: a [`Reader`](super::Reader)'s,
+    /// which only loads, and a [`Copies`](super::Copies)', which also stores
+    /// whole words. Private to this crate.
     pub trait Reading: Copy {
         /// One read of the word at byte `offset` from the block's base.
         fn load(&self, offset: usize) -> u32;
+        /// One write of the word at byte `offset`, for a [`Copies`](super::Copies).
+        fn store(&self, offset: usize, value: u32);
         /// One read of the byte register at byte `offset`, zero-extended.
         fn load_byte(&self, offset: usize) -> u32;
     }
@@ -310,8 +317,9 @@ impl<I: Instance> sealed::Sealed for At<I> {
     }
 }
 
-/// The read-only handle on the device registers of `I` a [`Reader`] keeps:
-/// `Copy`, `Send` and `Sync`, since it only reads.
+/// The handle on the device registers of `I` a [`Reader`] and a [`Copies`]
+/// keep: `Copy`, `Send` and `Sync`, since the one only reads and the other's
+/// words are every context's.
 pub struct AtReading<I: Instance> {
     _instance: PhantomData<fn() -> I>,
 }
@@ -328,6 +336,11 @@ impl<I: Instance> sealed::Reading for AtReading<I> {
     #[inline(always)]
     fn load(&self, offset: usize) -> u32 {
         DeviceWord(device_word::<I>(offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(device_word::<I>(offset)).store(value);
     }
 
     #[inline(always)]
@@ -382,7 +395,7 @@ impl<'a> sealed::Sealed for Host<'a> {
     }
 }
 
-/// The read-only handle on host memory a [`Reader`] keeps: `Copy`, and
+/// The handle on host memory a [`Reader`] and a [`Copies`] keep: `Copy`, and
 /// neither `Send` nor `Sync`, like the host block it was taken from.
 #[derive(Clone, Copy)]
 pub struct HostReading<'a> {
@@ -394,6 +407,11 @@ impl sealed::Reading for HostReading<'_> {
     #[inline(always)]
     fn load(&self, offset: usize) -> u32 {
         DeviceWord(host_word(self.base, offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(host_word(self.base, offset)).store(value);
     }
 
     #[inline(always)]
@@ -426,6 +444,10 @@ pub trait Registers {
     /// shared block claims them), in no word `WORDS` names and none of
     /// `BYTES`. A placement's extent covers them.
     const OBSERVED_SHARED_BYTES: &'static [usize] = &[];
+    /// Words another block at the same base holds and writes, which this
+    /// block only reads, strictly ascending: no claim of this block, none of
+    /// `WORDS` and in none `BYTES` lies. Each reads without a side effect.
+    const OBSERVED_WORDS: &'static [usize] = &[];
 }
 
 /// The sealed sharing policy of a register block.
@@ -587,6 +609,11 @@ impl<I: Instance, R: Registers> sealed::Claimed for Block<At<I>, R> {
             if !(shared_bytes_apart::<R>()) {
                 panic!("a block's observed shared bytes ascend and are none of its words or bytes");
             };
+            if !(observed_words_apart::<R>()) {
+                panic!(
+                    "a block's observed words ascend and are none of its words or its bytes' words"
+                );
+            };
             if !(match block_end::<R>() {
                 Some(end) => I::BASE.checked_add(end).is_some(),
                 None => false,
@@ -649,6 +676,8 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 /// taken from it exists, except a word the chip's reviewed shared-word list
 /// names with the coordination of its writers; no word is listed by two
 /// blocks of `C` or by a block of another claim that exists at the same time.
+/// A word a block only observes ([`Registers::OBSERVED_WORDS`]) is another's:
+/// it reads without a side effect, and the block that lists it writes it.
 /// A hart-local word (each hart reaches its own copy at one address) is
 /// listed once per hart, and the block listing hart `h`'s copy is accessed
 /// only on hart `h`.
@@ -692,6 +721,11 @@ impl<'a, R: Registers> Block<Host<'a>, R> {
             };
             if !(shared_bytes_apart::<R>()) {
                 panic!("a block's observed shared bytes ascend and are none of its words or bytes");
+            };
+            if !(observed_words_apart::<R>()) {
+                panic!(
+                    "a block's observed words ascend and are none of its words or its bytes' words"
+                );
             };
             match block_end::<R>() {
                 Some(end) => end,
@@ -758,16 +792,36 @@ const fn shared_bytes_apart<R: Registers>() -> bool {
     bytes_apart(R::OBSERVED_SHARED_BYTES, R::WORDS) && disjoint(R::OBSERVED_SHARED_BYTES, R::BYTES)
 }
 
-/// The byte just past `R`'s last word, byte register or observed shared
-/// byte: the extent a placement of the block covers.
+/// Whether `R`'s observed words ascend strictly and are none of its words,
+/// and none holds one of its bytes.
+const fn observed_words_apart<R: Registers>() -> bool {
+    ascending(R::OBSERVED_WORDS)
+        && disjoint(R::OBSERVED_WORDS, R::WORDS)
+        && bytes_apart(R::BYTES, R::OBSERVED_WORDS)
+}
+
+/// The byte just past `R`'s last word, byte register, observed shared byte
+/// or observed word: the extent a placement of the block covers.
 const fn block_end<R: Registers>() -> Option<usize> {
-    match (end(R::WORDS), end(R::BYTES), end(R::OBSERVED_SHARED_BYTES)) {
-        (Some(words), Some(bytes), Some(shared)) => {
-            let own = if words > bytes { words } else { bytes };
-            Some(if own > shared { own } else { shared })
+    let mut last = 0;
+    let mut lists: &[&[usize]] = &[
+        R::WORDS,
+        R::BYTES,
+        R::OBSERVED_SHARED_BYTES,
+        R::OBSERVED_WORDS,
+    ];
+    while let [list, rest @ ..] = lists {
+        match end(list) {
+            Some(end) => {
+                if end > last {
+                    last = end;
+                }
+            }
+            None => return None,
         }
-        _ => None,
+        lists = rest;
     }
+    Some(last)
 }
 
 /// The byte just past the word that holds the last entry of an ascending
@@ -823,11 +877,12 @@ const fn array_listed(list: &[usize], offset: usize, stride: usize, count: usize
 }
 
 impl<P: Placement, R: Registers> Block<P, R> {
-    /// One volatile read of the word at byte `OFFSET`.
+    /// One volatile read of the word at byte `OFFSET`, one of the block's or
+    /// one it observes.
     #[inline(always)]
     pub fn read<const OFFSET: usize>(&self) -> u32 {
         const {
-            if !(listed(R::WORDS, OFFSET)) {
+            if !(listed(R::WORDS, OFFSET) || listed(R::OBSERVED_WORDS, OFFSET)) {
                 panic!("the block lists the word");
             }
         };
@@ -1195,6 +1250,87 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
         };
         self.place
             .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
+    }
+}
+
+impl<P: Placement, R: SharedRegisters> Block<P, R> {
+    /// The block as a value each of its holders has its own copy of.
+    pub fn into_copies(self) -> Copies<P, R> {
+        Copies {
+            place: self.place.reading(),
+            registers: PhantomData,
+        }
+    }
+}
+
+/// A shared block as a value that is `Copy`: a copy reaches what a
+/// `&'static` to the block would, and needs no static to stand in. Over
+/// device registers it is `Send` and `Sync`; over host memory neither.
+///
+/// It is made of a block whose words every context may reach
+/// ([`SharedRegisters`]), and of no other:
+///
+/// ```compile_fail,E0599
+/// struct Words;
+/// impl oer_portable_machine_mmio::Registers for Words {
+///     type Sharing = oer_portable_machine_mmio::sharing::Owned;
+///     const WORDS: &'static [usize] = &[0];
+/// }
+/// fn copies(block: oer_portable_machine_mmio::Block<oer_portable_machine_mmio::Host<'_>, Words>) {
+///     let _ = block.into_copies();
+/// }
+/// ```
+///
+/// A word it observes it does not write:
+///
+/// ```compile_fail,E0080
+/// use oer_portable_machine_mmio::{Block, Host, Registers, sharing};
+/// struct Events;
+/// impl Registers for Events {
+///     type Sharing = sharing::Shared;
+///     const WORDS: &'static [usize] = &[4];
+///     const OBSERVED_WORDS: &'static [usize] = &[0];
+/// }
+/// let mut memory = [0_u32; 2];
+/// let events = Block::<Host<'_>, Events>::host(&mut memory).unwrap().into_copies();
+/// events.write_shared::<0>(1);
+/// ```
+pub struct Copies<P: Placement, R: SharedRegisters> {
+    place: P::Reading,
+    registers: PhantomData<fn() -> R>,
+}
+
+impl<P: Placement, R: SharedRegisters> Clone for Copies<P, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: Placement, R: SharedRegisters> Copy for Copies<P, R> {}
+
+impl<P: Placement, R: SharedRegisters> Copies<P, R> {
+    /// One volatile read of the word at byte `OFFSET`, one of the block's or
+    /// one it observes.
+    #[inline(always)]
+    pub fn read<const OFFSET: usize>(&self) -> u32 {
+        const {
+            if !(listed(R::WORDS, OFFSET) || listed(R::OBSERVED_WORDS, OFFSET)) {
+                panic!("the block lists the word");
+            }
+        };
+        sealed::Reading::load(&self.place, OFFSET)
+    }
+
+    /// One volatile store of the whole word at byte `OFFSET`, which reads
+    /// nothing back ([`Block::write_shared`]).
+    #[inline(always)]
+    pub fn write_shared<const OFFSET: usize>(&self, value: u32) {
+        const {
+            if !(listed(R::WORDS, OFFSET)) {
+                panic!("the block lists the word");
+            }
+        };
+        sealed::Reading::store(&self.place, OFFSET, value)
     }
 }
 
