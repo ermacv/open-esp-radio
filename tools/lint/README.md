@@ -17,14 +17,24 @@ A package costs two passes: the first, and the one of its kind.
 ```console
 cargo lint                      # the whole workspace
 cargo lint -p oer-portable-hot  # one package, or several
+cargo lint --chip -p oer        # an image's package for the chip's target
 cargo lint packages             # which packages are an image's code
-cargo lint flags                # what an image's code is given after `--`
 ```
 
 `--locked` and `--offline` are Cargo's. Every pass runs whatever an earlier
-one finds; the exit code is a failure where any finds something. The program
-runs on the host: CI's chip step gives the same `flags` to Clippy for the
-chip's target, with the features and the `cfg`s of each image.
+one finds; the exit code is a failure where any finds something.
+
+**`--chip`** is for the code only the chip's target compiles: an image, a
+probe, the entry, whatever stands under that `cfg`. The passes above run for
+the host and never see it. It is one pass, an image's, over the packages named
+(the host's are refused), for the target of the ESP32-S31, with an empty
+runtime where the bootstrap embeds one. The application entry, what depends on
+it and a package of a family (`soc/<vendor>/family/`) compile only with a chip:
+for those the command checks `oer` beside them with the feature `esp32s31`.
+CI's chip step is made of this command. What its images differ in are options:
+`--features`, `--no-default-features`, `--cfg <name>` (as `cargo fw cfgs`
+prints them) with a `--target-dir` of its own, `--message-format`, and more for
+Clippy after `--`.
 
 An image's code is every package but the host's (`os`, `analysis`, `build`,
 `board`, `lab`, `tools`, `hil/host`, `hil/scenarios`), the host models

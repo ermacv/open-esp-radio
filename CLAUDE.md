@@ -658,8 +658,8 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   to review: `cargo fmt --check`, `cargo lint -p <pkg>` and
   `cargo test -p <pkg>` for the packages changed, and
   `cargo test -p oer-tools-test-layers`. A change that only the chip's target
-  compiles (a probe, an image, the entry, code under that `cfg`) adds Clippy
-  for that target of the packages changed. What passed on a tree is not run on
+  compiles (a probe, an image, the entry, code under that `cfg`) adds
+  `cargo lint --chip -p <pkg>` for the packages changed. What passed on a tree is not run on
   it again, by anybody: a rebase over other packages repeats the format and the
   layer tests alone, and a review runs what nobody ran. Everything else is
   CI's: the workspace, another configuration (a feature set, a `--cfg`), Miri,

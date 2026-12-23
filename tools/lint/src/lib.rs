@@ -20,6 +20,14 @@ const HOST: [&str; 8] = [
     "hil/scenarios/",
 ];
 
+/// The chip of the application entry the pass for the chip selects, as the
+/// image pipeline does from the board, and the target its images are built
+/// for (`soc/espressif/esp32s31/facts/chip.toml`; a test compares them).
+const CHIP: &str = "esp32s31";
+pub const TARGET: &str = "riscv32imafc-unknown-none-elf";
+/// The application entry's package.
+const ENTRY: &str = "oer";
+
 /// Whether the package at `path`, relative to the workspace's root, is an
 /// image's code: what an image is built of. The host's code is not, nor is
 /// a host model of hardware or a testing package.
@@ -43,6 +51,10 @@ pub enum Refusal {
     Level { lint: String, level: String },
     /// No package of the workspace has this name.
     Package(String),
+    /// The pass for the chip is of packages named, and none is.
+    Unnamed,
+    /// This package is no image's code: the chip never builds it.
+    Host(String),
 }
 
 impl fmt::Display for Refusal {
@@ -55,18 +67,41 @@ impl fmt::Display for Refusal {
                  only \"deny\""
             ),
             Self::Package(name) => write!(f, "no package {name} in the workspace"),
+            Self::Unnamed => write!(f, "--chip takes the packages to check, each with -p"),
+            Self::Host(name) => write!(f, "{name} is the host's code: the chip never builds it"),
         }
     }
 }
 
 impl std::error::Error for Refusal {}
 
+/// A package of the workspace.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Package {
+    name: String,
+    /// Its directory, relative to the root.
+    path: String,
+    /// The names of what it depends on, of every kind and target.
+    dependencies: Vec<String>,
+}
+
+impl Package {
+    /// Whether it compiles for the chip only beside the application entry
+    /// with a chip: the entry and what depends on it take the chip from the
+    /// entry's feature, a package of the family from the port that chip's HAL
+    /// fills.
+    fn needs_chip(&self) -> bool {
+        self.name == ENTRY
+            || self.dependencies.iter().any(|name| name == ENTRY)
+            || (self.path.starts_with("soc/") && self.path.split('/').any(|part| part == "family"))
+    }
+}
+
 /// The workspace as the passes read it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Workspace {
-    /// Each package's name with its directory relative to the root, by
-    /// name.
-    packages: Vec<(String, String)>,
+    /// The packages, by name.
+    packages: Vec<Package>,
     /// The lints of all code without its tests, each with its tool
     /// (`clippy::unwrap_used`), by name.
     code_lints: Vec<String>,
@@ -103,7 +138,23 @@ pub fn workspace(metadata: &[u8]) -> Result<Workspace, Refusal> {
             .and_then(|manifest| manifest.strip_prefix(root))
             .and_then(|manifest| manifest.strip_suffix("Cargo.toml"))
             .ok_or(Refusal::Metadata("manifest_path below the root"))?;
-        packages.push((name.to_owned(), directory.trim_matches('/').to_owned()));
+        let mut dependencies = Vec::new();
+        for dependency in package
+            .get("dependencies")
+            .and_then(serde_json::Value::as_array)
+            .ok_or(Refusal::Metadata("dependencies of a package"))?
+        {
+            let name = dependency
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Refusal::Metadata("name of a dependency"))?;
+            dependencies.push(name.to_owned());
+        }
+        packages.push(Package {
+            name: name.to_owned(),
+            path: directory.trim_matches('/').to_owned(),
+            dependencies,
+        });
     }
     packages.sort();
     Ok(Workspace {
@@ -152,13 +203,26 @@ impl Workspace {
     pub fn image_packages(&self) -> impl Iterator<Item = &str> {
         self.packages
             .iter()
-            .filter(|(_, path)| image_code(path))
-            .map(|(name, _)| name.as_str())
+            .filter(|package| image_code(&package.path))
+            .map(|package| package.name.as_str())
+    }
+
+    /// The packages `named`, in that order.
+    fn chosen(&self, named: &[String]) -> Result<Vec<&Package>, Refusal> {
+        named
+            .iter()
+            .map(|name| {
+                self.packages
+                    .iter()
+                    .find(|package| package.name == *name)
+                    .ok_or_else(|| Refusal::Package(name.clone()))
+            })
+            .collect()
     }
 
     /// What an image's code is given after `--`: the lints of all code
     /// without its tests and those of an image's alone, each denied.
-    pub fn image_flags(&self) -> Vec<String> {
+    fn image_flags(&self) -> Vec<String> {
         denied(&self.code_lints)
             .chain(denied(&self.image_lints))
             .collect()
@@ -202,15 +266,9 @@ fn over_code(packages: &[&str], flags: impl Iterator<Item = String>) -> Option<V
 /// [`Refusal::Package`] for a name the workspace does not have.
 pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal> {
     let mut common = vec![String::from("clippy"), String::from("--all-targets")];
-    let mut chosen = Vec::new();
+    let mut chosen = workspace.chosen(named)?;
     for name in named {
-        let package = workspace
-            .packages
-            .iter()
-            .find(|(package, _)| package == name)
-            .ok_or_else(|| Refusal::Package(name.clone()))?;
         common.extend([String::from("-p"), name.clone()]);
-        chosen.push(package);
     }
     if named.is_empty() {
         common.push(String::from("--workspace"));
@@ -219,8 +277,8 @@ pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal
     let of = |images: bool| -> Vec<&str> {
         chosen
             .iter()
-            .filter(|(_, path)| image_code(path) == images)
-            .map(|(name, _)| name.as_str())
+            .filter(|package| image_code(&package.path) == images)
+            .map(|package| package.name.as_str())
             .collect()
     };
     Ok(Passes {
@@ -230,17 +288,64 @@ pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal
     })
 }
 
+/// Cargo's arguments of the pass for the chip over the packages `named`,
+/// which are an image's code: the code alone, for the chip's target, with the
+/// lints of all code and an image's own. Where one of them needs a chip, the
+/// application entry is checked beside them with it. `features` are the
+/// caller's own, `more` what it gives after `--`.
+///
+/// # Errors
+///
+/// [`Refusal::Unnamed`] without a name, [`Refusal::Package`] for a name the
+/// workspace does not have, [`Refusal::Host`] for the host's code.
+pub fn chip_pass(
+    workspace: &Workspace,
+    named: &[String],
+    features: &[String],
+    more: &[String],
+) -> Result<Vec<String>, Refusal> {
+    let chosen = workspace.chosen(named)?;
+    if chosen.is_empty() {
+        return Err(Refusal::Unnamed);
+    }
+    if let Some(host) = chosen.iter().find(|package| !image_code(&package.path)) {
+        return Err(Refusal::Host(host.name.clone()));
+    }
+    let mut packages: Vec<&str> = named.iter().map(String::as_str).collect();
+    let mut features = features.to_vec();
+    if chosen.iter().any(|package| package.needs_chip()) {
+        if !packages.contains(&ENTRY) {
+            packages.push(ENTRY);
+        }
+        features.push(format!("{ENTRY}/{CHIP}"));
+    }
+    let mut arguments = vec![String::from("clippy"), String::from("--no-deps")];
+    arguments.extend([String::from("--target"), String::from(TARGET)]);
+    if !features.is_empty() {
+        arguments.extend([String::from("--features"), features.join(",")]);
+    }
+    arguments.extend(
+        packages
+            .iter()
+            .flat_map(|name| [String::from("-p"), (*name).to_owned()]),
+    );
+    arguments.push(String::from("--"));
+    arguments.extend(workspace.image_flags());
+    arguments.extend_from_slice(more);
+    Ok(arguments)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Passes, Refusal, image_code, passes, workspace};
+    use super::{CHIP, Passes, Refusal, TARGET, chip_pass, image_code, passes, workspace};
 
     const METADATA: &str = r#"{
         "workspace_root": "/r",
         "packages": [
-            { "name": "oer-tools-fw", "manifest_path": "/r/tools/fw/Cargo.toml" },
-            { "name": "oer-portable-values-bounded", "manifest_path": "/r/portable/values/bounded/Cargo.toml" },
-            { "name": "oer", "manifest_path": "/r/oer/Cargo.toml" },
-            { "name": "oer-ip-espressif-ecc-model", "manifest_path": "/r/ip/espressif/ecc/model/Cargo.toml" }
+            { "name": "oer-tools-fw", "manifest_path": "/r/tools/fw/Cargo.toml", "dependencies": [] },
+            { "name": "oer-portable-values-bounded", "manifest_path": "/r/portable/values/bounded/Cargo.toml", "dependencies": [] },
+            { "name": "oer", "manifest_path": "/r/oer/Cargo.toml", "dependencies": [] },
+            { "name": "oer-ip-espressif-ecc-model", "manifest_path": "/r/ip/espressif/ecc/model/Cargo.toml", "dependencies": [] }
         ],
         "metadata": { "open-radio": {
             "code-lints": { "clippy": { "unwrap_used": "deny", "panic": "deny" } },
@@ -329,6 +434,80 @@ mod tests {
                 )),
             })
         );
+    }
+
+    /// `METADATA` with one more image package.
+    fn with(name: &str, path: &str, dependency: &str) -> super::Workspace {
+        let package = format!(
+            r#""packages": [{{ "name": "{name}", "manifest_path": "/r/{path}/Cargo.toml",
+                "dependencies": [{{ "name": "{dependency}" }}] }},"#
+        );
+        workspace(METADATA.replace(r#""packages": ["#, &package).as_bytes()).expect("the metadata")
+    }
+
+    const RULES: &str = "-- -D clippy::panic -D clippy::unwrap_used -D clippy::exit";
+
+    #[test]
+    fn a_package_is_checked_for_the_chip_with_the_entry_where_it_takes_the_chip_from_it() {
+        let image = "clippy --no-deps --target riscv32imafc-unknown-none-elf";
+        let workspace_ = workspace(METADATA.as_bytes()).expect("the metadata");
+        // One that names no chip is checked alone, by the caller's features.
+        assert_eq!(
+            chip_pass(&workspace_, &split("oer-portable-values-bounded"), &[], &[]),
+            Ok(split(&format!(
+                "{image} -p oer-portable-values-bounded {RULES}"
+            )))
+        );
+        assert_eq!(
+            chip_pass(
+                &workspace_,
+                &split("oer-portable-values-bounded"),
+                &split("one"),
+                &split("--force-warn clippy::large_futures")
+            ),
+            Ok(split(&format!(
+                "{image} --features one -p oer-portable-values-bounded {RULES} \
+                 --force-warn clippy::large_futures"
+            )))
+        );
+        assert_eq!(
+            chip_pass(&workspace_, &split("oer"), &split("oer/console"), &[]),
+            Ok(split(&format!(
+                "{image} --features oer/console,oer/esp32s31 -p oer {RULES}"
+            )))
+        );
+        // What depends on the entry, and a package of the family.
+        for (path, dependency) in [
+            ("examples/x", "oer"),
+            ("soc/espressif/family/platform/x", "other"),
+        ] {
+            assert_eq!(
+                chip_pass(&with("x", path, dependency), &split("x"), &[], &[]),
+                Ok(split(&format!(
+                    "{image} --features oer/esp32s31 -p x -p oer {RULES}"
+                ))),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pass_for_the_chip_takes_an_images_packages_by_name() {
+        let workspace_ = workspace(METADATA.as_bytes()).expect("the metadata");
+        let refused = |named: &str| chip_pass(&workspace_, &split(named), &[], &[]).unwrap_err();
+        assert_eq!(refused(""), Refusal::Unnamed);
+        assert_eq!(refused("oer-x"), Refusal::Package("oer-x".into()));
+        assert_eq!(
+            refused("oer oer-tools-fw"),
+            Refusal::Host("oer-tools-fw".into())
+        );
+    }
+
+    #[test]
+    fn the_target_is_the_one_the_chips_facts_state() {
+        let facts = include_str!("../../../soc/espressif/esp32s31/facts/chip.toml");
+        assert!(facts.contains(&format!("rust-target = \"{TARGET}\"\n")));
+        assert!(facts.contains(&format!("\"{CHIP}\"")));
     }
 
     #[test]

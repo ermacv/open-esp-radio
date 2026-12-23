@@ -58,7 +58,7 @@ impl<T: DmaLayout> DmaStatic<T> {
 /// exposed with it: a write the hardware alone reads is kept.
 #[cfg(target_pointer_width = "32")]
 fn address<T: DmaLayout>(value: &T) -> u32 {
-    u32::from_ne_bytes(core::ptr::from_ref(value).expose_provenance().to_ne_bytes())
+    u32::from_le_bytes(core::ptr::from_ref(value).expose_provenance().to_le_bytes())
 }
 
 /// A host's pointer is wider and a host has no window: its hardware is a
