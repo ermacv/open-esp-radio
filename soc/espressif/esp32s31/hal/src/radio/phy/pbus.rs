@@ -54,8 +54,8 @@ impl ForceTest {
 }
 
 /// A force test that did not end: its command and its wait's exhaustion.
-/// The command was published and may still run; its transaction bit stays
-/// set.
+/// The command is withdrawn: its transaction bit is clear. Whether its point
+/// took the value is not known.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Fault<E> {
     pub command: ForceTest,
@@ -65,12 +65,14 @@ pub struct Fault<E> {
 /// `phy_pbus_force_test`: one command and one wait, `wait`, begun after the
 /// publication. The command is published without a busy sample before it,
 /// as ROM publishes it, so the start has no wait of its own: the command's
-/// first observation is the wait's first attempt, and the transaction bit
-/// is cleared after the idle sample.
+/// first observation is the wait's first attempt. The transaction bit is
+/// cleared whichever way the wait ended, so the next command is published by
+/// the bit's rise.
 ///
 /// SOURCE: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
 /// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
-/// clear of the transaction bit.
+/// clear of the transaction bit. ROM polls without a bound, so it has no
+/// clear after a wait that ran out: that one is ours.
 ///
 /// # Errors
 ///
@@ -82,10 +84,9 @@ pub fn force_test<W: Wait>(
     wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
     ops::publish_command(&mut phy_blocks_mut(registers).phy_pbus, command);
-    wait.until_idle(|| !ops::is_busy(&phy_blocks(registers).phy_pbus))
-        .map_err(|exhausted| Fault { command, exhausted })?;
+    let ended = wait.until_idle(|| !ops::is_busy(&phy_blocks(registers).phy_pbus));
     ops::clear_transaction(&mut phy_blocks_mut(registers).phy_pbus);
-    Ok(())
+    ended.map_err(|exhausted| Fault { command, exhausted })
 }
 
 /// Both clocks of one recovered pair: the ROM leaves never set them apart.

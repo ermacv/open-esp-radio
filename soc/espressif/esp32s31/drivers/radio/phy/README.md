@@ -476,7 +476,8 @@ cause, transaction and site are the record's.
 
 The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
 test (one command, then its observations in one 20 µs wait begun after the
-publication, the first observation the wait's first attempt), the clear (twelve force tests
+publication, the first observation the wait's first attempt; the command is
+withdrawn whichever way the wait ends), the clear (twelve force tests
 between the debug and work modes) and the force-TX/RX pair (`ForceTxRx`:
 two phases of one word, each followed by a 1 µs settle, no observation).
 

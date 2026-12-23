@@ -335,7 +335,9 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
 /// alone (the environment's entry), longer than the command's wait: the
 /// set-up's fault is the answer and the record's one wait, at the
 /// environment's site; the take-down runs (the control written back, the
-/// environment left over PBUS idle again) and adds no wait.
+/// environment left over PBUS idle again) and adds no wait. PBUS holds then
+/// what the exit forces, its first command too, though the one before it
+/// never ended.
 #[test]
 fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
     use crate::record::Cause;
@@ -360,6 +362,14 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
         record.last_cause(),
         Some((WaitSite::BluetoothTxPowerEnvironment, Cause::Pbus))
     );
+    let pbus = &log.answers().fe.pbus;
+    for (selector, path, value) in work_forces() {
+        assert_eq!(
+            pbus.forced(selector, path),
+            Some(value),
+            "{selector:?} {path:?}"
+        );
+    }
 }
 
 /// The gain memory's publication between the force-TX/RX pair its nesting

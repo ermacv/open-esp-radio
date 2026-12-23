@@ -1111,20 +1111,21 @@ pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     });
 }
 
-/// Apply complete pinned `libphy.a[phy_reg.o]::phy_fe_reg_update`.
+/// The complete ROM `phy_fe_reg_update`, which the vendor's firmware runs in
+/// place of libphy's function of that name: three fresh-read RMW edges, then
+/// `phy_dac_scale_set(1)`, whose two edges the library's has not.
 ///
-/// The `0x32`-byte body performs exactly three fresh-read RMW edges and
-/// has no ROM-only DAC-scale tail.
+/// SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, ROM_REV0_PHY_DAC_SCALE_SET.
 pub fn update_front_end<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
         w.set_bit_25_opaque();
     });
-    // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
     bb.fe.modify_word_0c08_opaque(|w| {
         w.set_bit_26_opaque();
     });
-    // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_0_opaque(
             oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::High,
@@ -1132,6 +1133,14 @@ pub fn update_front_end<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
         .set_bit_1_opaque(
             oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::High,
         );
+    });
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, ROM_REV0_PHY_DAC_SCALE_SET.
+    bb.fe.modify_dac_scale_control(|w| {
+        w.set_bits_16_23_opaque(0xff);
+    });
+    // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, ROM_REV0_PHY_DAC_SCALE_SET.
+    bb.fe.modify_dac_scale_control(|w| {
+        w.set_bits_8_15_opaque(0xff);
     });
 }
 

@@ -37,8 +37,8 @@ pub enum PbusScript {
     StuckFrom(usize),
     /// The command counted from 0 busy for `busy` from its publication,
     /// then idle; every other command idle at its first read. A command
-    /// written over it while its transaction bit stays set (its wait ran
-    /// out) is no new command: it finds the status as that one leaves it.
+    /// written over it while its transaction bit is set is no new command:
+    /// it finds the status as that one leaves it.
     BusyAfter { command: usize, busy: Duration },
 }
 
@@ -68,7 +68,7 @@ impl Published {
 /// - A write of the command word whose transaction bit rises (set where the
 ///   word as last written held it clear) publishes a force test; a write
 ///   that carries the bit along, set before and after (a mode's write, or a
-///   command written over one whose wait ran out), publishes none. Any
+///   command written over one still open), publishes none. Any
 ///   write of the word is the command the script's time counts from.
 /// - The status word's busy bit reads as the script says at the read's
 ///   time.

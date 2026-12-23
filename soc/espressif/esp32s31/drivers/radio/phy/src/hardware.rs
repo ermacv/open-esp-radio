@@ -316,13 +316,13 @@ pub(crate) fn configure_phy_front_end_registers(registers: &mut impl SharedPhyAc
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::initialize_front_end(registers);
 }
 
-/// Apply complete pinned `libphy.a[phy_reg.o]::phy_fe_reg_update`.
+/// The complete ROM `phy_fe_reg_update`: three fresh-read MMIO updates, then
+/// `phy_dac_scale_set(1)`'s two. There is no loop, delay, callback, or mutable
+/// software-state access.
 ///
-/// The 0x32-byte archive body used by `phy_rf_init` is smaller than the
-/// similarly named ROM function: it performs exactly three fresh-read MMIO
-/// updates and returns. In particular, this call site does not include the ROM
-/// tail-call to `phy_dac_scale_set`. There is no loop, delay, callback, or
-/// mutable software-state access.
+/// SOURCE: ROM_REV0_PHY_FE_REG_UPDATE: in the vendor's firmware `phy_rf_init`
+/// and `phy_wakeup_init` run the ROM's function; `libphy.a` has a shorter one
+/// of that name, without the DAC scale, which no firmware of ESP-IDF links.
 pub(crate) fn configure_phy_front_end_update(registers: &mut impl SharedPhyAccess) {
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::update_front_end(registers);
 }
