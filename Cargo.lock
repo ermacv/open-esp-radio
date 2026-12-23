@@ -3240,6 +3240,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "heapless",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",

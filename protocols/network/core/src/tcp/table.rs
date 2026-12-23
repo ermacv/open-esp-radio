@@ -81,14 +81,31 @@ pub struct ConnectionStorage<
     const ANSWERS: usize,
     const LISTENERS: usize,
 > {
-    rings: [Rings<'m, B, SIZE, BLOCKS, CELLS, SEGMENTS>; PLACES],
-    /// Made in their place by [`Self::open`], over `rings`; so is `table`.
-    row: Option<[Place<'t, 'm, B, SIZE>; PLACES]>,
+    /// Each made where it lies, by [`Self::open`]: an array of them would be made
+    /// on the stack and moved here.
+    lying: [Lying<'t, 'm, B, SIZE, BLOCKS, CELLS, SEGMENTS>; PLACES],
+    /// Where each lies, for the table; made by [`Self::open`], as `table` is.
+    row: Option<[&'t mut Place<'t, 'm, B, SIZE>; PLACES]>,
     waits: Vec<Wait, WAITS>,
     answers: Vec<Answer, ANSWERS>,
     listeners: Vec<Listening, LISTENERS>,
     halves: Vec<Half, PLACES>,
     table: Option<Connections<'t, 'm, B, SIZE>>,
+}
+
+/// One place, and what its stores lie in.
+#[derive(Debug)]
+struct Lying<
+    't,
+    'm,
+    B,
+    const SIZE: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const SEGMENTS: usize,
+> {
+    rings: MaybeUninit<Rings<'m, B, SIZE, BLOCKS, CELLS, SEGMENTS>>,
+    place: MaybeUninit<Place<'t, 'm, B, SIZE>>,
 }
 
 /// What one place's stores lie in.
@@ -144,11 +161,10 @@ impl<
             }
         }
         place.write(Self {
-            rings: [const {
-                Rings {
-                    given: Deque::new(),
-                    flight: Flight::new(),
-                    cells: Deque::new(),
+            lying: [const {
+                Lying {
+                    rings: MaybeUninit::uninit(),
+                    place: MaybeUninit::uninit(),
                 }
             }; PLACES],
             row: None,
@@ -171,7 +187,7 @@ impl<
         Entries<PLACES>: Filled<PLACES>,
     {
         let Self {
-            rings,
+            lying,
             row,
             waits,
             answers,
@@ -179,9 +195,16 @@ impl<
             halves,
             table,
         } = self;
-        let row = row.insert(rings.each_mut().map(|rings| Place {
-            standing: Standing::VACANT,
-            stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
+        let row = row.insert(lying.each_mut().map(|Lying { rings, place }| {
+            let rings = rings.write(Rings {
+                given: Deque::new(),
+                flight: Flight::new(),
+                cells: Deque::new(),
+            });
+            place.write(Place {
+                standing: Standing::VACANT,
+                stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
+            })
         }));
         let table = table.insert(Connections {
             terms,
@@ -314,7 +337,7 @@ impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Copy
 pub struct Connections<'t, 'm, B, const SIZE: usize> {
     terms: TcpTerms,
     secret: Secret,
-    places: Row<'t, Place<'t, 'm, B, SIZE>>,
+    places: Row<'t, &'t mut Place<'t, 'm, B, SIZE>>,
     /// Oldest first.
     waits: &'t mut VecView<Wait>,
     /// Oldest first.
@@ -703,7 +726,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// peer would take a new SYN for an old one's, and no listener its port.
     fn is_free(&self, pair: &Pair) -> bool {
         let runs = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.pair == *pair);
-        !self.places.iter().any(runs)
+        !self.places.iter().any(|place| runs(place))
             && !self.halves.iter().any(|half| half.pair == *pair)
             && !self.waits.iter().any(|wait| wait.pair == *pair)
             && !self.listeners.iter().any(|heard| heard.port == pair.port)
