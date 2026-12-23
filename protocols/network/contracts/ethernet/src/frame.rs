@@ -24,7 +24,7 @@ pub enum PortRefusal {
     /// The port's memory refused the buffer the frame was written in, after
     /// the fill: the frame never reached the device, and the buffer of
     /// `place` left the port's reach for good. A fault of the port, not of
-    /// the frame ([`FramePort::is_fault`]).
+    /// the frame ([`WorkLeft::EndsWithPort`]).
     BufferLost { place: u8 },
 }
 
