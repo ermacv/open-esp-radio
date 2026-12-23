@@ -144,7 +144,7 @@ dropped. A handle dropped untaken drops the start.
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
 the image's contexts on one core: the radio's interrupts at the `radio` level
 (P4 in the application's grid), the radio's level task at P2, the application below
-both. An interrupt-mode executor runs on hart 1 alone, in two probes. The table declares
+both. No image starts an interrupt-mode executor. The table declares
 named levels once. Signal declarations check each handler above its receiving
 executor, or each raising task below it.
 Equal CLIC levels on one hart cannot preempt each other.
@@ -162,11 +162,11 @@ reads the line back. Every raise (`raise_interrupt`)
 fences `w, o` after the raiser's published facts and before the device
 write, and every handler round (`serve`) lowers, fences
 `o, rw` and only then takes the facts: a memory fence alone orders no MMIO
-access. Across harts this order is conditional on two hardware
-preconditions the repository does not establish: the core honors the I/O
-bits of FENCE and the two harts' writes of one `HP_CPU_INT_FROM_CPU_n` word
-are serialized (H1), and a level last written 1 eventually pends on the
-receiving hart (H2).
+access. Across harts this order rests on two facts of the hardware: the core
+honors the I/O bits of FENCE and the two harts' writes of one
+`HP_CPU_INT_FROM_CPU_n` word are serialized (H1), and a level last written 1
+eventually pends on the receiving hart (H2). No text of the vendor's states them; a
+million wakes each way at once lost none (`HW_S31_FROM_CPU_ACROSS_HARTS_20261223`).
 
 ## Harts
 
@@ -178,53 +178,16 @@ tasks it starts, a type check (`tests/chip-ui/executor_round.rs`); an executor
 runs on any hart that has its own router, including a secondary hart's
 interrupt-mode executor on its own `FROM_CPU` line routed to that hart's
 bank. Each executor's ready mask and task slots are its own, as the running
-context is its hart's, and its task wakers stay on its hart: a wake on another hart than
-the task's executor's records `WakerCrossedHarts` (the executor, its hart
-and the waking hart) and resets, before the task is marked. A task on one hart reaches a
-task on another only by raising the other executor's `IrqSignal`, declared
-with a `FromPeerHart` raiser. [`peer`](src/peer.rs) carries one request and
-its answer between two such tasks over an `oer-portable-memory-hand-over` in-place request
-slot: a successful `post` creates the obligation of one answer by the
-deadline it names, which the client keeps across cancelled waits; the slot
-is `WORKING` only inside the server's call. The client returns an answer
-only when its own executor's timer, read after taking it, is still before
-the deadline; otherwise it ends in the terminal `PeerError::Expired` and
-stays quarantined: a late answer is never returned and nothing more posts.
-`PeerServer::serve_one` answers one request; work that waits (an AES
-operation on the server's timers) runs between two answers, on what the
-first one handed over, never inside the in-place call.
+context is its hart's.
 
-[`peer::liveness`](src/peer/liveness.rs) is the durable supervision of a
-peer hart: the image declares a static seat, which `liveness::pair` claims
-once, and a never-ending supervisor task that owns it and its executor's
-timer. Every stated `Period` it posts a `Beat`, which the `Responder` task
-echoes within the stated deadline; an echo not taken before the deadline
-ends supervision with `LivenessError::Overdue` (its sequence, deadline and completed rounds), which
-the image records (`LivenessOverdue`) and resets on. A completed round
-proves that the responder's hart runs its executor and polls the responder
-and that both signals cross; it proves nothing about other drivers there.
-When the supervisor's executor stops, nothing supervises: the RTC watchdog
-that executor feeds remains the bound.
-
-The supervisor also watches the requests of its executor's clients
-([`peer::obligation`](src/peer/obligation.rs)). It owns a static
-`Obligations<N>` table, claimed once, and issues one seat per channel
-(`Supervisor::watch`), which `peer::pair` requires. The client publishes the
-request's deadline into its seat before the server sees the request and
-withdraws it only for an answer taken before the deadline; an expiry, a late
-answer, or a wait abandoned or never started leave it there. The supervisor
-wakes at the earliest watched deadline and at every seat write, during the
-beat's wait as between rounds, and ends with
-`LivenessError::RequestOverdue` (channel and deadline), which the image
-records (`PeerUnanswered`, last word 2) and resets on. Executor locality is
-checked: `post` and the discharge take the proof that the caller runs in
-the client executor's context (`signal::enter`), and the supervisor
-registers its task only after proving that one of that executor's tasks
-polls (`signal::enter_task`); outside it, `post` returns
-`PostError::Foreign` before publishing anything. A seat keeps its posted
-flag apart from the deadline, so every `Instant` is watched unchanged; the
-64-bit deadline is read whole or skipped and read again after the writer's
-wake.
+A wake of a task works from any hart: it marks the task, atomically, and raises its
+executor's software interrupt, whose table entry routes it to the executor's hart. So
+tasks on two harts share a hand-over as tasks on one do, an exchange or a queue of
+[`oer-portable-memory-hand-over`](../../../../../portable/memory/hand-over/README.md) with its
+default notify, and an asker's deadline is a wait on its own timer. A level's task is
+woken on its own hart alone, since a line's pending byte is its hart's own
+(`HW_S31_CLIC_PENDING_PER_HART_20261119`): its waker woken on the other hart records
+`WakerCrossedHarts` and resets.
 
 The time driver consumes `SystemTimer`, containing
 the running timer's disjoint owners from the reset root: our comparator writer, three alarm
@@ -249,7 +212,7 @@ borrows the same authority on the writer's hart, publishes the assignment
 and binds the comparator in the writer's bank, and returns an affine,
 `Send` `AlarmGrant<B, SWI, Entry>`; on the alarm entry's hart,
 `AlarmGrant::bind(&Hart<H>, router)` checks the entry's hart against `H` at
-compile time and routes the alarm with that hart's router. The alarm's
+compile time, routes the alarm with that hart's router and gives the timer of its tasks. The alarm's
 handler there acknowledges only its own bit; the writer remains the one
 writer of the SYSTIMER configuration. That executor's timer latency past a
 deadline adds, as stated parts and not measured numbers, the cross-hart
@@ -263,8 +226,8 @@ ready mask, current task and mode, each hart's running context, the binding's st
 the time driver's assignments, published deadlines, slots and fired flags
 (`placed_static!`), and the wake flags (`zeroed_static!`). The idle account of a
 `cpu-load` build, an entry a hart, lies in ordinary memory. An image places its own the
-same way, by `placed_static!` in `critical_data`: a signal with a `FromPeerHart` raiser,
-a request slot, the liveness seat. Nothing checks an image's choice.
+same way, by `placed_static!` in `critical_data`: the hand-overs between its harts.
+Nothing checks an image's choice.
 
 Software line identities use `SoftwareInterrupt`, and comparator selection uses
 the platform's `Comparator`; fixed source numbers are checked in const contexts.

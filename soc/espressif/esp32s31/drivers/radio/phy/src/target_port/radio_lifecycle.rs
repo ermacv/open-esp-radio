@@ -256,6 +256,13 @@ async fn wake_body<R: PhyInitializationAccess>(
     crate::wake::configure_i2c_master_registers(&mut calibrating);
     crate::wake::configure_frequency_registers(&mut calibrating);
     crate::hardware::configure_phy_front_end_registers(calibrating.registers());
+    // REDUNDANT: the DAC scale's two writes that end the update: the word
+    // holds their value already. The registration's update wrote it, and it
+    // lived through the closed RF, 0x00ffff00 before each of seven wakes
+    // (HW_S31_DAC_SCALE_ABOUT_THE_FRONT_END_UPDATE_20261223); the vendor's own
+    // wake writes the value that stands there. Not known: other levels of
+    // sleep, and an effect of the writes beyond their value. So they stay, and
+    // the update is one function in the registration and in the wake.
     crate::hardware::configure_phy_front_end_update(calibrating.registers());
     oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::initialize_registers(
         calibrating.registers(),

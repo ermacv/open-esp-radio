@@ -108,10 +108,6 @@ pub struct DivisionEntry {
     /// writes only clears interrupts.
     #[serde(default)]
     pub copy: bool,
-    /// Registers another division holds and a `shared` one reads, each
-    /// without a side effect.
-    #[serde(default)]
-    pub observes: Vec<String>,
     pub sources: Vec<String>,
 }
 
@@ -548,20 +544,10 @@ impl Unit {
             if division.shared {
                 check_shared(&block, &entity, &words, division.copy)?;
             }
-            if !division.shared && (division.copy || !division.observes.is_empty()) {
-                return Err(Error::new(
-                    &entity,
-                    "only a shared division is copied or observes",
-                ));
+            if division.copy && !division.shared {
+                return Err(Error::new(&entity, "only a shared division is copied"));
             }
             reached.push(words);
-        }
-        for (position, division) in file.divisions.iter().enumerate() {
-            let entity = format!("{name}.{}", division.name);
-            let observed = observe(&block, &entity, &reached, position, &division.observes)?;
-            if let Some(words) = reached.get_mut(position) {
-                words.observed = observed;
-            }
         }
         if let Some(undivided) = &file.undivided {
             let entity = format!("{name}.undivided");
@@ -879,25 +865,7 @@ fn hold(
     }
     for snapshot in &forms.snapshots {
         begin(&snapshot.name, &snapshot.sources)?;
-        // The holder of the clear word acknowledges; it samples a status it
-        // holds or observes.
-        let observed = block
-            .elements
-            .iter()
-            .find(|element| element.name == snapshot.status)
-            .is_some_and(|status| {
-                reached.iter().any(|words| {
-                    words.observed.contains(&status.offset)
-                        && block.elements.iter().any(|element| {
-                            element.name == snapshot.clear && words.owned.contains(&element.offset)
-                        })
-                })
-            });
-        if observed {
-            place(&snapshot.name, &[&snapshot.clear])?;
-        } else {
-            place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
-        }
+        place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
     }
     for narrowing in &forms.narrowings {
         begin(&narrowing.name, &narrowing.sources)?;
@@ -1033,61 +1001,6 @@ fn take(
             .extend(split.fields.iter().cloned());
     }
     Ok(reached)
-}
-
-/// The words the division at `position` reads and another holds.
-fn observe(
-    block: &BlockType,
-    entity: &str,
-    reached: &[Reached],
-    position: usize,
-    registers: &[String],
-) -> Result<BTreeSet<Offset>, Error> {
-    let mut observed = BTreeSet::new();
-    for name in registers {
-        let mut found = false;
-        for element in block
-            .elements
-            .iter()
-            .filter(|element| element.key == *name || element.name == *name)
-        {
-            found = true;
-            let holder = reached
-                .iter()
-                .position(|words| words.owned.contains(&element.offset));
-            if holder.is_none_or(|holder| holder == position) {
-                return Err(Error::new(
-                    entity,
-                    format!("observes {}, which no other division holds", element.name),
-                ));
-            }
-            let free = block.templates.get(&element.key).is_some_and(|register| {
-                register.fifo.is_none()
-                    && register.data_port.is_none()
-                    && register.read_side_effect.is_none()
-                    && !register
-                        .fields
-                        .iter()
-                        .any(|field| field.class == FieldClass::ReadClears)
-            });
-            if !free || !observed.insert(element.offset) {
-                return Err(Error::new(
-                    entity,
-                    format!(
-                        "observes {}, which has no side-effect-free read or is named twice",
-                        element.name
-                    ),
-                ));
-            }
-        }
-        if !found {
-            return Err(Error::new(
-                entity,
-                format!("observes {name}, no register of the type"),
-            ));
-        }
-    }
-    Ok(observed)
 }
 
 /// The words of a shared division: whole ones, each a register every context

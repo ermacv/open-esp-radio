@@ -17,13 +17,6 @@ pub struct FromTask<X, E>(PhantomData<(X, E)>);
 /// serviced by the next round, which the raise pends.
 pub struct FromOwnTask<X, E>(PhantomData<(X, E)>);
 
-/// A task of executor `X` (interrupt or thread-wake entry `E`) on another
-/// hart than the receiving executor's. No level relation holds across harts:
-/// the raise only publishes facts and pends the receiver, whose own handler
-/// alone lowers its line and services them. The raiser never calls the
-/// receiver's waker; wakers stay on their executor's hart.
-pub struct FromPeerHart<X, E>(PhantomData<(X, E)>);
-
 mod sealed {
     pub trait Sealed {}
     impl<E: crate::Entry> Sealed for super::FromHandler<E> {}
@@ -32,10 +25,6 @@ mod sealed {
     {
     }
     impl<X: super::SignalExecutor, E: crate::Entry> Sealed for super::FromOwnTask<X, E> where
-        E::Part: crate::InterruptSource
-    {
-    }
-    impl<X: super::SignalExecutor, E: crate::Entry> Sealed for super::FromPeerHart<X, E> where
         E::Part: crate::InterruptSource
     {
     }
@@ -55,7 +44,6 @@ pub enum Raising {
     Handler(Context),
     Task(Context),
     OwnTask(Context),
-    PeerHart(Context),
     Pair(&'static Raising, &'static Raising),
 }
 
@@ -79,16 +67,6 @@ where
 {
     const CONTEXTS: Raising = match executor_context::<X, E>() {
         Ok(context) => Raising::OwnTask(context),
-        Err(why) => panic!("{}", why),
-    };
-}
-
-impl<X: SignalExecutor, E: Entry> Raisers for FromPeerHart<X, E>
-where
-    E::Part: InterruptSource,
-{
-    const CONTEXTS: Raising = match executor_context::<X, E>() {
-        Ok(context) => Raising::PeerHart(context),
         Err(why) => panic!("{}", why),
     };
 }
@@ -147,11 +125,6 @@ impl Raising {
             Self::OwnTask(from) => {
                 if from.hart != executor.hart || from.level != executor.level {
                     return Err("an own-task raiser must be a task of its receiving executor");
-                }
-            }
-            Self::PeerHart(from) => {
-                if from.hart == executor.hart {
-                    return Err("a peer-hart raiser must run on another hart than its executor");
                 }
             }
             Self::Pair(a, b) => {

@@ -116,7 +116,7 @@ pub fn reset_frontend_txrx(registers: &mut impl SharedPhyAccess) {
     ops::reset_frontend_txrx(&mut phy_blocks_mut(registers).phy_fedata_recovered);
 }
 
-/// Apply complete pinned `libphy.a[phy_reg.o]::phy_fe_reg_update`.
+/// The complete ROM `phy_fe_reg_update`, its `phy_dac_scale_set(1)` included.
 pub fn update_front_end(registers: &mut impl SharedPhyAccess) {
     ops::update_front_end(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }

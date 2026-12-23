@@ -111,6 +111,21 @@ fn poll_arrived<T, N: QueueNotify>(
     }
 }
 
+/// Whether a value lies in `place`, which stays there.
+fn poll_there<T, N: QueueNotify>(
+    place: &AffineSpscReceiver<'_, T, 1>,
+    notify: &N,
+    cx: &mut Context<'_>,
+) -> Poll<()> {
+    // ORDERING: the registration, then the test, as in `poll_arrived`.
+    notify.register(cx);
+    if place.is_empty() {
+        Poll::Pending
+    } else {
+        Poll::Ready(())
+    }
+}
+
 /// The asking end, no question of its in work.
 #[must_use = "the asking end is the only way to ask"]
 pub struct Asking<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
@@ -162,6 +177,25 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asked<'a, Q, A, N, M> {
         }
     }
 
+    /// The answer and the asking end, if it is there now.
+    ///
+    /// # Errors
+    ///
+    /// No answer yet: the question stays in work.
+    pub fn try_answered(self) -> Result<Given<'a, Q, A, N, M>, Self> {
+        match self.end.answers.try_receive() {
+            Ok(answer) => Ok((answer, self.end)),
+            Err(_) => Err(self),
+        }
+    }
+
+    /// Waits until the answer lies in its place, without taking it: a task that waits
+    /// for something else beside it, its deadline, takes it by [`Self::try_answered`].
+    /// Let go, it has taken nothing.
+    pub async fn arrived(&mut self) {
+        poll_fn(|cx| poll_there(&self.end.answers, self.end.answered, cx)).await;
+    }
+
     /// The answer and the asking end, waited for.
     pub async fn answered(self) -> Given<'a, Q, A, N, M> {
         let Self { end } = self;
@@ -183,16 +217,14 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// waits for something else beside it takes the question where it uses it
     /// ([`Self::next`], which then ends at once).
     pub async fn arrived(&mut self) {
-        poll_fn(|cx| {
-            // ORDERING: the registration, then the test, as in `poll_arrived`.
-            self.asked.register(cx);
-            if self.questions.is_empty() {
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
+        poll_fn(|cx| poll_there(&self.questions, self.asked, cx)).await;
+    }
+
+    /// The next question and its [`Reply`], if one lies in its place now: for a context
+    /// that has no executor and looks by itself.
+    pub fn try_next(&mut self) -> Option<(Q, Reply<'_, 'q, Q, A, N, M>)> {
+        let question = self.questions.try_receive().ok()?;
+        Some((question, Reply { end: self }))
     }
 
     /// The next question and its [`Reply`], once the asker asks. The reply

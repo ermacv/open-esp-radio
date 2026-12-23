@@ -1,7 +1,7 @@
 //! The product's crypto engines, AES and the curve P-256.
 //!
 //! AES: the one hardware AES owner, which the Wi-Fi
-//! station, the library's user or boot-smoke's hart-1 task makes in its own place
+//! station or the library's user makes in its own place
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
 use oer_portable_time_contracts_clock::{Clock, Timer};

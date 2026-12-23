@@ -107,8 +107,8 @@ fn the_name_follows_the_path() {
             "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
         ),
         (
-            "hil/probes/esp32s31-boot-smoke",
-            "oer-hil-probes-esp32s31-boot-smoke",
+            "hil/probes/esp32s31-hart-1",
+            "oer-hil-probes-esp32s31-hart-1",
         ),
         ("hil/scenarios/aes", "oer-hil-scenarios-aes"),
         ("hil/services/aes", "oer-hil-services-aes"),
@@ -2233,7 +2233,7 @@ fn a_role_follows_from_the_path_alone() {
         ("new/hal", None),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
-        ("hil/probes/esp32s31-boot-smoke", Some(Role::Image)),
+        ("hil/probes/esp32s31-hart-1", Some(Role::Image)),
         ("hil/host/cli", Some(Role::Tool)),
     ] {
         assert_eq!(role(path), expected, "{path}");
@@ -3898,7 +3898,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "embassy-time-driver",
             vec!["soc/espressif/family/platform/executor"],
         ),
-        ("trouble-host", vec!["hil/probes/esp32s31-peer-overdue"]),
+        ("trouble-host", vec!["hil/probes/esp32s31-flash-reset"]),
         ("bt-hci", vec![]),
     ] {
         for path in allowed {
@@ -3989,7 +3989,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
         ("portable/time/embassy", true),
-        ("hil/probes/esp32s31-peer-overdue", true),
+        ("hil/probes/esp32s31-flash-reset", true),
         ("lab/fixture-helpers", true),
     ] {
         assert_eq!(
@@ -4107,8 +4107,8 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
             &[],
         ),
         member(
-            "hil/probes/esp32s31-boot-smoke",
-            "oer-hil-probes-esp32s31-boot-smoke",
+            "hil/probes/esp32s31-hart-1",
+            "oer-hil-probes-esp32s31-hart-1",
             Built::Executable,
             &[],
         ),
@@ -5048,7 +5048,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
 [dependencies]
 hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-app = { package = "oer-hil-probes-esp32s31-peer-overdue", version = "1" }
+app = { package = "oer-hil-probes-esp32s31-flash-reset", version = "1" }
 [dev-dependencies]
 tool = { package = "oer-tool-pins", version = "1" }
 "#,
@@ -5067,8 +5067,8 @@ tool = { package = "oer-tool-pins", version = "1" }
             &[],
         ),
         member(
-            "hil/probes/esp32s31-peer-overdue",
-            "oer-hil-probes-esp32s31-peer-overdue",
+            "hil/probes/esp32s31-flash-reset",
+            "oer-hil-probes-esp32s31-flash-reset",
             Built::Executable,
             &[],
         ),
@@ -5107,7 +5107,7 @@ tool = { package = "oer-tool-pins", version = "1" }
         BTreeSet::from([
             edge(
                 "soc/espressif/family/platform/executor",
-                "hil/probes/esp32s31-peer-overdue"
+                "hil/probes/esp32s31-flash-reset"
             ),
             edge("build/image/checks", "build/pins"),
         ])
@@ -5834,7 +5834,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (Role::Pac, "soc/espressif/esp32s31/pac", false),
             (Role::HilAgent, "protocols/hil/agent", false),
             (Role::HilImage, "hil/images/aes", false),
-            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
+            (Role::Image, "hil/probes/esp32s31-flash-reset", false),
         ],
     );
     assert!(!keeps_the_backend_rule(Role::Composition));
@@ -6009,7 +6009,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
                 false,
             ),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
-            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
+            (Role::Image, "hil/probes/esp32s31-flash-reset", false),
         ],
     );
 }
@@ -6153,7 +6153,7 @@ fn an_image_on_oer_is_judged_and_one_without_it_is_not() {
             &["oer", "oer-soc-espressif-esp32s31-composition"],
         ),
         member(
-            "hil/probes/esp32s31-boot-smoke",
+            "hil/probes/esp32s31-hart-1",
             "hand-built",
             Built::Executable,
             &["oer-soc-espressif-esp32s31-composition"],
@@ -6211,7 +6211,7 @@ fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
             &["oer-soc-espressif-esp32s31-composition"],
         ),
         member(
-            "hil/probes/esp32s31-peer-overdue",
+            "hil/probes/esp32s31-flash-reset",
             "radio-root",
             Built::Executable,
             &["oer-soc-espressif-esp32s31-composition"],
@@ -6411,13 +6411,13 @@ fn the_inclusion_scan_resolves_nested_path_attributes_into_firmware() {
 #[path = "../../../hil/images/image/src/cache.rs"]
 mod cache;
 mod nested {
-    #[path = "../../../hil/probes/esp32s31-boot-smoke/src/crc.rs"]
+    #[path = "../../../hil/probes/esp32s31-hart-1/src/crc.rs"]
     mod crc;
 }
 #[path = "../src/helper.rs"]
 mod helper;
-// #[path = "../../../hil/probes/esp32s31-boot-smoke/src/comment.rs"]
-const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-boot-smoke/src/string.rs\"]";
+// #[path = "../../../hil/probes/esp32s31-hart-1/src/comment.rs"]
+const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-hart-1/src/string.rs\"]";
 "##,
     )
     .expect("source");
@@ -6433,7 +6433,7 @@ const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-boot-smoke/src/strin
     assert_eq!(
         found,
         BTreeSet::from([
-            inclusion("hil/probes/esp32s31-boot-smoke/src/crc.rs"),
+            inclusion("hil/probes/esp32s31-hart-1/src/crc.rs"),
             inclusion("hil/images/image/src/cache.rs"),
         ])
     );
@@ -8356,7 +8356,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         "soc/espressif/family/platform/executor/src/time_driver",
         BY_COMPARATOR,
     ),
-    ("soc/espressif/family/platform/executor/src/peer", BY_PUMP),
     ("soc/espressif/family/platform/executor", BY_COMPARATOR),
     (
         "soc/espressif/family/platform/runtime/src/secondary",
@@ -8380,8 +8379,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/hil/", BY_UNOWNED_ROWS),
     ("hil/probes/esp32s31-case-c-sender", BY_RADIO_PROBES),
     ("hil/probes/esp32s31-rx-ring", BY_RADIO_PROBES),
-    ("hil/probes/esp32s31-boot-smoke", BY_HART1),
-    ("hil/probes/esp32s31-peer-overdue", BY_HART1),
     ("hil/probes/", BY_HART1),
     ("portable/", BY_UNOWNED_ROWS),
 ];
@@ -8643,26 +8640,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/family/platform/executor/src/peer.rs::_pended",
-        2,
-        "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/peer/liveness.rs::_changed",
-        1,
-        "correct: the mark is cleared before the scan, which reads every seat whether it was set or not",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/peer/obligation.rs::_held",
-        1,
-        BY_PUMP,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/signal.rs::_pended",
-        1,
-        "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/fatal.rs::_committed",
         1,
         BY_EXCEPTION_PATH,
@@ -8760,8 +8737,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// list only shrinks.
 ///
 /// It knows words. A quarantine by meaning has none of them and stands here
-/// nowhere: a peer's `Expired`, the arbiter's `FailedArbiter` and
-/// `IncompleteArbiter`, a spent `LaunchPermit`. The debts page holds those
+/// nowhere: the arbiter's `FailedArbiter` and `IncompleteArbiter`, a spent `LaunchPermit`. The debts page holds those
 /// (`design/debts-and-their-steps-2026-12-20.md`, its rows marked Q).
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
@@ -11401,18 +11377,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PHY_BLOCKS,
     ),
     (
-        "hil/probes/esp32s31-boot-smoke/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_HART1,
-    ),
-    (
-        "hil/probes/esp32s31-boot-smoke/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_HART1,
-    ),
-    (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
         "clippy::infinite_loop",
         1,
@@ -11489,18 +11453,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "the probe reads one word through the flash's window, at an address the MMU maps",
-    ),
-    (
-        "hil/probes/esp32s31-peer-overdue/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_HART1,
-    ),
-    (
-        "hil/probes/esp32s31-peer-overdue/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_HART1,
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/session.rs",
@@ -11681,12 +11633,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         6,
         "the one right writes the unpublished cell / Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
-    ),
-    (
-        "portable/memory/hand-over/src/request_slot.rs",
-        "unsafe_code",
-        8,
-        "ANSWERED follows an initialized request / ANSWERED grants the unique client the completed exchange / POSTED follows an initialized request / WORKING grants the server exclusive in-place access / the IDLE slot's token holder owns the request place / the slot's state protocol gives each payload place one accessor at a time / the state protocol grants exclusive access to the request's place / the state protocol says the request is initialized",
     ),
     (
         "portable/memory/placement/src/retained.rs",

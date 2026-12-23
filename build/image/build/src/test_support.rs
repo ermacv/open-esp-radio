@@ -81,7 +81,7 @@ mod tests {
     }
     #[test]
     fn an_image_with_test_support_is_named() {
-        let tree = "oer-hil-probes-esp32s31-boot-smoke v0.1.0 (/boot-smoke)|\noer-soc-espressif-esp32s31-hal v0.1.0 (/hal)|test-support\noer-portable-memory-placement v0.1.0 (/m)|serde,test-support\nbytemuck v1.0.0|derive\n";
+        let tree = "oer-hil-probes-esp32s31-hart-1 v0.1.0 (/hart-1)|\noer-soc-espressif-esp32s31-hal v0.1.0 (/hal)|test-support\noer-portable-memory-placement v0.1.0 (/m)|serde,test-support\nbytemuck v1.0.0|derive\n";
         assert_eq!(
             super::packages(tree),
             [

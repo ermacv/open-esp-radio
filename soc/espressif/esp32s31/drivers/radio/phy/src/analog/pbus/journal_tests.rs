@@ -130,7 +130,7 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
                     assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}");
                 }
                 Err(fault) => {
-                    // The first force test ran out: one command, left open,
+                    // The first force test ran out: one command, withdrawn,
                     // its last observation busy, the command recorded.
                     assert_eq!(fault, PhyFault);
                     assert_eq!(
@@ -138,7 +138,7 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
                         Some((WaitSite::WakePbusClear, crate::record::Cause::Pbus))
                     );
                     assert_eq!(pbus.commands(), 1, "{idle:?}");
-                    assert!(pbus.open(), "{idle:?}");
+                    assert!(!pbus.open(), "{idle:?}");
                     assert_eq!(pbus.busy_at_last_read(), Some(true), "{idle:?}");
                     assert_eq!(run.record.count(), 1);
                     assert_eq!(
@@ -266,7 +266,7 @@ fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
         let run = clear(PbusScript::StuckFrom(stuck), WifiBaseband::Enabled);
         assert_eq!(run.cleared, Err(PhyFault), "{stuck}");
         assert_eq!(run.log.answers().fe.pbus.commands(), stuck + 1, "{stuck}");
-        assert!(run.log.answers().fe.pbus.open(), "{stuck}");
+        assert!(!run.log.answers().fe.pbus.open(), "{stuck}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
             Some((WaitSite::WakePbusClear, Transaction::Pbus(command))),
@@ -614,7 +614,7 @@ fn a_force_test_runs_on_the_bus_and_answers_its_ending() {
     assert_eq!(completion, Ok(()));
     assert_eq!(record, PhyRecord::CLEAN);
     assert_eq!(end, (1, false));
-    // Never idle: the command left open, recorded at the caller's site, the
+    // Never idle: the command withdrawn, recorded at the caller's site, the
     // PBUS fault.
     let (completion, record, end) = run(HostIdle::Never);
     assert_eq!(completion, Err(crate::fault::PhyFault));
@@ -622,5 +622,5 @@ fn a_force_test_runs_on_the_bus_and_answers_its_ending() {
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::TxIq, Transaction::Pbus(command)))
     );
-    assert_eq!(end, (1, true));
+    assert_eq!(end, (1, false));
 }

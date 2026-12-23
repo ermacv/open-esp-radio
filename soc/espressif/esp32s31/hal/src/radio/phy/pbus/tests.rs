@@ -141,7 +141,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
             }
             Err(fault) => {
                 // The wait passed after the command: the last observation
-                // was busy and the transaction stays open.
+                // was busy and the command is withdrawn.
                 assert_eq!(
                     fault,
                     Fault {
@@ -150,7 +150,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
                     }
                 );
                 assert_eq!(pbus.busy_at_last_read(), Some(true), "{idle:?}");
-                assert!(pbus.open(), "{idle:?}");
+                assert!(!pbus.open(), "{idle:?}");
                 assert!(
                     matches!(idle, HostIdle::Never | HostIdle::NeverAfterCommand)
                         || matches!(idle, HostIdle::AfterEachCommand(busy) if busy > LAST_READ),
@@ -199,7 +199,7 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
         },
     );
     // Never idle: one observation a microsecond of the wait, the command
-    // left open.
+    // withdrawn after the last.
     same_accesses(
         PbusScript::Idle(HostIdle::Never),
         WifiBaseband::Enabled,
@@ -211,6 +211,9 @@ fn a_force_test_publishes_its_command_observes_until_idle_and_closes_it() {
             for _ in 0..OBSERVATIONS {
                 let _ = phy_blocks(hardware).phy_pbus.read_status_clock_force();
             }
+            phy_blocks_mut(hardware).phy_pbus.modify_pbus_command(|w| {
+                w.clear_transaction_start();
+            });
         },
     );
 }
@@ -290,8 +293,7 @@ fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
 
 /// The model publishes a force test on the transaction bit's rise alone: a
 /// mode's write between two force tests leaves two published; a mode's
-/// write that carries the bit of a command whose wait ran out publishes
-/// none.
+/// write that carries the bit of an open command publishes none.
 #[test]
 fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
     use oer_soc_espressif_family_radio_phy::pbus::PbusAccess;
@@ -314,8 +316,8 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
         ]
     );
     let mut log = JournalLog::new(devices(PbusScript::StuckFrom(0), WifiBaseband::Enabled));
-    on_journal(&mut log, |hardware, counter| {
-        assert!(force_test(hardware, first, settle(counter)).is_err());
+    on_journal(&mut log, |hardware, _| {
+        super::ops::publish_command(&mut phy_blocks_mut(hardware).phy_pbus, first);
         super::port(hardware).set_debug_mode(false);
     });
     let pbus = &log.answers().fe.pbus;
@@ -327,11 +329,10 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
 }
 
 /// A script busy after one command alone, longer than a wait: the command
-/// before it ends done; it runs out and leaves its transaction bit set, so
-/// the next is written over it, publishes nothing and finds the status
-/// idle once the busy time has passed; the one after that ends done again.
+/// before it ends done; it runs out and is withdrawn, so PBUS takes the next
+/// as a command of its own and holds its value.
 #[test]
-fn a_command_busy_alone_runs_out_and_the_next_finds_it_idle_once_it_passed() {
+fn a_command_that_runs_out_is_withdrawn_and_pbus_takes_the_next() {
     let tests: [ForceTest; 4] = core::array::from_fn(|value| {
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::First),
@@ -353,6 +354,7 @@ fn a_command_busy_alone_runs_out_and_the_next_finds_it_idle_once_it_passed() {
         [
             Published::at(tests[0].point.selector, tests[0].point.path, 0),
             Published::at(tests[1].point.selector, tests[1].point.path, 1),
+            Published::at(tests[2].point.selector, tests[2].point.path, 2),
             Published::at(tests[3].point.selector, tests[3].point.path, 3)
         ]
     );

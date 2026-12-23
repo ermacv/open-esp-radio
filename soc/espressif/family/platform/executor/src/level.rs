@@ -281,7 +281,8 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 
 /// The level kind of the one vtable's wake: pend the line whose pend slot
 /// `data` is, on its hart. A wake on another hart takes the crossed-wake
-/// fault, as an executor's waker does.
+/// fault, where an executor's waker reaches its hart: a line's pending byte is its own
+/// hart's alone.
 ///
 /// It reads the hart at run time (`Wakes::level_hart`) because a waker
 /// carries only its word: a `Waker` is `Send`, so it holds no proof. It

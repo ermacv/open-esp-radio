@@ -2404,7 +2404,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."ENABLE"]
-sources = ["BLOB_LIBPP_HAL_ENABLE_MAC", "BLOB_LIBPP_WDEV_PROCESS_FIQ", "BLOB_LIBPP_HAL_INIT_TAIL", "BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
+sources = ["HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223", "BLOB_LIBPP_HAL_ENABLE_MAC", "BLOB_LIBPP_WDEV_PROCESS_FIQ", "BLOB_LIBPP_HAL_INIT_TAIL", "BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2735,7 +2735,7 @@ accuracy = "exact"
 sources = ["S31_MMIO_DECLARED_20104C6C", "BLOB_MAC_RX_STARTUP_CONTEXT_20261104"]
 
 [review.entity."RX_DESCRIPTOR_HIGH_WINDOW"]
-sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -10245,6 +10245,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "ENABLE"
 offset = 0xc40
+reset = { value = 0x0 }
 description = "Complete hal_init first publishes 0x19a879e0 here before its remaining tail. Complete hal_enable_mac independently publishes its argument after clearing the shared MAC disable gates. The diagnostic print_isr_regs samples it alongside STATUS and RAW; the common FIQ reads STATUS without separately reading this enable image. SOURCE: BLOB_LIBPP_ISR_REGISTER_DUMP, BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027."
 
 [[registers.fields]]
@@ -10696,6 +10697,7 @@ write-range = { min = 0x0, max = 0xfffff }
 [[registers]]
 name = "RX_DESCRIPTOR_HIGH_WINDOW"
 offset = 0xc70
+reset = { value = 0x2f000000 }
 description = "High 12 descriptor-address bits shared with the low-address RX pointer registers. Complete mac_rxbuf_init and the open driver program 0x2f0 for internal SRAM."
 
 [[registers.fields]]

@@ -201,6 +201,11 @@ impl<P: oer_portable_machine_mmio::Placement> BasebandClockPort for BasebandCloc
 }
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK. Reset precedes the enabling gate
 // edge; the disabling edge does not reset.
+//
+// The first hold is a registration's, before its writes, and each start of
+// Wi-Fi's, under a registered PHY: the vendor starts Wi-Fi before it registers.
+// Ours stays so by decision, and the PHY's words keep their values
+// (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218).
 fn enable_wifi_baseband(port: &mut impl BasebandClockPort) {
     port.reset(Reset::Asserted);
     port.reset(Reset::Released);

@@ -1986,26 +1986,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-hil-probes-esp32s31-boot-smoke"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-render",
- "oer-portable-crypto-contracts-engine",
- "oer-portable-crypto-modes",
- "oer-portable-memory-hand-over",
- "oer-portable-records-diagnostics",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-embassy",
- "oer-portable-time-values",
- "oer-soc-espressif-esp32s31-composition",
- "oer-soc-espressif-esp32s31-drivers-watchdog",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-interrupt-table",
- "oer-soc-espressif-family-platform-executor",
- "oer-soc-espressif-family-platform-runtime",
-]
-
-[[package]]
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
@@ -2116,6 +2096,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-hart-1"
+version = "0.1.0"
+dependencies = [
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-hart-1",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-records-diagnostics",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-hart-extensions"
 version = "0.1.0"
 dependencies = [
@@ -2155,26 +2156,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
- "oer-soc-espressif-family-interrupt-table",
- "oer-soc-espressif-family-platform-executor",
- "oer-soc-espressif-family-platform-runtime",
-]
-
-[[package]]
-name = "oer-hil-probes-esp32s31-peer-overdue"
-version = "0.1.0"
-dependencies = [
- "oer-build-chip-render",
- "oer-portable-machine-mmio",
- "oer-portable-memory-hand-over",
- "oer-portable-records-diagnostics",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-embassy",
- "oer-portable-time-values",
- "oer-soc-espressif-esp32s31-composition",
- "oer-soc-espressif-esp32s31-drivers-watchdog",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2310,6 +2291,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-hart-1"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-host-link",
+ "oer-hil-services-hart-1",
+ "oer-protocols-hil-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-hart-extensions"
 version = "0.1.0"
 dependencies = [
@@ -2424,6 +2416,16 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-hart-1"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",
 ]

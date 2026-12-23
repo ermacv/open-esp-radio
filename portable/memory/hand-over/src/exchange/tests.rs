@@ -108,6 +108,43 @@ fn an_answer_given_in_a_later_body_gives_the_end_for_the_next_question() {
     assert_eq!(given!(asked).0, 40);
 }
 
+/// An asker with a deadline waits beside it, and has its question whichever comes first.
+#[test]
+fn an_answer_s_arrival_is_awaited_apart_from_its_take() {
+    let mut exchange = Exchange::<u8, u16>::new();
+    let (asking, mut answering) = exchange.split();
+    let mut asked = asking.ask(1);
+    assert!(poll(pin!(asked.arrived())).is_pending());
+    // The deadline came first: the question is in work still, and is answered.
+    let Err(mut asked) = asked.try_answered() else {
+        panic!("nothing before the answer");
+    };
+    let (_, reply) = taken!(answering);
+    reply.answer(10);
+    assert_eq!(poll(pin!(asked.arrived())), Poll::Ready(()));
+    assert_eq!(poll(pin!(asked.arrived())), Poll::Ready(()));
+    let Ok((answer, _asking)) = asked.try_answered() else {
+        panic!("the question was answered");
+    };
+    assert_eq!(answer, 10);
+}
+
+/// A context without an executor looks for its question by itself.
+#[test]
+fn a_question_is_taken_at_once_or_not_at_all() {
+    let mut exchange = Exchange::<u8, u16>::new();
+    let (asking, mut answering) = exchange.split();
+    assert!(answering.try_next().is_none());
+    let asked = asking.ask(1);
+    let Some((question, reply)) = answering.try_next() else {
+        panic!("a question was asked");
+    };
+    assert_eq!(question, 1);
+    let answering = reply.answer(10);
+    assert!(answering.try_next().is_none(), "a question once");
+    assert_eq!(given!(asked).0, 10);
+}
+
 /// A question that arrived lies in its place until it is taken.
 #[test]
 fn a_question_s_arrival_is_awaited_apart_from_its_take() {

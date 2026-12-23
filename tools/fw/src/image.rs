@@ -110,8 +110,8 @@ mod tests {
         let fs = Memory::new();
         for (directory_name, package) in [
             (
-                "hil/probes/esp32s31-boot-smoke",
-                "oer-hil-probes-esp32s31-boot-smoke",
+                "hil/probes/esp32s31-hart-1",
+                "oer-hil-probes-esp32s31-hart-1",
             ),
             (
                 "hil/probes/esp32s31-timer-facts",
@@ -140,7 +140,7 @@ mod tests {
             &fs,
             root,
             &profile(),
-            "esp32s31-boot-smoke",
+            "esp32s31-hart-1",
             Enforced::Reported,
             None,
             &Choice {
@@ -156,7 +156,7 @@ mod tests {
             &fs,
             root,
             &profile(),
-            "esp32s31-boot-smoke",
+            "esp32s31-hart-1",
             Enforced::Reported,
             None,
             &Choice {
@@ -171,7 +171,7 @@ mod tests {
             &fs,
             root,
             &profile(),
-            "esp32s31-boot-smoke",
+            "esp32s31-hart-1",
             Enforced::Reported,
             None,
             &Choice {
@@ -189,7 +189,7 @@ mod tests {
             &fs,
             root,
             &profile(),
-            "esp32s31-boot-smoke",
+            "esp32s31-hart-1",
             Enforced::Reported,
             Some("other"),
             &Choice::default(),
@@ -269,11 +269,7 @@ mod tests {
         let fs = repository();
         let root = Path::new(ROOT);
         let profile = profile();
-        let output = output(
-            root,
-            "esp32s31-boot-smoke",
-            oer_build_image_build::Level::Size,
-        );
+        let output = output(root, "esp32s31-hart-1", oer_build_image_build::Level::Size);
         let built = ImageBundle::new(
             &output,
             &profile,
@@ -289,7 +285,7 @@ mod tests {
         fs.put(&output.join(oer_build_image_report::FILE), b"not read")
             .unwrap();
         let published = built.publish(&fs).unwrap();
-        let loaded = bundle(&fs, root, "esp32s31-boot-smoke").unwrap();
+        let loaded = bundle(&fs, root, "esp32s31-hart-1").unwrap();
         assert_eq!(loaded, published);
         assert!(loaded.snapshot(&fs).is_ok());
     }

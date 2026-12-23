@@ -393,31 +393,50 @@ fn reset_once(
     // The console's words come back as the ROM and the bootloader hand
     // them over (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     let console = crate::console_not_as_reset(&warm);
+    let rf = rf_circuits_not_off(&warm);
     let next = again(cx, sender)?;
     let sample = serde_json::json!({
         "kind": kind,
         "differ": differs,
         "console": console,
+        "rf": rf,
         "next": next,
     });
     let verdict = warm_verdict(
         kind,
         &console,
+        rf.as_deref(),
         next.as_ref().map(drop).map_err(String::as_str),
     );
     Ok((sample, verdict))
 }
 
-/// A warm reset's verdict: the console's words not as received and the
-/// next bring-up's failure, each named when it is there.
+/// What a new boot's cold snapshot reads of the RF circuits' power where it is
+/// not off: the software reset keeps the word, and the bootstrap puts it at its
+/// power-on value before the program runs.
+fn rf_circuits_not_off(readings: &[service::Reading]) -> Option<String> {
+    let read = readings
+        .iter()
+        .find(|reading| reading.item == Item::PmuRfPwc)
+        .map(|reading| reading.value);
+    (read != Some(service::Value::Word(0))).then(|| format!("PmuRfPwc {read:?}, not 0x0"))
+}
+
+/// A warm reset's verdict: the console's words not as received, the RF
+/// circuits not off and the next bring-up's failure, each named when it is
+/// there.
 fn warm_verdict(
     kind: WarmResetKind,
     console: &[String],
+    rf: Option<&str>,
     next: Result<(), &str>,
 ) -> Result<(), String> {
     let mut reasons = Vec::new();
     if !console.is_empty() {
         reasons.push(format!("the console's words: {}", console.join(", ")));
+    }
+    if let Some(rf) = rf {
+        reasons.push(format!("the RF circuits' power: {rf}"));
     }
     if let Err(reason) = next {
         reasons.push(format!("next: {reason}"));
@@ -433,7 +452,8 @@ fn warm_verdict(
 /// radio up, each judged by the registration after it and its traffic.
 /// What each keeps is a record: the software reset (cause 3) keeps the
 /// PMU's words, the watchdog's (cause 16) does not
-/// (HW_S31_WARM_RESETS_PMU_20261128).
+/// (HW_S31_WARM_RESETS_PMU_20261128). The RF circuits' power is judged: the
+/// bootstrap switches them off at every start.
 pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let (receiver, first) = fresh_receiver(cx, sender)?;
@@ -499,9 +519,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_warm_reset_names_both_of_its_failures() {
+    fn a_warm_reset_names_each_of_its_failures() {
         let console = vec![String::from("UsbSerialJtagConf0 None, not 0x4200")];
-        let both = warm_verdict(WarmResetKind::Watchdog, &console, Err("no traffic"));
+        let both = warm_verdict(WarmResetKind::Watchdog, &console, None, Err("no traffic"));
         assert_eq!(
             both,
             Err(String::from(
@@ -509,11 +529,30 @@ mod tests {
             ))
         );
         assert_eq!(
-            warm_verdict(WarmResetKind::Software, &[], Err("no traffic")),
+            warm_verdict(WarmResetKind::Software, &[], None, Err("no traffic")),
             Err(String::from("Software: next: no traffic"))
         );
-        assert!(warm_verdict(WarmResetKind::Software, &console, Ok(())).is_err());
-        assert_eq!(warm_verdict(WarmResetKind::Software, &[], Ok(())), Ok(()));
+        assert!(warm_verdict(WarmResetKind::Software, &console, None, Ok(())).is_err());
+        assert_eq!(
+            warm_verdict(WarmResetKind::Software, &[], None, Ok(())),
+            Ok(())
+        );
+        let kept = [service::Reading {
+            item: Item::PmuRfPwc,
+            index: 0,
+            value: service::Value::Word(0xffff_0000),
+        }];
+        let rf = rf_circuits_not_off(&kept);
+        assert!(warm_verdict(WarmResetKind::Software, &[], rf.as_deref(), Ok(())).is_err());
+        assert!(
+            rf_circuits_not_off(&[]).is_some(),
+            "a word that is not told"
+        );
+        let off = kept.map(|reading| service::Reading {
+            value: service::Value::Word(0),
+            ..reading
+        });
+        assert_eq!(rf_circuits_not_off(&off), None);
     }
 
     #[test]

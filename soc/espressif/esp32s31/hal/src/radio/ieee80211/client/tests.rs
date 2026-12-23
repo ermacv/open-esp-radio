@@ -1,8 +1,9 @@
 //! Wi-Fi's level over a journal: its order up and down, its end on every way
 //! out, and a second life as the first.
 
-use super::{LendsRadio as _, WifiOff};
-use crate::radio::ieee80211::registers::journal::wifi_off;
+use super::{HaltedMac, LendsRadio as _, OpenMac, WifiOff, WifiOn};
+use crate::radio::ieee80211::dma::receive::WalkerEdge;
+use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts, words};
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories, with_domain};
 use crate::system::root::RadioHardware;
@@ -175,5 +176,59 @@ fn a_second_life_is_as_the_first() {
             "the second life writes otherwise"
         );
         assert_ne!(first, 0);
+    });
+}
+
+/// The words of the key table `writes` holds, in their order, with what was
+/// written.
+fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
+    let first = words::KEY_TABLE.get();
+    writes
+        .iter()
+        .filter(|access| access.region == words::REGION && access.offset.get() >= first)
+        .map(|access| ((access.offset.get() - first) / 4, access.value))
+        .filter(|(word, _)| (*word as usize) < words::KEY_TABLE_WORDS)
+        .collect()
+}
+
+/// A stop erases every key's words, last, once the block's reset has made its
+/// entry invalid.
+#[test]
+fn a_stop_s_reset_ends_with_the_keys_erased() {
+    let mut log = Log::new(AsWritten);
+    // Every bit a field names: an entry's control word keeps the two others.
+    let memories = RadioMemories::new(&mut log, 0xcfff_ffff);
+    let log = &log;
+    with_mac_parts(log, memories, |parts: MacParts<'_, AsWritten, Unmarked>| {
+        let MacParts {
+            mut radio,
+            access,
+            mut walker,
+            ..
+        } = parts;
+        let edge = WalkerEdge::of_modelled_ring(&mut walker);
+        let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log.time());
+        let from = writes(log).len();
+        let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, WIDTH);
+        let made = writes(log).split_off(from);
+        let erased: std::vec::Vec<_> = (0..words::KEY_TABLE_WORDS as u32)
+            .map(|word| (word, 0))
+            .collect();
+        assert_eq!(key_words(&made), erased);
+        let last = made.split_at(made.len() - erased.len()).1;
+        assert_eq!(key_words(last), erased, "nothing is written after them");
+    })
+    .expect("each memory holds its block's window");
+}
+
+/// The first reset has no key to erase.
+#[test]
+fn a_first_reset_writes_no_word_of_a_key() {
+    let mut log = Log::new(AsWritten);
+    over(&mut log, |log, mut domain, wifi| {
+        let _ = at_once(wifi.on(&mut domain, async |on, mac| {
+            (on.first_reset(mac, WIDTH).into(), ())
+        }));
+        assert_eq!(key_words(&writes(log)), []);
     });
 }

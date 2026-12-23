@@ -187,26 +187,25 @@ levels and timers are counted against every radio and both harts.
   and a poll with its count and period. Each stretch that holds a level off has a
   declared longest length, counted against the deadline of each live source it
   holds off. No task raises its threshold today.
-- **A wake stays on its hart.** A level's task is woken by a pend of its line, from its
+- **A wake reaches its task's hart.** A level's task is woken by a pend of its line, from its
   own hart alone, which takes the proof that the code runs there (`OnHart`); its raisers
   are an entry above it and a task below it. The thread's executor reads a mark of its
   hart before it waits. An executor that runs in an interrupt, and one on the other hart,
-  are woken by their `FROM_CPU` source, and a task reaches the other hart's only by
-  raising its signal. On a chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
-  behind the chip's controller. A `Waker` woken on another hart is a
-  fault, since the type system cannot keep it home. A hart's controller proves its
-  hart once, by reading `mhartid`, and the executor at each wake that carries no
+  are woken by their `FROM_CPU` source: a wake of a task marks it and raises that source,
+  from whatever hart, so tasks on two harts share a hand-over as tasks on one do. On a
+  chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
+  behind the chip's controller. A level's `Waker` woken on the other hart is a
+  fault, since a line's pending byte is its own hart's alone. A hart's controller proves
+  its hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof; an entry's vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
   table: a handler strictly above the executor it wakes (`FromHandler`), a task of a
-  lower context (`FromTask`), a task of the woken executor itself (`FromOwnTask`), or a
-  task of an executor on the other hart (`FromPeerHart`). A raise does not check its
+  lower context (`FromTask`), or a task of the woken executor itself (`FromOwnTask`). A raise does not check its
   caller: the composition keeps it in the contexts the signal declares.
-- **A peer hart is supervised** from one side: a task posts a beat each period, the
-  other hart echoes it within one deadline on the poster's clock, and each request
-  between the two has a deadline of its own
-  ([liveness](../soc/espressif/family/platform/executor/README.md#harts)). When the
-  supervisor's own executor stops, the RTC watchdog is the only bound.
+- **The other hart is asked.** A program that wants to know that its second hart lives
+  asks it something each period, through an exchange, and ends by its own word when no
+  answer came in time: the period and the limit are the program's. Hart 0 feeds the RTC
+  watchdog, which is the bound of hart 0 alone.
 - **Strict code lies in SRAM.** Handlers, the entry of an executor and of a level's task
   up to its poll, and the terminal path run from SRAM or ROM; tasks may run from PSRAM,
   and nothing runs from cached flash. A handler and the terminal path also touch no

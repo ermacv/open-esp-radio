@@ -357,7 +357,7 @@ fn the_esp32s31_policy_loads_over_the_root() {
     // A status-to-clear snapshot belongs to the part holding its words.
     assert_eq!(
         owner("mac_power_interrupt"),
-        ("WifiInterruptPeripherals", "WifiMacPowerInterrupt")
+        ("WifiInterruptPeripherals", "WifiMacPowerInterruptEvents")
     );
     // The interrupt handler's side holds the event word.
     let Some(Claim::Whole(Holder::Part(irq))) = policy.claim("IEEE802154.EVENT_STATUS") else {
@@ -677,7 +677,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     ));
     // The irreducible acknowledgements render; ordinary transactions do not.
     for item in [
-        "pub fn clear_all_mac_power_interrupts(&mut self)",
+        "pub fn acknowledge_mac_power_interrupt_raw(&self",
         "pub fn frequency_parameter_0(&mut self)",
     ] {
         assert!(rendered.contains(item), "{item}");

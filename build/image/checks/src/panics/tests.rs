@@ -457,8 +457,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             Path::new("protocols/ieee80211/core/roles/sta"),
         ),
         (
-            "oer-hil-probes-esp32s31-boot-smoke",
-            Path::new("hil/probes/esp32s31-boot-smoke"),
+            "oer-hil-probes-esp32s31-hart-1",
+            Path::new("hil/probes/esp32s31-hart-1"),
         ),
         ("oer-hil-images-aes", Path::new("hil/images/aes")),
         ("oer-hil-services-aes", Path::new("hil/services/aes")),
@@ -484,7 +484,7 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             "oer_protocols_ieee80211_core_roles_sta::Station::step",
             Layer::Protocols,
         ),
-        ("oer_hil_probes_esp32s31_boot_smoke::main", Layer::Firmware),
+        ("oer_hil_probes_esp32s31_hart_1::main", Layer::Firmware),
         ("oer_hil_images_aes::main", Layer::Firmware),
         ("oer_hil_services_aes::Engine::unwrap_key", Layer::Protocols),
         (

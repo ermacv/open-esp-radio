@@ -365,7 +365,7 @@ mod tests {
             "hil/agent",
             "hil/services/aes",
             "hil/images/station",
-            "hil/probes/esp32s31-boot-smoke",
+            "hil/probes/esp32s31-hart-1",
         ] {
             assert!(image_code(path), "{path}");
         }

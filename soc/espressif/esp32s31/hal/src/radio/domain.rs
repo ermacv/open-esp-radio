@@ -175,6 +175,14 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// Wi-Fi's power-up, its own three things: its power gate opens first,
     /// its low-power clock is selected, and its baseband and MAC are reset,
     /// as the block's owner does when it takes it.
+    ///
+    /// The baseband holds the PHY's registration by now: ours comes before
+    /// Wi-Fi's start, the vendor's after it. A departure by the owner's word
+    /// of 2026-12-23: of the 47 words read, 46 keep the registration's values
+    /// through the pulse and one moves by itself, and restarts receive alike
+    /// with and without a wake of the PHY after it
+    /// (`HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218`, with what it does
+    /// not tell).
     pub(crate) fn power_up_wifi(&mut self) {
         let registers = &mut self.state_mut().registers;
         registers.platform.open_wifi_power();
@@ -183,6 +191,16 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
         // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
         // the baseband and MAC reset pair together.
+        // REDUNDANT: the whole pulse, made with the gates of both closed (of the
+        // baseband's only WIFIBB_80X1's is open, the PHY's). Each is reset again
+        // before its first use: the baseband at its clock's first hold
+        // (`enable_wifi_baseband`), the MAC with its clocks on
+        // (`WifiOn::first_reset`). Through this pulse and the second the
+        // baseband's words keep their values, and 450 of 450 restarts with RF
+        // open received as those with a wake
+        // (HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218). Not known:
+        // whether a pulse under a closed gate does anything, and a start
+        // without this one, which no run made; it stays until a stand run.
         registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
     }
 

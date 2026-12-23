@@ -82,7 +82,10 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     };
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt::new(
+            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
+                oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
+            ),
+            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::new(
                 oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
             ),
         ),
@@ -151,4 +154,9 @@ pub mod words {
     pub const RX_BASE: Offset = offset!(wifi_mac::rx_descriptor_base::OFFSET);
     /// The cold handshake's request and answer.
     pub const COLD_HANDSHAKE: Offset = offset!(wifi_mac::cold_handshake_control::OFFSET);
+    /// The key table's first word; its entries lie one after another.
+    pub const KEY_TABLE: Offset = offset!(wifi_mac::entry_peer_low::OFFSET);
+    /// The key table's words.
+    pub const KEY_TABLE_WORDS: usize =
+        wifi_mac::entry_peer_low::COUNT * wifi_mac::entry_peer_low::STRIDE / 4;
 }

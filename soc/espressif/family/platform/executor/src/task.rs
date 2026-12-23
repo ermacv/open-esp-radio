@@ -48,10 +48,6 @@ use core::{
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 
-/// The executor field of a level waker's crossed-wake fault: no executor's.
-#[cfg(feature = "chip")]
-const LEVEL_TASK: u8 = u8::MAX;
-
 /// The most tasks one executor declares. The timer queue keeps one deadline
 /// per possible task of each executor.
 pub const MAX_TASKS: u8 = 8;
@@ -101,12 +97,9 @@ pub trait Wakes: Sized + 'static {
     /// The proof that the running hart is hart 0, or the running hart.
     fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize>;
     /// A level waker woken on hart `current`, not its task's: the
-    /// crossed-wake fault, as an executor's waker takes it.
+    /// crossed-wake fault. A line's pending byte is its own hart's alone.
     fn refuse_crossed_level_wake(current: usize);
-    /// Admit a wake of a task of `executor` on the running hart: a wake on
-    /// another hart than the executor's records and resets.
-    fn admit_wake(executor: SoftwareInterrupt);
-    /// Pend executor `executor` for a ready task.
+    /// Pend executor `executor` for a ready task, from any hart.
     fn pend_task(executor: SoftwareInterrupt);
 }
 
@@ -517,9 +510,9 @@ fn wake_data<W: Wakes>(data: *const ()) {
 
 fn drop_data(_: *const ()) {}
 
-/// Mark `task` ready and pend its executor, on the executor's hart.
+/// Mark `task` ready and pend its executor, from whatever hart: the mark is an
+/// atomic one, and the pend raises the executor's own software interrupt.
 pub(crate) fn wake<W: Wakes>(task: TaskId) {
-    W::admit_wake(task.executor);
     if let Some(ready) = ready(task.executor as u8) {
         ready.mark(task.index);
         W::pend_task(task.executor);
@@ -755,10 +748,7 @@ impl<B: crate::Binding> Wakes for B {
         }
     }
     fn refuse_crossed_level_wake(current: usize) {
-        crate::executor::refuse_crossed_wake::<B>(LEVEL_TASK, 0, current);
-    }
-    fn admit_wake(executor: SoftwareInterrupt) {
-        crate::executor::admit_wake::<B>(executor);
+        crate::executor::refuse_crossed_level_wake::<B>(current);
     }
     fn pend_task(executor: SoftwareInterrupt) {
         crate::executor::pend_task::<B>(executor);

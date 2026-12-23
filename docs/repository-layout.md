@@ -282,8 +282,6 @@ product package takes either only as a dev-dependency.
 - `soc/espressif/family/contracts/layout` holds, beside the hand-off's contract,
   what separate programs read: the header of the stage-two image, the boot's
   stage word and the address map. These are formats, and leave the contract.
-- Two probes, `esp32s31-boot-smoke` and `esp32s31-peer-overdue`, tell their host
-  by lines of the console. They take the HIL protocol, as the others have.
 - Two packages have a role their folder does not say
   ([the table](../tools/test/layers/README.md#roles)), each until its code is what
   the folder says.

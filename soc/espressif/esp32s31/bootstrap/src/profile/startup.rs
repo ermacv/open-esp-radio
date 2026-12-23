@@ -35,6 +35,7 @@ impl BootProfile for S31 {
     type Monotonic =
         Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
+    type RadioPower = boot::RadioPower;
     type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;
@@ -66,6 +67,7 @@ impl BootProfile for S31 {
             console,
             timer,
             soc,
+            radio_power,
             brownout,
             analog,
             main_watchdog0,
@@ -84,6 +86,7 @@ impl BootProfile for S31 {
             console,
             timer,
             soc,
+            radio_power,
             brownout,
             analog,
             lp_fast: lp_fast_clock,
@@ -107,6 +110,9 @@ impl BootProfile for S31 {
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
         Ok(fast::select(clock, &super::LP_FAST, deadline)?)
+    }
+    fn rest_radio_power(power: &mut Self::RadioPower) {
+        power.rest();
     }
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_> {
         bus.on()

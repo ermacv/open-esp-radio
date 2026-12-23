@@ -26,8 +26,9 @@ and waits for the hardware to clear it, and `hal_mac_rx_enable` and
 ## After the block's reset
 
 `reset` states what a run read after a pulse of the block's reset: the walker's
-enable set over a base of no storage's, and both cursors zero. What it does to the
-key entries and to the Block Ack agreements is recorded beside the ESP32-S31's
+enable set over a base of no storage's, both cursors zero, the descriptors' window
+at the internal SRAM's and the interrupt bank's enable zero, whatever the last two
+held before. What it does to the key entries and to the Block Ack agreements is recorded beside the ESP32-S31's
 facts (`HW_WIFIMAC_RESET_KEYS_INVALID_WORDS_KEPT_20261220`,
 `HW_WIFIMAC_RESET_RX_BLOCK_ACK_CLEARED_20261220`).
 

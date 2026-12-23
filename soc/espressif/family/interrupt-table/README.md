@@ -203,17 +203,13 @@ IrqSignal::<AppExecutor>::new::<
 `FromHandler<Entry>` must run above the receiving executor; `FromTask<X, Entry>`
 must be a lower executor's task on its hart. `FromOwnTask<X, Entry>` is a
 task of the receiving executor itself: it cannot preempt the executor's
-round, so its raise publishes facts and pends the next round, which services them. `FromPeerHart<X, Entry>` is a
-task of executor `X` on another hart than the receiving executor (checked at
-compile time); no level relation holds across harts. A cross-hart wake is a
-raise of the peer executor's signal, never a waker call: the raiser
-publishes facts and pends the receiver through its software line, whose own
-handler alone lowers the line and services them. A raising handler is
+round, so its raise publishes facts and pends the next round, which services them. A task on
+another hart raises no signal: it wakes the receiving task. A raising handler is
 always strictly above its executor: no handler raises on its executor's
 level.
 
 Each executor entry must name its actual software interrupt source, all
-participating contexts but a `FromPeerHart` raiser share a hart, and an
+participating contexts share a hart, and an
 interrupt-mode executor's entry has class `Executor`. A thread-mode executor's
 wake entry represents its tasks at level zero. Nested pairs declare several
 raisers of one signal; the signal's layout and atomic publication are unchanged.
@@ -221,8 +217,7 @@ The composition must keep `raise` calls within those declared contexts;
 `raise` itself does not check the caller. A raise publishes its facts
 (fetch-or, Release) before the executor's pend, whose software-line raise
 fences `w, o`; the receiving handler lowers its line and fences `o, rw`
-before it swaps the facts (`oer-soc-espressif-family-platform-executor`'s software line, which
-states the hardware preconditions of the cross-hart order).
+before it swaps the facts (`oer-soc-espressif-family-platform-executor`'s software line).
 
 Static signal initializers are checked by
 `cargo check`. The generic runtime constructors and driver calls evaluate
