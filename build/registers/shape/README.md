@@ -2,11 +2,12 @@
 
 The shape of a register space bound to no chip: a block reached by MMIO and
 a unit made of one, byte registers by index, their fields and dictionaries,
-and a device's commands; their reading and their render.
+a device's commands, and the structures in RAM whose format the hardware
+defines (`layouts`); their reading and their render.
 
 | Reader | What it takes |
 | --- | --- |
-| `oer-build-registers-model` | `mmio`: every block type of a chip's root, read, checked and rendered, and the rules of a name's review (`review`); the byte registers' render, for a chip's analog blocks; a device's type, read from the directory a chip's facts name, to check the command port's instance |
+| `oer-build-registers-model` | `mmio`: every block type of a chip's root, read, checked and rendered, and the rules of a name's review (`review`); the byte registers' render, for a chip's analog blocks; `layouts`: the memory layouts of the root; a device's type, read from the directory a chip's facts name, to check the command port's instance |
 | the block crate recipe of a part beside the SoC (`ip/<vendor>/<unit>/block/build.rs`) | `device::render_into`: the device's type read from its directory and written into the crate's `OUT_DIR` |
 | a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`) | `unit::render_into`: the unit's registers and divisions read from its directory and written into the crate's `OUT_DIR` |
 | `cargo registers unit` | a unit of either kind checked by itself, its render printed for a review; `space` says the kind |
@@ -70,7 +71,14 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
     then written by its acknowledgement alone. The classes, the constraints and
     the owner of what a form reaches are checked with the chip that has the
     unit, at each instance whose division a part takes;
-- `sources.toml`, what both cite.
+- `layouts/`, the structures in RAM it reads or writes, a file a layout in the
+  format of the register model's
+  ([memory layouts](../model/README.md)); every file there is one, no list
+  names them. They render as the module `layouts` of the unit's registers. A
+  field's `carries` names a range of the unit's own layouts. A layout with a
+  `placement`, and one with an address in it, is refused: a RAM region is a
+  chip's;
+- `sources.toml`, what these cite.
 
 The render gives the registers, a type a division, generic over the place of
 its instance, and `Outputs`, a trait of the instance with a constant an

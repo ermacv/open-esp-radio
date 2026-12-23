@@ -50,10 +50,6 @@ pub(crate) fn sha256(key: &[u8]) -> Hmac<Sha256> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )]
     use super::*;
 
     #[test]

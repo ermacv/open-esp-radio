@@ -32,11 +32,10 @@
 //! - Each transaction's polls (the port idle, its start, its end) run
 //!   under the boot's one named wait, each from its own start.
 //!
-//! SOURCE(esp32s31): stand run
-//! `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c): the
-//! flash controller's reset returns both controllers' words to their
-//! reset values and keeps the MMU; a read through the window after it,
-//! with no set-up, takes a load access fault.
+//! SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: the flash
+//! controller's reset returns both controllers' words to their reset values
+//! and keeps the MMU; a read through the window after it, with no set-up,
+//! takes a load access fault.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -123,13 +122,12 @@ const PAGE: FlashMmuPage = match MMU_PAGE_BYTES {
 /// (`bootloader_flash_cs_timing_config`: `USER.CS_HOLD` and `USER.CS_SETUP`
 /// set, `CTRL2.CS_HOLD_TIME` and `CTRL2.CS_SETUP_TIME` 0), called by
 /// `bootloader_init_flash_configure` (`:218-222`). The application does not
-/// write them again: `components/esp_system/port/cpu_start.c:679` calls it
-/// only under `CONFIG_IDF_TARGET_ESP32`, and the S31 timing tuning
+/// write them again: `components/esp_system/port/cpu_start.c:679` calls it only
+/// under `CONFIG_IDF_TARGET_ESP32`, and the S31 timing tuning
 /// (`components/esp_hw_support/mspi/mspi_timing_tuning/port/esp32s31/mspi_timing_config.c`)
-/// writes no chip-select word. Stand read
-/// `research/709-what-the-bootstrap-takes-over-2026-12-20.md` §PR 6: the
-/// loader leaves `CTRL2` 0x2c00 and `USER` 0x200000c0 on all three boards;
-/// the ROM leaves setup 1 and hold 2, which the take does not keep.
+/// writes no chip-select word. HW_S31_FLASH_WORDS_AT_BOOT_20261220: the loader
+/// leaves `CTRL2` 0x2c00 and `USER` 0x200000c0 on all three boards; the ROM
+/// leaves setup 1 and hold 2, which the take does not keep.
 const SET_UP: SetUp = SetUp {
     access: CACHE_ACCESS,
     chip_select_setup: Index::constant::<0>(),
@@ -141,12 +139,11 @@ const SET_UP: SetUp = SetUp {
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:256-265`
-/// (`FLASH_CLK_SRC_SEL`: 0 XTAL, 1 BBPLL, 2 CPLL); stand read
-/// `research/709-what-the-bootstrap-takes-over-2026-12-20.md` §PR 6 (the
-/// ROM leaves 0 with divider 0 after a DIO/80-MHz header, all three
-/// boards). It depends on no PLL: the ROM leaves it, and the vendor's
-/// loader leaves the CPLL / 4, which the CPU clock's set-up calibrates
-/// again.
+/// (`FLASH_CLK_SRC_SEL`: 0 XTAL, 1 BBPLL, 2 CPLL);
+/// HW_S31_FLASH_WORDS_AT_BOOT_20261220 (the ROM leaves 0 with divider 0
+/// after a DIO/80-MHz header, all three boards). It depends on no PLL: the
+/// ROM leaves it, and the vendor's loader leaves the CPLL / 4, which the
+/// CPU clock's set-up calibrates again.
 const FLASH_START: FlashClock = FlashClock {
     system: ClockGate::Enabled,
     pll: ClockGate::Enabled,

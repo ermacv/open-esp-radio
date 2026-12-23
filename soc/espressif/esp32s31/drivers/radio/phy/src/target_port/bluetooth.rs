@@ -124,7 +124,7 @@ where
         calibration_curve: power.power_curve,
         correction: power.power_adjustment,
         // SOURCE: the vendor's Bluetooth gain base, 0 in the initial data
-        // (oer-notes/research/620-step2-2026-12-07.md).
+        // (BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223).
         base: 0,
     });
     publish_gain::<_, _>(timer, registers, &image, depth);

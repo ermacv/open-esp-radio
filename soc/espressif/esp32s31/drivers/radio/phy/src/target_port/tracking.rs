@@ -446,7 +446,7 @@ fn publish_wifi_gain<R: SharedPhyContext>(
 /// SOURCE: libphy `phy_cal_param_track`. The vendor decides the transmit
 /// branch after the common one, on the reading its channel's restore made,
 /// and commits that reading; ours decides both on the pass's measurement
-/// (the owner's word, 2026-12-14, oer-notes `tasks/682`).
+/// (the owner's word, 2026-12-14).
 ///
 /// # Errors
 ///

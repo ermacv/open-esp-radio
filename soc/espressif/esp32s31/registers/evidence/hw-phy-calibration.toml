@@ -1,0 +1,43 @@
+# SOURCE: stand runs of the PHY's calibrations and of a registration without
+# one of the vendor's operations; raw evidence is outside git.
+schema = 1
+
+[[sources]]
+id = "HW_S31_TX_DC_DENSE_SCAN_20261212"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, esp32s31-rx-ring built from a20198236 (branch measure/653-dense-scan), power-cycled with the image on it, channel 13, 20 MHz, s31-b booted and silent, radio-pair cases scan-points and scan-leak, 2026-12-12. Ten forced passes: at each of three gain rows and for each DCO component every code within 12 of the search's start, measured twice (60 curves). The curve is a parabola to within the noise: floor 1645 to 1646, about 0.18 a code squared, one reading's noise about 2; the least within 4 codes of the start. The leakage left, ten measurements a candidate: 1645.8 to 1646.5 at the vendor's codes, 1646.2 to 1646.7 at the codes of a parabola through three points twelve apart, which are the vendor's or one off. points.json SHA-256 cc457f28fe8f39e0b172ea4c1ef3884eaad8f1f8fadc8b0337ee0b792c943e51, leak-points.json 5b7eaae0bf6efcab89bcb890cb65cf3adfe0738adf72e1a24fe74973a2505801. Not run: other boards, channels and temperatures."
+
+[[sources]]
+id = "HW_S31_TX_DC_UNDER_TRAFFIC_20261212"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0 as in HW_S31_TX_DC_DENSE_SCAN_20261212 at 32745bdae (branch measure/657-loud2), quiet and then with s31-b, about 1 m away, sending 1500-octet Probe Requests back to back on the same channel, 2026-12-12. The TX DC curve's floor 1645.1 in both, its curvature 0.194 and 0.203 a code squared, one reading's noise 1.75 and 1.99; the leakage of the vendor's code and of the parabola's within 0.5 of each other in both. The RX DC search took 379 to 599 estimates a pass under the traffic against 75 to 119. loud/points-complete.json SHA-256 354363c5370cd58527db8388b3c733dd6bb134fe0d0a90ac7cdc233df5cee25e, quiet/points.json c9e28386a8f6c8c48f7a9d3918247d991cca181493aa45ff69baa67e7941dc26. Four of the ten loud passes were recorded whole."
+
+[[sources]]
+id = "HW_S31_CALIBRATION_LEVEL_FIELDS_20261214"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a (esp32s31-rx-ring) and s31-b (esp32s31-case-c-sender) rev v0.0, images built from 98be95259 (branch measure/681-slot), radio-pair, 13 cases passed, 2026-12-14. Read as each calibration level was made, in a registration and in tracking passes: POWER_DETECTOR_TABLE_1 bits 7:0 0x64 and POWER_DETECTOR_CONTROL bits 11:4 0x50 at every entry (14 on s31-a, 2 on s31-b); the Bluetooth TX power control's BBTOP bytes the registration's parameter_f0, 14 on s31-a and 13 on s31-b (its field in the high bytes). hil.log SHA-256 86f791960ac1a2ca5c898c340474879b776decf9815dbdddb597e8321204399d."
+
+[[sources]]
+id = "HW_S31_TX_IQ_WITHOUT_DCO_TESTS_20261222"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a and s31-b rev v0.0, images built from 11c683a63 (branch measure/714-caps-and-mark-17), radio-pair runs 1797941548801789338 (s31-b, SHA-256 11f988948c3ffb9da97daf1fa87fc197a6b65d166644e2c91e8c66ae3e27d716) and 1797941623370274047 (s31-a), 2026-12-22, 24 to 29 degrees: 200 registrations a board within one boot, every second without the four DCO force tests before the TX IQ. The loopback coefficient's lower field moves by +0.09 code on s31-b and by -0.13 on s31-a without them, of standard errors 0.07 and 0.09; the criterion, set before the run, was 0.2. Three of s31-a's registrations without the tests gave an upper field no other gave. Not run: other boards and temperatures."
+
+[[sources]]
+id = "HW_S31_REGISTRATION_WITHOUT_BLUETOOTH_STEP_20261213"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, esp32s31-rx-ring of branch measure/674 at 25bdf18de, power-cycled, 2026-12-13: a build with the Bluetooth TX gain step and one without it, one run each. Both register. Of 157 words and 63 analog registers 8 and 2 differ after the registration, 6 and 1 after a forced pass, each one that a forced pass itself changes in some build of the session. The PBUS and gain memories were not read. 674-session-2026-12-13.tar.gz SHA-256 ebefea12eb97c82e45c08f0c7b3395904e1a2a707d7f48c60b850669e3fdaad8."
+
+[[sources]]
+id = "HW_S31_REGISTRATION_MARKS_20261218"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0, power-cycled before each of eight runs, channel 13, 2026-12-18: three of esp32s31-rx-ring at f1bae7184 (branch measure/694), two of the vendor's firmware with a full calibration, and one each of our image without the Bluetooth TX gain step, without the reads of the SAR result words after the first, and without the first temperature read. 109 words and 63 analog registers read after each. Without the Bluetooth step every word lies in our three runs' spread but RFPLL_CAPACITOR_LOW, 0xe3 as the vendor's two against our 0xe2. Without the SAR reads nothing lies outside it. Without the first temperature read RESULT_WINDOW_0_RX_DCO reads 0x038 against 0x17c in our three and the vendor's two. 694-runs-2026-12-18.tar.xz SHA-256 85b6e3329401db24c1ce8f06513f7ebbe945be307f90746cb1885950bd879aa4."
+
+[[sources]]
+id = "HW_S31_PHY_MARKS_20261223"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0 receiving, s31-b sending, esp32s31-rx-ring of branch measure/717-marks at 4cf2baab0, fifteen runs, a verified power cycle before each, 2026-12-23: the build as it is eight times, and between them one run each of a build without one operation. Words of FE, WIFI_BB, the modem and the analog bus were read after the registration, after a recalibrating pass and after wakes, 1000 frames of 54 Mb/s received at -9 dBm at each. Nothing lies outside the eight runs' values, and every frame was acknowledged as in them, without: WIFI_ENABLE written again at the open's end (registration and wake), or cleared at the close's start; the IQ correction's second enable; the AGC's second enable; the AGC's second register update; or with the wake's last two writes turned. Without the second phy_reg_init four words of the AGC end otherwise after the registration: AGC_PARAMETER_CONTROL, both initial gain indices and AGC_SATURATION_CONTROL bits 18:0 (0x800 for 0xbb8). marks-2026-12-23.tar.xz SHA-256 751e9b47cfccc63ed399bba4d7abc75c474c213b33170fb4ae2266538885cc90. Not run: other boards and temperatures, a weak signal, a frame on the air at the close."
+
+[[sources]]
+id = "HW_S31_TX_DC_SEARCH_STARTS_20261212"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev v0.0 as in HW_S31_TX_DC_DENSE_SCAN_20261212 at f82e27cc3 (branch measure/657-loud2), five registrations, the first after a verified power cycle, 2026-12-12: the vendor's scan starts both components of each of the six TX DC searches at 256 and ends at 257 to 259 and 253 to 255 in Wi-Fi's three rows, 252 to 260 and 247 to 256 in the Bluetooth step's three. So a registration's search starts at most 9 codes from its least. points.json SHA-256 1ebe2e7e200d0864e9bc7451ad7d2cf661687431ae1c5c6a982a7686a9458ac7."

@@ -2,15 +2,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_build_registers_shape::mmio::{
-    self, BlockType, Context, Field, FieldClass, bits, mask, parse_bits,
+use oer_build_registers_shape::{
+    layouts::{LayoutKind, MemoryLayout, check_carries},
+    mmio::{self, BlockType, Context, Field, FieldClass, bits, mask, parse_bits},
 };
 
-use super::{Error, MemoryLayout, RamRegion, refused};
+use super::{Error, PlacedUnit, RamRegion, refused};
 
 pub(super) fn check(
     context: Context<'_>,
     types: &BTreeMap<String, BlockType>,
+    units: &BTreeMap<String, PlacedUnit>,
     layouts: &[MemoryLayout],
     regions: &[RamRegion],
 ) -> Result<(), Error> {
@@ -26,65 +28,12 @@ pub(super) fn check(
                 if field.pointer.is_some() {
                     check_pointer(context, block, key, field, layouts, regions, &mut prefixes)?;
                 }
-                if !field.carries.is_empty() {
-                    check_carries(context, block, key, field, layouts)?;
-                }
             }
         }
         check_pairs(context, block)?;
-    }
-    Ok(())
-}
-
-/// A field that carries layout ranges: a plain, write-only or read-only field, each
-/// range named once and existing, and each range's fields below the field's
-/// width.
-fn check_carries(
-    context: Context<'_>,
-    block: &BlockType,
-    key: &str,
-    field: &Field,
-    layouts: &[MemoryLayout],
-) -> Result<(), Error> {
-    let entity = format!("{}.{key}.{}", block.name(), field.name);
-    let fail = |reason: String| refused(context, &entity, mmio::ErrorKind::Carries(reason));
-    if !matches!(
-        field.class,
-        FieldClass::Plain | FieldClass::WriteOnly | FieldClass::ReadOnly
-    ) || field.pointer.is_some()
-        || field.family.is_some()
-    {
-        return Err(fail(
-            "only a plain, write-only or read-only field, not a pointer or an indexed one, carries a layout"
-                .into(),
-        ));
-    }
-    let (_, width) = parse_bits(&field.bits).map_err(|reason| fail(reason.to_string()))?;
-    let mut seen = BTreeSet::new();
-    for carried in &field.carries {
-        if !seen.insert(carried.as_str()) {
-            return Err(fail(format!("{carried} is carried twice")));
-        }
-        let Some((layout_name, unit_name)) = carried.split_once('.') else {
-            return Err(fail(format!("{carried} is not LAYOUT.RANGE")));
-        };
-        let unit = layouts
-            .iter()
-            .find(|layout| layout.name == layout_name)
-            .and_then(|layout| layout.units.iter().find(|unit| unit.name == unit_name))
-            .ok_or_else(|| fail(format!("{carried} names no layout range")))?;
-        let reach = unit
-            .fields
-            .iter()
-            .map(|carried_field| carried_field.low.saturating_add(carried_field.width))
-            .max()
-            .unwrap_or(0);
-        if reach > bits(width) {
-            return Err(fail(format!(
-                "{carried} reaches bit {}, past the field's {} bits",
-                reach.saturating_sub(1),
-                bits(width)
-            )));
+        // A unit's own fields carry its own layouts: it has checked them.
+        if !units.contains_key(block.name()) {
+            check_carries(block, layouts)?;
         }
     }
     Ok(())
@@ -151,10 +100,8 @@ fn check_pointer<'b>(
             .iter()
             .find(|layout| layout.name == *name)
             .ok_or_else(|| fail(format!("points-to layout {name} is not included")))?;
-        if !matches!(
-            layout.kind,
-            crate::LayoutKind::Words | crate::LayoutKind::Array
-        ) || layout.placement != [pointer.placement.clone()]
+        if !matches!(layout.kind, LayoutKind::Words | LayoutKind::Array)
+            || layout.placement != [pointer.placement.clone()]
         {
             return Err(fail(format!(
                 "layout {name} must be a word or array layout placed in the pointer's region alone"

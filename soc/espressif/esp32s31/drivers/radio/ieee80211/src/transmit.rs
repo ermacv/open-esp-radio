@@ -806,7 +806,7 @@ enum Read {
 /// saw for a frame the MAC refused before the air
 /// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`, tasks/158 runs 12 to 18):
 /// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
-/// the stop cut (`research/699`, P13).
+/// the stop cut (`HW_WIFIMAC_STOP_CUTS_TX_20261118`).
 fn read(tx: &MacTxCompletionObservation) -> Read {
     let detail = U32::<8>::field::<0>(u32::from(tx.detail()));
     match tx.status() {

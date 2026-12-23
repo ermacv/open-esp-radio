@@ -12,14 +12,13 @@ it:
   `#![forbid(unsafe_code)]`. The layer test `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`
   (`tools/test/layers`) checks each library and executable root against the
   boundary below. Sans-IO membership is defined in [architecture](architecture.md).
-- A crate below the boundary starts with
-  `#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]` (a probe
-  that holds no `unsafe` forbids it;
-  `every_crate_below_the_unsafe_boundary_denies_unsafe_code_at_its_root`),
-  permits unsafe
-  code only through documented item- or module-level allowances and retains
-  `unsafe_op_in_unsafe_fn = "deny"` from `[workspace.lints]`. Being below is
-  not blanket permission to add unsafe operations.
+- The workspace's first list denies `unsafe_code`, `unsafe_op_in_unsafe_fn` and
+  `clippy::undocumented_unsafe_blocks` to every package, its tests included, so
+  the root of a crate below the boundary says nothing of them
+  (`no_crate_root_repeats_a_listed_lint`). Such a crate permits unsafe code only
+  by an expectation at the item or the module, with its reason; a probe that
+  holds none may forbid it. Being below is not blanket permission to add unsafe
+  operations.
 - A macro another crate expands emits no `allow(unsafe_code)`: `forbid`
   refuses that attribute even from a foreign macro (E0453), while the lint
   does not fire on the macro's own unsafe code. A crate that expands its own
@@ -98,7 +97,8 @@ why they are sound in a plain comment above them, since Clippy reserves
 CI's `miri` job runs the tests of these packages' libraries under Miri, by tree
 borrows, on every pull request: undefined behaviour that a test reaches fails
 it. `OUTSIDE_MIRI` of the layer tests names the packages it does not run, each
-with why; a new package below the boundary is run at once. Miri knows no
+with why, and `PARTLY_UNDER_MIRI` the one of which it runs the modules that hold
+`unsafe` alone; a new package below the boundary is run at once. Miri knows no
 hardware: a test that writes as the hardware does it through a pointer the
 place's owner gives.
 
@@ -248,7 +248,8 @@ the value now, and the private fields let nobody else write it.
 - `placement::Occupied`: a filled place. Its unique borrow of the place proves
   that the place holds the value, and only its end gives the place back empty.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
-  taken once.
+  claimed once: exclusively, or shared where something beside the program writes
+  the value too, by the one `Sole`.
 - `placement::retained`: a record a reset may leave behind. Its bytes may be any,
   so its type takes every bit pattern; its claim lies in memory every boot
   zeroes, so a reset never leaves it held.
@@ -282,7 +283,9 @@ with it.
   the extent and the alignment first.
 - A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
   macro names the section, the runtime's script places it in the window and
-  asserts it, and the claim gives the value once.
+  asserts it, and the claim gives the value once. A value the hardware writes is
+  shared from the claim on (`SharedPlaced`, an arena's place): an exclusive
+  reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read
   and written by its accessors and lies under no slice.
 

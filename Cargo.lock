@@ -1818,6 +1818,8 @@ dependencies = [
  "bytemuck",
  "oer-build-chip-render",
  "oer-build-registers-model",
+ "oer-build-registers-shape",
+ "oer-os-files",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",

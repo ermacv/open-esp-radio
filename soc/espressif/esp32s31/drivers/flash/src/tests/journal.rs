@@ -3,13 +3,12 @@
 //! `SPI1`, and the controllers' reset as the stand showed it. The words
 //! a test starts from and expects are the stand's.
 //!
-//! SOURCE(esp32s31): stand run
-//! `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c): the
-//! words the vendor's loader leaves, the words after the flash
-//! controller's reset, and the flash MMU kept across it; the record of
-//! tasks/711, Q-E1 (the same board): `CACHE_FCTRL` and the MMU's page
-//! before and after the reset; and tasks/709, PR 6 (three boards): the
-//! timing words at the bootstrap's entry.
+//! SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: the words the
+//! vendor's loader leaves, the words after the flash controller's reset,
+//! and the flash MMU kept across it; the record of tasks/711, Q-E1 (the
+//! same board): `CACHE_FCTRL` and the MMU's page before and after the
+//! reset; and HW_S31_FLASH_WORDS_AT_BOOT_20261220: the timing words at the
+//! bootstrap's entry.
 
 use core::cell::Cell;
 use std::{boxed::Box, vec, vec::Vec};

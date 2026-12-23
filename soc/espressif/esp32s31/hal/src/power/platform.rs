@@ -3,12 +3,12 @@
 //! coexistence's and Wi-Fi power's gates (`MODEM_LPCON.CLK_CONF`).
 //!
 //! At run time the radio's owner is these words' one writer: the build's
-//! only writers of them are this module's, on the radio's level
-//! (`research/449-report-2026-11-28.md`, §2, found by the compiler). So
-//! the split hands them to the radio domain's shared registers. Each clock
-//! is taken by the edges of one dependency of the modem clock accounting
-//! (the modem PLL source, the analog-I2C master, coexistence), which come
-//! once on and once off: so no state of a clock is kept here.
+//! only writers of them are this module's, on the radio's level (the PAC
+//! gives each word to one part). So the split hands them to the radio
+//! domain's shared registers. Each clock is taken by the edges of one
+//! dependency of the modem clock accounting (the modem PLL source, the
+//! analog-I2C master, coexistence), which come once on and once off: so no
+//! state of a clock is kept here.
 //!
 //! What each gate's edge does: a clock's hold opens its gate, and its
 //! release writes a known value. Nothing is read first and kept.

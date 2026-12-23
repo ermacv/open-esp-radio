@@ -47,9 +47,9 @@ impl Thresholds {
     pub const VENDOR: Self = Self {
         // SOURCE: libphy `phy_rfpll_cap_track_new`'s default, 15 sensor units.
         rfpll: TemperatureShift::from_sensor_units(15),
-        // SOURCE: libphy `phy_txpwr_cal_track_new`'s relaxed threshold, selected
-        // by `phy_param[0x1ab]` = 1 of the initial data (oer-notes
-        // `research/671-registration-path-table-2026-12-13.md` §3).
+        // SOURCE: libphy `phy_txpwr_cal_track_new`'s relaxed threshold,
+        // selected by `phy_param[0x1ab]` = 1 of the initial data
+        // (BLOB_LIBPHY_PHY_PARAM_READERS_20261213).
         tx_power: TemperatureShift::from_sensor_units(10),
         // SOURCE: libphy `phy_cal_param_track`'s default, 30 sensor units.
         calibration: TemperatureShift::from_sensor_units(30),

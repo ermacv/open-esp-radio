@@ -14,6 +14,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod build;
 
 use build::{Build, OnFailure, held};

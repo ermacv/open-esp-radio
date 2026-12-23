@@ -593,7 +593,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 
 - **Roles.** The architect, an agent the owner appoints, sets tasks as files
   in the notes repository (`tasks/`), reviews every result against the code
-  and merges. An executor implements, runs the long and stand runs and reports
+  and merges. An executor implements, makes the stand runs and reports
   in the form its task names. A reported check the architect cannot repeat is
   not evidence.
 - **Do what the task asks and check what it names.** No stand run,
@@ -628,26 +628,29 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   `<XDG data>/open-esp-radio/evidence/<task>/` with one SHA-256 line in the
   notes; nothing else is hashed or inventoried. `target/` holds only output
   that can be rebuilt.
-- **Checks on the host:** `cargo fmt --check`, `cargo test -p <pkg>` and
-  `cargo lint -p <pkg>` for the packages
-  changed, and `cargo test -p oer-tools-test-layers`: nothing else. No
-  workspace-wide run, no second configuration (a feature set, a `--cfg`,
-  the chip target) and no long check runs on the host: CI's jobs hold
-  them. One exception: a pull request that changes code only the chip's
-  target compiles (a probe, an image, the entry, code under that `cfg`) adds
-  Clippy for that target of the packages it changed, and its description
-  says so. Mutants run in CI's `mutants` job on a pull request that changes a
-  sans-IO crate, over its diff: a report, never a gate, and nobody runs
-  them locally ([mutation testing](tools/README.md#mutation-testing)).
-  Images, image checks and sizes are built by CI's chip job, once a day
-  on `main` and by hand. Judge a check only by its own exit code, never
-  through a pipe (redirect to a file and print `exit=$?`).
-- **Image builds.** A targeted image build measures one concrete change in
-  one image, with its reason and expected result recorded in the PR before
-  the build. First inspect captured ELF/type evidence. Image builds never
-  replace CI or survey other images/features; other images' results come
-  from the PR's CI. If three consecutive builds do not improve the target
-  metric, stop and report the reason and question.
+- **Checks on the host** are the fast ones, run once, on the revision that goes
+  to review: `cargo fmt --check`, `cargo lint -p <pkg>` and
+  `cargo test -p <pkg>` for the packages changed, and
+  `cargo test -p oer-tools-test-layers`. A change that only the chip's target
+  compiles (a probe, an image, the entry, code under that `cfg`) adds Clippy
+  for that target of the packages changed. What passed on a tree is not run on
+  it again, by anybody: a rebase over other packages repeats the format and the
+  layer tests alone, and a review runs what nobody ran. Everything else is
+  CI's: the workspace, another configuration (a feature set, a `--cfg`), Miri,
+  the comparison with the vendor, images, their checks and sizes, and the
+  mutants of a sans-IO diff, a report and never a gate
+  ([mutation testing](tools/README.md#mutation-testing)). Judge a check only by
+  its own exit code, never through a pipe (redirect to a file and print
+  `exit=$?`).
+- **Breaks by hand** show that a check or a test a change adds catches what it
+  is for: three a pull request at most, five minutes in all, each over the one
+  test that is to fail.
+- **Image builds.** An image is built on the host only where nothing else
+  answers the question: a stand run flashes it, or a task asks for one figure of
+  it. The question and the expected result are written before the build. All
+  images are built by CI alone, once a day on `main` and by hand. If three
+  consecutive builds do not improve the target metric, stop and report the
+  reason and question.
 - **Sizes.** CI reports memory growth (code, `.rodata`, SRAM and PSRAM
   sections, a type, future or frame, an allocated task or interrupt stack);
   growth is not a stop. A stack, a task's or an interrupt's, is sized from
@@ -670,13 +673,13 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   never block the conversation.
 - **Pull requests.** Conventional Commit subjects (`fix(esp32s31): …`). Open
   the PR as a draft at the start, mark it ready when done (`gh pr ready`). The
-  owner or the architect merges, after reviewing the exact revision and
-  repeating its fast host checks; an executor never merges. CI runs the host
+  owner or the architect merges, after reviewing the exact revision; an
+  executor never merges. CI runs the host
   checks on every pull request and on every push to `main`, the mutants of
   a pull request's sans-IO diff, and everything once a day on `main` and by
-  hand; nobody waits for it, a merge included: a PR is ready when its host checks
-  pass. A red CI is fixed by whoever broke it and holds no merge and no
-  next task. Rebase only on a conflict or
+  hand. Nobody waits for it or watches it, a merge included: a PR is ready when
+  its host checks pass. A red run that somebody sees is mended first by whoever
+  broke it, and holds no merge and no next task. Rebase only on a conflict or
   when main changed the same files. Cite commit hashes as `git` prints them.
   Pass lists of paths as arrays, not one string.
 - **GitHub.** Act only in the owner's repositories; upstream projects are

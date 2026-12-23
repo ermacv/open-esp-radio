@@ -81,8 +81,8 @@ fn models(_case: Cold) -> Devices {
     )
 }
 
-/// The registration's byte of the control: `parameter_f0` as the stand
-/// read it on s31-a (oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+/// The registration's byte of the control: `parameter_f0` as the stand read it
+/// on s31-a (HW_S31_CALIBRATION_LEVEL_FIELDS_20261214).
 const REGISTRATION: u8 = 14;
 
 /// Ours: the TX power's level set up and taken down around the body's
@@ -135,9 +135,9 @@ fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
 ///    whole, the high bytes' field (`BLUETOOTH_TX_POWER_HIGH_0`) into the
 ///    byte as the vendor writes it.
 ///
-/// SOURCE: the owner's word, 2026-12-14 (oer-notes `tasks/681`); the stand
-/// run of the same day: on both boards the four registers held
-/// `parameter_f0` whenever the level was made.
+/// SOURCE: the owner's word, 2026-12-14;
+/// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
+/// registers held `parameter_f0` whenever the level was made.
 fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
     let first_write = vendor

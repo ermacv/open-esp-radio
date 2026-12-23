@@ -1,24 +1,24 @@
 //! ISA-only function decoder and relocation interpretation; no I/O authority.
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     clippy::unwrap_used,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![cfg_attr(
     not(test),
     expect(
         clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
+        reason = "the sites are the host line's debt"
     )
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
 use oer_analysis_riscv_decode::{

@@ -1,6 +1,5 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! What the flash controller's reset clears (tasks/711, Q-C3). The host
 //! asks over HIL for the flash controllers' words, the flash MMU's

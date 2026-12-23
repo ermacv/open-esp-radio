@@ -1,6 +1,5 @@
 #![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! Architectural RISC-V instructions and constants: CSR access, local interrupt
 //! admission, waits, barriers, and the definitions firmware and analysis share.

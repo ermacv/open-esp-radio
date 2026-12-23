@@ -15,6 +15,7 @@ use oer_os_files::FileSystem;
 pub mod bits;
 pub mod byte_registers;
 pub mod device;
+pub mod layouts;
 pub mod mmio;
 pub mod names;
 pub mod review;

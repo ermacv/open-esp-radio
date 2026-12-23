@@ -82,6 +82,10 @@ jobs:
               fi
             done <<<"$members")
             echo "cfg($cfg):" $packages
+            # The same code under all its lists of lints, which no other pass
+            # reads.
+            RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="$PWD/target/cfg/$cfg" \
+              cargo lint --locked $packages
             # UI tests run nested Cargo from the package directory. Keep its
             # target directory identical to the outer workspace invocation.
             RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="$PWD/target/cfg/$cfg" \
@@ -123,7 +127,8 @@ jobs:
 
   # The tests of the packages that hold `unsafe` under Miri, by tree borrows:
   # `BELOW_THE_BOUNDARY` less `OUTSIDE_MIRI` of the layer tests, so a new home
-  # is taken the day it appears.
+  # is taken the day it appears; one of `PARTLY_UNDER_MIRI` by the modules that
+  # hold it.
   miri:
     if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
     runs-on: ubuntu-latest
@@ -151,6 +156,14 @@ jobs:
           printf '%s\n' "${homes[@]}"
           RUSTFLAGS="--cap-lints warn" cargo "+$MIRI_TOOLCHAIN" miri test --locked --no-fail-fast \
             --lib "${homes[@]/#/-p}"
+          # A home run in part: its modules that hold `unsafe`.
+          sed -n 's/^.*miri-part: //p' "$RUNNER_TEMP/homes.txt" > "$RUNNER_TEMP/parts.txt"
+          while read -r home modules; do
+            echo "$home: $modules"
+            # shellcheck disable=SC2086 # each module is a filter of its own
+            RUSTFLAGS="--cap-lints warn" cargo "+$MIRI_TOOLCHAIN" miri test --locked --no-fail-fast \
+              --lib -p "$home" -- $modules < /dev/null
+          done < "$RUNNER_TEMP/parts.txt"
 
   chip:
     # Once a day and by hand: not on a pull request, nor on a push.
@@ -265,6 +278,12 @@ jobs:
                 chip -p "$package" "${choice[@]}" $(entry "$package")
             done
           done < <(instrumented)
+          # The libraries' code under an instrumentation cfg, which an
+          # image's own run above does not read (`--no-deps`).
+          for cfg in oer_trace oer_debug_control oer_cpu_load oer_profile; do
+            RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="target/instrumented/$cfg" \
+              chip --features oer/esp32s31 $(libraries)
+          done
           # Every diagnostic, then the report: the futures above the
           # threshold.
           jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]

@@ -11,7 +11,6 @@
 )]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(
     clippy::arithmetic_side_effects,
     reason = "the pump, the entry and the images"

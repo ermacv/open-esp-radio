@@ -199,13 +199,12 @@ fn symbols(case: Case, octets: u32) -> Option<u32> {
 
 /// How ours differs from the vendor's table, computed from the vendor's
 /// answer: **the PPDU lasts up to the PHY's limit**, 5.484 ms, where each of
-/// the vendor's thirty lasts 3.4 to 3.6 ms. The time left after the
-/// vendor's last symbol is filled with whole symbols, and they and what the
-/// vendor's last symbol had free with octets, up to the 65 535 the queue's
-/// length holds. Why the vendor stops there is not known: a choice of its
-/// own, or a limit of the MAC. SOURCE: aPPDUMaxTime of IEEE Std
-/// 802.11ax-2021, Table 27-54; the owner's
-/// word, 2026-12-22 (oer-notes `tasks/712`).
+/// the vendor's thirty lasts 3.4 to 3.6 ms. The time left after the vendor's
+/// last symbol is filled with whole symbols, and they and what the vendor's
+/// last symbol had free with octets, up to the 65 535 the queue's length
+/// holds. Why the vendor stops there is not known: a choice of its own, or a
+/// limit of the MAC. SOURCE: aPPDUMaxTime of IEEE Std 802.11ax-2021, Table
+/// 27-54; the owner's word, 2026-12-22.
 ///
 /// An answer whose PPDU does not last that long is not the table read as
 /// this pair reads it: ours is expected to be the vendor's and the pair

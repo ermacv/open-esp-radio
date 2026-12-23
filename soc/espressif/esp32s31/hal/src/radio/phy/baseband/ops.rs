@@ -24,10 +24,9 @@ use crate::radio::phy::i2c::PhyAdcRate;
 /// calibration's level writes after it.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`),
-/// BLOB_BX16_ROM_PWDET_IMAGE_20261027; Blobray over the pins
-/// `esp32s31/rom` and `esp32s31/libphy`: the field's only writers are
-/// `phy_pwdet_reg_init` and `phy_txdc_cal_pwdet_init`
-/// (oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+/// BLOB_BX16_ROM_PWDET_IMAGE_20261027;
+/// BLOB_LIBPHY_CALIBRATION_LEVEL_FIELDS_20261214: the field's only writers
+/// are `phy_pwdet_reg_init` and `phy_txdc_cal_pwdet_init`.
 pub const POWER_DETECTOR_REGISTRATION_TABLE: u8 = 0x64;
 
 /// The power detector's calibration field (`POWER_DETECTOR_CONTROL` bits
@@ -571,17 +570,14 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
     // REDUNDANT: the reads of the three result words after the first. Rev0
     // ROM `phy_read_sar_dout` (+0x10, a loop over FE +0x81c..+0x82c) reads
     // all four and stores their eight samples; its caller
-    // `phy_get_tone_sar_dout_` (+0x32) consumes only the first word's
-    // upper sample (Blobray `function-records`; evidence
-    // `opaque-phy.toml`; oer-notes/research/671-access-blocks-2026-12-13.md,
-    // family 1). A build without them (tasks/694, s31-a, 2026-12-18, one
-    // cold run against three of the build with them; oer-notes
-    // research/694-session-2026-12-18.md) registered done, and its 109
-    // words and 63 analog registers at channel 13 lay within the three
-    // runs' spread. Not known: whether reading a result word clears or
-    // shifts anything (no read-clear or retention semantics is recorded),
-    // other boards and temperatures, and how a pass after the registration
-    // reads; so the reads stay.
+    // `phy_get_tone_sar_dout_` (+0x32) consumes only the first word's upper
+    // sample (Blobray `function-records`; ROM_REV0_PHY_SAR_LANE_CONSUMERS).
+    // A build without them (HW_S31_REGISTRATION_MARKS_20261218) registered
+    // done, and its 109 words and 63 analog registers at channel 13 lay
+    // within the three runs' spread. Not known: whether reading a result
+    // word clears or shifts anything (no read-clear or retention semantics
+    // is recorded), other boards and temperatures, and how a pass after the
+    // registration reads; so the reads stay.
     let _ = bb.fe.read_power_detector_sar_result_1();
     let _ = bb.fe.read_power_detector_sar_result_2();
     let _ = bb.fe.read_power_detector_sar_result_3();
@@ -879,12 +875,11 @@ pub fn begin_tx_iq_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: libphy `phy_rfcal_txiq`'s prefix (Blobray `register-accesses
     // --function phy_rfcal_txiq`: a store of bit 13 one, then one of bit 14
     // zero, each after its own load), S31_ESP_PACS_SVD.
-    // REDUNDANT: the store of the low bit, which already holds one: the
-    // front end's initialization set it (`phy_fe_reg_init`) and nothing
-    // between clears it (oer-notes/research/671-five-blocks-read-2026-12-13.md,
-    // E; the vendor run reads 0x0000e000 before and after it). Not known:
-    // whether the word's write acts beyond its value; no observable of it
-    // was read, so the store stays.
+    // REDUNDANT: the store of the low bit, which already holds one: the front
+    // end's initialization set it (`phy_fe_reg_init`) and nothing between
+    // clears it (the vendor run reads 0x0000e000 before and after it). Not
+    // known: whether the word's write acts beyond its value; no observable of
+    // it was read, so the store stays.
     bb.fe.modify_iq_correction_aux(|w| {
         w.set_tx_iq_correction_mode_low();
     });
@@ -914,10 +909,9 @@ pub fn configure_rx_iq_calibration_mode<P: PhyPlacement>(bb: &mut BasebandRegist
     });
     // REDUNDANT: the second store, the word's value written again: the RX
     // IQ root's entry (`phy_rxiq_cal_init`) left the low bit one and the
-    // high bit zero, so both stores write 0xa0000000 over 0xa0000000
-    // (oer-notes/research/671-eight-write-blocks-2026-12-13.md, block 8).
-    // Not known: whether the word's write acts beyond its value; no
-    // observable of it was read, so the store stays.
+    // high bit zero, so both stores write 0xa0000000 over 0xa0000000. Not
+    // known: whether the word's write acts beyond its value; no observable
+    // of it was read, so the store stays.
     bb.fe.modify_iq_correction_control(|w| {
         w.clear_rx_iq_correction_mode_high();
     });

@@ -1,6 +1,5 @@
 #![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,

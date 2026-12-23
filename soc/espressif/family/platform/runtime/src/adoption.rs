@@ -34,58 +34,6 @@ pub trait Binding {
     ) -> Result<Self::Controller, oer_soc_espressif_family_contracts_platform::ForeignHart>;
 }
 
-/// Initialized hardware held before mapping/context adoption. Images can
-/// report their startup diagnostics now, with the console already installed.
-/// The owners remain private and this phase cannot publish a ready runtime.
-#[must_use = "prepared owners still require mapping/context adoption"]
-pub struct Prepared<B: Binding> {
-    parts: <B::Driver as Port>::Output,
-}
-
-/// Run the shared driver, retaining its exact owners until adoption. This
-/// phase lets image-owned reporting surround initialization without copying
-/// the driver's sequence or issuing a ready `Runtime` early.
-pub fn prepare<B: Binding>(
-    owners: driver::Owners<B::Driver>,
-) -> Result<Prepared<B>, driver::InitError> {
-    driver::initialize(owners, B::arm_watchdogs).map(|parts| Prepared { parts })
-}
-
-impl<B: Binding> Prepared<B> {
-    /// Complete stage-two adoption after any image startup diagnostics.
-    #[cfg(target_arch = "riscv32")]
-    pub fn adopt<
-        Board: crate::AdoptsBootstrapMapping,
-        H,
-        T: oer_soc_espressif_family_interrupt_table::Table,
-    >(
-        self,
-        handoff: crate::Handoff<B::Platform>,
-        table: T,
-        board: Board,
-        before_adoption: impl FnOnce(B::Hardware) -> H,
-    ) -> Result<Runtime<H, B::Controller, T, Board::Mapping>, BootError> {
-        self.finish(before_adoption, |interrupts| {
-            handoff.adopt(table, interrupts, B::controller, board)
-        })
-    }
-
-    fn finish<H, T: oer_soc_espressif_family_interrupt_table::Table, M>(
-        self,
-        before_adoption: impl FnOnce(B::Hardware) -> H,
-        adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,
-    ) -> Result<Runtime<H, B::Controller, T, M>, BootError> {
-        let (hardware, grant) = B::split(self.parts);
-        let hardware = before_adoption(hardware);
-        let (mapping, interrupts) = adopt(grant)?;
-        Ok(Runtime {
-            hardware,
-            mapping,
-            interrupts,
-        })
-    }
-}
-
 /// A fully adopted runtime. Only the runner constructs one, after driver
 /// initialization and mapping/context adoption have both succeeded.
 #[must_use = "the runtime retains the adopted mapping and platform owners"]
@@ -133,6 +81,10 @@ impl Error {
 
 /// Adopt hardware, then report the previous boot's fault, accept the existing PSRAM
 /// mapping and install the image's interrupt context. Interrupts stay disabled.
+///
+/// `before_adoption` takes the hardware once the console and the watchdogs run
+/// and before the mapping is adopted: there an image reports how it started, and
+/// answers what of the hardware it keeps.
 #[cfg(target_arch = "riscv32")]
 pub fn run<
     B: Binding,
@@ -158,10 +110,15 @@ fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table, M
     before_adoption: impl FnOnce(B::Hardware) -> H,
     adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,
 ) -> Result<Runtime<H, B::Controller, T, M>, Error> {
-    prepare::<B>(owners)
-        .map_err(Error::Initialization)?
-        .finish(before_adoption, adopt)
-        .map_err(Error::Context)
+    let parts = driver::initialize(owners, B::arm_watchdogs).map_err(Error::Initialization)?;
+    let (hardware, grant) = B::split(parts);
+    let hardware = before_adoption(hardware);
+    let (mapping, interrupts) = adopt(grant).map_err(Error::Context)?;
+    Ok(Runtime {
+        hardware,
+        mapping,
+        interrupts,
+    })
 }
 
 #[cfg(test)]

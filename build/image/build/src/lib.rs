@@ -17,15 +17,12 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
 

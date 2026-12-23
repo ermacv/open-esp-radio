@@ -4,24 +4,24 @@
 //! fact cites.
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::match_wildcard_for_single_variants,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
 
@@ -38,19 +38,12 @@ pub mod chip_model;
 pub mod chip_policy;
 pub mod chip_render;
 mod descriptions;
-mod layouts;
 mod register_evidence;
-mod review_defaults;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic;
 
 pub use descriptions::descriptions;
-pub use layouts::{
-    LayoutAccess, LayoutArray, LayoutField, LayoutKind, LayoutPhase, LayoutUnit, LayoutWriter,
-    MemoryLayout, PointerEncoding,
-};
 pub use register_evidence::{RegisterEvidenceCatalog, RegisterEvidenceRange, RegisterEvidenceSet};
-pub use review_defaults::ReviewMetadata;
 
 /// One chip's register model as the repository holds it:
 /// `soc/<vendor>/<soc>/registers/` with its root `chip.toml`, the block types and
@@ -320,39 +313,9 @@ impl Error {
             span,
         }
     }
-
-    /// Returns source-neutral manifest diagnostic data for a presentation layer.
-    pub fn manifest_diagnostic(&self) -> Option<(&'static str, &Path, &str, Option<Range<usize>>)> {
-        match self {
-            Self::Manifest {
-                kind,
-                path,
-                reason,
-                span,
-            } => Some((*kind, path, reason, span.clone())),
-            _ => None,
-        }
-    }
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
-
-fn mark_description(
-    description: &mut Option<String>,
-    naming: Option<&oer_build_registers_evidence::NameOrigin>,
-) {
-    use oer_build_registers_evidence::NameOrigin;
-
-    let marker = match naming {
-        Some(NameOrigin::Opaque) => "Opaque: meaning not established.",
-        Some(NameOrigin::Descriptive) => "Project-assigned name.",
-        Some(NameOrigin::Vendor) | None => return,
-    };
-    *description = Some(match description.take() {
-        Some(text) if !text.trim().is_empty() => format!("{marker} {text}"),
-        _ => marker.to_owned(),
-    });
-}
 
 pub(crate) fn validate_relative_fragment(value: &str) -> Result<()> {
     let path = PathBuf::from(value);

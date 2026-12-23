@@ -142,8 +142,8 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    reads `IMM_HP_CK_POWER_0` and writes it with the baseband I2C tie
 ///    (bit 28) zero; ours writes nothing there, the tie being a write
 ///    trigger. SOURCE: HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212; the
-///    owner's word, 2026-12-13 (oer-notes `tasks/671`, block 1). Every
-///    access to the word before the vendor's first hold is dropped.
+///    owner's word, 2026-12-13. Every access to the word before the
+///    vendor's first hold is dropped.
 /// 2. **The tie's set writes its trigger without a read.** After its delay
 ///    the vendor reads the word before it writes the tie set; ours writes
 ///    the trigger alone. SOURCE: as 1. The reads of the word after the hold
@@ -152,15 +152,13 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    temperature sensor's.** The vendor reads `ANA_PERI_PWR_CTRL` and,
 ///    where it finds them off, powers the SAR's I2C and pulses its reset;
 ///    ours neither reads nor writes the word: the sensor's owner powers it
-///    before a registration (the owner's word, 2026-12-14, oer-notes
-///    `tasks/681`). Every access to the word is dropped.
+///    before a registration (the owner's word, 2026-12-14). Every access to
+///    the word is dropped.
 /// 4. **The SDM poll counts its samples.** The vendor reads the MAC's
 ///    microsecond counter for the poll's deadline (`phy_wait_i2c_sdm_stable`,
-///    9 999 µs); ours bounds the poll by its count of samples
-///    (`SDM_SAMPLES`, at least that time in holds): the MAC's clock is not
-///    the PHY's to read. The owner's word, 2026-12-14 (oer-notes
-///    `tasks/681`, "The SDM poll's bound: the departure accepted"). Every
-///    read of the counter is dropped.
+///    9 999 µs); ours bounds the poll by its count of samples (`SDM_SAMPLES`,
+///    at least that time in holds): the MAC's clock is not the PHY's to read.
+///    The owner's word, 2026-12-14. Every read of the counter is dropped.
 fn expected(_case: OpenI2c, vendor: &[Step]) -> Vec<Step> {
     let tie = words::BB_I2C_TIE.offset;
     let sar = words::SAR_POWER_WORD.offset;

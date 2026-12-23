@@ -17,9 +17,8 @@ pub(crate) const BB_SECOND: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::S
 // The PHY's PBUS path values: each is a byte of the vendor's `phy_param`,
 // initial and never stored over.
 //
-// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of `phy_param` at
-// the offset each line names, the same in the 22 vendor calibration blobs of
-// tasks/601 (oer-notes/research/620-step2-2026-12-07.md, section 1).
+// SOURCE: BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223, at the offset each line
+// names.
 
 /// The receive path's value. SOURCE: `phy_param[2]`, read by
 /// `phy_rx_table_init` and `phy_wr_rx_gain_mem_new`.

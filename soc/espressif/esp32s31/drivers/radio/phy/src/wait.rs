@@ -140,10 +140,9 @@ pub trait WaitTally {
 pub enum Span {
     /// The TX DC search through the power detector,
     /// `crate::tx::dc_power_detector::tx_dc_pwdet_search`, in the place of
-    /// the vendor's `phy_txdc_cal_pwdet_new`. SOURCE: tasks/657 and the
-    /// stand record of tasks/653 (oer-notes
-    /// `research/653-dense-scan-2026-12-12.md`): the leakage left by the
-    /// vendor's code and by a parabola's is the same within the noise.
+    /// the vendor's `phy_txdc_cal_pwdet_new`. SOURCE:
+    /// HW_S31_TX_DC_DENSE_SCAN_20261212: the leakage left by the vendor's
+    /// code and by a parabola's is the same within the noise.
     TxDcPowerDetector,
 }
 
@@ -164,9 +163,9 @@ pub enum Departure {
     /// SOURCE: the stand record HW_S31_RX_DCO_CONTROL_ZERO_20261203 (the
     /// field is 0 at every point a stand run read it, a calibration's own
     /// included); the owner's word: `CLAUDE.md`, "Set up, take down" (a
-    /// stop keeps nothing a set-up read in order to write it back), and
-    /// oer-notes `tasks/648` ("no as found"); the comparison that shows the
-    /// read: `cargo vendor-run track-calibration-forced`.
+    /// stop keeps nothing a set-up read in order to write it back); the
+    /// comparison that shows the read: `cargo vendor-run
+    /// track-calibration-forced`.
     RxDcoControlSavedByRxGainTable,
     /// The same read, made by the vendor's
     /// `phy_pbus_rx_dco_cal_1step_new` before each of its searches.
@@ -176,8 +175,7 @@ pub enum Departure {
     /// The same read, made by the vendor's `phy_xtal_duty_cal` at its
     /// entry, to write the field's bits back at its end; ours writes the
     /// known value (`oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco`'s
-    /// `CONTROL_LEFT`). The PHY line's reading: oer-notes
-    /// `research/671-access-blocks-2026-12-13.md`, family 6.
+    /// `CONTROL_LEFT`).
     ///
     /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
     RxDcoControlSavedByCrystalDuty,

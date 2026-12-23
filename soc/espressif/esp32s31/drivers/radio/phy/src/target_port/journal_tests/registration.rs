@@ -311,8 +311,8 @@ fn a_busy_second_master_ends_the_prelude_naming_it() {
 /// microseconds after its start: the vendor's wait after the software
 /// frequency control.
 ///
-/// SOURCE: pinned libphy `register_chipv7_phy`: `ets_delay_us(2)` after the
-/// frequency control (oer-notes/research/671-registration-path-table-2026-12-13.md).
+/// SOURCE: BLOB_LIBPHY_REGISTER_CHIPV7_PHY: `ets_delay_us(2)` after the
+/// frequency control.
 #[test]
 fn the_prelude_ends_two_microseconds_after_its_start() {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));

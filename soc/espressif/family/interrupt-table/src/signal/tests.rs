@@ -18,7 +18,7 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
     let (counting, waker) = counting(None);
     let mut cx = Context::from_waker(&waker);
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.debug_hold(0b10, true);
+    signal.debug_hold(0b10);
     signal.raise(0b10);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 0);
@@ -29,7 +29,7 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
     assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b01)));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
-    signal.debug_hold(0b10, false);
+    signal.debug_release(0b10);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 2);
     assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(0b10)));
@@ -40,9 +40,9 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
 #[test]
 fn a_control_from_another_context_never_consumes_task_facts() {
     let signal = host::foreign_signal();
-    signal.debug_hold(1, true);
+    signal.debug_hold(1);
     signal.raise(1);
-    signal.debug_hold(1, false);
+    signal.debug_release(1);
     assert_eq!(signal.take(), Err(ForeignContext));
     assert!(
         !signal.raise(1),

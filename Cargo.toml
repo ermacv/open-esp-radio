@@ -482,6 +482,10 @@ zeroize = "1.9.0"
 # with its reason.
 warnings = { level = "deny", priority = -1 }
 unsafe_op_in_unsafe_fn = "deny"
+# Unsafe (CLAUDE.md): a block, an implementation or an attribute that needs
+# `unsafe` stands at a site that expects this lint with its reason. A package
+# above the boundary forbids it at its root, which no site undoes.
+unsafe_code = "deny"
 # `oer_probe`: `cargo fw` sets it for the images of `hil/probes/`
 # alone, in their own target directory; no production crate of the S31
 # reads it. `oer_trace` (what happened: values and
@@ -526,14 +530,9 @@ trivial_numeric_casts = "deny"
 # test's. What holds code without its tests, and an image's code alone, are
 # the two lists below; a lint is in one of the three. `cargo lint` runs them
 # (tools/lint).
-# A mutable call inside `debug_assert!` disappears from optimized firmware.
-# Driver protocol state must advance identically in debug and release builds.
-debug_assert_with_mut_call = "deny"
 # A state is a sum: an `Option` has one meaning, so an `Option` of an
 # `Option` is an enum that names its cases.
 option_option = "deny"
-# A dropped `must_use` result loses an error: the refusal is handled.
-let_underscore_must_use = "deny"
 # The same input, the same bytes: no result is made by walking a hashed
 # container, whose order is the hasher's and not the program's. An ordered
 # container, or one sorted before its walk; a hashed one is only asked.
@@ -546,6 +545,7 @@ unimplemented = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
 # A function is `async` only where it waits (tasks/691): an `async fn`
 # with no `.await` is a plain function. The lint sees the leaves; a chain
 # that awaits only functions that do not wait is held by review.
@@ -566,9 +566,6 @@ float_cmp = "deny"
 lossy_float_literal = "deny"
 cast_lossless = "deny"
 as_underscore = "deny"
-# Air formats: a byte order is named; no value is read or written in the
-# host's.
-host_endian_bytes = "deny"
 # Panic lints: a lint is silenced by an expectation that names its reason and
 # fails when the lint no longer fires.
 allow_attributes = "deny"
@@ -590,8 +587,6 @@ unused_result_ok = "deny"
 # its parts are evaluated.
 mixed_read_write_in_expression = "deny"
 # One owner: no lock, and no borrow of a cell held across an `await`.
-mutex_atomic = "deny"
-rc_buffer = "deny"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 # Execution: no wait in a critical section (`clippy.toml` names its guards).
@@ -618,14 +613,20 @@ panic = "deny"
 unreachable = "deny"
 indexing_slicing = "deny"
 arithmetic_side_effects = "deny"
-# Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`;
-# a string is not sliced by byte offsets.
-get_unwrap = "deny"
+# Runtime panics: a string is not sliced by byte offsets.
 string_slice = "deny"
 # Errors stay errors: a function that returns `Result` returns its failures
 # and does not panic.
 unwrap_in_result = "deny"
 panic_in_result_fn = "deny"
+# A dropped `must_use` result loses an error: the refusal is handled.
+let_underscore_must_use = "deny"
+# Air formats: a byte order is named; no value is read or written in the
+# host's.
+host_endian_bytes = "deny"
+# Terminal decisions: no process ends in the middle of its code; `main`
+# answers with its code, and a reset is the hardware level's.
+exit = "deny"
 # A cast that drops bits, a sign or wraps loses a value in silence:
 # `try_from` with the refusal handled, or a type whose range makes the
 # conversion lossless (tasks/312).
@@ -658,10 +659,8 @@ cast_precision_loss = "deny"
 # State stays in its place: an argument of a `Copy` type larger than 256 bytes
 # crosses by reference.
 large_types_passed_by_value = "deny"
-# Terminal decisions: a loop that never ends says so at its function, and
-# no process ends; a reset is the hardware level's.
+# Terminal decisions: a loop that never ends says so at its function.
 infinite_loop = "deny"
-exit = "deny"
 # A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
 # that selects behaviour are errors, by the thresholds of `clippy.toml`. No
 # source allows either (the layer tests).

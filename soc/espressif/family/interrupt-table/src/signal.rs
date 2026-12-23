@@ -221,11 +221,17 @@ impl<E: SignalExecutor> IrqSignal<E> {
         self.core.take(&context::<E>()?.0).ok_or(ForeignContext)
     }
 
-    /// Retain facts in the existing atomic instrumentation mask. Releasing
-    /// touches no task-owned state; the image arranges another owning poll.
+    /// Retain facts in the existing atomic instrumentation mask.
     #[cfg(oer_debug_control)]
-    pub fn debug_hold(&'static self, facts: u32, hold: bool) {
-        self.core.debug_hold(facts, hold);
+    pub fn debug_hold(&'static self, facts: u32) {
+        self.core.debug_hold(facts);
+    }
+
+    /// Let go the facts [`Self::debug_hold`] retains. It touches no
+    /// task-owned state; the image arranges another owning poll.
+    #[cfg(oer_debug_control)]
+    pub fn debug_release(&'static self, facts: u32) {
+        self.core.debug_release(facts);
     }
 
     /// Register the polling task, then take facts; pending while none

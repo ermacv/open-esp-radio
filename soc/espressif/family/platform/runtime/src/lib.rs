@@ -14,7 +14,6 @@
         reason = "the host builds the chip-independent parts for their tests"
     )
 )]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(
     clippy::arithmetic_side_effects,
     reason = "the CPU exception path as one module"

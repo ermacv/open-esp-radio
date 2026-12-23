@@ -1,5 +1,4 @@
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! Electrical and memory configuration for ESP32-S31-Function-CoreBoard-1.
 //!

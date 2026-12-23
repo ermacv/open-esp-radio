@@ -12,7 +12,7 @@
     not(test),
     expect(
         clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
+        reason = "the sites are the host line's debt"
     )
 )]
 #![forbid(unsafe_code)]

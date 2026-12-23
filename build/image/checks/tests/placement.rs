@@ -5,6 +5,7 @@
 //! by their `/proc/<pid>/fd` paths), and lld writes only its output, into a
 //! build directory of this process under `CARGO_TARGET_TMPDIR`.
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod build;
 
 use build::{Build, OnFailure, held};

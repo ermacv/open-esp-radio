@@ -90,6 +90,35 @@ sources = ["PULSE_MANUAL"]
 
 const SOURCES: &str = "[[sources]]\nid = \"PULSE_MANUAL\"\ndescription = \"Its manual.\"\n";
 
+/// The unit's one structure in RAM.
+const LAYOUT: &str = r#"
+schema = 1
+
+[layout]
+name = "PULSE_RECORD"
+description = "What the counter leaves of a pulse."
+size = 4
+align = 4
+
+[layout.review]
+sources = ["PULSE_MANUAL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[layout.words]]
+name = "CONTROL"
+offset = 0x0
+access = "shared"
+
+[[layout.words.fields]]
+name = "ENDED"
+bits = "0"
+writer = "hardware"
+description = "The pulse has ended."
+"#;
+
 /// Two instances of the unit, every output and clock of each bound.
 const INSTANCES: &str = r#"
 [[instances]]
@@ -193,6 +222,7 @@ fn rendered_with([block, unit, instances, partitions]: &[String; 4]) -> Result<S
     let type_path = facts("type.toml");
     let unit_path = facts("unit.toml");
     let sources_path = facts("sources.toml");
+    let layout_path = facts("layouts/record.toml");
     // The gates of its clocks carry named values.
     let gate = |name: &str| format!("name = \"{name}\"\nbits = \"0\"\nclass = \"plain\"\n");
     let named = |name: &str| {
@@ -217,6 +247,7 @@ fn rendered_with([block, unit, instances, partitions]: &[String; 4]) -> Result<S
         (&type_path, "", block),
         (&unit_path, "", unit),
         (&sources_path, "", SOURCES),
+        (&layout_path, "", LAYOUT),
     ])
 }
 
@@ -225,6 +256,25 @@ fn refusal(edits: &[(&str, &str)]) -> String {
         Ok(_) => panic!("the chip renders with {edits:?}"),
         Err(error) => error,
     }
+}
+
+/// A field carries a layout of what states its type: a unit's of the unit's,
+/// a chip's of the chip's.
+#[test]
+fn a_unit_s_layout_is_the_unit_s_alone() {
+    let go = "name = \"GO\"\nbits = \"0\"\nclass = \"plain\"";
+    let carrying = |range: &str| format!("{go}\ncarries = [\"{range}\"]");
+    let rust = with_unit(&[(go, &carrying("PULSE_RECORD.CONTROL"))])
+        .expect("the unit's field carries the unit's layout");
+    assert!(
+        !rust.contains("PulseRecord"),
+        "the layout is the unit's crate's"
+    );
+    let error = refusal(&[(go, &carrying("RX_DESCRIPTOR.CONTROL"))]);
+    assert!(
+        error.contains("RX_DESCRIPTOR.CONTROL names no layout range"),
+        "{error}"
+    );
 }
 
 #[test]

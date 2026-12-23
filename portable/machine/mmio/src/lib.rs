@@ -42,7 +42,6 @@
 //!   root): a value is cut to a field only there.
 
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 use oer_portable_values_bounded::Index;
 #[cfg(test)]

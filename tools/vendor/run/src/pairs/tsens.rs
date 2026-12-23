@@ -168,12 +168,11 @@ fn field_write(template: &[Step], found: u8, written: u8) -> Vec<Step> {
 /// 1. **The DAC at reset is primed.** Where the read finds DAC 0 (a cold
 ///    start's), the vendor's `phy_tsens_dac_to_index(0)` gives index 5 of
 ///    its five-entry table and reads past its end; ours writes the first
-///    range's DAC, 5, by a field write right after the read, and takes
-///    that range. SOURCE: HIL_OPEN_PHY_COLD_2026_07_28 (a cold start
-///    reaches the first pass with DAC 0), ROM_REV0_PHY_TSENS (the index
-///    past the table), VENDOR_ORACLE_OPEN_TEMPERATURE_POWER (the vendor's
-///    handoff writes DAC 5 first); the owner's word, 2026-12-13 (oer-notes
-///    `tasks/671`, block 5).
+///    range's DAC, 5, by a field write right after the read, and takes that
+///    range. SOURCE: HIL_OPEN_PHY_COLD_2026_07_28 (a cold start reaches the
+///    first pass with DAC 0), ROM_REV0_PHY_TSENS (the index past the
+///    table), VENDOR_ORACLE_OPEN_TEMPERATURE_POWER (the vendor's handoff
+///    writes DAC 5 first); the owner's word, 2026-12-13.
 /// 2. **Each side selects from the range it entered with.** After the
 ///    prime ours selects from DAC 5's range and the code
 ///    (`selected_from(Dac5, code)`); the vendor from the entry it read past

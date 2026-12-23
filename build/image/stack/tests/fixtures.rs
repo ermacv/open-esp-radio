@@ -8,6 +8,7 @@ use std::process::Command;
 
 use oer_build_repository_toolchain::Tool;
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod toolchain;
 
 #[path = "../fixtures/catalog.rs"]

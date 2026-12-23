@@ -6,26 +6,23 @@
 //! are lossless metadata, never identity keys.
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::unreachable,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![cfg_attr(
     not(test),
     expect(
         clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
+        reason = "the sites are the host line's debt"
     )
 )]
-#![expect(
-    clippy::cast_lossless,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::cast_lossless, reason = "the sites are the host line's debt")]
 #![forbid(unsafe_code)]
 
 use oer_analysis_riscv_decode::Width;

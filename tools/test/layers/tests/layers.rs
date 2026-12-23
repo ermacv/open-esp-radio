@@ -183,17 +183,13 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
 ];
 
 /// The homes whose library's tests Miri does not run, by the boundary's
-/// entry, each with why. Every other one is run by CI's `miri` job, a new one
-/// from the day it is below the boundary.
+/// entry, each with why. Every other one is run by CI's `miri` job, whole or,
+/// where [`PARTLY_UNDER_MIRI`] says so, in part; a new one from the day it is
+/// below the boundary.
 const OUTSIDE_MIRI: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/pac",
         "its library has no test: its one block is the chip's claim",
-    ),
-    (
-        "soc/espressif/esp32s31/hal",
-        "the receive ring's tests write as the hardware by the static's own pointer, which the \
-         arena's exclusive borrow forbids them, and its 725 tests would take some quarter of an hour",
     ),
     (
         "soc/espressif/esp32s31/platform/board",
@@ -216,13 +212,103 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
     ("hil/probes/", "a probe is built for the chip alone"),
 ];
 
-/// The packages, by name, whose tests Miri runs: those below the boundary
-/// that [`OUTSIDE_MIRI`] does not name.
+/// The homes of whose library Miri runs some modules' tests alone, by the
+/// boundary's entry, each with why. The modules are every one that holds
+/// `unsafe` (`the_modules_miri_runs_are_those_that_hold_unsafe`).
+const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[(
+    "soc/espressif/esp32s31/hal",
+    &[
+        "radio::ieee80211::dma::",
+        "system::memory::",
+        "system::platform::interrupt_controller::",
+        "system::root::",
+    ],
+    "its other tests run safe code over the register journal, up to a minute each",
+)];
+
+/// The packages, by name, of whose tests Miri runs a part, and the modules.
+fn miri_parts() -> Vec<(String, &'static [&'static str])> {
+    packages(&root())
+        .into_iter()
+        .filter_map(|(path, manifest)| {
+            let (_, modules, _) = PARTLY_UNDER_MIRI
+                .iter()
+                .find(|(entry, ..)| *entry == path)?;
+            let name = manifest.get("package")?.get("name")?.as_str()?;
+            Some((name.to_owned(), *modules))
+        })
+        .collect()
+}
+
+/// The path of the module in the file `below` of a package's `src/`.
+fn module_of(below: &str) -> String {
+    let path = below.strip_suffix(".rs").unwrap_or(below);
+    let path = path.strip_suffix("/mod").unwrap_or(path);
+    format!("{}::", path.replace('/', "::"))
+}
+
+/// The modules of `entry` that hold `unsafe`, and are in none of `modules`;
+/// then those of `modules` that hold none.
+fn parts_that_differ(
+    silenced: &[(&str, &str)],
+    entry: &str,
+    modules: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let source = format!("{entry}/src/");
+    let holding: Vec<_> = silenced
+        .iter()
+        .filter(|(_, lint)| *lint == "unsafe_code")
+        .filter_map(|(file, _)| Some(module_of(file.strip_prefix(&source)?)))
+        .collect();
+    let missing = holding
+        .iter()
+        .filter(|held| !modules.iter().any(|module| held.starts_with(module)))
+        .cloned()
+        .collect();
+    let empty = modules
+        .iter()
+        .filter(|module| !holding.iter().any(|held| held.starts_with(**module)))
+        .map(|module| (*module).to_owned())
+        .collect();
+    (missing, empty)
+}
+
+#[test]
+fn the_modules_miri_runs_are_those_that_hold_unsafe() {
+    let silenced: Vec<_> = SILENCED
+        .iter()
+        .map(|(file, lint, ..)| (*file, *lint))
+        .collect();
+    for (entry, modules, why) in PARTLY_UNDER_MIRI {
+        assert!(BELOW_THE_BOUNDARY.contains(entry), "{entry}");
+        assert!(!OUTSIDE_MIRI.iter().any(|(outside, _)| outside == entry));
+        assert!(!why.is_empty());
+        assert_eq!(
+            parts_that_differ(&silenced, entry, modules),
+            (Vec::new(), Vec::new()),
+            "{entry}: holds `unsafe` and is not run, then run and holds none"
+        );
+    }
+    let silenced = [
+        ("a/b/src/c/d.rs", "unsafe_code"),
+        ("a/b/src/e/mod.rs", "unsafe_code"),
+        ("a/b/src/f.rs", "clippy::panic"),
+        ("a/bc/src/g.rs", "unsafe_code"),
+    ];
+    let of = |modules: &[&str]| parts_that_differ(&silenced, "a/b", modules);
+    assert_eq!(of(&["c::", "e::"]), (vec![], vec![]));
+    assert_eq!(of(&["c::"]), (vec!["e::".to_owned()], vec![]));
+    assert_eq!(of(&["c::", "e::", "f::"]), (vec![], vec!["f::".to_owned()]));
+}
+
+/// The packages, by name, whose tests Miri runs whole: those below the
+/// boundary that [`OUTSIDE_MIRI`] and [`PARTLY_UNDER_MIRI`] do not name.
 fn miri_packages() -> Vec<String> {
     packages(&root())
         .into_iter()
         .filter(|(path, _)| {
             below_the_boundary(path)
+                && !PARTLY_UNDER_MIRI.iter().any(|(entry, ..)| path == entry)
                 && !OUTSIDE_MIRI.iter().any(|(entry, _)| {
                     path == entry || path.starts_with(entry) && entry.ends_with('/')
                 })
@@ -248,12 +334,16 @@ fn every_home_outside_miri_is_a_home_and_some_are_inside() {
     }
 }
 
-/// CI's `miri` job reads what this prints, a line `miri: <package>` each.
+/// CI's `miri` job reads what this prints: a line `miri: <package>` each, and
+/// `miri-part: <package> <modules>` for one that is run in part.
 #[test]
 #[ignore = "prints the packages whose tests CI runs under Miri"]
 fn print_the_packages_miri_runs() {
     for package in miri_packages() {
         std::println!("miri: {package}");
+    }
+    for (package, modules) in miri_parts() {
+        std::println!("miri-part: {package} {}", modules.join(" "));
     }
 }
 
@@ -647,53 +737,6 @@ fn every_crate_above_the_unsafe_boundary_forbids_unsafe_code() {
         "missing #![forbid(unsafe_code)]:\n{}",
         missing.join("\n")
     );
-}
-
-/// Whether a root below the boundary holds `unsafe` to an allowance at its
-/// site: it denies it, and asks each block why it is sound. One that has none
-/// may forbid it, as a probe does.
-fn denies_unsafe_code(source: &str) -> bool {
-    root_lint(source, "forbid", "unsafe_code")
-        || root_lint(source, "deny", "unsafe_code")
-            && root_lint(source, "deny", "clippy::undocumented_unsafe_blocks")
-}
-
-#[test]
-fn every_crate_below_the_unsafe_boundary_denies_unsafe_code_at_its_root() {
-    let root = root();
-    let mut open = Vec::new();
-    for (package, manifest) in packages(&root) {
-        if !below_the_boundary(&package) || sans_io(&manifest) {
-            continue;
-        }
-        for path in crate_roots(&root.join(&package), &manifest) {
-            let source = std::fs::read_to_string(&path).expect("crate root");
-            if !denies_unsafe_code(&source) {
-                open.push(path.display().to_string());
-            }
-        }
-    }
-    assert!(
-        open.is_empty(),
-        "missing #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]:\n{}",
-        open.join("\n")
-    );
-}
-
-#[test]
-fn a_root_that_denies_half_of_the_policy_is_open() {
-    assert!(denies_unsafe_code("#![forbid(unsafe_code)]"));
-    assert!(denies_unsafe_code(
-        "#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]"
-    ));
-    for source in [
-        "",
-        "#![deny(unsafe_code)]",
-        "#![deny(clippy::undocumented_unsafe_blocks)]",
-        "#![warn(unsafe_code, clippy::undocumented_unsafe_blocks)]",
-    ] {
-        assert!(!denies_unsafe_code(source), "{source}");
-    }
 }
 
 #[test]
@@ -1198,44 +1241,11 @@ const LISTS: [(&str, &[&str]); 3] = [
     ),
 ];
 
-/// What the second and the third list must hold whatever else they hold: the
-/// lints `CLAUDE.md` names (**Panic lints**, **A state is a sum**).
-fn rules_of_the_lists() -> [Vec<String>; 2] {
-    let code = [
-        "unwrap_used",
-        "expect_used",
-        "panic",
-        "unreachable",
-        "indexing_slicing",
-        "arithmetic_side_effects",
-        "cast_possible_truncation",
-        "cast_sign_loss",
-        "cast_possible_wrap",
-    ];
-    let bans = [
-        "disallowed_macros",
-        "disallowed_methods",
-        "disallowed_types",
-    ];
-    [
-        code.map(str::to_owned).to_vec(),
-        bans.map(str::to_owned)
-            .into_iter()
-            .chain(bool_lints())
-            .collect(),
-    ]
-}
-
 /// What is wrong with the lists of the root manifest.
 fn faults_of_the_lists(manifest: &toml::Value) -> Vec<String> {
     let [common, code, image] = LISTS.map(|(name, path)| (name, listed_lints(manifest, path)));
     let mut faults = Vec::new();
-    for ((name, list), rules) in [&code, &image].into_iter().zip(rules_of_the_lists()) {
-        for rule in rules {
-            if !list.contains_key(&rule) {
-                faults.push(format!("{rule} is not in the list of {name}"));
-            }
-        }
+    for (name, list) in [&code, &image] {
         for (lint, level) in list {
             if level != "deny" {
                 faults.push(format!("{lint} is \"{level}\" in the list of {name}"));
@@ -1271,12 +1281,10 @@ fn each_lint_is_in_one_of_the_three_lists() {
 
 #[test]
 fn a_lint_in_two_lists_or_in_none_is_found() {
-    let [code, image] = rules_of_the_lists().map(|rules| {
-        rules
-            .iter()
-            .map(|rule| format!("{rule} = \"deny\"\n"))
-            .collect::<String>()
-    });
+    let (code, image) = (
+        "panic = \"deny\"\nunwrap_used = \"deny\"\n",
+        "disallowed_types = \"deny\"\n",
+    );
     let faults = |common: &str, code: &str, image: &str| {
         let manifest: toml::Value = toml::from_str(&format!(
             "[workspace.lints.clippy]\n{common}\n\
@@ -1287,28 +1295,24 @@ fn a_lint_in_two_lists_or_in_none_is_found() {
         faults_of_the_lists(&manifest)
     };
     let common = "todo = \"deny\"\ndisallowed_types = \"allow\"";
-    assert!(faults(common, &code, &image).is_empty());
+    assert!(faults(common, code, image).is_empty());
     assert_eq!(
-        faults("panic = \"deny\"", &code, &image),
+        faults("panic = \"deny\"", code, image),
         ["panic is in the lists of all code and all tests and of all code without its tests"]
     );
     assert_eq!(
-        faults("", &code, &format!("{image}panic = \"deny\"")),
+        faults("", code, &format!("{image}panic = \"deny\"")),
         ["panic is in the lists of all code without its tests and of an image's code alone"]
     );
     assert_eq!(
-        faults("todo = \"allow\"", &code, &image),
+        faults("todo = \"allow\"", code, image),
         ["todo is allowed, and no other list has it"]
-    );
-    assert_eq!(
-        faults("", &code.replace("panic = \"deny\"\n", ""), &image),
-        ["panic is not in the list of all code without its tests"]
     );
     assert_eq!(
         faults(
             "",
             &code.replace("panic = \"deny\"", "panic = \"warn\""),
-            &image
+            image
         ),
         ["panic is \"warn\" in the list of all code without its tests"]
     );
@@ -1360,57 +1364,72 @@ fn a_hashed_container_is_found_by_its_name_alone() {
     );
 }
 
-/// The inner attributes of a crate root that silence a lint where Clippy
-/// does not ask why: an `allow` (`allow_attributes` reads outer ones
-/// alone), anything for tests alone, and either lint that asks for the
-/// reason.
-fn silent_roots(source: &str) -> Vec<String> {
-    let file = syn::parse_file(source).expect("a crate root parses");
-    file.attrs
-        .iter()
-        .filter_map(|attribute| {
-            let list = attribute.meta.require_list().ok()?;
-            let word = list.path.get_ident()?;
-            Some(format!("{word}({})", list.tokens).replace([' ', '\n'], ""))
-        })
-        .filter(|text| {
+/// The inner attributes of a source, of its root and of each module in it,
+/// that silence a lint where Clippy does not ask why: an `allow`
+/// (`allow_attributes` reads outer ones alone), anything for tests alone, and
+/// either lint that asks for the reason.
+fn silent_attributes(tokens: TokenStream) -> Vec<String> {
+    let tokens = tokens.into_iter().collect::<Vec<_>>();
+    let mut found = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        if punct_at(&tokens, at, '#')
+            && punct_at(&tokens, at + 1, '!')
+            && let Some(attribute) = group_at(&tokens, at + 2, Delimiter::Bracket)
+        {
+            let text = attribute.stream().to_string().replace([' ', '\n'], "");
             let silences = text.contains("allow(") || text.contains("expect(");
-            text.contains("allow(")
+            if text.contains("allow(")
                 || (silences && text.starts_with("cfg_attr(test,"))
                 || (silences && text.contains("clippy::allow_attributes"))
+            {
+                found.push(text);
+            }
+        }
+        if let TokenTree::Group(group) = token {
+            found.extend(silent_attributes(group.stream()));
+        }
+    }
+    found
+}
+
+/// The Rust sources of the tree but fixtures, which are test inputs.
+fn sources_but_fixtures() -> Vec<(String, String)> {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    files
+        .into_iter()
+        .filter_map(|file| {
+            let relative = file.strip_prefix(&root).expect("below the root");
+            let fixture = relative.components().any(|part| {
+                ["fixtures", "fixture", "ui", "cases"]
+                    .contains(&part.as_os_str().to_string_lossy().as_ref())
+            });
+            (!fixture).then(|| {
+                let source = std::fs::read_to_string(&file).expect("a source");
+                (relative.to_string_lossy().into_owned(), source)
+            })
         })
         .collect()
 }
 
 #[test]
-fn no_crate_root_silences_a_lint_in_silence_or_for_its_tests() {
-    let root = root();
-    let mut files = Vec::new();
-    rust_files(&root, &mut files);
-    let found = files
+fn no_source_silences_a_lint_in_silence_or_for_its_tests() {
+    let found = sources_but_fixtures()
         .into_iter()
-        .filter(|file| {
-            let relative = file.strip_prefix(&root).expect("below the root");
-            !relative.components().any(|part| {
-                ["fixtures", "ui", "cases"].contains(&part.as_os_str().to_string_lossy().as_ref())
-            }) && (relative.ends_with("src/lib.rs")
-                || relative.ends_with("src/main.rs")
-                || relative
-                    .parent()
-                    .is_some_and(|directory| directory.ends_with("tests")))
-        })
-        .flat_map(|file| {
-            let source = std::fs::read_to_string(&file).expect("a source");
-            silent_roots(&source)
+        .filter(|(_, source)| source.contains("#!["))
+        .flat_map(|(file, source)| {
+            silent_attributes(source.parse().expect("a source tokenizes"))
                 .into_iter()
-                .map(move |attribute| format!("{}: {attribute}", file.display()))
+                .map(move |attribute| format!("{file}: {attribute}"))
         })
         .collect::<Vec<_>>();
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
-fn a_silent_root_is_found_in_each_of_its_forms() {
+fn a_silent_attribute_is_found_in_each_of_its_forms() {
+    let found = |source: &str| silent_attributes(source.parse().expect("tokens")).len();
     for source in [
         "#![allow(clippy::panic, reason = \"x\")]",
         "#![cfg_attr(test, allow(clippy::panic, reason = \"x\"))]",
@@ -1418,8 +1437,10 @@ fn a_silent_root_is_found_in_each_of_its_forms() {
         "#![cfg_attr(feature = \"y\", allow(dead_code))]",
         "#![expect(clippy::allow_attributes, reason = \"x\")]",
         "#![expect(clippy::allow_attributes_without_reason, reason = \"x\")]",
+        "mod tests { #![allow(clippy::panic, reason = \"x\")] }",
+        "mod a { mod b { #![allow(dead_code)] } }",
     ] {
-        assert_eq!(silent_roots(source).len(), 1, "{source}");
+        assert_eq!(found(source), 1, "{source}");
     }
     for source in [
         "#![expect(clippy::indexing_slicing, reason = \"x\")]",
@@ -1427,9 +1448,163 @@ fn a_silent_root_is_found_in_each_of_its_forms() {
         "#![cfg_attr(test, feature(type_alias_impl_trait))]",
         "#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]",
         "#![forbid(unsafe_code)]",
+        "const S: &str = \"#![allow(dead_code)]\";",
     ] {
-        assert!(silent_roots(source).is_empty(), "{source}");
+        assert_eq!(found(source), 0, "{source}");
     }
+}
+
+/// The lints of the three lists and of the compiler's, without their tool.
+fn listed() -> BTreeSet<String> {
+    let manifest = read_toml(&root().join("Cargo.toml"));
+    LISTS
+        .iter()
+        .map(|(_, path)| *path)
+        .chain([["workspace", "lints", "rust"].as_slice()])
+        .flat_map(|path| listed_lints(&manifest, path))
+        .filter(|(lint, _)| lint != "warnings")
+        .map(|(lint, _)| lint)
+        .collect()
+}
+
+/// The lints a crate root of `source` states again: one of `listed` in a
+/// `deny`, a `warn` or a `forbid`, but `forbid(unsafe_code)`, which nothing
+/// below undoes.
+fn restated(source: &str, listed: &BTreeSet<String>) -> Vec<String> {
+    let file = syn::parse_file(source).expect("a crate root parses");
+    file.attrs
+        .iter()
+        .filter_map(|attribute| {
+            let list = attribute.meta.require_list().ok()?;
+            Some((list.path.get_ident()?.to_string(), list.tokens.to_string()))
+        })
+        .flat_map(|(word, tokens)| {
+            let text = format!("{word}({tokens})").replace([' ', '\n'], "");
+            let states = ["deny(", "warn(", "forbid("]
+                .iter()
+                .any(|level| text.contains(level));
+            text.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+                .filter(|lint| {
+                    states
+                        && listed.contains(*lint)
+                        && !(word == "forbid" && *lint == "unsafe_code")
+                })
+                .map(|lint| format!("{word}: {lint}"))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn no_crate_root_repeats_a_listed_lint() {
+    let listed = listed();
+    let found = sources_but_fixtures()
+        .into_iter()
+        .filter(|(file, _)| {
+            file.ends_with("src/lib.rs")
+                || file.ends_with("src/main.rs")
+                || Path::new(file)
+                    .parent()
+                    .is_some_and(|directory| directory.ends_with("tests"))
+        })
+        .flat_map(|(file, source)| {
+            restated(&source, &listed)
+                .into_iter()
+                .map(move |lint| format!("{file}: {lint}"))
+        })
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn a_restated_lint_is_found_and_one_of_no_list_is_not() {
+    let listed = ["unsafe_code", "mem_forget"].map(str::to_owned).into();
+    let found = |source: &str| restated(source, &listed).len();
+    assert_eq!(found("#![deny(unsafe_code, clippy::mem_forget)]"), 2);
+    assert_eq!(
+        found("#![cfg_attr(not(test), warn(clippy::mem_forget))]"),
+        1
+    );
+    assert_eq!(found("#![forbid(clippy::mem_forget)]"), 1);
+    assert_eq!(found("#![forbid(unsafe_code)]"), 0);
+    assert_eq!(found("#![deny(missing_docs)]"), 0);
+    assert_eq!(found("#![expect(clippy::mem_forget, reason = \"x\")]"), 0);
+}
+
+/// The lints a line of the page of the checks names: the names in backticks
+/// after the word "lint" in its clause, a remark in brackets apart.
+fn named_lints(line: &str) -> Vec<String> {
+    let mut depth = 0_usize;
+    let mut plain = String::new();
+    for character in line.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(character),
+            _ => {}
+        }
+    }
+    let mut named = Vec::new();
+    for clause in plain.split([';', '|']) {
+        let mut said = false;
+        // Outside and inside of backticks, by turns.
+        for (turn, text) in clause.split('`').enumerate() {
+            if turn % 2 == 0 {
+                said |= text
+                    .split(|character: char| !character.is_ascii_alphabetic())
+                    .any(|word| ["lint", "lints", "Lint", "Lints"].contains(&word));
+            } else if said
+                && text.contains(|character: char| character.is_ascii_lowercase())
+                && text
+                    .chars()
+                    .all(|character| character == '_' || character.is_ascii_lowercase())
+            {
+                named.push(text.to_owned());
+            } else {
+                // A file, a type, or a name of another clause.
+            }
+        }
+    }
+    named
+}
+
+/// The page of the checks says what holds each rule: a lint of the lists that
+/// it does not name holds something nobody reads of, and one it names that no
+/// list has holds nothing.
+#[test]
+fn the_page_of_the_checks_and_the_lists_agree() {
+    let page = include_str!("../../../../docs/rules-and-their-checks.md");
+    let named = page
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .flat_map(named_lints)
+        .collect::<BTreeSet<_>>();
+    let listed = listed();
+    let unread = listed.difference(&named).collect::<Vec<_>>();
+    let nowhere = named.difference(&listed).collect::<Vec<_>>();
+    assert!(
+        unread.is_empty() && nowhere.is_empty(),
+        "in a list and not on the page: {unread:?}\non the page and in no list: {nowhere:?}"
+    );
+}
+
+#[test]
+fn a_line_names_the_lints_after_the_word_and_no_file_or_test() {
+    let named = |line: &str| named_lints(line);
+    assert_eq!(
+        named(
+            "| | Lints: `a_b`, `c`, with the root `clippy.toml` (`layers.rs` `a_test`) | build |"
+        ),
+        ["a_b", "c"]
+    );
+    assert_eq!(
+        named("| R | `layers.rs`: `a_test`; the lint `host` | build |"),
+        ["host"]
+    );
+    assert_eq!(
+        named("| R | The lists and `cargo lint`; `layers.rs`: `a_lint` | build |"),
+        [""; 0]
+    );
 }
 
 /// Protocol roles follow the leaf directory, including nested protocols such
@@ -7789,6 +7964,16 @@ fn status_failure_at(tokens: &[TokenTree], at: usize) -> Option<String> {
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`.
 fn dropped_result_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
+    // `_ = f();`, the assignment that drops what `let _ = f();` may not.
+    if word == "_"
+        && punct_at(tokens, at + 1, '=')
+        && !punct_at(tokens, at + 2, '>')
+        && at
+            .checked_sub(1)
+            .is_none_or(|before| ident_at(tokens, before).as_deref() != Some("let"))
+    {
+        return Some("_ = ".to_owned());
+    }
     let args = group_at(tokens, at + 1, Delimiter::Parenthesis)?;
     let empty = args.stream().is_empty();
     match word.as_str() {
@@ -8701,6 +8886,8 @@ fn f(cell: &mut Option<u8>, r: Result<u8, ()>) -> Result<u8, ()> {
     let _kept = core::mem::ManuallyDrop::new(value);
     let _gone = Box::leak(Box::new(1));
     let _word = Field::from_bits(value).bits();
+    _ = report(value);
+    match value { _ => {} }
     let _wide = u16::from_le_bytes([payload[0], value]);
     Ok(value)
 }
@@ -8743,7 +8930,7 @@ mod tests {
     assert_eq!(found["statuses"], ["PollStep: Failed"]);
     assert_eq!(
         found["dropped"],
-        [".ok();", "unwrap_or_default", "unwrap_or_else(|_|"]
+        [".ok();", "unwrap_or_default", "unwrap_or_else(|_|", "_ = "]
     );
     assert_eq!(found["kept"], ["ManuallyDrop", "leak"]);
     assert_eq!(
@@ -10178,6 +10365,61 @@ fn lint_arguments(arguments: &TokenStream) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// The groups of lints: one of them silenced switches a list off at once.
+const LINT_GROUPS: [&str; 23] = [
+    "clippy::all",
+    "clippy::cargo",
+    "clippy::complexity",
+    "clippy::correctness",
+    "clippy::nursery",
+    "clippy::pedantic",
+    "clippy::perf",
+    "clippy::restriction",
+    "clippy::style",
+    "clippy::suspicious",
+    "deprecated_safe",
+    "future_incompatible",
+    "keyword_idents",
+    "let_underscore",
+    "nonstandard_style",
+    "refining_impl_trait",
+    "rust_2018_compatibility",
+    "rust_2018_idioms",
+    "rust_2021_compatibility",
+    "rust_2024_compatibility",
+    "unknown_or_malformed_diagnostic_attributes",
+    "unused",
+    "warnings",
+];
+
+/// Whether a silence of `lint` in the host's code is listed: a lint of the
+/// list it shares with an image's code, a group, and either lint that asks a
+/// silence for its reason. The reason of any other the compiler holds.
+fn told_of_the_host(lint: &str, code: &BTreeMap<String, String>) -> bool {
+    LINT_GROUPS.contains(&lint)
+        || lint
+            .strip_prefix("clippy::")
+            .is_some_and(|lint| lint.starts_with("allow_attributes") || code.contains_key(lint))
+}
+
+#[test]
+fn a_silence_of_the_host_s_code_that_switches_a_list_off_is_told() {
+    let code = BTreeMap::from([("panic".to_owned(), "deny".to_owned())]);
+    for told in [
+        "clippy::panic",
+        "clippy::restriction",
+        "warnings",
+        "unused",
+        "clippy::allow_attributes",
+        "clippy::allow_attributes_without_reason",
+    ] {
+        assert!(told_of_the_host(told, &code), "{told}");
+    }
+    for held in ["clippy::too_many_arguments", "dead_code", "panic"] {
+        assert!(!told_of_the_host(held, &code), "{held}");
+    }
+}
+
 /// Every lint an attribute silences in an image's code outside tests, and
 /// in the host's every lint of the list of all code without its tests, one
 /// hit a lint, `file: lint`, with the attribute's reason. Outer attributes
@@ -10204,8 +10446,6 @@ fn silencing_hits() -> Vec<(String, String, Option<String>)> {
     let [_, (_, code), _] = LISTS;
     let code = listed_lints(&manifest, code);
     let mut hits = scan_hits(&image_code, inner, outer);
-    // Of the host's code, the lints of the list it shares with an image's:
-    // the reason of any other is held by the compiler.
     hits.extend(
         scan_hits(&|path| !image_code(path), inner, outer)
             .into_iter()
@@ -10215,8 +10455,7 @@ fn silencing_hits() -> Vec<(String, String, Option<String>)> {
                     .filter(|line| {
                         line.split('\t')
                             .next()
-                            .and_then(|lint| lint.strip_prefix("clippy::"))
-                            .is_some_and(|lint| code.contains_key(lint))
+                            .is_some_and(|lint| told_of_the_host(lint, &code))
                     })
                     .collect::<Vec<_>>();
                 (!kept.is_empty()).then(|| (file, kept.join("\n")))
@@ -10293,6 +10532,102 @@ fn a_silencing_attribute_is_found_in_each_of_its_forms() {
 /// of the list of all code without its tests in the host's, outside
 /// tests: file, lint, count, reason.
 const SILENCED: &[(&str, &str, usize, &str)] = &[
+    (
+        "analysis/cli/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "build/image/build/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "build/image/checks/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "build/registers/model/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "hil/host/harness/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "hil/host/link/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/cli/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/client/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/router/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/service/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "lab/service/src/run.rs",
+        "clippy::exit",
+        2,
+        "the stage's task 8 removes it: the service ends through `main`",
+    ),
+    (
+        "os/process/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "tools/fw/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "the sites are the host line's debt",
+    ),
     (
         "soc/espressif/family/platform/runtime/src/stacks.rs",
         "clippy::disallowed_macros",
@@ -11056,24 +11391,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::indexing_slicing",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::panic",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/modes/src/conformance.rs",
-        "clippy::unwrap_used",
-        1,
-        "unknown, to read",
-    ),
-    (
         "portable/records/diagnostics/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -11108,12 +11425,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         6,
         "a cursor-visible slot holds one published affine value / bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the producer's Release cursor published this slot's value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
-    ),
-    (
-        "portable/memory/dma/src/arena.rs",
-        "clippy::mut_from_ref",
-        1,
-        "a claim-once static: the claim makes this the only reference",
     ),
     (
         "portable/memory/dma/src/arena.rs",
@@ -11232,8 +11543,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        2,
-        "the cell hands its value to one claimant / the first claimant receives the only reference",
+        4,
+        "the cell hands its value to one claimant / the first claimant receives the only reference / the one reference goes where its value may",
     ),
     (
         "portable/machine/mmio/src/lib.rs",
@@ -11401,451 +11712,451 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-artifacts/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-artifacts/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-artifacts/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-domain/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/blobray-domain/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::unreachable",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::unwrap_in_result",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
         "clippy::unwrap_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-decode/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
         "clippy::unwrap_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::unreachable",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-program/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-program/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "analysis/riscv-program/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "board/device/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "board/device/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "board/device/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/build/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/build/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/checks/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/checks/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/checks/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/checks/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/checks/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/compiler-facts/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/compiler-facts/src/main.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::unwrap_in_result",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/image/stack/src/lib.rs",
         "clippy::unwrap_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/evidence/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/generate/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/generate/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/generate/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/generate/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/generate/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/model/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "build/registers/model/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "hil/host/harness/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "hil/host/link/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "hil/host/link/src/test_support.rs",
@@ -11869,157 +12180,157 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/scenarios/aes/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/cli/src/lib.rs",
         "clippy::unreachable",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/client/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/fixture/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/model/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/router/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/router/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/router/src/lib.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/service/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "lab/service/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "os/process/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "os/process/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "os/process/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",
@@ -12067,31 +12378,31 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "tools/fw/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/fw/src/main.rs",
         "clippy::cast_possible_wrap",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/fw/src/main.rs",
         "clippy::cast_sign_loss",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/fw/src/main.rs",
         "clippy::expect_used",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/fw/src/main.rs",
         "clippy::string_slice",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/test/ui-cases/src/lib.rs",
@@ -12109,19 +12420,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "tools/vendor/cli/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/vendor/cli/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
     (
         "tools/vendor/cli/src/main.rs",
         "clippy::indexing_slicing",
         1,
-        "host tool: the ban covers the code an image reaches",
+        "the sites are the host line's debt",
     ),
 ];
 

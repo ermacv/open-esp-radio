@@ -94,9 +94,9 @@ const CALIBRATION_LOW: u8 = 2;
 /// SOURCE: pinned `libphy.a`, `phy_bt_tx_gain_init`'s save and restore of the
 /// four BBTOP bytes through `phy_i2c_readReg` and `phy_i2c_writeReg_Mask`.
 /// The vendor reads the first low and high bytes to write them back; ours
-/// writes the value the registration's analog I2C configuration wrote
-/// there, which they hold whenever the calibration begins (no writer
-/// between; oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
+/// writes the value the registration's analog I2C configuration wrote there,
+/// which they hold whenever the calibration begins (no writer between:
+/// BLOB_LIBPHY_CALIBRATION_LEVEL_FIELDS_20261214).
 ///
 /// # Errors
 ///

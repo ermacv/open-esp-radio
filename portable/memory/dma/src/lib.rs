@@ -1,6 +1,5 @@
 #![expect(clippy::cast_possible_truncation, reason = "transmit")]
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(clippy::arithmetic_side_effects, reason = "transmit")]
 
 //! Memory the hardware reads or writes.

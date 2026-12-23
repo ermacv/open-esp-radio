@@ -1,6 +1,5 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! SYSTIMER facts on the stand (`tasks/380`): targets loaded into
 //! comparators 1 and 2 of unit 0, whose enables were written once at boot,

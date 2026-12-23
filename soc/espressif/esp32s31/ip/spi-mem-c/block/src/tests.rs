@@ -26,13 +26,11 @@ const DIO: SetUp = SetUp {
 
 /// The words the controller's reset gives.
 ///
-/// SOURCE(esp32s31): stand run
-/// `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c, after
-/// the flash controller's reset): `CTRL` 0x802c200c, `USER` 0, `USER1`
-/// 0x5c000047, `USER2` 0x70000000, `RD_STATUS` 0, `CLOCK` 0x00030103,
-/// `CTRL2`'s chip-select times 1 and 1 beside the fields the loader's
-/// 0x2c00 holds; and the record of tasks/711, Q-E1 (the same board and
-/// reset): `CACHE_FCTRL` 0xc0000000, `MMU_POWER_CTRL` 0x13200000,
+/// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: `CTRL` 0x802c200c,
+/// `USER` 0, `USER1` 0x5c000047, `USER2` 0x70000000, `RD_STATUS` 0, `CLOCK`
+/// 0x00030103, `CTRL2`'s chip-select times 1 and 1 beside the fields the
+/// loader's 0x2c00 holds; and the record of tasks/711, Q-E1 (the same board
+/// and reset): `CACHE_FCTRL` 0xc0000000, `MMU_POWER_CTRL` 0x13200000,
 /// `TIMING_CALI`'s clock on alone.
 fn reset() -> Vec<u32> {
     let mut words = memory();

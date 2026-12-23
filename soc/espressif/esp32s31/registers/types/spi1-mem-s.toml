@@ -601,9 +601,8 @@ class = "plain"
 # SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d,
 # esp_hal_mspi/esp32s31/include/hal/spimem_flash_ll.h:616
 # (ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L616);
-# HW5_PSRAM_USER_ADDRESS_20261026; hw5-20261026-density-04,
-# /home/ermacv/dev/oer-notes/research/hw-psram-density.md; pinned ROM
-# esp_rom_spi_cmd_config @0x2f811516 sets this bit for a 32-bit address.
+# HW5_PSRAM_USER_ADDRESS_20261026; pinned ROM esp_rom_spi_cmd_config
+# @0x2f811516 sets this bit for a 32-bit address.
 description = "Select four-byte user-command addresses. The command port needs this bit for a 32-bit PSRAM mode-register address, in addition to USER1.USR_ADDR_BITLEN; it is not restricted to cache reads."
 
 [[registers.fields]]

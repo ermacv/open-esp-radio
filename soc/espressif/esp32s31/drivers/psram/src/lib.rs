@@ -1,5 +1,4 @@
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! The board's octal PSRAM, brought up cold once by the bootstrap, mapped
 //! into its MMU window from its first page and lent as one byte slice.

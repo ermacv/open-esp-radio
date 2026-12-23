@@ -92,8 +92,8 @@ impl Watch for Unwatched {
 ///
 /// SOURCE: rev0 ROM `phy_pwdet_tone_start`: tone arm, minimum 1 µs, SAR
 /// trigger, minimum 2 µs, ready observation, optional clear, result read.
-/// HW17 (`research/hw-sar-hold.md`) qualifies retained ready/result
-/// through 100 µs, so a read later than readiness loses nothing.
+/// HW17_S31_SAR_HOLD_20261027 qualifies retained ready/result through 100
+/// µs, so a read later than readiness loses nothing.
 ///
 /// # Errors
 ///

@@ -1,5 +1,4 @@
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! The hand-over between two contexts: a place, split once into its two ends,
 //! each held by its one context. No lock lives inside, and the wake is apart: a

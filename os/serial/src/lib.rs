@@ -1,5 +1,3 @@
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-
 //! An open serial port's descriptor, as an `OwnedFd`.
 //!
 //! `serialport` hands a port's descriptor over only as a raw number. This

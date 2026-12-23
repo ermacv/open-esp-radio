@@ -150,9 +150,9 @@ pub struct Setup {
 /// a parabola over the DCO codes PBUS forced, its least a little or more
 /// than a spacing from the TX DC search's start (256 at the registration).
 ///
-/// SOURCE (the parabola's floor and curvature): the stand record of
-/// tasks/653 (oer-notes `research/653-dense-scan-2026-12-12.md`), floor
-/// about 1 646, 0.182 a code squared.
+/// SOURCE (the parabola's floor and curvature):
+/// HW_S31_TX_DC_DENSE_SCAN_20261212, floor about 1 646, 0.182 a code
+/// squared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
 pub enum Detector {
     /// Every sample zero.
@@ -377,8 +377,7 @@ pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
     function: "phy_set_tsens_power",
     // SOURCE: ESP-IDF 4d80c1b2, `components/esp_phy/src/phy_override.c`,
     // line 78: the strong `phy_set_tsens_power`, which acquires the
-    // temperature sensor's power; libphy's own is weak
-    // (oer-notes `research/671-eight-write-blocks-2026-12-13.md`, block 2).
+    // temperature sensor's power; libphy's own is weak.
     replaced_by: "ESP-IDF's override (components/esp_phy/src/phy_override.c:78)",
     // Its first acquisition, as ours runs it (the HAL's
     // `peripherals::temperature_sensor`): three read-modify-writes of the SAR I2C's
@@ -417,8 +416,7 @@ pub const fn calls<'c>(
 /// The vendor's functions whose calls cut the registration's record into
 /// procedures: the registration, its two procedures that call most (the
 /// RF's set-up and the baseband's), and theirs of more than a thousand
-/// accesses (`research/671-registration-path-table-2026-12-13.md`, tables
-/// 1b and 1c).
+/// accesses.
 pub const PARENTS: [&str; 10] = [
     "register_chipv7_phy",
     "phy_rf_init",

@@ -1,6 +1,7 @@
 //! A unit read from its facts and rendered: no chip, no instance.
 
 mod forms;
+mod layouts;
 
 use oer_os_files::Memory;
 use std::path::Path;

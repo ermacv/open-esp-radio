@@ -31,10 +31,10 @@ pub const LAUNCH_BUDGET: oer_soc_espressif_family_boot::wait::BootBudget =
 
 /// From the release to the entry's report (`secondary-entered`).
 ///
-/// SOURCE: HW E1 of 2026-10-31 on S31 rev0 (oer-notes
-/// research/hw-hart1-entry-e1.md): 5952 CPU cycles from the release to the
-/// probe entry's last marker through the ROM `main` path, which includes the
-/// whole entry and a CSR snapshot; this bound is over a thousand times longer.
+/// SOURCE: HW_S31_HART1_ENTRY_20261031: 5952 CPU cycles from the release to
+/// the probe entry's last marker through the ROM `main` path, which includes
+/// the whole entry and a CSR snapshot; this bound is over a thousand times
+/// longer.
 #[cfg(target_arch = "riscv32")]
 pub const LAUNCH_ENTERED_WAIT: oer_soc_espressif_family_boot::wait::BootWait = const {
     match oer_soc_espressif_family_boot::wait::BootWait::new(
