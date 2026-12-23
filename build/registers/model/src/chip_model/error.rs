@@ -109,7 +109,7 @@ pub enum ErrorKind {
     #[error("command port: {0}")]
     CommandPort(String),
     #[error("memory layouts: {0}")]
-    Layouts(#[source] Box<crate::Error>),
+    Layouts(#[source] Box<oer_build_registers_shape::Error>),
     #[error("layout placement: {0}")]
     Placement(String),
     #[error("RAM region: {0}")]

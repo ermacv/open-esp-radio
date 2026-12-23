@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::{Deserialize, Serialize};
 
-use oer_build_registers_shape::review::ReviewAnnotation;
-
-use crate::{Error, Result};
+use super::Result;
+use crate::{Error, review::ReviewAnnotation};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -50,12 +49,17 @@ pub(crate) fn resolve(
             default_for(entity, *opaque).map(|metadata| metadata.for_entity(entity.clone()));
         if let Some(review) = explicit.iter().find(|review| review.entity == *entity) {
             if Some(review) == default.as_ref() {
-                return Err(Error::message(format!(
-                    "review entity {entity:?} repeats its applicable {scope} review default"
-                )));
+                return Err(Error::new(
+                    "layouts",
+                    format!(
+                        "review entity {entity:?} repeats its applicable {scope} review default"
+                    ),
+                ));
             }
         } else if let Some(default) = default {
             explicit.push(default);
+        } else {
+            // Neither a record of its own nor a template that applies.
         }
         if *opaque
             && explicit
@@ -63,9 +67,10 @@ pub(crate) fn resolve(
                 .find(|review| review.entity == *entity)
                 .is_some_and(|review| review.naming != Some(NameOrigin::Opaque))
         {
-            return Err(Error::message(format!(
-                "explicitly opaque entity {entity:?} requires naming = \"opaque\""
-            )));
+            return Err(Error::new(
+                "layouts",
+                format!("explicitly opaque entity {entity:?} requires naming = \"opaque\""),
+            ));
         }
     }
     Ok(explicit)

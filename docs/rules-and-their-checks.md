@@ -91,7 +91,7 @@ fails it, and so does a stale entry.
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
 | | The quarantines left: a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
-| | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names | build |
+| | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names and the modules without `unsafe` of those in `PARTLY_UNDER_MIRI` | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, `unnecessary_safety_doc`, `unsafe_code` where no root forbids it | build |
 | | The pointer-cast lints: `ptr_as_ptr`, `ptr_cast_constness`, `ref_as_ptr`, `cast_ptr_alignment`, `transmute_ptr_to_ptr`, `fn_to_numeric_cast_any` | build |
 | | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/trusted_types.rs` | build |

@@ -46,8 +46,7 @@ use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::system::memory::dma_address::PlacementProjection;
-use crate::system::memory::dma_static::Placed;
+use crate::system::memory::dma_static::SharedPlaced;
 
 #[cfg(test)]
 mod tests;
@@ -184,10 +183,11 @@ pub enum Reload {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unplaced;
 
-/// A ring's descriptor table, placed once: its descriptors, held exclusively
-/// (so it is `Send`), and their DMA addresses; a ring's views borrow it.
+/// A ring's descriptor table, placed once: its descriptors, which the walker
+/// writes too, and their DMA addresses; a ring's views borrow it. It is
+/// `Send`: the descriptors have no other holder on the CPU.
 pub struct RxTable<const N: usize> {
-    descriptors: &'static mut RxDescriptors<N>,
+    descriptors: SharedPlaced<RxDescriptors<N>>,
     /// Each ring descriptor's own address.
     links: [DmaRef<WifiRxDmaDescriptor>; N],
     /// The ring's first descriptor's address, the walker's BASE.
@@ -204,9 +204,9 @@ impl<const N: usize> RxTable<N> {
     /// [`Unplaced`] when it has no DMA address there: the placement comes back
     /// whole, and nothing was written.
     pub fn place<S: DmaSpace>(
-        table: Placed<RxDescriptors<N>>,
-    ) -> Result<Self, (Unplaced, Placed<RxDescriptors<N>>)> {
-        let projected = PlacementProjection::try_with::<S, _, _>(table, |table, projection| {
+        table: SharedPlaced<RxDescriptors<N>>,
+    ) -> Result<Self, (Unplaced, SharedPlaced<RxDescriptors<N>>)> {
+        let projected = table.projection::<S>().and_then(|projection| {
             let addresses = projection.table(table.ring.iter().map(RxDescriptor::layout))?;
             let mut links = [addresses.first(); N];
             for (link, descriptor) in links.iter_mut().zip(&table.ring) {
@@ -215,13 +215,13 @@ impl<const N: usize> RxTable<N> {
             Ok((links, addresses.first(), addresses.base()))
         });
         match projected {
-            Ok((descriptors, (links, head, base))) => Ok(Self {
-                descriptors,
+            Ok((links, head, base)) => Ok(Self {
+                descriptors: table,
                 links,
                 head,
                 base,
             }),
-            Err((_, table)) => Err((Unplaced, table)),
+            Err(_) => Err((Unplaced, table)),
         }
     }
 }

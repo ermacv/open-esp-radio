@@ -61,11 +61,8 @@ boot and CPU-exception records, then calls the family mapping-adoption API and
 installs the interrupt context. Only a successful arm/adopt path constructs
 `adoption::Runtime`; its constructor and fields are private. `into_parts`
 returns the projected hardware, mapping and interrupt context together.
-`prepare` exposes the initialized phase as an opaque `Prepared`; its owners stay
-private until `Prepared::adopt` invokes the projection and completes adoption.
-HIL reports reset/retained evidence there and emits its startup banner and
-layout checks after successful adoption. `run` uses the same preparation and
-completion implementation.
+HIL reports reset/retained evidence in that callback and emits its startup banner
+and layout checks after successful adoption.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
 It reads the CPU's rate from the clock registers as a value; a clock of no known
 rate or a fractional divider is its failure (`UnsupportedCpuClock`), which stops the
@@ -105,7 +102,9 @@ formatting. Interrupt-context records omit text and location metadata that
 may be cached; task-context records can retain them. An optional hook receives
 `PanicDetails` and the winning terminal claim after capture with the local hart
 masked and the others stopped, or the stop failure. Hooks and their callees/data
-stay in SRAM or retained memory and take no locks. The image resets.
+stay in SRAM or retained memory and take no locks. The image resets. A panic
+inside this path finds the claim held: it records nothing, calls no hook and
+resets, so the first record stays.
 
 The exception entry captures `mcause`, `mepc` and `mtval` in the existing
 96-byte frame before Rust/platform work. It commits that frame before peer stop

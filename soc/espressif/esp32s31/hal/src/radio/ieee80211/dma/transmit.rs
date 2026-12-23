@@ -7,7 +7,8 @@
 //! at the claim. The installation keeps the buffers by `&'static mut`, so a
 //! buffer's bytes are an ordinary borrow of it. The MAC only reads a
 //! transmit buffer (SOURCE: tasks/701, the singles' run of 2026-12-21: no
-//! byte of 320 open frames changed through their completions); which
+//! byte of 320 open frames changed through their completions) and its
+//! descriptor (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); which
 //! frames it reads, and that no borrow of them is held then, is the order
 //! of the device that owns the installation.
 //!
@@ -36,7 +37,6 @@ use crate::layouts::{
     DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
     WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryMut,
 };
-use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
 #[cfg(test)]
@@ -220,7 +220,8 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 _ => panic!("a whole buffer fits a descriptor's size field"),
             }
         }
-        let projected = PlacementProjection::try_with::<S, _, _>(place, |place, projection| {
+        let projected = place.projection::<S>().and_then(|projection| {
+            let place = place.as_ref();
             let first = projection.table(place.descriptors.iter().map(TxDescriptor::layout))?;
             let mut addresses = [first.first(); N];
             for (address, descriptor) in addresses.iter_mut().zip(&place.descriptors) {
@@ -228,14 +229,13 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
             }
             Ok((addresses, projection.link(&place.buffers)?))
         });
-        let (place, (addresses, buffers_at)) = match projected {
-            Ok(projected) => projected,
-            Err((_, place)) => return Err((Unplaced, place)),
+        let Ok((addresses, buffers_at)) = projected else {
+            return Err((Unplaced, place));
         };
         let TxPlace {
             buffers,
             descriptors,
-        } = place;
+        } = place.into_inner();
         for at in Index::<N>::every() {
             let descriptor = at.entry(descriptors);
             descriptor.clear();

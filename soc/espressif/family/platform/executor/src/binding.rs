@@ -156,10 +156,13 @@ macro_rules! time_driver {
                 }
             }, in critical_data "executor_time";
         }
+        // The export is sound: the name and the signature are those
+        // `embassy-time-driver` declares, and the link refuses a second one.
         #[unsafe(no_mangle)]
         fn _embassy_time_now() -> u64 {
             <ImageTimeDriver as $crate::__bind::Driver>::now(&EMBASSY_TIME_DRIVER)
         }
+        // The export is sound, as the one above.
         #[unsafe(no_mangle)]
         fn _embassy_time_schedule_wake(at: u64, waker: &::core::task::Waker) {
             <ImageTimeDriver as $crate::__bind::Driver>::schedule_wake(

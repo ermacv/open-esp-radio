@@ -40,9 +40,9 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
 #[test]
 fn a_control_from_another_context_never_consumes_task_facts() {
     let signal = host::foreign_signal();
-    signal.debug_release(1);
-    signal.raise(1);
     signal.debug_hold(1);
+    signal.raise(1);
+    signal.debug_release(1);
     assert_eq!(signal.take(), Err(ForeignContext));
     assert!(
         !signal.raise(1),

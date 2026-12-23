@@ -324,7 +324,8 @@ class = "write-only"
 carries = ["PHY_FREQUENCY_MEMORY_RECORD.CAP_AND_SDM", "PHY_FREQUENCY_I2C_COMMAND.COMMAND"]
 ```
 
-Each entry is `LAYOUT.RANGE`, a range of a root-included layout. The
+Each entry is `LAYOUT.RANGE`, a range of a root-included layout, or, for a
+field of a unit's type, of a layout of the unit. The
 range's value lies in the field with its bit 0 at the field's lowest bit.
 Loading refuses an entry that names no range, one named twice, a range
 with a field at or above the field's width, and a key on a field that is

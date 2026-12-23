@@ -100,17 +100,14 @@ fn projections_refuse_misaligned_dma_addresses_and_width_overflow() {
 }
 
 #[test]
-fn refusing_a_projection_returns_the_exact_unchanged_placement() {
+fn refusing_a_projection_leaves_the_exact_unchanged_placement() {
     let storage = std::boxed::Box::leak(std::boxed::Box::new([7u32; 4]));
     let original = core::ptr::from_ref(storage).addr();
     let placed = crate::system::memory::dma_static::Placed::host(storage);
-    let result =
-        super::PlacementProjection::try_with::<crate::radio::ieee80211::dma::space::HostDma, _, _>(
-            placed,
-            |_, projection| projection.link(&WifiTxDmaDescriptor::zeroed()),
-        );
-    let (error, returned) = result.expect_err("a foreign layout is refused");
-    assert_eq!(error, super::ProjectionError::OutsideAllocation);
-    assert_eq!(core::ptr::from_ref(returned.as_ref()).addr(), original);
-    assert_eq!(*returned.into_inner(), [7; 4]);
+    let result = placed
+        .projection::<crate::radio::ieee80211::dma::space::HostDma>()
+        .and_then(|projection| projection.link(&WifiTxDmaDescriptor::zeroed()));
+    assert_eq!(result, Err(super::ProjectionError::OutsideAllocation));
+    assert_eq!(core::ptr::from_ref(placed.as_ref()).addr(), original);
+    assert_eq!(*placed.into_inner(), [7; 4]);
 }

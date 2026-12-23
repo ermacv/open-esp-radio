@@ -18,18 +18,22 @@ macro_rules! placed_static {
     () => {};
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in critical_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
+        // The section is sound: the caller names its tail alone, and the image
+        // loads the initializer there.
         #[unsafe(link_section = $crate::section!(".critical.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in isr_rodata $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
+        // The section is sound, as the first: it lies in SRAM too.
         #[unsafe(link_section = $crate::section!(".isr.rodata", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in dma_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
+        // The section is sound, as the first.
         #[unsafe(link_section = $crate::section!(".dma.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
@@ -44,7 +48,7 @@ macro_rules! placed_static {
 macro_rules! __exception_handler {
     ($platform:ty, $hook:expr) => {
         const _: () = {
-            // SAFETY: the staged trap entry passes its initialized, aligned SRAM frame;
+            // The export is sound: the staged trap entry passes its initialized, aligned SRAM frame;
             // the handler never returns and a second binding is a link error.
             #[unsafe(export_name = "oer_exception_handler")]
             extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {

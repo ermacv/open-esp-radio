@@ -129,6 +129,7 @@ fn a_range_a_field_carries_is_the_caller_s_and_a_missing_one_is_refused() {
     let range = Carried {
         stem: "control".to_owned(),
         ty: "RecordControl".to_owned(),
+        module: "super::layouts",
         reach: 0xffff,
         word: "u16",
     };

@@ -7,10 +7,16 @@
 //! output, which lies in the region with the DMA property (the render
 //! refuses it elsewhere), and asserts that it holds no address whose low DMA
 //! address bits are zero (the register model's low-bits pointers).
-//! A placed static is claimed once as a [`Placed`]: the proof a storage needs
-//! before it publishes its own addresses to DMA hardware.
+//! A placed static is claimed once, the proof a storage needs before it
+//! publishes its own addresses to DMA hardware: as a [`Placed`] where the
+//! hardware only reads the value, as a [`SharedPlaced`] where it writes it.
 
-use oer_portable_memory_placement::zeroed::{Zeroable, ZeroedStatic};
+use core::ops::Deref;
+
+use oer_portable_memory_placement::zeroed::{Sole, Zeroable, ZeroedStatic};
+
+use super::dma_address::{PlacementProjection, ProjectionError};
+use crate::radio::ieee80211::dma::space::DmaSpace;
 
 /// A zero-initialised static placed in the DMA window, claimed once.
 pub struct DmaStatic<T>(ZeroedStatic<T>);
@@ -31,9 +37,16 @@ impl<T: Zeroable> DmaStatic<T> {
 }
 
 impl<T> DmaStatic<T> {
-    /// The placed value, the first time; `None` once claimed.
+    /// The placed value, the first time; `None` once claimed: for a value the
+    /// hardware only reads.
     pub fn take(&'static self) -> Option<Placed<T>> {
         self.0.try_take().map(|value| Placed { value })
+    }
+
+    /// The placed value, the first time; `None` once claimed: for a value the
+    /// hardware writes too.
+    pub fn share(&'static self) -> Option<SharedPlaced<T>> {
+        self.0.try_share().map(|value| SharedPlaced { value })
     }
 }
 
@@ -50,8 +63,8 @@ type ClaimSpace = crate::radio::ieee80211::dma::space::HostDma;
 )]
 // SAFETY: `PlacedStatic` asks that `claim` give this static's value and no
 // other, at most once, with that value's address in its window for as long
-// as the value lives. The value is `take()`'s, which hands it out once
-// (`ZeroedStatic::try_take`); a second claim is `None`. A `DmaStatic` is made
+// as the value lives. The value is `share()`'s, which hands it out once
+// (`ZeroedStatic::try_share`); a second claim is `None`. A `DmaStatic` is made
 // only by `dma_static!` (`DmaStatic::placed` is `unsafe`), which puts it in a
 // `.dma.bss.<block>` section; the runtime linker script places that section
 // in `.dma.bss`, in the region the facts give the DMA property (the
@@ -62,18 +75,20 @@ unsafe impl<T> oer_portable_memory_dma::arena::PlacedStatic<T> for DmaStatic<T>
 where
     T: crate::layouts::DmaLayout<Window = crate::layouts::DmaWindow>,
 {
-    fn claim(&'static self) -> Option<(&'static mut T, crate::layouts::DmaRef<T>)> {
-        crate::system::memory::dma_address::PlacementProjection::try_with::<ClaimSpace, _, _>(
-            self.take()?,
-            |value, geometry| geometry.link(value),
-        )
-        .ok()
+    fn claim(&'static self) -> Option<(&'static T, crate::layouts::DmaRef<T>)> {
+        let placed = self.share()?;
+        let at = placed
+            .projection::<ClaimSpace>()
+            .ok()?
+            .link(&*placed)
+            .ok()?;
+        Some((placed.value.into_ref(), at))
     }
 }
 
 /// A value placed in the DMA window, claimed once from its [`DmaStatic`]:
 /// every address inside it lies in the window, off an address with zero low
-/// DMA address bits.
+/// DMA address bits. Its holder alone writes it: the hardware only reads.
 pub struct Placed<T: 'static> {
     value: &'static mut T,
 }
@@ -87,6 +102,11 @@ impl<T: 'static> core::fmt::Debug for Placed<T> {
 impl<T: 'static> Placed<T> {
     pub(crate) fn as_ref(&self) -> &T {
         self.value
+    }
+
+    /// Its addresses in the space `S`.
+    pub(crate) fn projection<S: DmaSpace>(&self) -> Result<PlacementProjection, ProjectionError> {
+        PlacementProjection::of::<S, T>(self.value)
     }
 
     /// The placed value.
@@ -111,6 +131,40 @@ impl<A: 'static, B: 'static> Placed<(A, B)> {
     }
 }
 
+/// A value placed in the DMA window as a [`Placed`] is, which the hardware
+/// writes too: one holder on the CPU, and a shared reference from the claim on.
+pub struct SharedPlaced<T: 'static> {
+    value: Sole<T>,
+}
+
+impl<T: 'static> core::fmt::Debug for SharedPlaced<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SharedPlaced")
+    }
+}
+
+impl<T: 'static> Deref for SharedPlaced<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T: 'static> SharedPlaced<T> {
+    /// Its addresses in the space `S`.
+    pub(crate) fn projection<S: DmaSpace>(&self) -> Result<PlacementProjection, ProjectionError> {
+        PlacementProjection::of::<S, T>(&self.value)
+    }
+
+    /// A host model's value, as if placed ([`Placed::host`]); `None` once
+    /// claimed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn host(place: &'static ZeroedStatic<T>) -> Option<Self> {
+        place.try_share().map(|value| Self { value })
+    }
+}
+
 /// Declare a zero-initialised static in the DMA window: a
 /// [`DmaStatic`](crate::system::memory::dma_static::DmaStatic) in the
 /// `.dma.bss.<block>` section of the block named.
@@ -130,6 +184,8 @@ macro_rules! dma_static {
         $($rest:tt)*
     ) => {
         $(#[$meta])*
+        // The section is sound: the caller names its tail alone, and the
+        // static's one initializer is zero bytes, as the boot leaves them.
         #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
         $vis static $name: $crate::system::memory::dma_static::DmaStatic<$ty> =
             // SAFETY: the static is in a `.dma.bss.<block>` section, which

@@ -183,17 +183,13 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
 ];
 
 /// The homes whose library's tests Miri does not run, by the boundary's
-/// entry, each with why. Every other one is run by CI's `miri` job, a new one
-/// from the day it is below the boundary.
+/// entry, each with why. Every other one is run by CI's `miri` job, whole or,
+/// where [`PARTLY_UNDER_MIRI`] says so, in part; a new one from the day it is
+/// below the boundary.
 const OUTSIDE_MIRI: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/pac",
         "its library has no test: its one block is the chip's claim",
-    ),
-    (
-        "soc/espressif/esp32s31/hal",
-        "the receive ring's tests write as the hardware by the static's own pointer, which the \
-         arena's exclusive borrow forbids them, and its 725 tests would take some quarter of an hour",
     ),
     (
         "soc/espressif/esp32s31/platform/board",
@@ -216,13 +212,103 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
     ("hil/probes/", "a probe is built for the chip alone"),
 ];
 
-/// The packages, by name, whose tests Miri runs: those below the boundary
-/// that [`OUTSIDE_MIRI`] does not name.
+/// The homes of whose library Miri runs some modules' tests alone, by the
+/// boundary's entry, each with why. The modules are every one that holds
+/// `unsafe` (`the_modules_miri_runs_are_those_that_hold_unsafe`).
+const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[(
+    "soc/espressif/esp32s31/hal",
+    &[
+        "radio::ieee80211::dma::",
+        "system::memory::",
+        "system::platform::interrupt_controller::",
+        "system::root::",
+    ],
+    "its other tests run safe code over the register journal, up to a minute each",
+)];
+
+/// The packages, by name, of whose tests Miri runs a part, and the modules.
+fn miri_parts() -> Vec<(String, &'static [&'static str])> {
+    packages(&root())
+        .into_iter()
+        .filter_map(|(path, manifest)| {
+            let (_, modules, _) = PARTLY_UNDER_MIRI
+                .iter()
+                .find(|(entry, ..)| *entry == path)?;
+            let name = manifest.get("package")?.get("name")?.as_str()?;
+            Some((name.to_owned(), *modules))
+        })
+        .collect()
+}
+
+/// The path of the module in the file `below` of a package's `src/`.
+fn module_of(below: &str) -> String {
+    let path = below.strip_suffix(".rs").unwrap_or(below);
+    let path = path.strip_suffix("/mod").unwrap_or(path);
+    format!("{}::", path.replace('/', "::"))
+}
+
+/// The modules of `entry` that hold `unsafe`, and are in none of `modules`;
+/// then those of `modules` that hold none.
+fn parts_that_differ(
+    silenced: &[(&str, &str)],
+    entry: &str,
+    modules: &[&str],
+) -> (Vec<String>, Vec<String>) {
+    let source = format!("{entry}/src/");
+    let holding: Vec<_> = silenced
+        .iter()
+        .filter(|(_, lint)| *lint == "unsafe_code")
+        .filter_map(|(file, _)| Some(module_of(file.strip_prefix(&source)?)))
+        .collect();
+    let missing = holding
+        .iter()
+        .filter(|held| !modules.iter().any(|module| held.starts_with(module)))
+        .cloned()
+        .collect();
+    let empty = modules
+        .iter()
+        .filter(|module| !holding.iter().any(|held| held.starts_with(**module)))
+        .map(|module| (*module).to_owned())
+        .collect();
+    (missing, empty)
+}
+
+#[test]
+fn the_modules_miri_runs_are_those_that_hold_unsafe() {
+    let silenced: Vec<_> = SILENCED
+        .iter()
+        .map(|(file, lint, ..)| (*file, *lint))
+        .collect();
+    for (entry, modules, why) in PARTLY_UNDER_MIRI {
+        assert!(BELOW_THE_BOUNDARY.contains(entry), "{entry}");
+        assert!(!OUTSIDE_MIRI.iter().any(|(outside, _)| outside == entry));
+        assert!(!why.is_empty());
+        assert_eq!(
+            parts_that_differ(&silenced, entry, modules),
+            (Vec::new(), Vec::new()),
+            "{entry}: holds `unsafe` and is not run, then run and holds none"
+        );
+    }
+    let silenced = [
+        ("a/b/src/c/d.rs", "unsafe_code"),
+        ("a/b/src/e/mod.rs", "unsafe_code"),
+        ("a/b/src/f.rs", "clippy::panic"),
+        ("a/bc/src/g.rs", "unsafe_code"),
+    ];
+    let of = |modules: &[&str]| parts_that_differ(&silenced, "a/b", modules);
+    assert_eq!(of(&["c::", "e::"]), (vec![], vec![]));
+    assert_eq!(of(&["c::"]), (vec!["e::".to_owned()], vec![]));
+    assert_eq!(of(&["c::", "e::", "f::"]), (vec![], vec!["f::".to_owned()]));
+}
+
+/// The packages, by name, whose tests Miri runs whole: those below the
+/// boundary that [`OUTSIDE_MIRI`] and [`PARTLY_UNDER_MIRI`] do not name.
 fn miri_packages() -> Vec<String> {
     packages(&root())
         .into_iter()
         .filter(|(path, _)| {
             below_the_boundary(path)
+                && !PARTLY_UNDER_MIRI.iter().any(|(entry, ..)| path == entry)
                 && !OUTSIDE_MIRI.iter().any(|(entry, _)| {
                     path == entry || path.starts_with(entry) && entry.ends_with('/')
                 })
@@ -248,12 +334,16 @@ fn every_home_outside_miri_is_a_home_and_some_are_inside() {
     }
 }
 
-/// CI's `miri` job reads what this prints, a line `miri: <package>` each.
+/// CI's `miri` job reads what this prints: a line `miri: <package>` each, and
+/// `miri-part: <package> <modules>` for one that is run in part.
 #[test]
 #[ignore = "prints the packages whose tests CI runs under Miri"]
 fn print_the_packages_miri_runs() {
     for package in miri_packages() {
         std::println!("miri: {package}");
+    }
+    for (package, modules) in miri_parts() {
+        std::println!("miri-part: {package} {}", modules.join(" "));
     }
 }
 
@@ -11338,12 +11428,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/memory/dma/src/arena.rs",
-        "clippy::mut_from_ref",
-        1,
-        "a claim-once static: the claim makes this the only reference",
-    ),
-    (
-        "portable/memory/dma/src/arena.rs",
         "unsafe_code",
         8,
         "a brand names its one place / a held buffer's CPU bytes / a held buffer's floor, copied out / a release proof is a claim about the hardware / the borrowed release proof's one constructor / the place's bytes are reached only by custody / the placement proves the address of its static",
@@ -11459,8 +11543,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        2,
-        "the cell hands its value to one claimant / the first claimant receives the only reference",
+        4,
+        "the cell hands its value to one claimant / the first claimant receives the only reference / the one reference goes where its value may",
     ),
     (
         "portable/machine/mmio/src/lib.rs",

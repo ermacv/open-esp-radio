@@ -1,8 +1,6 @@
 //! Owned-byte arrays use borrowed generated element views, never raw byte offsets.
 
-use std::fmt::Write as _;
-
-use oer_build_registers_shape::names::layout as camel;
+use crate::names::layout as camel;
 
 use super::{LayoutUnit, MemoryLayout, push_doc, sources_line};
 
@@ -14,11 +12,12 @@ pub(super) fn render(output: &mut String, layout: &MemoryLayout, element: &Memor
     let count = array.count;
     push_doc(output, &layout.description, "");
     if let Some(line) = sources_line(&layout.review, &layout.name) {
-        let _ = writeln!(output, "/// {line}");
+        crate::line(output, format_args!("/// {line}"));
     }
-    let _ = writeln!(
+    crate::line(
         output,
-        "\
+        format_args!(
+            "\
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]\n\
         pub struct {ty}<'a> {{ bytes: &'a [u8; {size}] }}\n\
         impl<'a> {ty}<'a> {{\n\
@@ -34,11 +33,13 @@ pub(super) fn render(output: &mut String, layout: &MemoryLayout, element: &Memor
             Some({entry}::new(self.bytes.get(start..)?.first_chunk()?))\n\
         }}\n\
         }}\n"
+        ),
     );
     if element.units.iter().any(LayoutUnit::is_cpu_written) {
-        let _ = writeln!(
+        crate::line(
             output,
-            "\
+            format_args!(
+                "\
             /// A writer over the array's CPU-owned elements.\n\
             #[derive(Debug, Eq, PartialEq)]\n\
             pub struct {ty}Mut<'a> {{ bytes: &'a mut [u8; {size}] }}\n\
@@ -52,6 +53,7 @@ pub(super) fn render(output: &mut String, layout: &MemoryLayout, element: &Memor
                 Some({entry}Mut::new(self.bytes.get_mut(start..)?.first_chunk_mut()?))\n\
             }}\n\
             }}\n"
+            ),
         );
     }
 }

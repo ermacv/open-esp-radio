@@ -73,12 +73,10 @@ pub unsafe trait Brand: Sized + 'static {
 /// its window, for as long as the value lives.
 #[expect(unsafe_code, reason = "the placement proves the address of its static")]
 pub unsafe trait PlacedStatic<T: DmaLayout> {
-    /// The value and its address, the first time; `None` once claimed.
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "a claim-once static: the claim makes this the only reference"
-    )]
-    fn claim(&'static self) -> Option<(&'static mut T, DmaRef<T>)>;
+    /// The value and its address, the first time; `None` once claimed. It is
+    /// shared from the claim on: the hardware writes the place, and an
+    /// exclusive reference would promise that nobody else does.
+    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)>;
 }
 
 /// What is wrong with `B`'s geometry and its place of `BYTES` bytes, if

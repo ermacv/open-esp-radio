@@ -23,7 +23,7 @@ disallowed-methods = [
     { path = "oer_portable_memory_dma::DmaWindowAddress::new_unchecked", reason = "typed DMA addresses come from the chip HAL's dma_address module" },
     { path = "oer_portable_memory_dma::DmaRef::new_unchecked", reason = "typed DMA addresses come from the chip HAL's dma_address module" },
     # Typed register blocks are claimed once, by the chip PAC's root from
-    # the single reset root (docs/unsafe.md, Generated access).
+    # the single reset root (docs/unsafe.md, Registers).
     { path = "oer_portable_machine_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },
     # The joins of `embassy_futures` take each output by `take_output`, which
     # panics in its source: an image with a network had three panic sites of it.

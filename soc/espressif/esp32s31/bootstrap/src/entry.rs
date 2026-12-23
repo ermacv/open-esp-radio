@@ -50,7 +50,10 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
 // four argument registers, and no other definition has its name.
 // Inside a constant's block it has no name here: only the entry reaches it.
 const _: () = {
-    #[expect(unsafe_code, reason = "the reset entry calls it by its name")]
+    #[expect(
+        unsafe_code,
+        reason = "the reset entry calls it by its name, and it starts the cold boot"
+    )]
     #[unsafe(no_mangle)]
     extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
         let resources = startup::Resources {
