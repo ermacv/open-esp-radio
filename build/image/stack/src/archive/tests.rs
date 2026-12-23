@@ -367,14 +367,30 @@ fn a_relocation_is_a_call_a_transfer_or_an_address_by_its_role() {
     }
 }
 
-/// An object with one function, `name`, whose address each of `data`'s
-/// constants holds at `offset` of its words, by its name.
-fn holding(name: &str, data: &[(&[u32], u64)]) -> Vec<u8> {
+/// A constant of an object: its words, where it holds the function's address
+/// and where the address of a value, if it does.
+struct Constant {
+    words: [u32; 4],
+    function: u64,
+    value: Option<u64>,
+}
+
+const fn constant(words: [u32; 4], function: u64) -> Constant {
+    Constant {
+        words,
+        function,
+        value: None,
+    }
+}
+
+/// An object with one function, `name`, whose address each constant of
+/// `data` holds, by its name.
+fn holding(name: &str, data: &[Constant]) -> Vec<u8> {
     holding_by(name, data, false)
 }
 
 /// As [`holding`]; `by_section`, through the section's symbol.
-fn holding_by(name: &str, data: &[(&[u32], u64)], by_section: bool) -> Vec<u8> {
+fn holding_by(name: &str, data: &[Constant], by_section: bool) -> Vec<u8> {
     let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     declare(&mut writer, DECLARED);
     let text = writer.section_id(StandardSection::Text);
@@ -394,23 +410,41 @@ fn holding_by(name: &str, data: &[(&[u32], u64)], by_section: bool) -> Vec<u8> {
     } else {
         symbol
     };
-    for (at, (words, offset)) in data.iter().enumerate() {
+    let value = writer.add_symbol(WriteSymbol {
+        name: b"value".to_vec(),
+        value: 0,
+        size: 4,
+        kind: Kind::Data,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: SymbolSection::Undefined,
+        flags: SymbolFlags::None,
+    });
+    for (at, constant) in data.iter().enumerate() {
         let section = writer.add_section(
             Vec::new(),
             format!(".rodata..Lanon.{at}").into_bytes(),
             object::SectionKind::ReadOnlyData,
         );
-        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let bytes: Vec<u8> = constant
+            .words
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
         writer.append_section_data(section, &bytes, 4);
-        let relocation = WriteRelocation {
-            offset: *offset,
-            symbol,
-            addend: 0,
-            flags: object::RelocationFlags::Elf {
-                r_type: object::elf::R_RISCV_32,
-            },
-        };
-        writer.add_relocation(section, relocation).unwrap();
+        let named = [(symbol, Some(constant.function)), (value, constant.value)];
+        for (symbol, offset) in named {
+            let Some(offset) = offset else { continue };
+            let relocation = WriteRelocation {
+                offset,
+                symbol,
+                addend: 0,
+                flags: object::RelocationFlags::Elf {
+                    r_type: object::elf::R_RISCV_32,
+                },
+            };
+            writer.add_relocation(section, relocation).unwrap();
+        }
     }
     writer.write().unwrap()
 }
@@ -418,7 +452,7 @@ fn holding_by(name: &str, data: &[(&[u32], u64)], by_section: bool) -> Vec<u8> {
 const WRITE_STR: &str =
     "_RNvXs0_NtNtCsfv0K07ebYPb_4core3fmt8buildersNtB5_10PadAdapterNtB7_5Write9write_str";
 
-fn methods_of(name: &str, data: &[(&[u32], u64)]) -> Vec<Method> {
+fn methods_of(name: &str, data: &[Constant]) -> Vec<Method> {
     let archives = [("core".to_owned(), holding(name, data))];
     read(&archives, &BTreeSet::new()).unwrap().methods
 }
@@ -426,25 +460,30 @@ fn methods_of(name: &str, data: &[(&[u32], u64)]) -> Vec<Method> {
 #[test]
 fn a_vtable_names_the_method_it_holds() {
     // No drop glue, twelve bytes aligned to four, one method.
-    let vtable: (&[u32], u64) = (&[0, 12, 4, 0], 12);
+    let vtable = || constant([0, 12, 4, 0], 12);
     let held = Method {
         symbol: WRITE_STR.to_owned(),
         method: "core::fmt::Write::write_str".to_owned(),
     };
-    assert_eq!(methods_of(WRITE_STR, &[vtable]), [held]);
+    assert_eq!(methods_of(WRITE_STR, &[vtable()]), [held]);
     // A relocation that names the function's section holds it as well.
-    let archives = [("core".to_owned(), holding_by(WRITE_STR, &[vtable], true))];
+    let archives = [("core".to_owned(), holding_by(WRITE_STR, &[vtable()], true))];
     let methods = read(&archives, &BTreeSet::new()).unwrap().methods;
     assert_eq!(methods.len(), 1);
-    // Its drop glue, a word of no vtable (no alignment there), and a function
-    // a vtable and such a word both hold have no class the symbol tells.
-    assert_eq!(methods_of(WRITE_STR, &[(&[0, 12, 4, 0], 0)]), []);
-    let word: (&[u32], u64) = (&[0, 12, 3, 0], 12);
-    assert_eq!(methods_of(WRITE_STR, &[word]), []);
-    assert_eq!(methods_of(WRITE_STR, &[vtable, word]), []);
-    assert_eq!(methods_of(WRITE_STR, &[vtable, (&[0], 0)]), []);
-    // Nor does a function that implements no trait's method.
-    assert_eq!(methods_of("plain", &[vtable]), []);
+    // Its drop glue, a word of no vtable (no alignment there), and a value
+    // beside the function that formats it have no class the symbol tells.
+    let argument = Constant {
+        value: Some(8),
+        ..constant([0, 0, 4, 0], 12)
+    };
+    let word = || constant([0, 12, 3, 0], 12);
+    assert_eq!(methods_of(WRITE_STR, &[constant([0, 12, 4, 0], 0)]), []);
+    assert_eq!(methods_of(WRITE_STR, &[word()]), []);
+    assert_eq!(methods_of(WRITE_STR, &[argument]), []);
+    // Nor does a function a vtable and such a word both hold, or one that
+    // implements no trait's method.
+    assert_eq!(methods_of(WRITE_STR, &[vtable(), word()]), []);
+    assert_eq!(methods_of("plain", &[vtable()]), []);
 }
 
 #[test]
