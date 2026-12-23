@@ -7917,14 +7917,14 @@ fn claims_scope(path: &str) -> bool {
     (path.starts_with("soc/") && product_code(path)) || path.starts_with("hil/probes/")
 }
 
-/// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
-/// called, or a `take()`, an option's or a type's one claim, answered by a
+/// S1: a place claimed at run time: `try_take`, `try_init`, `try_init_with`,
+/// `try_uninit` called, or a `take()`, an option's or a type's one claim, answered by a
 /// refusal (`ok_or`, `ok_or_else`, or a `let … else`), or a cell filled once,
 /// `set(…)` or `install(…)` answered by one (`is_err`, `map_err`).
 fn claim_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
     let called = group_at(tokens, at + 1, Delimiter::Parenthesis).is_some();
-    if ["try_take", "try_init", "try_uninit"].contains(&word.as_str()) && called {
+    if ["try_take", "try_init", "try_init_with", "try_uninit"].contains(&word.as_str()) && called {
         return Some(word);
     }
     let before = at.checked_sub(1)?;
@@ -8468,7 +8468,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/composition/src/sampler.rs",
-        1,
+        2,
         BY_PUMP,
     ),
     (

@@ -515,3 +515,62 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
         "{report}"
     );
 }
+
+/// A site of `bytes` in `caller`, reached from `roots`.
+fn recorded_site(caller: &str, bytes: Option<u32>, roots: &[&str]) -> recorded::CopySite {
+    recorded::CopySite {
+        site: 0x5000_0010,
+        returns: None,
+        entry: "memcpy".into(),
+        caller: recorded::Code {
+            name: caller.into(),
+            address: 0x5000_0000,
+            size: 0x40,
+        },
+        bytes,
+        source: vec!["library.rs:7".into(), "image.rs:3".into()],
+        roots: roots.iter().map(|root| (*root).to_owned()).collect(),
+        repeated: recorded::Repeated::No,
+        hot: None,
+    }
+}
+
+fn held_to_2048(sites: Vec<recorded::CopySite>) -> Result<()> {
+    held(
+        &recorded::Copies {
+            entries: Vec::new(),
+            roots: Some(vec!["CPU0".into()]),
+            sites,
+        },
+        2_048,
+    )
+}
+
+#[test]
+fn a_copy_above_the_limit_in_a_reached_function_is_refused_by_its_name_size_and_source() {
+    let error = held_to_2048(vec![
+        recorded_site("library::place", Some(2_049), &["CPU0", "T1"]),
+        recorded_site("library::frame", Some(2_048), &["CPU0"]),
+        recorded_site("image::start", Some(4_188), &["CPU0"]),
+    ])
+    .expect_err("two are above the limit")
+    .to_string();
+    let first = error.find("4188 bytes in image::start").expect(&error);
+    let second = error
+        .find("2049 bytes in library::place at 0x50000010, reached from CPU0, T1")
+        .expect(&error);
+    assert!(first < second, "largest first: {error}");
+    assert!(error.contains("library.rs:7 <- image.rs:3"), "{error}");
+    assert!(!error.contains("library::frame"), "{error}");
+}
+
+#[test]
+fn a_copy_no_root_reaches_or_of_an_unknown_size_is_not_refused() {
+    assert!(
+        held_to_2048(vec![
+            recorded_site("library::unreached", Some(9_000), &[]),
+            recorded_site("library::variable", None, &["CPU0"]),
+        ])
+        .is_ok()
+    );
+}

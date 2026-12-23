@@ -235,8 +235,26 @@ addresses. The sites of a constant size of at least 64 bytes
 function lies at most one call above them (`copies::NEAREST_CALLS`) are
 listed one by one, the largest first and the variable ones last; the JSON
 carries both marks on every site. How often a site runs is not known statically:
-a mark says where it may repeat. The report decides nothing and fails no
-build.
+a mark says where it may repeat, and decides nothing.
+
+**One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
+size above the stack policy's `max_copy_bytes` (2048), in any function a root
+reaches, is refused with its size, its function, its source innermost first and
+its roots. `cargo fw build` requires it; the stand's harness reports it. The
+machine code is where every move of a state shows, in a generic function of a
+library as in the image's own, and those LLVM adds. The limit tells a state from
+data by size: the largest datum an image copies is a frame with its descriptor,
+1 544 bytes. The mending is always the same, the state built where it stays and
+lent from there, so there is no list of exceptions.
+
+What the check does not see:
+
+- a copy the source writes element by element, where an element has padding, or
+  by volatile accesses: a loop of loads and stores, never the compiler's own
+  move. A value moved whole is a call from 36 bytes on, at both levels;
+- a size the value analysis does not know exactly: such a site is listed as
+  variable;
+- the bootstrap, whose copies are not reported.
 
 Beside the copy report, `runtime-futures.txt` lists the runtime's futures
 and the large values their polls copy (`futures.rs`; the record's part,

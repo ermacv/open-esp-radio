@@ -56,19 +56,22 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     let (writer, _rights) = chip.rights.next();
     // The AES service is commands alone: nothing observes, and the engine commands,
     // each unwrap to completion.
+    let mut observer = ();
+    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+        &mut console,
+        boot,
+        &records,
+        services::IMAGE,
+        Mount {
+            writer: WRITER.take(writer),
+            observer: &mut observer,
+            commander: &mut commander,
+        },
+    ));
+    // The future is pinned where it is made; the root holds a pointer to it,
+    // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        oer_hil_agent::serve::<Request, _, _>(
-            &mut console,
-            boot,
-            &records,
-            services::IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut (),
-                commander: &mut commander,
-            },
-        )
-        .await
+        serve.await;
     });
     let lines = chip.software_interrupts;
     hart.run(

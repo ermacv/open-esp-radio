@@ -1,9 +1,17 @@
-schema = 6
+schema = 7
 
-# Reject implicit copies/moves large enough to hide owner graphs or buffers in
-# compiler temporaries. The lint is enforced while building the final fat-LTO
-# selected runtime image.
+# The compiler's lint on a value moved (`large_assignments`), and the threshold
+# of the reports of frames and of large values. The lint reads the functions of
+# the package that is compiled: a generic function of a library, which another
+# package instantiates, passes it in silence, and so does a copy LLVM adds.
 max_move_bytes = 4096
+
+# The largest copy of a constant size in the runtime's machine code, in any
+# function a root reaches: a larger one refuses `cargo fw build`. It lies above
+# every datum an image copies, whose largest is a frame with its descriptor
+# (1 544 bytes), and below a state worth a place of its own: what is larger is a
+# state moved, and is built where it stays.
+max_copy_bytes = 2048
 
 # One rule of size for both kinds of runtime stack, a hart's task stack and
 # its interrupt stack: a proven bound sizes the stack,
