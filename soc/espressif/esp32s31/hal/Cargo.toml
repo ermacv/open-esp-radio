@@ -73,6 +73,7 @@ oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [dev-dependencies]
+static_assertions.workspace = true
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table", features = ["test-support"] }
 oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

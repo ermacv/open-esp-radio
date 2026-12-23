@@ -15,7 +15,7 @@
 //! The field values are `oer_portable_values_bounded::bits` numbers;
 //! `oer-portable-machine-mmio` has no value type of its own:
 //!
-//! ```compile_fail,E0412
+//! ```compile_fail,E0425
 //! let field: oer_portable_machine_mmio::Bits<4>;
 //! ```
 //!

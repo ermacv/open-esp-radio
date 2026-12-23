@@ -1,7 +1,7 @@
 error[E0624]: associated function `new` is private
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:19:19
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:21:19
    |
-19 |       LaunchPermit::new(peripherals, clic, observer) // ui-error: E0624
+21 |       LaunchPermit::new(peripherals, clic, observer, pending, enables) // ui-error: E0624
    |                     ^^^ private associated function
    |
   ::: src/system/cores/launch.rs
@@ -15,32 +15,22 @@ error[E0624]: associated function `new` is private
    | |     ) -> Self {
    | |_____________- private associated function defined here
 
-error[E0061]: this function takes 5 arguments but 3 arguments were supplied
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:19:5
+error[E0624]: method `release_reset` is private
+  --> tests/ui/secondary_start_consumes_the_root_permit.rs:26:15
    |
-19 |     LaunchPermit::new(peripherals, clic, observer) // ui-error: E0624
-   |     ^^^^^^^^^^^^^^^^^----------------------------- two arguments of type `&'static ClicPending<1>` and `&'static ClicEnables<1>` are missing
+26 |     registers.release_reset(hart); // ui-error: E0624
+   |               ^^^^^^^^^^^^^ private method
    |
-note: associated function defined here
-  --> src/system/cores/launch.rs
+  ::: src/system/platform/core_control.rs
    |
-   |     pub(crate) fn new(
-   |                   ^^^
-help: provide the arguments
+   |     pub(crate) fn release_reset(&mut self, core: SecondaryHart) {
+   |     ----------------------------------------------------------- private method defined here
    |
-19 |     LaunchPermit::new(peripherals, clic, observer, /* &'static ClicPending<1> */, /* &'static ClicEnables<1> */) // ui-error: E0624
-   |                                                  ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-error[E0599]: no method named `release` found for mutable reference `&mut CoreControlRegisters` in the current scope
-  --> tests/ui/secondary_start_consumes_the_root_permit.rs:24:15
+   = help: items from traits can only be used if the trait is in scope
+help: trait `LaunchRegisters` which provides `release_reset` is implemented but not in scope; perhaps you want to import it
    |
-24 |     registers.release(hart); // ui-error: E0599
-   |               ^^^^^^^
+ 1 + use oer_soc_espressif_family_boot::drivers::cores::LaunchRegisters;
    |
-help: there is a method `release_reset` with a similar name
-   |
-24 |     registers.release_reset(hart); // ui-error: E0599
-   |                      ++++++
 
 error[E0382]: use of moved value: `permit`
   --> tests/ui/secondary_start_consumes_the_root_permit.rs:10:35

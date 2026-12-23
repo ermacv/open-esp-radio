@@ -165,6 +165,7 @@ impl<T, G> Drop for OnceValue<T, G> {
 mod tests {
     extern crate std;
     use super::*;
+    use static_assertions::assert_not_impl_any;
 
     #[test]
     fn zeroed_storage_publishes_a_nonzeroable_payload_once() {
@@ -230,4 +231,7 @@ mod tests {
         drop(retained);
         assert_eq!(count.load(AtomicOrdering::SeqCst), 2);
     }
+
+    // A value that stays on its thread is not published to another.
+    assert_not_impl_any!(OnceValue<*mut ()>: Sync);
 }

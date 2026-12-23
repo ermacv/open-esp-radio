@@ -928,7 +928,7 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
             let manifest = read_toml(path);
             let named: BTreeSet<String> = ["dependencies", "dev-dependencies"]
                 .into_iter()
-                .flat_map(|table| scoped_dependencies(&manifest, &workspace, table))
+                .flat_map(|table| scoped_dependencies(&manifest, &workspace["workspace"], table))
                 .filter(|name| name == "critical-section" || name == "embassy-sync")
                 .collect();
             let relative = path
@@ -942,6 +942,29 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
         })
         .collect();
     assert!(offending.is_empty(), "{offending:#?}");
+}
+
+/// `static_assertions` says in a package's tests what a type of it must not
+/// have: no product code takes it.
+#[test]
+fn static_assertions_are_the_tests_alone() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let asked = |table: &str| {
+        packages(&root)
+            .into_iter()
+            .filter(|(_, manifest)| {
+                scoped_dependencies(manifest, &workspace["workspace"], table)
+                    .iter()
+                    .any(|name| name == "static_assertions")
+            })
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
+    };
+    assert!(!asked("dev-dependencies").is_empty(), "the tests take it");
+    for table in ["dependencies", "build-dependencies"] {
+        assert_eq!(asked(table), Vec::<String>::new(), "{table}");
+    }
 }
 
 /// smoltcp is a second reading of the standards that the network's tests

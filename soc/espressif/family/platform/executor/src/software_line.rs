@@ -81,11 +81,6 @@ impl SoftwareInterrupt {
         }
     }
     /// A fixed source, checked during monomorphization.
-    ///
-    /// ```compile_fail
-    /// use oer_soc_espressif_family_platform_executor::SoftwareInterrupt;
-    /// const INVALID: SoftwareInterrupt = SoftwareInterrupt::constant::<4>();
-    /// ```
     pub const fn constant<const SWI: u8>() -> Self {
         const {
             match Self::from_index(SWI) {

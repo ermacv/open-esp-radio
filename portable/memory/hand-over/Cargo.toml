@@ -12,5 +12,8 @@ readme = "README.md"
 oer-portable-values-bounded = { path = "../../values/bounded" }
 oer-portable-memory-waker = { path = "../waker" }
 
+[dev-dependencies]
+static_assertions.workspace = true
+
 [lints]
 workspace = true

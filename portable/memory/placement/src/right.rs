@@ -212,6 +212,7 @@ mod tests {
     use super::*;
     use crate::{Claim, ClaimCell, OnceValue};
     use core::mem::MaybeUninit;
+    use static_assertions::assert_not_impl_any;
 
     /// The one series of this test program: no other test begins one.
     #[test]
@@ -257,4 +258,11 @@ mod tests {
         let place: Place<Program, [u8; 16]> = crate::zeroed::zeroed();
         assert_eq!(place.value.into_inner(), [0; 16]);
     }
+
+    // A place gives its memory for its right without a look at a flag: a second one
+    // would give it twice.
+    assert_not_impl_any!(Right<()>: Clone, Copy, Default);
+
+    // A second series would give each right twice.
+    assert_not_impl_any!(Rights<()>: Clone, Copy, Default);
 }

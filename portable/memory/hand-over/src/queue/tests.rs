@@ -2,6 +2,7 @@ extern crate std;
 
 use super::*;
 use core::sync::atomic::Ordering;
+use static_assertions::assert_not_impl_any;
 use std::sync::{Arc, atomic::AtomicUsize};
 
 type Queue = AffineSpscQueue<u8, 3>;
@@ -258,3 +259,12 @@ fn a_queue_of_depth_one_keeps_the_first_word_until_it_is_received() {
     assert!(sender.try_reserve().is_err());
     assert_eq!(receiver.try_receive(), Ok(9));
 }
+
+// Two producers would write one cell at once; the cell's word is the one whose
+// end a derived copy could copy.
+assert_not_impl_any!(AffineSpscSender<'static, (), 1>: Sync);
+assert_not_impl_any!(AffineSpscSender<'static, (), 1, Cell<usize>>: Clone, Copy);
+
+// Two consumers would read one value twice.
+assert_not_impl_any!(AffineSpscReceiver<'static, (), 1>: Sync);
+assert_not_impl_any!(AffineSpscReceiver<'static, (), 1, Cell<usize>>: Clone, Copy);
