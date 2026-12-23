@@ -14,13 +14,12 @@ use core::marker::PhantomData;
 use core::num::NonZeroU8;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, HardwareIs,
-    Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection,
-    Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement,
-    SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
+    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrontLength, HardwareIs,
+    Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate, PortBase, PortRate,
+    Protection, Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf,
+    Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -42,8 +41,10 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxLink, TxSent};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
 use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::MacAckSnr;
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 
 /// The time a stream's MSDU has to leave, in TU: longer than its longest
@@ -171,6 +172,7 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Link<I: InterfaceRole> = TxLink<I>;
+    type Room = Room<&'static mut TxRoom<BYTES>, BUFFERS>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
@@ -180,21 +182,34 @@ impl<'id, K: SettleCounter>
     TxPort<QueueId<1>, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
     for Transmit<'_, '_, '_, '_, '_, 'id, K>
 {
-    fn lay<I: InterfaceRole>(
+    fn lend(&mut self, queue: QueueId<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+        self.port.lend(queue, front)
+    }
+
+    fn lay<'l, I: InterfaceRole, T>(
         &mut self,
-        queue: QueueId<1>,
-        link: &TxLink<I>,
-        record: Record,
-        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
-    ) -> Result<(), NoBuffer> {
-        self.port.lay::<I>(queue, link, record, write)
+        room: Self::Room,
+        write: impl FnOnce(QueueId<1>, &mut [u8]) -> Result<Laying<'l, TxLink<I>, Record, BYTES>, T>,
+    ) -> Result<(), NotLaid<T>>
+    where
+        TxLink<I>: 'l,
+    {
+        self.port.lay::<I, T>(room, write)
+    }
+
+    fn unused(&mut self, room: Self::Room) {
+        self.port.unused(room);
+    }
+
+    fn disown(&mut self, queue: QueueId<1>) {
+        self.port.disown(queue);
     }
 
     fn publish<C: Ieee80211Capabilities>(
         &mut self,
         queue: QueueId<1>,
         publication: &mut impl Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, C>,
-    ) -> Published {
+    ) -> Published<Record> {
         self.port.publish(queue, publication)
     }
 
@@ -218,14 +233,14 @@ impl<'id, K: SettleCounter>
         self.port.withdraw(queue)
     }
 
-    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Record, &mut [u8])) {
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Record, Waiting<'_>)) {
         self.port.rewrite(queue, write)
     }
 }
 
 /// What a stream's MSDUs are laid with: the plane that takes them, the
 /// link they go on and its numbers.
-struct Laying<'f> {
+struct Source<'f> {
     plane: DataPlane<Caps, TxLink<Station>, (), 1>,
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
@@ -523,7 +538,7 @@ impl<'id> Sender<'_, 'id> {
             disturb: request.disturb,
             block_ack: None,
         };
-        let mut laying = Laying {
+        let mut laying = Source {
             plane: DataPlane::new(link.bss),
             frame,
             queue,
@@ -647,7 +662,7 @@ impl<'id> Sender<'_, 'id> {
         access: &mut RadioAccess,
         timer: &(impl Timer + SettleCounter),
         seen: &mut Seen<'_>,
-        laying: &mut Laying<'_>,
+        laying: &mut Source<'_>,
         most: u16,
     ) -> Result<(), Failure> {
         while seen.tally.laid < most {

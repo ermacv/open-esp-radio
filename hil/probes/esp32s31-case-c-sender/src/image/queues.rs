@@ -23,7 +23,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxInstallation, TxMic, TxPlace, TxPublication,
+    TxInstallation, TxMic, TxPlace, TxPublication, TxRoom,
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::{
@@ -591,6 +591,7 @@ pub(super) fn words(queue: Index<8>) -> (BankWords, SharedWords) {
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
+    rooms: [&'static mut TxRoom<OCTETS>; 2],
 }
 
 /// A lane of a run: its buffer, its counts and this repeat's end.
@@ -607,8 +608,17 @@ impl Frames {
         let into = INSTALLATION
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;
+        let mut rooms = [None, None];
+        let installation = Installation::claim::<ChipDma>(into, place, |at, room| {
+            *at.slot(&mut rooms) = Some(room);
+        })
+        .map_err(|_| (PHASE, 3))?;
+        let [Some(first), Some(second)] = rooms else {
+            return Err((PHASE, 7));
+        };
         Ok(Self {
-            installation: Installation::claim::<ChipDma>(into, place).map_err(|_| (PHASE, 3))?,
+            installation,
+            rooms: [first, second],
         })
     }
 
@@ -622,12 +632,12 @@ impl Frames {
         powers: &MacTxPowerTable,
     ) {
         let buffer = running.buffer;
-        let psdu = self.installation.lay(buffer, TxMic::None, |mpdu| {
-            for (offset, cell) in mpdu.iter_mut().enumerate() {
-                *cell = frame.octet(offset);
-            }
-            Length::constant::<OCTETS>()
-        });
+        let room = &mut **buffer.slot(&mut self.rooms);
+        for (offset, cell) in room.as_mut().iter_mut().enumerate() {
+            *cell = frame.octet(offset);
+        }
+        let whole = Length::constant::<OCTETS>();
+        let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
         self.installation.publish(buffer, TxPublication::default());
         self.installation.link(buffer, None);
         let head = self.installation.head(buffer);

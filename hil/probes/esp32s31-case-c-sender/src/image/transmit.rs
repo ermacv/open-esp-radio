@@ -24,10 +24,10 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, IndeterminateCause,
-    Joins, PhyRate, Ppdu, Protection, Publish, Published, RadioPort, RemainingLifetime, Sent,
-    Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
-    TxResponse, TxStage,
+    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, FrameRoom,
+    IndeterminateCause, Joins, Laying, PhyRate, Ppdu, Protection, Publish, Published, RadioPort,
+    RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca,
+    TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record;
@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxBufferBytes, TxInstallation, TxPlace,
+    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxInstallation, TxPlace, TxRoom,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
@@ -194,12 +194,13 @@ type Queue = QueueId<1>;
 const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY);
-type TxBook = Book<Record, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+type TxBook =
+    Book<Queue, Record, &'static mut TxRoom<BYTES>, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, 'id, K> =
     TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
-    Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
+    Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
 oer_soc_espressif_esp32s31_hal::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
@@ -241,10 +242,15 @@ struct Changes {
 }
 
 impl Laid {
-    /// Copy every buffer's bytes as they lie.
-    fn take(&mut self, installation: &Installation) {
+    /// Copy every buffer's bytes as they lie. The book has each buffer's room: the
+    /// probe lends none past one call.
+    fn take(&mut self, installation: &Installation, book: &TxBook) {
         for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&mut self.0) {
-            let TxBufferBytes { entry, mpdu, tail } = installation.bytes(at);
+            let Some(room) = book.memory(at) else {
+                continue;
+            };
+            let entry = installation.entry(at);
+            let TxRoom { mpdu, tail } = &**room;
             copy.entry = *entry;
             copy.mpdu = *mpdu;
             copy.tail = *tail;
@@ -255,9 +261,19 @@ impl Laid {
     /// change is counted once. A frame `kept` was rewritten by the probe:
     /// its Retry bit (Frame Control's second octet, IEEE 802.11-2020
     /// 9.2.4.1.6) is no change.
-    fn compare(&mut self, installation: &Installation, frame: u16, kept: Keep, into: &mut Changes) {
+    fn compare(
+        &mut self,
+        (installation, book): (&Installation, &TxBook),
+        frame: u16,
+        kept: Keep,
+        into: &mut Changes,
+    ) {
         for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&self.0) {
-            let TxBufferBytes { entry, mpdu, tail } = installation.bytes(at);
+            let Some(room) = book.memory(at) else {
+                continue;
+            };
+            let entry = installation.entry(at);
+            let TxRoom { mpdu, tail } = &**room;
             // The whole buffer compared at once first: a walk byte by byte
             // is for a buffer that changed.
             if entry == &copy.entry && mpdu == &copy.mpdu && tail == &copy.tail {
@@ -285,7 +301,7 @@ impl Laid {
                 }
             }
         }
-        self.take(installation);
+        self.take(installation, book);
     }
 }
 
@@ -351,7 +367,7 @@ pub(super) struct Sender<'p, 'id> {
 /// starts, so that nothing after the start can fail.
 pub(super) struct Claimed {
     installation: Occupied<'static, Installation>,
-    book: &'static mut MaybeUninit<TxBook>,
+    book: &'static mut TxBook,
     powers: &'static MacTxPowerTable,
     laid: &'static mut Laid,
 }
@@ -363,16 +379,26 @@ pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
-    let installation =
-        Installation::claim::<ChipDma>(into, place).map_err(|_| (tx_phase::PLACE, 3))?;
     let book = BOOK_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 5))?;
+    let queue = Index::FIRST;
+    let book = Book::place(
+        book,
+        ByCategory {
+            best_effort: queue,
+            background: queue,
+            video: queue,
+            voice: queue,
+        },
+    );
+    let installation = Installation::claim::<ChipDma>(into, place, |at, room| book.give(at, room))
+        .map_err(|_| (tx_phase::PLACE, 3))?;
     let powers = POWERS
         .try_init(query_tx_power_table(sources))
         .ok_or((tx_phase::PLACE, 6))?;
     let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
-    laid.take(&installation);
+    laid.take(&installation, book);
     Ok(Claimed {
         installation,
         book,
@@ -396,16 +422,6 @@ pub(super) fn begin<'p, 'id>(
         laid,
     } = claimed;
     let air = Air::build(air, queues);
-    let queue = Index::FIRST;
-    let book = Book::place(
-        book,
-        ByCategory {
-            best_effort: queue,
-            background: queue,
-            video: queue,
-            voice: queue,
-        },
-    );
     Sender {
         radio,
         installation,
@@ -471,22 +487,29 @@ impl<'id> Sender<'_, 'id> {
         };
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
         let laid = self.with_port(access, timer, |port| {
-            let write = |mpdu: &mut [u8]| {
-                for (offset, cell) in mpdu.iter_mut().take(length.get()).enumerate() {
-                    *cell = byte(offset);
-                }
-                length
-            };
-            // The probe's own frames read no record.
-            let record = Record::default();
-            match cipher {
-                Cipher::Open => port.lay(LIST, &TxLink::<Station>::OPEN, record, write),
-                Cipher::Ccmp128 => port.lay(LIST, &TxLink::<Station>::CCMP128, record, write),
+            // The probe writes the whole MPDU as a payload, behind no front.
+            let mut room = port
+                .lend(LIST, Length::ZERO)
+                .map_err(|_| (tx_phase::FRAME, 1))?;
+            for (offset, cell) in room.octets().iter_mut().take(length.get()).enumerate() {
+                *cell = byte(offset);
             }
+            port.lay::<Station, ()>(room, |_, _| {
+                Ok(Laying {
+                    link: match cipher {
+                        Cipher::Open => &TxLink::OPEN,
+                        Cipher::Ccmp128 => &TxLink::CCMP128,
+                    },
+                    // The probe's own frames read no record.
+                    record: Record::default(),
+                    length,
+                })
+            })
+            .map_err(|_| (tx_phase::FRAME, 1))
         });
-        laid.map_err(|_| (tx_phase::FRAME, 1))?;
+        laid?;
         if bytes == Compared::Yes {
-            self.laid.take(&self.installation);
+            self.laid.take(&self.installation, self.book);
         }
         let first = self
             .attempt(access, timer, frame, (stage, keep, bytes))
@@ -517,6 +540,7 @@ impl<'id> Sender<'_, 'id> {
             Published::Sent => {}
             Published::Nothing => return Err((tx_phase::START, 1)),
             Published::Busy => return Err((tx_phase::START, 2)),
+            Published::Lost(_) => return Err((tx_phase::START, 3)),
         }
         let end = timer
             .now()
@@ -528,8 +552,8 @@ impl<'id> Sender<'_, 'id> {
             });
             if let Some(settled) = settled {
                 if bytes == Compared::Yes {
-                    self.laid
-                        .compare(&self.installation, frame, keep, &mut self.changes);
+                    let lie = (&*self.installation, &*self.book);
+                    self.laid.compare(lie, frame, keep, &mut self.changes);
                 }
                 // One frame was published: an aggregate is not its end.
                 return settled.end.ok_or((tx_phase::END, 4));
@@ -623,6 +647,9 @@ impl Settlement<Record> for Settling {
             Keep::Once => Delivery::Kept,
         }
     }
+
+    /// The probe lends no buffer past one call: none is lost.
+    fn lost(&mut self, _record: &mut Record) {}
 
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
         if let Some(control) = mpdu.first_chunk_mut::<2>() {
