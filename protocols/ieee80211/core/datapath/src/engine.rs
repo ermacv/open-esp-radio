@@ -1244,6 +1244,10 @@ where
         while let Some(queue) = self.queues.least_air(among) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
+            // Of the queue one work waits for certain, and more as an answer says so. A held
+            // client gives a buffer up for the first alone: for what may not be there it would
+            // lose a frame for nothing.
+            let mut certain = true;
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
             while let Some(front) = self.grantable(turn.port, going, queue) {
@@ -1258,11 +1262,12 @@ where
                     return done;
                 }
                 let Ok(room) = turn.port.lend(queue, front) else {
-                    if give_up_held(turn.port, &self.parts, turn.events) {
+                    if certain && give_up_held(turn.port, &mut self.parts, turn.events) {
                         continue;
                     }
                     return done;
                 };
+                certain = false;
                 *budget = budget.saturating_sub(1);
                 self.queues.granted(queue.peer(), priorities);
                 turn.network
@@ -2270,6 +2275,7 @@ where
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
+        places.plane.rest();
         places.data = Data::Rested;
         engine.0.gate.rest(stopped);
     }
@@ -2889,7 +2895,10 @@ impl<
 
 /// No buffer is free: of the peers that are held the one held longest
 /// gives one, its oldest frame of the lowest access category it has laid.
-/// The frame is lost, as told; whether one was taken.
+/// The frame is lost, as told; whether one was taken. Its TID's window moves past it.
+///
+/// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
+/// the window would pass them. Its end makes them ask again.
 ///
 /// A held peer's frames stay in the port, since their memory went home
 /// as they were laid: without this, enough sleepers would leave no buffer
@@ -2909,7 +2918,7 @@ fn give_up_held<
     const FRAMES: usize,
 >(
     port: &mut P,
-    parts: &S,
+    parts: &mut S,
     events: &mut E,
 ) -> bool
 where
@@ -2920,7 +2929,10 @@ where
         WmmUserPriority::ALL
             .into_iter()
             .map(move |tid| QueueId::new(peer, tid))
-            .filter(|queue| port.queue(*queue).waiting().get() != 0)
+            .filter(|queue| {
+                let now = port.queue(*queue);
+                now.waiting().get() != 0 && now.out.get() == 0
+            })
             .min_by_key(|queue| rank(queue.tid()))
     };
     let longest = Peer::<PEERS>::every()
@@ -2929,11 +2941,12 @@ where
     let Some((_, queue)) = longest else {
         return false;
     };
-    let taken = port.withdraw(queue).is_some();
-    if taken {
-        report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));
-    }
-    taken
+    let Some(record) = port.withdraw(queue) else {
+        return false;
+    };
+    report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));
+    parts.gave_up(queue, record.sequence);
+    true
 }
 
 /// The lanes of `receive` that took a number, for the search's key: the

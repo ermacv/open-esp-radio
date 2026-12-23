@@ -1,9 +1,12 @@
 //! What one attempt of the network's data costs on the air, by the declared
 //! model ([`TxEstimate`]), which the fair queues charge.
 //!
-//! The model: each transmission an attempt made costs its own PPDU at the
+//! The model: each transmission an attempt made costs the control exchange that
+//! protects it, its own PPDU at the
 //! rate it went at, one SIFS and the response it solicits at the lowest
-//! mandatory rate of its modulation class. AIFS, backoff and CCA waits are
+//! mandatory rate of its modulation class. An exchange that drew no CTS costs the
+//! same without what it was to protect: its RTS went, and the medium was held for the
+//! answer. So a peer that is gone is charged for every attempt. AIFS, backoff and CCA waits are
 //! not in it, nor a transmission that never reached the air: it is not a
 //! measured medium occupancy or a frame's service time. A single's
 //! transmissions go at the rates of its plan's stages in order, as many as
@@ -137,6 +140,31 @@ const fn estimate(air: Option<Duration>) -> TxEstimate {
     }
 }
 
+/// The exchange that drew no CTS, once: what `protection` puts ahead of the PPDU. A plan
+/// without an RTS waits for no CTS, so what such an end cost is not known.
+fn unanswered(protection: Protection) -> TxEstimate {
+    match protection {
+        Protection::RtsCts { .. } => estimate(protection_air(protection)),
+        Protection::None | Protection::CtsToSelf { .. } => TxEstimate::Unknown,
+    }
+}
+
+/// The transmissions of `air`, none without it, of `psdu` at `rate`, each behind `protection` and with its
+/// `response`.
+fn transmissions(
+    air: Option<Air>,
+    (rate, protection): (PhyRate, Protection),
+    psdu: PsduOctets,
+    response: TxResponse,
+) -> TxEstimate {
+    let Some(air) = air else {
+        return TxEstimate::NONE;
+    };
+    let once = protection_air(protection)
+        .and_then(|ahead| ahead.checked_add(transmission_air(rate, psdu, response)?));
+    estimate(once.and_then(|once| once.checked_mul(u64::from(air.transmissions.get()))))
+}
+
 /// What a single's publication of `psdu` cost, by its `stage` and
 /// its outcome: its transmissions at the stage's rate, each with the
 /// response the stage solicits.
@@ -145,51 +173,53 @@ pub fn single_cost<K, A, D>(
     psdu: PsduOctets,
     outcome: &SingleOutcome<A, D>,
 ) -> TxEstimate {
-    let air = match outcome {
-        TxOutcome::Ended(
-            SingleEnd::Delivered { air, .. }
-            | SingleEnd::AckTimeout(air)
-            | SingleEnd::CtsTimeout(Some(air))
-            | SingleEnd::ContentionLimit(Some(air))
-            | SingleEnd::AirDenied { air: Some(air), .. },
-        ) => *air,
-        TxOutcome::Ended(
-            SingleEnd::CtsTimeout(None)
-            | SingleEnd::ContentionLimit(None)
-            | SingleEnd::AirDenied { air: None, .. },
-        )
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_) => return TxEstimate::NONE,
-        TxOutcome::Indeterminate(_) => return TxEstimate::Unknown,
+    let went = |air| {
+        let sent = (stage.rate.get(), stage.protection);
+        transmissions(air, sent, psdu, stage.response)
     };
-    core::iter::repeat_n(stage.rate.get(), usize::from(air.transmissions.get()))
-        .fold(TxEstimate::NONE, |cost, rate| {
-            cost.add(estimate(transmission_air(rate, psdu, stage.response)))
-        })
+    match outcome {
+        TxOutcome::Ended(SingleEnd::Delivered { air, .. } | SingleEnd::AckTimeout(air)) => {
+            went(Some(*air))
+        }
+        TxOutcome::Ended(SingleEnd::ContentionLimit(air) | SingleEnd::AirDenied { air, .. }) => {
+            went(*air)
+        }
+        TxOutcome::Ended(SingleEnd::CtsTimeout(air)) => {
+            went(*air).add(unanswered(stage.protection))
+        }
+        TxOutcome::Expired { .. } | TxOutcome::Withdrawn(_) => TxEstimate::NONE,
+        TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
+    }
 }
 
-/// What an aggregate's attempt of `psdu` cost, by its outcome: its
+/// What an aggregate's attempt of `psdu` behind `protection` cost, by its outcome: its
 /// transmissions at its rate, each with its BlockAck.
-pub fn aggregate_cost<B, D>(psdu: PsduOctets, outcome: &AggregateOutcome<B, D>) -> TxEstimate {
-    let air: Air = match outcome {
-        TxOutcome::Ended(
-            AggregateEnd::Delivered { air, .. }
-            | AggregateEnd::AckTimeout(air)
-            | AggregateEnd::CtsTimeout(Some(air))
-            | AggregateEnd::ContentionLimit(Some(air))
-            | AggregateEnd::AirDenied { air: Some(air), .. },
-        ) => *air,
-        TxOutcome::Ended(
-            AggregateEnd::CtsTimeout(None)
-            | AggregateEnd::ContentionLimit(None)
-            | AggregateEnd::AirDenied { air: None, .. },
-        )
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_) => return TxEstimate::NONE,
-        TxOutcome::Indeterminate(_) => return TxEstimate::Unknown,
+pub fn aggregate_cost<B, D>(
+    protection: Protection,
+    psdu: PsduOctets,
+    outcome: &AggregateOutcome<B, D>,
+) -> TxEstimate {
+    let went = |air: Option<Air>| {
+        air.map_or(TxEstimate::NONE, |air| {
+            transmissions(
+                Some(air),
+                (air.rate, protection),
+                psdu,
+                TxResponse::BlockAck,
+            )
+        })
     };
-    let once = transmission_air(air.rate, psdu, TxResponse::BlockAck);
-    estimate(once.and_then(|once| once.checked_mul(u64::from(air.transmissions.get()))))
+    match outcome {
+        TxOutcome::Ended(AggregateEnd::Delivered { air, .. } | AggregateEnd::AckTimeout(air)) => {
+            went(Some(*air))
+        }
+        TxOutcome::Ended(
+            AggregateEnd::ContentionLimit(air) | AggregateEnd::AirDenied { air, .. },
+        ) => went(*air),
+        TxOutcome::Ended(AggregateEnd::CtsTimeout(air)) => went(*air).add(unanswered(protection)),
+        TxOutcome::Expired { .. } | TxOutcome::Withdrawn(_) => TxEstimate::NONE,
+        TxOutcome::Indeterminate(_) => TxEstimate::Unknown,
+    }
 }
 
 #[cfg(test)]

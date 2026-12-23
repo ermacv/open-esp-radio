@@ -96,7 +96,7 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         let aggregate: AggregateOutcome<(), ()> =
             TxOutcome::Ended(AggregateEnd::AckTimeout(air(1, slow.get())));
         assert_eq!(
-            aggregate_cost(PsduOctets(u32::MAX), &aggregate),
+            aggregate_cost(Protection::None, PsduOctets(u32::MAX), &aggregate),
             TxEstimate::Unknown
         );
     });
@@ -119,6 +119,49 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
             single_cost(&plan, PSDU, &outcome),
             TxEstimate::Estimated(Duration::from_micros(ppdu(96) + 10 + ACK_AT_6M))
         );
+    });
+}
+
+/// A transmission costs the exchange ahead of it too, and one that drew no CTS costs that
+/// exchange alone, once: an RTS and the time of its CTS, each with its SIFS. A plan without
+/// an RTS waits for no CTS: what that would cost is unknown, and never nothing.
+#[test]
+fn an_exchange_that_draws_no_cts_is_charged() {
+    // At 6 Mb/s, 24 bits a symbol: an RTS of 20 octets and a CTS of 14.
+    const RTS_AT_6M: u64 = 20 + 4 * (16 + 20 * 8 + 6_u64).div_ceil(24) + 6;
+    const EXCHANGE: u64 = RTS_AT_6M + 10 + ACK_AT_6M + 10;
+    installed(|model| {
+        let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
+        let plan = |protection| TxStage {
+            rate: rate.in_bss(BssColor::ZERO),
+            protection,
+            response: TxResponse::Ack,
+        };
+        let rts = Protection::RtsCts {
+            rate: LegacyRate::Ofdm6M,
+        };
+        let single = |protection, end| {
+            let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(end);
+            single_cost(&plan(protection), PSDU, &outcome)
+        };
+        let micros = |micros| TxEstimate::Estimated(Duration::from_micros(micros));
+        let once = Some(air(1, rate.get()));
+        let sent = EXCHANGE + ppdu(96) + 10 + ACK_AT_6M;
+        assert_eq!(single(rts, SingleEnd::CtsTimeout(None)), micros(EXCHANGE));
+        assert_eq!(
+            single(rts, SingleEnd::CtsTimeout(once)),
+            micros(sent + EXCHANGE)
+        );
+        assert_eq!(
+            single(rts, SingleEnd::AckTimeout(air(1, rate.get()))),
+            micros(sent)
+        );
+        assert_eq!(
+            single(Protection::None, SingleEnd::CtsTimeout(None)),
+            TxEstimate::Unknown
+        );
+        let aggregate: AggregateOutcome<(), ()> = TxOutcome::Ended(AggregateEnd::CtsTimeout(None));
+        assert_eq!(aggregate_cost(rts, PSDU, &aggregate), micros(EXCHANGE));
     });
 }
 
@@ -195,7 +238,10 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
         assert_eq!(single_cost(&plan, PSDU, &aborted), TxEstimate::Unknown);
         let aggregate: AggregateOutcome<(), ()> =
             TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);
-        assert_eq!(aggregate_cost(PSDU, &aggregate), TxEstimate::Unknown);
+        assert_eq!(
+            aggregate_cost(Protection::None, PSDU, &aggregate),
+            TxEstimate::Unknown
+        );
         let withdrawn: SingleOutcome<(), ()> = TxOutcome::Withdrawn(
             oer_protocols_ieee80211_contracts_lower_mac::WithdrawCause::Disabled,
         );
@@ -211,7 +257,7 @@ fn an_aggregate_costs_each_transmission_with_its_block_ack() {
     let outcome: AggregateOutcome<(), ()> =
         TxOutcome::Ended(AggregateEnd::AckTimeout(air(2, rate)));
     assert_eq!(
-        aggregate_cost(PSDU, &outcome),
+        aggregate_cost(Protection::None, PSDU, &outcome),
         TxEstimate::Estimated(Duration::from_micros(2 * (ppdu(96) + 10 + BLOCK_ACK_AT_6M)))
     );
 }

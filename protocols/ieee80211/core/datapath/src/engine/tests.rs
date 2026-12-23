@@ -51,6 +51,7 @@ mod search_both;
 mod search_keys;
 mod search_renewal;
 mod search_rx;
+mod sleeper;
 mod stray;
 
 /// The pressure episode's bound the tests' engines take: the deleted

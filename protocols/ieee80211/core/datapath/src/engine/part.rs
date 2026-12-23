@@ -12,8 +12,8 @@ use super::{
     EnginePort, EngineTx, EventSink, FrontLength, GroupKey, GroupPlace, Hold, Instant,
     InterfacePolicy, InterfaceRights, InterfaceRole, Kept, KeyIs, KeyWritten, LinkProtection,
     NotLaid, NotRenumbered, PLACES, Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, Receives,
-    RulePlace, RxBlockAckStorage, Starting, Told, TxTypes, VifRole, WmmUserPriority,
-    withdraw_queue,
+    RulePlace, RxBlockAckStorage, SequenceNumber, Starting, Told, TxTypes, VifRole,
+    WmmUserPriority, withdraw_queue,
 };
 use crate::names::{PeerOf, QueueOf, Whose};
 use crate::plane::{IntakeRefusal, PeerLink, transmissions};
@@ -246,6 +246,10 @@ pub trait Parts<
         now: Instant,
     ) -> Result<(), NotLaid<IntakeRefusal>>;
 
+    /// The oldest frame of `queue`, of the number `sequence`, was withdrawn for its buffer
+    /// ([`DataPlane::gave_up`]).
+    fn gave_up(&mut self, queue: QueueId<PEERS>, sequence: SequenceNumber);
+
     /// Publish the frames at the head of `queue`, or withdraw a head that is not to go any
     /// more ([`DataPlane::attempt`]).
     fn attempt<R, E, D>(
@@ -408,6 +412,12 @@ macro_rules! of_one_part {
                     own.index().slot(keys).transmit()
                 })
             })
+        }
+
+        fn gave_up(&mut self, queue: QueueId<PEERS>, sequence: SequenceNumber) {
+            $at!(self, queue.peer(), |part, own| {
+                part.plane.gave_up(own.queue(queue.tid()), sequence);
+            });
         }
 
         fn attempt<R, E, D>(

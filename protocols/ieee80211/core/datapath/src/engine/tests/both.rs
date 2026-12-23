@@ -154,7 +154,7 @@ fn start_station<'id, const LENT: usize, const P: usize, const W: usize>(
 }
 
 /// Our access point's data flows from rest, both clients linked.
-fn start_access_point<'id, const LENT: usize, const P: usize, const W: usize>(
+pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W: usize>(
     engine: &mut BothEngine<'id, LENT, P, W>,
     around: &mut Around<'id, Layout, P>,
 ) {

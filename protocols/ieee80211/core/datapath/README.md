@@ -85,8 +85,10 @@ its own: every instant and every arena is its caller's. It holds today:
   `stop` and `withdraw_unpublished`;
 - `cost`: what one attempt of the network's data costs on the air
   (`single_cost`, `aggregate_cost`): each transmission's PPDU at the rate
-  it went at, one SIFS and the response at the lowest mandatory rate of its
-  modulation class; nothing for a transmission that never reached the air,
+  it went at, the control exchange that protects it, one SIFS and the response at the lowest
+  mandatory rate of its
+  modulation class; the exchange alone for one that drew no CTS; nothing for a transmission
+  that never reached the air,
   unknown where a rate cannot be timed or the end is not known;
 - the A-MPDU bound (`PpduLimit`: the port's subframes, the lower of the
   peer's Maximum A-MPDU Length and the port's length at the
@@ -392,7 +394,7 @@ of it in the port (`DataLoss::LeftBehind`);
 before a pairwise key is removed or first installed. `DataPlane::edca` takes another set the BSS announced: the chains that start from then on contend by it,
 and each category's window is held inside its new bounds. Each category has one contention
 window (`WindowExponent`), whichever peer its chains go to: at ECWmin from the
-BSS's data on; each settlement moves its category's window
+BSS's data on, and again once the radio stopped; each settlement moves its category's window
 (doubled after a chain that delivered nothing and kept a frame, back to
 ECWmin otherwise), and each publication's start draws its backoff in it
 from the source its caller lends (`BackoffSource`, the engine's
@@ -550,7 +552,10 @@ cost.
 **When no buffer is free**, an access point takes one from the client that is
 held longest: the oldest frame of the lowest access category it has laid
 (`DataLoss::HeldTooLong`). A client that carries gets its buffer so, and never
-at the price of another that carries. An access point may drop what it
+at the price of another that carries. A sleeper gives one frame for one MSDU that is known to
+wait: the buffers a turn lends beside it, for what may wait too, are free ones alone. The
+window of the frame's TID moves past it, and its recipient is owed a BlockAckReq. So none is
+taken of a TID whose chain is on the air, which carries older ones: its end asks again. An access point may drop what it
 buffers when it has no buffers (IEEE Std 802.11-2020, 11.2.3.6, k)). The
 Listen Interval bounds a drop for age (11.2.3.10), and nothing here is dropped
 for its age: the time of a hold only says whose turn it is. An MSDU's lifetime
