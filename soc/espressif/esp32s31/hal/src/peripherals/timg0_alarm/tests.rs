@@ -324,3 +324,43 @@ fn a_delay_is_clamped_into_the_alarm_s_range() {
         MAX_DELAY_MICROS
     );
 }
+
+/// The arm over the journal: the counter's start is ordered before the enable
+/// that lets its alarm through, and each of its three ends is ordered.
+#[test]
+fn an_arm_orders_the_start_before_the_enable() {
+    use oer_portable_machine_mmio::{Block, Fence};
+    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
+
+    let mut log = JournalLog::new(AsWritten);
+    let memory = log.block(
+        oer_soc_espressif_esp32s31_testing_models::regions::timg0::REGION,
+        0,
+    );
+    let over = "the memory holds the block";
+    let mut program = super::Program {
+        timer: Timer0::new(Block::hooked(&log, memory).expect(over)),
+        enable: InterruptEnable::new(Block::hooked(&log, memory).expect(over)),
+    };
+    super::arm(&mut program, AlarmDelay::clamped(Duration::from_micros(7)));
+    let entries = log.entries();
+    let ends: Vec<_> = entries
+        .split(|entry| *entry == Entry::Fence(Fence::All))
+        .map(|run| {
+            run.iter()
+                .filter_map(|entry| match entry {
+                    Entry::Access(access) if access.direction == Direction::Write => {
+                        Some(access.offset)
+                    }
+                    _ => None,
+                })
+                .next_back()
+        })
+        .collect();
+    // The disarm, the start, the enable, and nothing after the last fence.
+    let [Some(masked), Some(started), Some(enabled), None] = ends.as_slice() else {
+        panic!("three fences: {entries:?}");
+    };
+    assert_eq!(masked, enabled, "the enable word");
+    assert_ne!(started, enabled, "the timer's own word");
+}

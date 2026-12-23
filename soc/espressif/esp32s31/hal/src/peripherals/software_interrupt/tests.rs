@@ -63,3 +63,42 @@ fn each_interrupt_part_names_its_line_s_source() {
         ]
     );
 }
+
+/// The executor's line fences on both sides: what a raise announces is in
+/// memory before the store, and what a lower is followed by is read after it.
+#[test]
+fn a_line_raises_behind_its_fence_and_lowers_before_it() {
+    use oer_portable_machine_mmio::{Block, Fence};
+    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
+    use oer_soc_espressif_family_contracts_platform::SoftwareLine;
+
+    let mut log = JournalLog::new(AsWritten);
+    let memory = log.block(
+        oer_soc_espressif_esp32s31_testing_models::regions::hp_sys::REGION,
+        0,
+    );
+    let line = FromCpu0(hp_system::FromCpu0::new(
+        Block::hooked(&log, memory).expect("the memory holds the block"),
+    ));
+    SoftwareLine::raise(&line);
+    SoftwareLine::lower(&line);
+    let steps: Vec<_> = log
+        .entries()
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Fence(fence) => Err(fence),
+            Entry::Access(access) => Ok((access.direction, access.value)),
+            Entry::Mark(mark) => match mark {},
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            Err(Fence::MemoryThenDevice),
+            Ok((Direction::Write, 1)),
+            Ok((Direction::Read, 1)),
+            Ok((Direction::Write, 0)),
+            Err(Fence::DeviceThenMemory),
+        ]
+    );
+}

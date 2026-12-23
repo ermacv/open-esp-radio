@@ -1,6 +1,7 @@
 //! Register-local cold MAC preparation and runtime start.
 
 use oer_ip_espressif_wifi_mac_block::registers::core_enable_control::Bits4_7Opaque;
+use oer_portable_machine_mmio::Fence;
 
 use super::{MacPlacement, WifiRadioRegisters};
 
@@ -26,7 +27,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
             });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_core_enable.order(Fence::All);
         self.request_mac_channel_stop_without_power_save();
     }
 
@@ -39,7 +40,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
             });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_core_enable.order(Fence::All);
     }
 }
 

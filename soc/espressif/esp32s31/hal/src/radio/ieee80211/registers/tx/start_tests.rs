@@ -1,9 +1,8 @@
 //! The start of a chain for each of the three PHY formats, whole: every access
 //! from the timeout to ENABLE and VALID, against the generated accessors with
 //! literal values, over words of zeros and of ones. Each format takes another
-//! queue, so another element of the queues' arrays.
-//!
-//! The journal holds no fence: the two about the publication are not seen here.
+//! queue, so another element of the queues' arrays. The two fences about the
+//! publication stand among them.
 
 use core::num::NonZeroU16;
 
@@ -82,7 +81,8 @@ const fn control(protection: MacTxProtection, rate: MacLegacyRate) -> MacTxContr
 
 /// What every start ends with after its format's words, in `bank`: the
 /// scheduler's priority, the four lanes of the packet's, 2, 1, 0 and 3, and the
-/// count; the three of EDCA; the protection; ENABLE and VALID.
+/// count; the three of EDCA; the protection; ENABLE and VALID between two
+/// fences, which are this HAL's.
 ///
 /// SOURCE: complete `libpp[hal_mac.o]::mac_tx_set_pti`,
 /// `libpp[hal_mac_tx.o]::hal_mac_tx_config_edca` and the publication of
@@ -125,9 +125,11 @@ fn ends(
     control.modify_protection(bank, |w| {
         w.set_software_cts(cts).set_software_rts(rts);
     });
+    control.order(Fence::All);
     control.modify_control_n(bank, |w: &mut control_n::W<DmaWindow>| {
         w.set_valid().set_enable();
     });
+    control.order(Fence::All);
 }
 
 /// What every start begins with: the timeout, the descriptor's head with its

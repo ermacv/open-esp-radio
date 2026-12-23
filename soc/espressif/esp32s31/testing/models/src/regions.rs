@@ -56,6 +56,7 @@ regions! {
     lp_aon_clkrst,
     lp_apm,
     lp_periclkrst,
+    lp_sys,
     lp_tsens,
     lp_wdt,
     memspi2,

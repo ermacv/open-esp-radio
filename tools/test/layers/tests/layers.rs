@@ -11197,12 +11197,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
-        "soc/espressif/family/platform/executor/src/software_line.rs",
-        "dead_code",
-        1,
-        "the chip's executor raises",
-    ),
-    (
         "soc/espressif/family/platform/executor/src/given.rs",
         "clippy::disallowed_types",
         1,

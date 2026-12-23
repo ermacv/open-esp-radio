@@ -14,7 +14,7 @@ use oer_ip_espressif_timg_block::{
         t0alarmlo,
     },
 };
-use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals};
@@ -195,13 +195,16 @@ impl<P: Placement> Timg0AlarmInterrupt<P> {
 // the unit's division is one type for both.
 pub(super) trait ProgramRegisters {
     fn stop(&mut self);
+    /// Set the lane, then order the store.
     fn enable(&mut self, lane: T0IntEna);
     fn load_interval(&mut self, micros: u64);
+    /// Start the counter with its alarm on, then order the stores.
     fn start(&mut self);
 }
 
 pub(super) trait InterruptRegisters {
     fn observe(&self) -> Observation;
+    /// Strobe the clear, then order the store.
     fn clear_timer0(&mut self);
 }
 
@@ -223,22 +226,18 @@ pub(super) fn arm(registers: &mut impl ProgramRegisters, delay: AlarmDelay) {
     registers.load_interval(delay.micros);
     // An expiry under the mask remains in RAW for ENA to deliver (HW7).
     registers.start();
-    oer_portable_machine_riscv::fence();
     registers.enable(T0IntEna::Enabled);
-    oer_portable_machine_riscv::fence();
 }
 
 pub(super) fn disarm(registers: &mut impl ProgramRegisters) {
     registers.stop();
     registers.enable(T0IntEna::Disabled);
-    oer_portable_machine_riscv::fence();
 }
 
 pub(super) fn acknowledge(registers: &mut impl InterruptRegisters) -> Observation {
     let observation = registers.observe();
     if observation.pending {
         registers.clear_timer0();
-        oer_portable_machine_riscv::fence();
     }
     observation
 }
@@ -253,6 +252,7 @@ impl<P: Placement> ProgramRegisters for Program<P> {
         self.enable.modify_int_ena_timers(|w| {
             w.set_t0_int_ena(lane);
         });
+        self.enable.order(Fence::All);
     }
 
     fn load_interval(&mut self, micros: u64) {
@@ -278,6 +278,7 @@ impl<P: Placement> ProgramRegisters for Program<P> {
 
     fn start(&mut self) {
         self.timer.arm(MICROSECOND);
+        self.timer.order(Fence::All);
     }
 }
 
@@ -291,5 +292,6 @@ impl<P: Placement> InterruptRegisters for InterruptEvents<P> {
 
     fn clear_timer0(&mut self) {
         self.trigger_int_clr_timers_t0_int_clr();
+        self.order(Fence::All);
     }
 }

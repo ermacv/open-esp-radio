@@ -194,7 +194,7 @@ fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, Offset)]) 
                 }
             }
             Entry::Mark(Mark::PollBegan) => tally.polls = tally.polls.saturating_add(1),
-            Entry::Mark(_) => {}
+            Entry::Mark(_) | Entry::Fence(_) => {}
         }
     }
     for viewed in planes::view(entries) {

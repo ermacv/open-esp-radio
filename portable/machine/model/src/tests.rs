@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use oer_portable_machine_mmio::{Block, HostTooSmall, Registers, sharing::Owned};
+use oer_portable_machine_mmio::{Block, Fence, HostTooSmall, Registers, sharing::Owned};
 
 use super::*;
 
@@ -670,4 +670,52 @@ fn an_access_is_recorded_at_the_offset_mmio_hands() {
             },
         ]
     );
+}
+
+/// A fence stands in the record where the code asked it, of whatever block,
+/// and a run that lost one, made another or made it elsewhere parts from the
+/// one that has it.
+#[test]
+fn a_fence_takes_its_place_among_the_accesses_and_parts_in_equality() {
+    #[derive(Clone, Copy)]
+    enum Run {
+        Whole,
+        Lost,
+        Another,
+        Elsewhere,
+    }
+    let run = |kind: Run| {
+        move |log: &mut JournalLog<AsWritten>| {
+            let memory = log.block(TWELVE, 0);
+            let mut block = Block::<_, Words>::hooked(log, memory).unwrap();
+            if matches!(kind, Run::Elsewhere) {
+                block.order(Fence::MemoryThenDevice);
+            }
+            block.write::<0>(1);
+            match kind {
+                Run::Whole => block.order(Fence::MemoryThenDevice),
+                Run::Another => block.order(Fence::All),
+                Run::Lost | Run::Elsewhere => {}
+            }
+            block.write::<4>(2);
+        }
+    };
+    let mut log = JournalLog::new(AsWritten);
+    run(Run::Whole)(&mut log);
+    let entries = log.entries();
+    assert!(matches!(
+        entries.as_slice(),
+        [
+            Entry::Access(_),
+            Entry::Fence(Fence::MemoryThenDevice),
+            Entry::Access(_),
+        ]
+    ));
+    assert_eq!(log.accesses().len(), 2);
+    let parts =
+        |kind| compare_runs(|| AsWritten, run(Run::Whole), run(kind)).map(|parted| parted.index);
+    assert_eq!(parts(Run::Whole), None);
+    assert_eq!(parts(Run::Lost), Some(EntryIndex::new(1)));
+    assert_eq!(parts(Run::Another), Some(EntryIndex::new(1)));
+    assert_eq!(parts(Run::Elsewhere), Some(EntryIndex::new(0)));
 }

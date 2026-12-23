@@ -150,17 +150,16 @@ fn launch(hart: &Hart, stacks: Stacks) -> Result<(u8, u32), LaunchFailure<u8>> {
             hart.events.borrow_mut().push("hand-over");
             Ok(())
         },
-        || hart.events.borrow_mut().push("fence"),
     )
 }
 
 #[test]
-fn a_launch_releases_waits_for_the_entry_retires_hands_over_fences_acknowledges_and_waits_ready() {
+fn a_launch_releases_waits_for_the_entry_retires_hands_over_acknowledges_and_waits_ready() {
     let hart = Hart::new();
     assert_eq!(launch(&hart, stacks()), Ok((7, 0x5010_0ff0)));
     assert_eq!(
         *hart.events.borrow(),
-        ["release", "retire", "hand-over", "fence", "ack"]
+        ["release", "retire", "hand-over", "ack"]
     );
 }
 
@@ -183,7 +182,6 @@ fn a_refused_hand_over_never_acknowledges_the_hart() {
         },
         |(), _| Ok(()),
         |_| Err(2),
-        || panic!("no fence after a refused hand-over"),
     );
     assert_eq!(refused, Err(LaunchFailure::Handover { code: 2 }));
     assert!(!hart.acked.get(), "the hart never reads an empty mailbox");
@@ -301,7 +299,7 @@ fn a_hart_that_never_reports_ready_or_faults_after_the_acknowledgement_fails() {
     );
     assert_eq!(
         *hart.events.borrow(),
-        ["release", "retire", "hand-over", "fence", "ack"]
+        ["release", "retire", "hand-over", "ack"]
     );
 }
 
@@ -333,7 +331,6 @@ fn refused_releases_and_retirements_keep_their_platform_errors() {
         |()| Err::<u8, u8>(3),
         |(), _| Ok(()),
         |_| Ok(()),
-        || (),
     );
     assert_eq!(refused, Err(LaunchFailure::Start(3)));
     let kept = run(
@@ -348,7 +345,6 @@ fn refused_releases_and_retirements_keep_their_platform_errors() {
         },
         |(), _| Err(9),
         |_| panic!("no hand-over after a kept boot word"),
-        || panic!("no fence after a kept boot word"),
     );
     assert_eq!(kept, Err(LaunchFailure::BootWord(9)));
     assert!(

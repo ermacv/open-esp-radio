@@ -128,8 +128,8 @@ fn commands(log: &Log) -> Vec<Command> {
     bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
-            Entry::Access(_) | Entry::Mark(OnTheBus::Mark(_)) => None,
             Entry::Mark(OnTheBus::Command(command)) => Some(command),
+            _ => None,
         })
         .collect()
 }

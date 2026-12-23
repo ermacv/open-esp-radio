@@ -32,7 +32,7 @@ fn write(offset: u32, value: u32) -> Entry<Mark> {
         direction: Direction::Write,
         ..match read(offset, value) {
             Entry::Access(access) => access,
-            Entry::Mark(_) => unreachable!(),
+            Entry::Mark(_) | Entry::Fence(_) => unreachable!(),
         }
     })
 }
@@ -44,7 +44,7 @@ fn entries(view: &[Viewed]) -> Vec<Planed> {
 fn accessed(entry: Entry<Mark>) -> Planed {
     match entry {
         Entry::Access(access) => Planed::Access(access),
-        Entry::Mark(_) => unreachable!(),
+        Entry::Mark(_) | Entry::Fence(_) => unreachable!(),
     }
 }
 
@@ -453,4 +453,35 @@ fn a_call_s_mark_asks_nothing_of_time_and_is_no_access() {
         entries(&view(&record)),
         [accessed(read(8, 0)), Planed::Time(Time::Hold(us(2)))]
     );
+}
+
+/// The machine's own fences leave no entry, so ours part no plane; a poll
+/// with one in it is the same poll.
+#[test]
+fn a_fence_is_in_no_plane() {
+    use oer_portable_machine_mmio::Fence;
+    let polled = Entry::Mark(Mark::Polled {
+        reads: 2,
+        ready: true,
+    });
+    let bare = [
+        write(4, 1),
+        Entry::Mark(Mark::Settle(us(20))),
+        read(8, 1),
+        read(8, 0),
+        polled,
+        write(4, 0),
+    ];
+    let fenced = [
+        write(4, 1),
+        Entry::Fence(Fence::All),
+        Entry::Mark(Mark::Settle(us(20))),
+        read(8, 1),
+        Entry::Fence(Fence::All),
+        read(8, 0),
+        polled,
+        write(4, 0),
+        Entry::Fence(Fence::All),
+    ];
+    assert_eq!(entries(&view(&fenced)), entries(&view(&bare)));
 }

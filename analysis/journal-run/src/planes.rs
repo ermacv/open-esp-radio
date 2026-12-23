@@ -181,6 +181,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
                 viewed.push(time(at, Time::Timer(micros)));
                 at.saturating_add(1)
             }
+            // A fence orders accesses and asks nothing of time; the machine's
+            // own leaves none, so no plane compares one.
+            Entry::Fence(_) => at.saturating_add(1),
             // A poll's start places the settle before it; it asks nothing
             // of time itself.
             Entry::Mark(Mark::PollBegan) => at.saturating_add(1),

@@ -857,7 +857,7 @@ fn a_control_word_s_access_holds_its_command_alone() {
         .iter()
         .filter_map(|entry| match entry {
             Entry::Access(access) => Some(*access),
-            Entry::Mark(_) => None,
+            _ => None,
         })
         .collect();
     // The write that published the command holds it whole.
@@ -1020,7 +1020,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         .iter()
         .filter_map(|(_, entry)| match entry {
             Entry::Access(access) => Some(*access),
-            Entry::Mark(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(kept, others);

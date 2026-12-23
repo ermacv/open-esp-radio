@@ -27,7 +27,7 @@ use super::timg0_alarm::{
 use oer_ip_espressif_timg_block::registers::{
     InterruptEvents, Outputs, Timer1, int_ena_timers::T0IntEna,
 };
-use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals};
@@ -129,7 +129,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
         });
         self.0.trigger_t1load_t_load(1);
         self.0.arm(MICROSECOND);
-        oer_portable_machine_riscv::fence();
+        self.0.order(Fence::All);
         Ok(())
     }
 
@@ -140,7 +140,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
         }
         self.set_alarm(micros);
         self.0.enable_alarm(MICROSECOND);
-        oer_portable_machine_riscv::fence();
+        self.0.order(Fence::All);
         Ok(())
     }
 
@@ -148,7 +148,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
     /// that fired before the stop stays pending for the handler.
     pub fn disarm(&mut self) {
         self.0.stop(MICROSECOND);
-        oer_portable_machine_riscv::fence();
+        self.0.order(Fence::All);
     }
 
     /// The alarm words, the vendor's stores; the caller proved `micros`
@@ -172,7 +172,7 @@ impl<P: Placement> Timg1Timer1Interrupt<P> {
     /// stores the mask to INT_CLR_TIMERS).
     pub fn acknowledge(&mut self) {
         self.0.trigger_int_clr_timers_t1_int_clr();
-        oer_portable_machine_riscv::fence();
+        self.0.order(Fence::All);
     }
 }
 
@@ -246,7 +246,7 @@ impl<P: Placement> Timg1AlarmProgram<P> {
         self.0.enable.modify_int_ena_timers(|w| {
             w.set_t1_int_ena();
         });
-        oer_portable_machine_riscv::fence();
+        self.0.enable.order(Fence::All);
     }
 
     /// Whether T1's delivery lane is open.
@@ -279,7 +279,7 @@ fn alarm_at<P: Placement>(
     }
     program.set_alarm(micros);
     program.0.timer.enable_alarm(MICROSECOND);
-    oer_portable_machine_riscv::fence();
+    program.0.timer.order(Fence::All);
     Ok(())
 }
 

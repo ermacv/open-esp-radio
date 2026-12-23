@@ -71,10 +71,12 @@ pub trait EarlyText {
 /// One software interrupt line: one level bit that wakers raise from every
 /// context and the line's handler lowers.
 pub trait SoftwareLine {
-    /// Raise the line; its raise has reached the interrupt matrix when this
-    /// returns.
+    /// Raise the line after the caller's published facts: every memory write
+    /// before the call is ordered before the raise (`fence w, o`), and the
+    /// raise has reached the interrupt matrix when this returns.
     fn raise(&self);
-    /// Lower the line.
+    /// Lower the line before the facts its raises announced are taken: every
+    /// memory access after the call is ordered after it (`fence o, rw`).
     fn lower(&self);
 }
 

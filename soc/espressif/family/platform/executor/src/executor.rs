@@ -222,7 +222,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
             // themselves. A pend on this hart is an interrupt, in sequence
             // with this code. A pend from another hart publishes its mark,
             // then the flag, then raises this executor's line behind `fence
-            // w, o` (`software_line::raise`). If this clear overwrites that
+            // w, o` (`SoftwareLine::raise`). If this clear overwrites that
             // flag, the line is raised, or its handler has lowered it behind
             // `fence o, rw` (`wake_handler`), and `wait_for_work`'s reading of
             // the ready marks follows that fence: it finds the mark and does

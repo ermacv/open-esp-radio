@@ -5,7 +5,8 @@
 //! writes is its own tests' to hold; that it is made, when, and with what, is
 //! held here.
 //!
-//! The journal holds no fence and no word of the descriptors.
+//! The fences are among the accesses; the journal holds no word of the
+//! descriptors.
 
 use core::future::Future as _;
 use core::mem::MaybeUninit;
@@ -159,6 +160,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     } = parts;
     let mac = &mut access.registers;
     walker.clear_mac_rx_walker_enable();
+    walker.order_device_accesses();
     mac.request_mac_cold_start();
     assert!(mac.sample_mac_cold_start_ready());
     mac.hold_mac_runtime();
@@ -192,12 +194,17 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     mac.program_receive_interface_address(MacInterface::AccessPoint, ACCESS_POINT);
     // The core's opening.
     mac.prepare_mac_runtime();
-    // The ring's cold publication: BASE is its first descriptor.
+    // The ring's cold publication: BASE is its first descriptor, written once
+    // the descriptors are in memory.
     walker.initialize_mac_rx_buffer_prefix();
     walker.configure_mac_rx_descriptor_window();
+    walker.order_device_accesses();
     walker.write_mac_rx_descriptor_base(DmaRef::model(TABLE_BASE));
+    walker.order_device_accesses();
     // The walker's start, then the MAC's release.
+    walker.order_device_accesses();
     walker.publish_mac_rx_walker_enable();
+    walker.order_device_accesses();
     mac.resume_mac_channel_without_power_save();
     mac.select_wifi_no_power_save_regdma_link();
 }

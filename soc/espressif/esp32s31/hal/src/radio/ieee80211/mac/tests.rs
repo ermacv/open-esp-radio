@@ -148,6 +148,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         ..
                     } = parts;
                     walker.clear_mac_rx_walker_enable();
+                    walker.order_device_accesses();
                     access
                         .registers
                         .request_mac_channel_stop_without_power_save();
@@ -159,4 +160,32 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
         );
         assert_eq!(parted, None, "{busy:?}");
     }
+}
+
+/// The walker's cursor over the journal: LAST, a fence, NEXT, a fence.
+#[test]
+fn the_cursor_reads_its_two_words_in_order() {
+    use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
+    use oer_portable_machine_mmio::Fence;
+    use oer_portable_machine_model::Entry;
+
+    let mut log = Log::new(busy_for(0));
+    let memories = RadioMemories::new(&mut log, 0);
+    let words = with_mac_parts(&log, memories, |mut parts| {
+        let _ = parts.walker.mac_rx_last_descriptor_low();
+        let _ = parts.walker.mac_rx_next_descriptor();
+        let alone = log.entries();
+        let _ = of(&mut parts.walker).cursor();
+        (alone, log.entries())
+    })
+    .expect("each memory holds its block's window");
+    let (alone, whole) = words;
+    let fence = Entry::Fence(Fence::All);
+    let [last, next] = alone.as_slice() else {
+        panic!("two reads: {alone:?}");
+    };
+    assert_eq!(
+        whole.get(2..),
+        Some([*last, fence, *next, fence].as_slice())
+    );
 }
