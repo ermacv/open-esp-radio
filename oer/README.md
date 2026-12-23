@@ -152,7 +152,7 @@ It uses the early writer, which waits for room within its budget per line.
 
 ```console
 cargo test -p oer
-cargo clippy -p oer --all-targets
+cargo lint -p oer
 cargo clippy -p oer --target riscv32imafc-unknown-none-elf --features esp32s31,console,group
 RUSTFLAGS="--cfg oer_trace" CARGO_TARGET_DIR=target/instrumented/oer \
   cargo clippy -p oer --target riscv32imafc-unknown-none-elf --features esp32s31,console,group

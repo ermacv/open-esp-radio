@@ -1,6 +1,9 @@
 //! The two passes as data: what `cargo metadata` says of the workspace,
 //! which of its packages are an image's code, and the arguments of each
-//! pass.
+//! pass. The program `cargo lint` starts them; the layer tests read which
+//! code is an image's here.
+
+#![forbid(unsafe_code)]
 
 use std::fmt;
 

@@ -3,16 +3,15 @@
 //! named; the second holds the rules of an image's code
 //! (`[workspace.metadata.open-radio.image-lints]`) over the code alone of
 //! those that are an image's. This program reads the workspace and starts
-//! Cargo; what the passes are is `passes`.
+//! Cargo; what the passes are is the library beside it.
 
 #![forbid(unsafe_code)]
-
-mod passes;
 
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 use oer_os_process::{Parent, Program};
+use oer_tools_lint::{passes, workspace};
 
 #[derive(Parser)]
 #[command(about = "Clippy's two passes: the rules of all code and tests, then an image's")]
@@ -23,10 +22,10 @@ struct Cli {
     #[arg(short, long = "package", value_name = "PACKAGE")]
     packages: Vec<String>,
     /// Cargo's `--locked`.
-    #[arg(long)]
+    #[arg(long, global = true)]
     locked: bool,
     /// Cargo's `--offline`.
-    #[arg(long)]
+    #[arg(long, global = true)]
     offline: bool,
 }
 
@@ -69,7 +68,7 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
             cli,
         ),
     )?;
-    let workspace = passes::workspace(&metadata.stdout)?;
+    let workspace = workspace(&metadata.stdout)?;
     match cli.command {
         Some(Command::Flags) => {
             for word in workspace.image_flags() {
@@ -85,7 +84,7 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
         }
         None => {}
     }
-    let passes = passes::passes(&workspace, &cli.packages)?;
+    let passes = passes(&workspace, &cli.packages)?;
     let mut clean = true;
     eprintln!("lint: the rules of all code and of all tests");
     if let Err(error) = oer_os_process::run(parent, &mut cargo(parent, &passes.common, cli)) {

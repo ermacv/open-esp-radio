@@ -4142,6 +4142,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-build-registers-shape",
  "oer-os-files",
+ "oer-tools-lint",
  "proc-macro2",
  "syn 2.0.119",
  "toml",

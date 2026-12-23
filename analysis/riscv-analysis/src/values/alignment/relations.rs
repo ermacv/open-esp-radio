@@ -4,7 +4,10 @@
 use super::*;
 use oer_analysis_riscv_decode::{Comparison, IntegerOp};
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the bounds and the graph they are proved over"
+)]
 pub(in crate::values) fn analyze(
     bounds: &[Bound],
     closed_graph: bool,
@@ -169,7 +172,10 @@ pub(in crate::values) fn local_target(edge: &Edge, nodes: &[Node]) -> Option<usi
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one equality and the graph it is carried over"
+)]
 fn transfer_equality(
     at: usize,
     bits: u32,
@@ -230,7 +236,10 @@ fn transfer_equality(
     Ok(outgoing)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one equality and the edge it is carried over"
+)]
 fn edge_equality(
     edge: &Edge,
     at: usize,
@@ -313,7 +322,10 @@ fn edge_equality(
     Ok((bits, AlignmentValueOrigin::Propagation))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the fields of the one record it writes"
+)]
 fn emit(
     records: &mut Vec<FunctionRecord>,
     bits: u32,

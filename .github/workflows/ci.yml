@@ -52,9 +52,9 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        # The workspace's lint table denies every warning of the compiler and
-        # of Clippy, in every package: the command's exit is the gate.
-        run: cargo clippy --workspace --all-targets --locked
+        # Two passes: the rules of all code and of all tests, then the rules
+        # of an image's code (tools/lint). The command's exit is the gate.
+        run: cargo lint --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
         # This includes host tests of soc/espressif/family/interrupt-table.
@@ -157,12 +157,15 @@ jobs:
           json="$RUNNER_TEMP/chip-clippy.json"
           : > "$json"
           status=0
+          # An image's code and its rules, as `cargo lint` holds them on the
+          # host; `--no-deps` keeps those rules off a build recipe's tools.
+          image=$(cargo lint packages --locked | jq -R . | jq -s .)
+          mapfile -t rules < <(cargo lint flags --locked)
           libraries() {
-            jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
-              | select(.name != "oer-protocols-network-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+            jq -r --argjson image "$image" '.packages[]
+              | select(.name | IN($image[]))
+              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
@@ -196,12 +199,12 @@ jobs:
               | if ([.dependencies[].name] | index("oer")) then "--features", "oer/esp32s31" else empty end' <<<"$meta"
           }
           chip() {
-            cargo clippy --locked --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
-              -- --force-warn clippy::large_futures >> "$json" || status=$?
+            cargo clippy --locked --no-deps --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
+              -- --force-warn clippy::large_futures "${rules[@]}" >> "$json" || status=$?
           }
-          chip $(libraries)
           # The image pipeline selects the chip of the application entry; a
           # type-check names it here.
+          chip --features oer/esp32s31 $(libraries)
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)
           while read -r flag package; do

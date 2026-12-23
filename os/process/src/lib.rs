@@ -1,8 +1,4 @@
 #![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -21,7 +17,7 @@ pub mod foreground;
 pub mod grace;
 mod group;
 pub mod heap;
-#[allow(
+#[expect(
     unsafe_code,
     reason = "adopts the socket descriptor systemd passes and clears its variables"
 )]

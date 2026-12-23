@@ -16,6 +16,8 @@ tools/
   fw/         `cargo fw`: build, check and compare an image, write it to a board, run it
   test/       the layer test (names, roots, unsafe boundary) and the runner of the
               compile-fail cases
+  lint/       `cargo lint`: Clippy's two passes, the rules of all code and the rules of an
+              image's code
   vendor/     the ROM and library copies, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
               against our procedures), blobray/ is `cargo blobray` (Blobray over pinned

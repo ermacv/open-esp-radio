@@ -21,6 +21,8 @@ oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 oer-build-registers-evidence = { path = "../../../build/registers/evidence" }
 oer-build-registers-model = { path = "../../../build/registers/model" }
 oer-build-registers-shape = { path = "../../../build/registers/shape" }
+# Which packages are an image's code, for the rules that hold it alone.
+oer-tools-lint = { path = "../../lint" }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["full", "visit"] }
 toml = { workspace = true }

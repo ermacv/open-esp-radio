@@ -115,7 +115,6 @@ impl LocalLocations {
 
     /// Each supported expression is a sequence of independent, byte-aligned
     /// pieces. Empty/unsupported pieces still advance the object offset.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn expression(
         &mut self,
         expression: gimli::Expression<Reader<'_>>,
@@ -239,7 +238,6 @@ impl<'f, 'q> LocationWalk<'f, 'q> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn entry<'d>(
         &mut self,
         dwarf: &gimli::Dwarf<Reader<'d>>,

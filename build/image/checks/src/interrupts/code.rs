@@ -170,7 +170,6 @@ impl CodePlacement {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn of(
         analysis: &Analysis,
         own: &[Function],

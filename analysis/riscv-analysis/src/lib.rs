@@ -1,12 +1,4 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
-#![expect(
-    clippy::allow_attributes_without_reason,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![cfg_attr(
     not(test),
     expect(
@@ -237,7 +229,10 @@ pub fn research_with_options(
         options.relocated_loads,
     )
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function, its decoder, its budget and its sink"
+)]
 fn analyze_with(
     input: FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
@@ -296,7 +291,10 @@ fn analyze_with(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function, its decoder, its budget and its sink"
+)]
 fn analyze_pass(
     input: &FunctionInput<'_>,
     decoder: &dyn FunctionSemantics,
