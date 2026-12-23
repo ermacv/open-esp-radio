@@ -194,7 +194,7 @@ impl<H: LevelHost> LevelPlace<H> {
                 // output a start, and the next start needs the proof of rest,
                 // which the return to rest gives only for the proof of the
                 // end, made only with the output received.
-                let _sent = self.sender.lend(|sender| {
+                self.sender.visit(|sender| {
                     if let Some(permit) = sender.try_reserve() {
                         permit.send(output);
                     }

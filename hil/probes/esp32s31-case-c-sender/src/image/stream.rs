@@ -14,19 +14,21 @@ use core::marker::PhantomData;
 use core::num::NonZeroU8;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrontLength, HardwareIs,
-    Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate, PortBase, PortRate,
-    Protection, Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf,
-    Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
+    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength,
+    HardwareIs, Ieee80211Capabilities, InterfaceRole, Laying, NoBuffer, NotLaid, OpenGate,
+    PortBase, PortRate, Protection, Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage,
+    Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
+    Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, DataPlane, HtLimits, Intake, NewLink, Offered, PeerLink,
-    PlanRates, PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataLink, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
+    Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
@@ -201,6 +203,10 @@ impl<'id, K: SettleCounter>
         self.port.unused(room);
     }
 
+    fn rooms_out(&self) -> Length<BUFFERS> {
+        self.port.rooms_out()
+    }
+
     fn disown(&mut self, queue: QueueId<1>) {
         self.port.disown(queue);
     }
@@ -247,6 +253,53 @@ struct Source<'f> {
     queue: QueueId<1>,
     key: Option<CcmpTxPacketNumber>,
     cycles: &'f mut service::CycleSpans,
+}
+
+/// What became of a stream's next MSDU.
+enum Took {
+    Laid,
+    /// The plane lets no buffer be lent now, or the book has none.
+    Waits,
+    /// Its buffer was lent, and the frame was not laid.
+    Refused,
+}
+
+impl Source<'_> {
+    /// The next MSDU: a buffer is lent, the frame is copied there and laid.
+    fn lay<K: SettleCounter>(
+        &mut self,
+        tx: &mut Transmit<'_, '_, '_, '_, '_, '_, K>,
+        now: oer_portable_time_values::Instant,
+    ) -> Took {
+        let Ok(front) = self.plane.may_lend(tx, |_| true, self.queue) else {
+            return Took::Waits;
+        };
+        let Ok(mut room) = tx.lend(self.queue, front) else {
+            return Took::Waits;
+        };
+        let payload = self
+            .frame
+            .len()
+            .checked_sub(ETHERNET)
+            .map(Length::<FRAME>::new);
+        let place = front
+            .get()
+            .checked_sub(ETHERNET)
+            .and_then(|at| room.octets().get_mut(at..));
+        let (Some(Ok(payload)), Some(place)) = (payload, place) else {
+            tx.unused(room);
+            return Took::Refused;
+        };
+        oer_portable_values_bounded::copy(place, self.frame);
+        let key = self.key.as_mut();
+        let laid = self
+            .plane
+            .lay::<Station, _, _, _, _>(tx, room, payload, now, |_| key);
+        match laid {
+            Ok(()) => Took::Laid,
+            Err(_) => Took::Refused,
+        }
+    }
 }
 
 /// The stream's rates: one of each kind.
@@ -656,7 +709,8 @@ impl<'id> Sender<'_, 'id> {
         }
     }
 
-    /// Lay MSDUs as the plane takes them, `most` of the stream in all.
+    /// Lay MSDUs while the plane lets a buffer be lent and the book has one, `most` of the
+    /// stream in all. The cycles of a frame are those of the loan, the copy and the lay.
     fn lay(
         &mut self,
         access: &mut RadioAccess,
@@ -669,25 +723,14 @@ impl<'id> Sender<'_, 'id> {
             let now = timer.now();
             let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
                 let began = timer.sample();
-                let offered = Offered {
-                    peer: laying.queue.peer(),
-                    frame: laying.frame,
-                    priority: laying.queue.tid(),
-                    now,
-                };
-                let took = laying.plane.intake::<Station, _, _, _>(
-                    tx,
-                    |_| true,
-                    offered,
-                    laying.key.as_mut(),
-                );
+                let took = laying.lay(tx, now);
                 (took, timer.sample().wrapping_sub(began))
             });
             match took {
-                Intake::Taken(_) => {}
+                Took::Laid => {}
                 // It is offered again after the next chain's end.
-                Intake::Wait(_) => break,
-                Intake::Refused(_) => return Err((tx_phase::STREAM, 2)),
+                Took::Waits => break,
+                Took::Refused => return Err((tx_phase::STREAM, 2)),
             }
             laying.cycles.add(cycles);
             seen.tally.laid = seen.tally.laid.saturating_add(1);

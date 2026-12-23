@@ -8,7 +8,7 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_build_image_stack::Function;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::stack::Result;
 
@@ -21,7 +21,7 @@ pub struct CoveragePolicy {
 }
 
 /// Exact symbols without a frame record, and why.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoverageReview {
     pub symbols: Vec<String>,
@@ -30,7 +30,7 @@ pub struct CoverageReview {
     pub reason: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CoverageCategory {
     Assembly,
@@ -75,6 +75,25 @@ impl CoveragePolicy {
         Self::rendered(chip, &vectors)
     }
 
+    /// The chip's reviews with those the image declares of its own assembly
+    /// (`stack-reviews`). An image reviews nothing else: a vector table, a linker's
+    /// label and the compiler's runtime are the family's.
+    pub fn of_image(chip: &str, own: &[CoverageReview]) -> Result<Self> {
+        if let Some(review) = own
+            .iter()
+            .find(|review| review.category != CoverageCategory::Assembly)
+        {
+            return Err(format!(
+                "an image reviews its own assembly alone: {:?}",
+                review.symbols
+            )
+            .into());
+        }
+        let mut policy = Self::of(chip)?;
+        policy.reviewed.extend_from_slice(own);
+        policy.checked("the image's stack reviews")
+    }
+
     /// The reviews rendered for `vectors` of `chip`.
     pub(crate) fn rendered(chip: &str, vectors: &oer_build_chip_facts::Vectors) -> Result<Self> {
         let symbols = oer_build_chip_facts::sections::family()
@@ -88,9 +107,16 @@ impl CoveragePolicy {
 
     /// The reviews in `source`, which `origin` names in a refusal.
     pub fn parse(origin: &str, source: &str) -> Result<Self> {
-        let policy: Self = toml::from_str(source).map_err(|error| format!("{origin}: {error}"))?;
-        if policy.schema != 1
-            || policy.reviewed.iter().any(|review| {
+        toml::from_str::<Self>(source)
+            .map_err(|error| format!("{origin}: {error}"))?
+            .checked(origin)
+    }
+
+    /// The policy whose every review names its symbols, a source and a reason, and no
+    /// symbol twice.
+    fn checked(self, origin: &str) -> Result<Self> {
+        if self.schema != 1
+            || self.reviewed.iter().any(|review| {
                 review.symbols.is_empty()
                     || review.symbols.iter().any(|symbol| symbol.trim().is_empty())
                     || review.source.trim().is_empty()
@@ -103,14 +129,14 @@ impl CoveragePolicy {
             .into());
         }
         let mut names = BTreeSet::new();
-        for review in &policy.reviewed {
+        for review in &self.reviewed {
             for symbol in &review.symbols {
                 if !names.insert(without_crate_disambiguators(symbol)) {
                     return Err(format!("overlapping stack coverage review: {symbol}").into());
                 }
             }
         }
-        Ok(policy)
+        Ok(self)
     }
 
     /// The coverage of `functions` by the frame records `sizes`. An image

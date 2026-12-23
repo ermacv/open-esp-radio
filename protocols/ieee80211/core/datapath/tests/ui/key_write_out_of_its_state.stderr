@@ -2,16 +2,16 @@ error[E0599]: no method named `remove` found for struct `EmptyKey<'a, E, PEERS>`
   --> tests/ui/key_write_out_of_its_state.rs:23:21
    |
 23 |                 key.remove(); // ui-error: E0599
-   |                     ^^^^^^ method not found in `EmptyKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, u32, 2304, 32, 7>, 1>`
+   |                     ^^^^^^ method not found in `EmptyKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, 1500, 2304, 32, 7>, 1>`
 
 error[E0599]: no method named `install` found for struct `InstalledKey<'a, E, PEERS>` in the current scope
   --> tests/ui/key_write_out_of_its_state.rs:28:21
    |
 28 |                 key.install(&new); // ui-error: E0599
-   |                     ^^^^^^^ method not found in `InstalledKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, u32, 2304, 32, 7>, 1>`
+   |                     ^^^^^^^ method not found in `InstalledKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, 1500, 2304, 32, 7>, 1>`
 
 error[E0599]: no method named `install` found for struct `WritingKey<'a, E>` in the current scope
   --> tests/ui/key_write_out_of_its_state.rs:33:21
    |
 33 |                 key.install(&new); // ui-error: E0599
-   |                     ^^^^^^^ method not found in `WritingKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, u32, 2304, 32, 7>>`
+   |                     ^^^^^^^ method not found in `WritingKey<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, 1500, 2304, 32, 7>>`

@@ -8214,7 +8214,6 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
 
 /// What removes a list's entry: the step it leaves at, by its row of the
 /// debts (`design/debts-and-their-steps-2026-12-20.md`), or why it stays.
-const BY_STARTS: &str = "tasks/733, request 1: the start of every program without a radio";
 const BY_IMAGES: &str = "tasks/733, request 2: the images on the start; the entry's facade goes";
 const BY_HART1: &str = "tasks/733, request 3: hart 1";
 const BY_RADIO_PROBES: &str = "tasks/733, request 4: the radio's probes";
@@ -8236,6 +8235,9 @@ const BY_DROP: &str =
 /// An `Option` that is a datum: a diagnostic, or what a run tells the host.
 const RECORD: &str = "correct: a record of what was seen, absent until it is; assigned, never taken, and no transition reads it";
 
+/// The host tests' own scaffold behind `test-support`: no image has it.
+const BY_TESTS: &str = "correct: a host test's value for its thread's life, behind `test-support`";
+
 /// The step that writes a file's code last, by its place: the first
 /// match is the printed lists' first assignment, which a pull request
 /// that removes an entry corrects.
@@ -8252,7 +8254,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/esp32s31/hal/src/power", BY_SMALL_BLOCKS),
     ("soc/espressif/esp32s31/hal/src/system/boot", BY_BLOCKS),
     ("soc/espressif/esp32s31/hal/src/system/cores", BY_HART1),
-    ("soc/espressif/esp32s31/hal/src/system", BY_STARTS),
+    ("soc/espressif/esp32s31/hal/src/system", BY_SMALL_BLOCKS),
     ("soc/espressif/esp32s31/hal", BY_MAC_UNIT),
     ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_BLOCKS),
     ("soc/espressif/esp32s31/drivers/radio", BY_PORT),
@@ -8275,7 +8277,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ),
     ("soc/espressif/family/drivers", BY_BLOCKS),
     ("soc/espressif/family/entry", BY_IMAGES),
-    ("soc/espressif/family/interrupt-table", BY_STARTS),
+    ("soc/espressif/family/interrupt-table", BY_COMPARATOR),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         BY_COMPARATOR,
@@ -8285,14 +8287,14 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         BY_COMPARATOR,
     ),
     ("soc/espressif/family/platform/executor/src/peer", BY_PUMP),
-    ("soc/espressif/family/platform/executor", BY_STARTS),
+    ("soc/espressif/family/platform/executor", BY_COMPARATOR),
     (
         "soc/espressif/family/platform/runtime/src/secondary",
         BY_HART1,
     ),
     (
         "soc/espressif/family/platform/runtime/src/interrupts",
-        BY_STARTS,
+        BY_EXCEPTION_PATH,
     ),
     ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
     ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
@@ -8305,12 +8307,12 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/runtime", BY_PORT),
     ("protocols/ieee80211/testing", BY_PORT),
     ("protocols/ieee80211/", BY_CONTROLLER),
-    ("protocols/hil/", BY_STARTS),
+    ("protocols/hil/", BY_IMAGES),
     ("hil/probes/esp32s31-case-c-sender", BY_RADIO_PROBES),
     ("hil/probes/esp32s31-rx-ring", BY_RADIO_PROBES),
     ("hil/probes/esp32s31-boot-smoke", BY_HART1),
     ("hil/probes/esp32s31-peer-overdue", BY_HART1),
-    ("hil/probes/", BY_STARTS),
+    ("hil/probes/", BY_HART1),
     ("portable/", BY_UNOWNED_ROWS),
 ];
 
@@ -8325,7 +8327,7 @@ fn remover(file: &str) -> &'static str {
 /// What the printed lists write for `file`'s remover.
 fn remover_name(file: &str) -> &'static str {
     [
-        ("BY_STARTS", BY_STARTS),
+        ("BY_TESTS", BY_TESTS),
         ("BY_IMAGES", BY_IMAGES),
         ("BY_HART1", BY_HART1),
         ("BY_RADIO_PROBES", BY_RADIO_PROBES),
@@ -8384,7 +8386,11 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         1,
         BY_RADIO_PROBES,
     ),
-    ("hil/probes/esp32s31-ecc-facts/src/clocks.rs", 1, BY_STARTS),
+    (
+        "hil/probes/esp32s31-ecc-facts/src/clocks.rs",
+        1,
+        BY_SMALL_BLOCKS,
+    ),
     (
         "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
         1,
@@ -8455,7 +8461,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/observation/timer.rs",
         1,
-        BY_STARTS,
+        BY_COMPARATOR,
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",
@@ -8493,23 +8499,12 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     ("protocols/network/runtime/src/service.rs", 1, BY_PUMP),
-    ("portable/memory/hand-over/src/exchange.rs", 1, BY_STARTS),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs",
         1,
         BY_CONTROLLER,
     ),
     ("protocols/network/runtime/src/boundary.rs", 1, BY_PUMP),
-    (
-        "soc/espressif/esp32s31/composition/src/sampler.rs",
-        2,
-        BY_STARTS,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        1,
-        BY_STARTS,
-    ),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
@@ -8549,12 +8544,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
         1,
-        BY_STARTS,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/level/place.rs::_sent",
-        1,
-        BY_STARTS,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/esp32s31/composition/src/exception.rs::_committed",
@@ -8620,11 +8610,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/family/interrupt-table/src/signal.rs::_pended",
         1,
         "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/signal.rs::_registered",
-        1,
-        BY_STARTS,
     ),
     (
         "soc/espressif/family/platform/runtime/src/fatal.rs::_committed",
@@ -8736,7 +8721,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
-        BY_STARTS,
+        BY_TESTS,
     ),
     (
         "soc/espressif/family/platform/runtime/src/retained_fault.rs",
@@ -9662,13 +9647,6 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         BY_SMALL_BLOCKS,
     ),
     (
-        "soc/espressif/family/platform/executor",
-        0,
-        0,
-        BY_COMPARATOR,
-    ),
-    ("soc/espressif/family/interrupt-table", 0, 1, BY_STARTS),
-    (
         "soc/espressif/family/platform/runtime",
         0,
         1,
@@ -10551,14 +10529,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         "soc/espressif/esp32s31/hal/src/system/cores/launch.rs::Released.interrupts",
         BY_HART1,
     ),
-    (
-        "soc/espressif/family/interrupt-table/src/signal/cell.rs::Owned.next",
-        BY_STARTS,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/signal/cell.rs::Owned.task",
-        BY_STARTS,
-    ),
 ];
 
 // ---- S8d: an attribute that silences a lint is listed --------------------
@@ -11233,30 +11203,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
-        "soc/espressif/family/platform/executor/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_COMPARATOR,
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        BY_COMPARATOR,
-    ),
-    (
         "soc/espressif/family/platform/executor/src/software_line.rs",
         "dead_code",
         1,
@@ -11318,12 +11264,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_STARTS,
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
         "non_upper_case_globals",
         1,
         "image contexts are named by role",
@@ -11333,12 +11273,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         7,
         "a test stands in for the line / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_STARTS,
     ),
     (
         "soc/espressif/family/contracts/layout/src/handoff.rs",

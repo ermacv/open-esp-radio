@@ -105,15 +105,15 @@ fn ends<'id>(
     around.port.set_air(category, Air::Hold);
 }
 
-/// A client's MSDUs go protected under its own key's numbers, and one
-/// without a key has none sent.
+/// A client's MSDUs go protected under its own key's numbers, and those of one
+/// without a key wait for it.
 #[test]
 fn each_client_is_sent_under_its_own_keys_numbers() {
     on_protected_clients(|engine, mut around| {
         let _ = key!(engine, 1, Empty).install(key_for(CLIENT_B, 2), &mut around.turn());
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.seen.0, [Event::Refused(IntakeRefusal::NoKey)]);
+        assert_eq!(around.net.offered(), [1], "A has no key");
         let _ = key!(engine, 0, Empty).install(key_for(CLIENT_A, 1), &mut around.turn());
         for (id, client) in [(2, CLIENT_A), (3, CLIENT_B)] {
             around.net.offer(id, UP0, client);
@@ -130,7 +130,7 @@ fn each_client_is_sent_under_its_own_keys_numbers() {
             .iter()
             .map(|publication| packet_number(&publication.frames[0]))
             .collect();
-        assert_eq!(numbers, [1, 1, 2], "A's, B's, A's again");
+        assert_eq!(numbers, [1, 2, 1], "A's two and B's");
     });
 }
 

@@ -21,6 +21,7 @@ pub(crate) fn cargo(
         harts,
         stacks,
         installed,
+        own_reviews,
         panics,
         hot,
         output,
@@ -67,6 +68,7 @@ pub(crate) fn cargo(
             stack_guard: stacks.task_guard,
             hot,
             installed_traps: installed.to_vec(),
+            stack_reviews: own_reviews.to_vec(),
         };
         let specification = strict::configure(&Host, &mut runtime, &analysis, output, strict)?;
         crate::cargo::ensure_fetched(parent, root)?;

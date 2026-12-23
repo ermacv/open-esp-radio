@@ -200,9 +200,9 @@ fn a_client_whose_agreement_ended_is_sent_singles() {
 }
 
 /// A client whose link is protected is sent nothing while the engine has no
-/// key of it: its MSDUs are refused, and none goes open.
+/// key of it: its MSDUs wait, and none goes open.
 #[test]
-fn a_protected_clients_data_is_refused_while_it_has_no_key() {
+fn a_protected_clients_data_waits_while_it_has_no_key() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 8);
@@ -221,8 +221,8 @@ fn a_protected_clients_data_is_refused_while_it_has_no_key() {
         let _ = free.link(protected, Carrying::Carrying, &mut around.turn());
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.seen.0, [Event::Refused(IntakeRefusal::NoKey)]);
-        assert_eq!(around.net.home(), [1], "its memory comes home");
+        assert_eq!(around.net.offered(), [1]);
+        assert_eq!(around.port.rooms_out().get(), 0);
         assert!(around.port.published().is_empty());
     });
 }

@@ -233,6 +233,13 @@ impl<T, G> ClaimCell<T, G> {
     #[inline(always)]
     pub fn lend<R>(&self, f: impl FnOnce(&mut T) -> R) -> Result<R, Claim> {
         self.claim(LENT)?;
+        Ok(self.lent(f))
+    }
+
+    /// The loan of a cell whose exchange from FREE to LENT succeeded for the caller,
+    /// this module's [`Self::lend`] and [`Self::visit`].
+    #[inline(always)]
+    fn lent<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         // SAFETY: the exchange from FREE to LENT succeeded for this call
         // alone, and no other exchange admits a caller until LENT returns to
         // FREE below, after the borrow of `f` ended: this reference is the
@@ -244,7 +251,17 @@ impl<T, G> ClaimCell<T, G> {
         // ORDERING: Release: what `f` wrote to the value is seen by the next
         // claim, which takes FREE with `Acquire`.
         self.state.store(FREE, Ordering::Release);
-        Ok(result)
+        result
+    }
+
+    /// Run `f` on the value where it is free, and nothing where the cell is empty or
+    /// another holds it: what an interrupt's entry does, which may come before the
+    /// value or inside its loan and has nothing to do then. Never waits.
+    #[inline(always)]
+    pub fn visit(&self, f: impl FnOnce(&mut T)) {
+        if self.claim(LENT).is_ok() {
+            self.lent(f);
+        }
     }
 
     /// Move the value out for good; the cell never lends again. Never

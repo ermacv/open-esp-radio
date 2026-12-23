@@ -14,7 +14,7 @@ pub type StationEngine<const WINDOW: usize> = Engine<
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
-    u32,
+    1500,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
     WINDOW,

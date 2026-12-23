@@ -25,7 +25,9 @@
 //!   full queue means a busy hart, so an account with many missed gives no
 //!   shares.
 
-use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, AffineSpscTrySendError,
+};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
@@ -249,14 +251,6 @@ impl<A: Alarm, const N: usize> Default for Queues<A, N> {
     }
 }
 
-/// Lay `value` in a queue that has a cell for every value that can enter it:
-/// there is one session, and there are [`STOPS`] stops.
-fn put<T, const DEPTH: usize>(queue: &AffineSpscSender<'_, T, DEPTH>, value: T) {
-    match queue.try_send(value) {
-        Ok(()) | Err(_) => {}
-    }
-}
-
 enum Running<A> {
     No,
     Session(Session<A>),
@@ -295,8 +289,13 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
             session.end = End::RanOut;
         }
         session.alarm.disarm();
-        if let Running::Session(session) = core::mem::replace(&mut self.running, Running::No) {
-            put(&self.ended, session);
+        // The handler gives its session away through `&mut self`. The end's place has
+        // room for the one session there is; one it had not would stay here, stopped,
+        // for the next tick.
+        if let Running::Session(session) = core::mem::replace(&mut self.running, Running::No)
+            && let Err(AffineSpscTrySendError(session)) = self.ended.try_send(session)
+        {
+            self.running = Running::Session(session);
         }
     }
 }
@@ -390,10 +389,12 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
         // The first tick finds the session: no interrupt falls between the
         // timer's start and the queue.
         let refused = A::masked(|| match session.alarm.start(session.due) {
-            Ok(()) => {
-                put(&self.sessions, session);
-                None
-            }
+            // The right to start is one, so the last session was taken; one that
+            // still lay there would refuse this one as the timer does.
+            Ok(()) => match self.sessions.try_send(session) {
+                Ok(()) => None,
+                Err(AffineSpscTrySendError(session)) => Some(session),
+            },
             Err(TargetRefused) => Some(session),
         });
         match refused {
@@ -419,15 +420,16 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
     /// Ask a session to stop: the handler finds it at the next tick, a period
     /// away at most. One that ran out by itself, or does so now, leaves the
     /// stop to a tick of the next session, whose it is not. Asked again, it
-    /// sends nothing.
+    /// sends nothing, unless the first found no room: a tick reads all that wait.
     pub fn stop(&mut self, runs: Runs) -> Runs {
-        if runs.stop == StopAsked::No {
-            put(&self.stops, Stop(runs.number));
-        }
-        Runs {
-            stop: StopAsked::Yes,
-            ..runs
-        }
+        let stop = match runs.stop {
+            StopAsked::Yes => StopAsked::Yes,
+            StopAsked::No => match self.stops.try_send(Stop(runs.number)) {
+                Ok(()) => StopAsked::Yes,
+                Err(AffineSpscTrySendError(Stop(_))) => StopAsked::No,
+            },
+        };
+        Runs { stop, ..runs }
     }
 
     /// The account of a session that ended, with the right to start the next.
@@ -670,10 +672,8 @@ mod chip {
                 level: (oer_portable_machine_riscv::read_mcause() >> 16) as u8,
             };
             if T::acknowledge(part) {
-                match self.handler.lend(|handler| handler.tick(at)) {
-                    // Before the handler is installed no session runs.
-                    Ok(()) | Err(_) => {}
-                }
+                // Before the handler is installed no session runs.
+                self.handler.visit(|handler| handler.tick(at));
             }
         }
     }

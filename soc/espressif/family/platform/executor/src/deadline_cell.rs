@@ -8,6 +8,7 @@
 //! The writer therefore always notifies the reader after it finished a write,
 //! so a reader that gave up reads again.
 
+use crate::words::halves;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
 /// A single-writer, single-reader `u64` with its write generation.
@@ -26,16 +27,18 @@ pub(crate) struct Published {
 
 impl DeadlineCell {
     pub(crate) const fn new(value: u64) -> Self {
+        let [low, high] = halves(value);
         Self {
             generation: AtomicU32::new(0),
-            low: AtomicU32::new(value as u32),
-            high: AtomicU32::new((value >> 32) as u32),
+            low: AtomicU32::new(low),
+            high: AtomicU32::new(high),
         }
     }
 
     /// Publish `value`. Only the cell's one writer calls this; it then
     /// notifies the reader.
     pub(crate) fn publish(&self, value: u64) {
+        let [low, high] = halves(value);
         // ORDERING: Relaxed: the one writer reads its own generation.
         let generation = self.generation.load(Ordering::Relaxed);
         // ORDERING: Relaxed, with the `Release` fence after it: a reader that
@@ -45,9 +48,9 @@ impl DeadlineCell {
         fence(Ordering::Release);
         // ORDERING: Relaxed: the fence above and the `Release` store of the
         // even generation below order the halves for the reader.
-        self.low.store(value as u32, Ordering::Relaxed);
+        self.low.store(low, Ordering::Relaxed);
         // ORDERING: Relaxed: as the low half.
-        self.high.store((value >> 32) as u32, Ordering::Relaxed);
+        self.high.store(high, Ordering::Relaxed);
         // ORDERING: Release: a reader whose `Acquire` load sees this even
         // generation sees both halves stored above.
         self.generation

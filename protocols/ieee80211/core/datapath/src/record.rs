@@ -18,8 +18,9 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ControlCommands, DataPlanePort, Delivery,
-    FrameSet, HardwareIs, Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement,
-    SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxQueue,
+    FrameSet, HardwareIs, Ieee80211Capabilities, PhyRate, PortBase, QueueNow, Sent, SentOf,
+    Settlement, SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort,
+    TxQueue,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -711,15 +712,43 @@ pub(crate) fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAM
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    let mut waiting = QueueSet::EMPTY;
+    of_category(port, category, goes, |now| now.waiting().get() != 0)
+}
+
+/// The queues of `category` with a frame that waits in the port, or a buffer lent for one,
+/// of the peers whose data `goes`.
+pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    category: WmmAccessCategory,
+    goes: impl Fn(Peer<PEERS>) -> bool,
+) -> QueueSet<PEERS>
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    of_category(port, category, goes, |now| {
+        now.waiting().get() != 0 || now.lent.get() != 0
+    })
+}
+
+/// The queues of `category` that hold what `holds` asks, of the peers whose data `goes`.
+fn of_category<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    category: WmmAccessCategory,
+    goes: impl Fn(Peer<PEERS>) -> bool,
+    holds: impl Fn(QueueNow<FRAMES>) -> bool,
+) -> QueueSet<PEERS>
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let mut found = QueueSet::EMPTY;
     for peer in Peer::every().filter(|peer| goes(*peer)) {
         for queue in QueueId::of_category(peer, category) {
-            if port.queue(queue).waiting().get() != 0 {
-                waiting.insert(queue);
+            if holds(port.queue(queue)) {
+                found.insert(queue);
             }
         }
     }
-    waiting
+    found
 }
 
 /// What came of publishing one queue's head.

@@ -90,16 +90,6 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Exchange<Q, A, N, M> {
     }
 }
 
-/// Puts `value` into a place its writer knows to be free.
-fn put<T>(place: &AffineSpscSender<'_, T, 1>, value: T) {
-    match place.try_send(value) {
-        // The place is free by the ends' types: a question is put only with
-        // the end its last answer came back with, an answer only for a
-        // question whose asker took the one before. There is no refusal.
-        Ok(()) | Err(_) => {}
-    }
-}
-
 /// Takes the value of `place` once it is there.
 fn poll_arrived<T, N: QueueNotify>(
     place: &AffineSpscReceiver<'_, T, 1>,
@@ -143,7 +133,8 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
     /// drop((first, second));
     /// ```
     pub fn ask(self, question: Q) -> Asked<'a, Q, A, N, M> {
-        put(&self.questions, question);
+        // The place is free: this end came back with the last question's answer.
+        self.questions.send_in_turn(question);
         self.asked.notify();
         Asked { end: self }
     }
@@ -246,7 +237,8 @@ impl<'e, 'q, Q, A, N: QueueNotify, M: QueueNotify> Reply<'e, 'q, Q, A, N, M> {
     /// that keeps the end itself lets it go.
     pub fn answer(self, answer: A) -> &'e mut Answering<'q, Q, A, N, M> {
         let Self { end } = self;
-        put(&end.answers, answer);
+        // The place is free: the question came after the last answer was taken.
+        end.answers.send_in_turn(answer);
         end.answered.notify();
         end
     }

@@ -71,7 +71,7 @@ use crate::{
     systimer::{AlarmPart, Comparator, ComparatorWriter, SystemTimer},
     task::TaskId,
     timer::{Registration, SystemClock, Timer, Waits, schedule},
-    timer_queue::WakeQueue,
+    timer_queue::{Alarm, WakeQueue},
 };
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 
@@ -258,7 +258,7 @@ fn register<B: Binding, O: oer_portable_records_trace::Observer>(
             .queue
             .schedule_wake(at, task.index(), now::<B>, mark(swi))
         {
-            rearm::<B, _>(swi, assignment, slot, now, false, observer);
+            rearm::<B, _>(swi, assignment, slot, now, Alarm::Quiet, observer);
         }
     })
     .map_or(Registration::Elsewhere, |()| Registration::Queued)
@@ -504,12 +504,12 @@ fn rearm<B: Binding, O: oer_portable_records_trace::Observer>(
     assignment: Assignment,
     slot: &mut Slot,
     now: u64,
-    fired: bool,
+    alarm: Alarm,
     observer: &O,
 ) {
     let _ = observer;
     let comparator = assignment.comparator;
-    let Some(next) = slot.queue.alarm_deadline(fired) else {
+    let Some(next) = slot.queue.alarm_deadline(alarm) else {
         return;
     };
     let writer = assignment.writer;
@@ -556,13 +556,14 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
         // itself (the alarm fired, for the trace); the queue's deadlines are
         // read from the counter, not from the handler's writes.
         let fired = alarm_slot(comparator, &ALARM_FIRED).swap(false, Ordering::AcqRel);
+        let alarm = if fired { Alarm::Came } else { Alarm::Quiet };
         let start = now::<B>();
         timer_observe!(observer, swi, Dispatch, start, u64::from(fired));
         slot.queue.dispatch_expired(start, mark(swi));
         timer_observe!(observer, swi, Dispatched, now::<B>(), 0);
         // Only an actual alarm leaves the comparator idle. A task's self-wake
         // must not disable and program an unchanged comparator on every poll.
-        rearm::<B, _>(swi, assignment, slot, start, fired, &observer);
+        rearm::<B, _>(swi, assignment, slot, start, alarm, &observer);
         if swi == assignment.writer {
             program_published::<B>(slot);
         }

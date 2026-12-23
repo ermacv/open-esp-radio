@@ -605,6 +605,7 @@ pub fn a_buffer_lent_comes_back_once<
     let other = filled(harness, Ac::Voice, 3, 32).expect("a buffer is free");
     assert_eq!(lent(harness, Ac::Video), (2, 0));
     assert_eq!(lent(harness, Ac::Voice), (1, 0));
+    assert_eq!(harness.port().rooms_out().get(), 3, "of every queue");
     let single = harness.single();
     let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
     assert_eq!(
@@ -633,6 +634,7 @@ pub fn a_buffer_lent_comes_back_once<
         .collect::<Vec<_>>();
     assert!(filled(harness, Ac::Voice, 5, 24).is_none());
     assert_eq!(lent(harness, Ac::Video), (FRAMES.div_ceil(2), 0));
+    assert_eq!(harness.port().rooms_out().get(), FRAMES);
     for (at, room) in rooms.into_iter().enumerate() {
         if at % 4 < 2 {
             harness.port().unused(room);
@@ -668,6 +670,7 @@ pub fn a_disowned_buffer_is_nobodys<
     let anew = filled(harness, Ac::Voice, 4, 24).expect("a buffer is free");
     harness.stop();
     assert_eq!(lent(harness, Ac::Voice), (1, 0));
+    assert_eq!(harness.port().rooms_out().get(), 4, "nobody's among them");
     assert_eq!(
         lay_in(harness, written, 1, 24),
         None,
@@ -677,6 +680,7 @@ pub fn a_disowned_buffer_is_nobodys<
     assert_eq!(lent(harness, Ac::Voice), (1, 0), "only its own counts");
     assert_eq!(lay_in(harness, anew, 4, 24), Some(Ac::Voice));
     assert_eq!(lay_in(harness, other, 3, 24), Some(Ac::Video));
+    assert_eq!(harness.port().rooms_out().get(), 0, "each came back");
     assert_eq!(harness.port().withdraw(Ac::Voice), Some(Record::laid(4)));
     assert_eq!(harness.port().withdraw(Ac::Voice), None);
     drain(harness, Ac::Video);

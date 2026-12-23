@@ -107,6 +107,16 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
         }
     }
 
+    /// The packet numbers of the installed key, for a frame that is laid now; none
+    /// without one. A key that leaves counts still: what is laid under it waits, and
+    /// takes a number of the key that replaces it, or is withdrawn as it is removed.
+    pub(super) const fn transmit(&mut self) -> Option<&mut CcmpTxPacketNumber> {
+        match self.0.now() {
+            KeyNow::Installed(Live { transmit, .. }) => Some(transmit),
+            KeyNow::Empty(_) => None,
+        }
+    }
+
     /// The receive frontiers of the installed key; none without one, and none
     /// from its leaving on: its frames are refused though the port still
     /// decrypts them.

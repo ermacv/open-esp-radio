@@ -1,39 +1,22 @@
-//! The MAC's transmit queues: one logical queue per radio peer and TID,
-//! over one bounded pool of the network's MSDUs. The network's queue is
-//! only their transport: the MAC takes what it published at once, so a
-//! queue that cannot go on keeps its own MSDUs and holds no other's.
+//! The MAC's transmit queues: one logical queue per radio peer and TID. What waits
+//! lies in the network's storage, and is a bit here a peer and the user priority the
+//! network asked for; what is laid lies in the port's lists.
 //!
-//! The MAC chooses the queue the next transmission starts from: the highest
-//! access category any ready queue holds; of the peers with a ready queue of
+//! The MAC chooses the queue the next buffer is lent for, and the one the next
+//! transmission starts from: the highest
+//! access category any queue that may go holds; of the peers with such a queue of
 //! it, the one that had the least air; and of that peer's queues of it, the
 //! one that had the least air. Several TIDs of one peer earn it no more air
-//! than one. A queue is ready while it holds an MSDU and waits for nothing
-//! ([`TxQueues::block`]). Each attempt that ended is charged once, whole, to
+//! than one. Each attempt that ended is charged once, whole, to
 //! its queue and its peer. A transmission of one queue is the quantum.
-//!
-//! The pool holds every MSDU the network can have out: its buffers bound
-//! it. An MSDU the pool cannot take stays in the network's queue.
 
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{TxEstimate, TxQueue, TxQueuePlace};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
+use crate::network::Priorities;
 
-/// One MSDU from the network: the network's handle of its memory, the
-/// length of its Ethernet frame and its user priority.
-#[derive(Debug, Eq, PartialEq)]
-pub struct OutboundMsdu<M> {
-    /// The network's handle of the memory holding it.
-    pub memory: M,
-    /// The length of its Ethernet frame.
-    pub length: usize,
-    /// Its user priority.
-    pub priority: WmmUserPriority,
-}
-
-/// No place: the end of a list.
-const END: u8 = u8::MAX;
 /// The bits of a TID in a queue's position.
 const TID_BITS: u32 = 3;
 /// TIDs, hence queues, of one peer.
@@ -188,6 +171,27 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         self.0 &= !queue.bit();
     }
 
+    /// Whether `queue` is of the set.
+    pub fn has(self, queue: QueueId<PEERS>) -> bool {
+        self.0 & queue.bit() != 0
+    }
+
+    /// Whether any queue of `peer` is of the set.
+    pub fn of(self, peer: Peer<PEERS>) -> bool {
+        WmmUserPriority::ALL
+            .into_iter()
+            .any(|tid| self.has(QueueId::new(peer, tid)))
+    }
+
+    /// Its queues.
+    pub fn each(mut self) -> impl Iterator<Item = QueueId<PEERS>> {
+        core::iter::from_fn(move || {
+            let first = self.first()?;
+            self.remove(first);
+            Some(first)
+        })
+    }
+
     /// The first of them by peer and TID.
     pub fn first(self) -> Option<QueueId<PEERS>> {
         (!self.is_empty()).then(|| QueueId::of_bit(Index::trailing_zeros(self.0)))
@@ -201,225 +205,70 @@ impl QueueId<1> {
     }
 }
 
-/// The queues of `PEERS` peers over a pool of `POOL` MSDUs (below 255);
-/// `PEERS` at most 16.
-pub struct TxQueues<M, const POOL: usize, const PEERS: usize> {
-    msdus: [Option<OutboundMsdu<M>>; POOL],
-    /// Each place's successor in its list: its queue's, or the free list's.
-    next: [u8; POOL],
-    /// The free list of places freed, and the places never used, from
-    /// `fresh` on.
-    free: u8,
-    fresh: u8,
-    /// Per queue: its head and tail places, and the air its attempts took
-    /// against the other queues of its peer and access category.
-    heads: [[u8; TIDS]; PEERS],
-    tails: [[u8; TIDS]; PEERS],
+/// What waits for the engine's queues, and the air each took.
+pub struct TxQueues<const PEERS: usize> {
+    /// Where something may wait in the network's storage: a peer and the user priority
+    /// asked for. Set by a raise and by an answer that says more waits; cleared by a
+    /// grant and by the link's end.
+    waits: QueueSet<PEERS>,
+    /// Per queue: the air its attempts
+    /// took against the other queues of its peer and access category.
     served: [[u32; TIDS]; PEERS],
     /// Per peer: the air its attempts took, against the other peers.
     peer_served: [u32; PEERS],
-    /// Queues that hold an MSDU, and those that wait.
-    active: u128,
-    blocked: u128,
     /// The dearest known attempt: what an attempt of unknown cost is
     /// charged.
     dearest: u32,
 }
 
-impl<M, const POOL: usize, const PEERS: usize> Default for TxQueues<M, POOL, PEERS> {
+impl<const PEERS: usize> Default for TxQueues<PEERS> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
-    /// Empty queues, built where they live (a `const` item or a placed
-    /// initializer).
+impl<const PEERS: usize> TxQueues<PEERS> {
+    /// Nothing waits, and no air was taken.
     pub const fn new() -> Self {
-        const {
-            if POOL >= END as usize {
-                panic!("a pool place is a u8 below END");
-            }
-        };
         Self {
-            msdus: [const { None }; POOL],
-            next: [END; POOL],
-            free: END,
-            fresh: 0,
-            heads: [[END; TIDS]; PEERS],
-            tails: [[END; TIDS]; PEERS],
+            waits: QueueSet::EMPTY,
             served: [[0; TIDS]; PEERS],
             peer_served: [0; PEERS],
-            active: 0,
-            blocked: 0,
             dearest: 0,
         }
     }
 
     /// The queues' whole state, for the engine's search.
     #[cfg(test)]
-    pub(crate) fn key(&self) -> std::string::String
-    where
-        M: core::fmt::Debug,
-    {
+    pub(crate) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
-            self.msdus,
-            self.next,
-            self.free,
-            self.fresh,
-            self.heads,
-            self.tails,
+            "{:?}|{:?}|{:?}|{}",
+            self.waits,
             self.served,
             self.peer_served,
-            self.active,
-            self.blocked,
             self.dearest
         )
     }
 
-    /// The MSDUs the queues hold.
-    pub fn count(&self) -> usize {
-        self.msdus.iter().filter(|msdu| msdu.is_some()).count()
+    /// Where something may wait: a peer and the user priority asked for.
+    pub const fn waits(&self) -> QueueSet<PEERS> {
+        self.waits
     }
 
-    /// Whether the pool takes another MSDU.
-    pub const fn has_room(&self) -> bool {
-        self.free != END || (self.fresh as usize) < POOL
+    /// Something waits for `peer`, of `priority` as it was asked for.
+    pub fn wait(&mut self, peer: Peer<PEERS>, priority: WmmUserPriority) {
+        self.waits.insert(QueueId::new(peer, priority));
     }
 
-    /// Whether `queue` holds an MSDU and does not wait.
-    pub fn ready(&self, queue: QueueId<PEERS>) -> bool {
-        self.active & !self.blocked & queue.bit() != 0
-    }
-
-    /// Queue the MSDU of `memory`, `length` and `priority` behind its
-    /// queue's others, written into its pool place.
-    ///
-    /// # Errors
-    /// The memory back: the pool is full.
-    pub fn push_parts(
-        &mut self,
-        queue: QueueId<PEERS>,
-        memory: M,
-        length: usize,
-        priority: WmmUserPriority,
-    ) -> Result<(), M> {
-        self.push(
-            queue,
-            OutboundMsdu {
-                memory,
-                length,
-                priority,
-            },
-        )
-        .map_err(|msdu| msdu.memory)
-    }
-
-    /// Queue `msdu` behind its queue's others.
-    ///
-    /// # Errors
-    /// The MSDU back: the pool is full.
-    pub fn push(
-        &mut self,
-        queue: QueueId<PEERS>,
-        msdu: OutboundMsdu<M>,
-    ) -> Result<(), OutboundMsdu<M>> {
-        let Some(place) = self.take_free() else {
-            return Err(msdu);
-        };
-        self.place(place, msdu, END);
-        match self.tail(queue) {
-            END => {
-                self.set_head(queue, place);
-                self.activated(queue);
-            }
-            tail => self.link(tail, place),
+    /// A buffer is granted for `peer` and `priorities`: what waits of them is taken.
+    pub fn granted(&mut self, peer: Peer<PEERS>, priorities: Priorities) {
+        for priority in priorities.each() {
+            self.waits.remove(QueueId::new(peer, priority));
         }
-        self.set_tail(queue, place);
-        Ok(())
     }
 
-    /// Put `msdu` back at the head of its queue: the plane did not take it.
-    ///
-    /// # Errors
-    /// The MSDU back: the pool is full, which a place just emptied rules
-    /// out.
-    pub fn push_front(
-        &mut self,
-        queue: QueueId<PEERS>,
-        msdu: OutboundMsdu<M>,
-    ) -> Result<(), OutboundMsdu<M>> {
-        let Some(place) = self.take_free() else {
-            return Err(msdu);
-        };
-        let head = self.head(queue);
-        self.place(place, msdu, head);
-        self.set_head(queue, place);
-        if head == END {
-            self.set_tail(queue, place);
-            self.activated(queue);
-        }
-        Ok(())
-    }
-
-    /// The oldest MSDU of `queue`, read where it waits.
-    pub fn oldest(&self, queue: QueueId<PEERS>) -> Option<&OutboundMsdu<M>> {
-        self.msdus.get(usize::from(self.head(queue)))?.as_ref()
-    }
-
-    /// The oldest MSDU of `queue`.
-    pub fn pop(&mut self, queue: QueueId<PEERS>) -> Option<OutboundMsdu<M>> {
-        let place = self.head(queue);
-        if place == END {
-            return None;
-        }
-        let next = self.next.get(usize::from(place)).copied().unwrap_or(END);
-        self.set_head(queue, next);
-        if next == END {
-            self.set_tail(queue, END);
-            self.active &= !queue.bit();
-        }
-        let msdu = self
-            .msdus
-            .get_mut(usize::from(place))
-            .and_then(Option::take);
-        self.link(place, self.free);
-        self.free = place;
-        msdu
-    }
-
-    /// The oldest MSDU of any queue: for a stop, which returns them all.
-    pub fn pop_any(&mut self) -> Option<OutboundMsdu<M>> {
-        if self.active == 0 {
-            return None;
-        }
-        self.pop(QueueId::of_bit(Index::trailing_zeros(self.active)))
-    }
-
-    /// `queue`'s head waits for its window: the queue is not ready until
-    /// [`Self::unblock`].
-    pub fn block(&mut self, queue: QueueId<PEERS>) {
-        self.blocked |= queue.bit();
-    }
-
-    /// A settlement or an agreement may have freed a queue:
-    /// every queue is ready again while it holds an MSDU.
-    pub fn unblock(&mut self) {
-        self.blocked = 0;
-    }
-
-    /// The queue the next transmission starts from, `hold` aside.
-    pub fn select(&self, hold: Option<QueueId<PEERS>>) -> Option<QueueId<PEERS>> {
-        let mut ready = self.active & !self.blocked;
-        if let Some(hold) = hold {
-            ready &= !hold.bit();
-        }
-        self.least_air(QueueSet(ready))
-    }
-
-    /// Of `among` the queue the next transmission starts from, whether it
-    /// holds an MSDU here or a frame in the port: of the highest access
+    /// Of `among` the queue the next buffer is lent for or the next
+    /// transmission starts from: of the highest access
     /// category there the peer that had the least air, and of its queues the
     /// one that had the least.
     pub fn least_air(&self, among: QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
@@ -495,114 +344,46 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         }
     }
 
-    /// Whether any of `peer`'s queues holds an MSDU.
-    pub fn holds(&self, peer: Peer<PEERS>) -> bool {
-        self.active & Self::peer_mask(peer) != 0
-    }
-
-    /// The oldest MSDU of any of `peer`'s queues: for an association that
-    /// ended, whose MSDUs go back one by one.
-    pub fn pop_peer(&mut self, peer: Peer<PEERS>) -> Option<OutboundMsdu<M>> {
-        let mine = self.active & Self::peer_mask(peer);
-        if mine == 0 {
-            return None;
-        }
-        self.pop(QueueId::of_bit(Index::trailing_zeros(mine)))
-    }
-
-    /// Start `peer`'s accounts anew and clear its waits, its queues empty:
-    /// no later association of its place is charged for an earlier one's
-    /// air or waits on its window.
+    /// `peer`'s link ended, or its next begins: nothing waits for it, and its accounts
+    /// start anew, so that no later association of its place is charged for an earlier
+    /// one's air.
     pub fn reset_peer(&mut self, peer: Peer<PEERS>) {
-        self.blocked &= !Self::peer_mask(peer);
+        for tid in WmmUserPriority::ALL {
+            self.waits.remove(QueueId::new(peer, tid));
+        }
         *peer.slot(&mut self.served) = [0; TIDS];
         *peer.slot(&mut self.peer_served) = 0;
-    }
-
-    /// Hand every queued MSDU to `returned`, every queue emptied.
-    pub fn drain(&mut self, mut returned: impl FnMut(OutboundMsdu<M>)) {
-        while let Some(msdu) = self.pop_any() {
-            returned(msdu);
-        }
-        self.blocked = 0;
-    }
-
-    /// The bits of `peer`'s queues: its first queue's eight.
-    fn peer_mask(peer: Peer<PEERS>) -> u128 {
-        0xff_u128.wrapping_shl(QueueId::new(peer, WmmUserPriority::UP0).position())
     }
 
     pub fn air(&self, queue: QueueId<PEERS>) -> u32 {
         queue.read(&self.served)
     }
 
-    fn take_free(&mut self) -> Option<u8> {
-        let place = self.free;
-        if place == END {
-            // A place never used, while the pool has one.
-            if usize::from(self.fresh) >= POOL {
-                return None;
-            }
-            let fresh = self.fresh;
-            self.fresh = fresh.saturating_add(1);
-            return Some(fresh);
-        }
-        self.free = self.next.get(usize::from(place)).copied().unwrap_or(END);
-        Some(place)
-    }
-
-    fn place(&mut self, place: u8, msdu: OutboundMsdu<M>, next: u8) {
-        if let Some(slot) = self.msdus.get_mut(usize::from(place)) {
-            *slot = Some(msdu);
-        }
-        self.link(place, next);
-    }
-
-    fn link(&mut self, place: u8, next: u8) {
-        if let Some(link) = self.next.get_mut(usize::from(place)) {
-            *link = next;
-        }
-    }
-
-    fn head(&self, queue: QueueId<PEERS>) -> u8 {
-        queue.read(&self.heads)
-    }
-
-    fn tail(&self, queue: QueueId<PEERS>) -> u8 {
-        queue.read(&self.tails)
-    }
-
-    fn set_head(&mut self, queue: QueueId<PEERS>, place: u8) {
-        *queue.slot(&mut self.heads) = place;
-    }
-
-    fn set_tail(&mut self, queue: QueueId<PEERS>, place: u8) {
-        *queue.slot(&mut self.tails) = place;
-    }
-
-    /// `queue` starts to hold MSDUs: neither it nor its peer takes credit
+    /// `queue` begins to hold work, beside `busy`, those that hold some: neither it nor
+    /// its peer takes credit
     /// for air it did not ask for while idle. Each starts level with the
-    /// least served of its kind that holds MSDUs.
-    fn activated(&mut self, queue: QueueId<PEERS>) {
+    /// least served of its kind that holds work.
+    ///
+    /// A queue holds work while something waits for it, or the port holds a buffer lent
+    /// or a frame laid for it. The bits alone do not say it: a busy queue's falls at each
+    /// grant and rises with each frame that says more waits.
+    pub fn begins(&mut self, queue: QueueId<PEERS>, busy: QueueSet<PEERS>) {
         let peer = queue.peer();
-        let peer_was_idle = self.active & Self::peer_mask(peer) == 0;
-        self.active |= queue.bit();
         let category = rank(queue.tid());
         let least_queue = WmmUserPriority::ALL
             .into_iter()
             .filter(|tid| *tid != queue.tid() && rank(*tid) == category)
             .map(|tid| QueueId::new(peer, tid))
-            .filter(|other| self.active & other.bit() != 0)
+            .filter(|other| busy.has(*other))
             .map(|other| self.air(other))
             .min();
         if let Some(least) = least_queue {
             let served = queue.slot(&mut self.served);
             *served = (*served).max(least);
         }
-        if peer_was_idle {
+        if !busy.of(peer) {
             let least_peer = Peer::<PEERS>::every()
-                .filter(|other| *other != peer)
-                .filter(|other| self.active & Self::peer_mask(*other) != 0)
+                .filter(|other| busy.of(*other))
                 .map(|other| other.read(&self.peer_served))
                 .min();
             if let Some(least) = least_peer {

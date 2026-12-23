@@ -291,6 +291,8 @@ impl<Q, M> Buffer<Q, M> {
 
 /// A buffer lent: its memory, which it is by, and the front its frame has. Two
 /// words over a device whose memory is a reference.
+#[must_use = "a buffer that is let go is lost to its port until the installation's \
+              retirement, which waits for it and never ends"]
 pub struct Room<M, const N: usize> {
     memory: M,
     at: Place<N>,
@@ -388,6 +390,13 @@ impl<
             Buffer::Here(memory) => Some(memory),
             Buffer::Lent(_) | Buffer::Disowned => None,
         }
+    }
+
+    /// The buffers whose memory is out: lent, of every queue and of nobody. A port's
+    /// retirement waits until there is none.
+    pub fn rooms_out(&self) -> Length<N> {
+        let out = |buffer: &&Buffer<Q, M>| !matches!(buffer, Buffer::Here(_));
+        Length::clamped(self.buffers.iter().filter(out).count())
     }
 
     /// The frames of the queue at `queue`, oldest first: their buffers and
@@ -546,6 +555,10 @@ where
         let Room { memory, at, .. } = room;
         let _: Option<Q> = self.book.came_back(at.at());
         self.book.give(at.at(), memory);
+    }
+
+    fn rooms_out(&self) -> Length<N> {
+        self.book.rooms_out()
     }
 
     fn disown(&mut self, queue: Q) {

@@ -92,8 +92,8 @@ pub(super) fn as_eapol(mut frame: Vec<u8>) -> Vec<u8> {
 }
 
 /// Link the station's access point anew, its link protected, with a key.
-pub(super) fn protect<'id, const POOL: usize, const P: usize, const W: usize>(
-    engine: &mut StationEngineOn<'id, POOL, P, W>,
+pub(super) fn protect<'id, const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'id, LENT, P, W>,
     around: &mut Around<'id, StationModel, P>,
 ) {
     {
@@ -115,8 +115,8 @@ pub(super) fn protect<'id, const POOL: usize, const P: usize, const W: usize>(
 }
 
 /// Link the station's access point, free now, by a protected link.
-pub(super) fn link_protected<'id, const POOL: usize, const P: usize, const W: usize>(
-    engine: &mut StationEngineOn<'id, POOL, P, W>,
+pub(super) fn link_protected<'id, const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'id, LENT, P, W>,
     around: &mut Around<'id, StationModel, P>,
 ) {
     let mut data = station_flowing(&mut *engine);
@@ -183,7 +183,7 @@ fn lent_frame(around: &Around<'_, StationModel>, index: usize) -> Vec<u8> {
     bytes[start..start + usize::from(span.length)].to_vec()
 }
 
-pub(super) fn refusals<const POOL: usize>(engine: &mut StationEngine<'_, POOL>) -> RxRefusals {
+pub(super) fn refusals<const LENT: usize>(engine: &mut StationEngine<'_, LENT>) -> RxRefusals {
     station_flowing(engine).refusals()
 }
 
@@ -455,8 +455,8 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     });
 }
 
-pub(super) fn refusals_ap<const PEERS: usize, const POOL: usize>(
-    engine: &mut ApEngine<'_, PEERS, POOL>,
+pub(super) fn refusals_ap<const PEERS: usize, const LENT: usize>(
+    engine: &mut ApEngine<'_, PEERS, LENT>,
 ) -> RxRefusals {
     ap_flowing(engine).refusals()
 }
@@ -2093,8 +2093,8 @@ pub(super) fn to_all(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
 }
 
 /// The view of the station's group key `key_id`, handed to `act`.
-pub(super) fn group_key<'id, const POOL: usize>(
-    engine: &mut StationEngine<'id, POOL>,
+pub(super) fn group_key<'id, const LENT: usize>(
+    engine: &mut StationEngine<'id, LENT>,
     around: &mut Around<'id, StationModel>,
     key_id: u8,
     ask: GroupAsk,

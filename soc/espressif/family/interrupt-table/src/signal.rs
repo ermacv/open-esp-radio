@@ -321,10 +321,13 @@ impl<E: SignalExecutor> PeerNotify<E> {
     /// Make the polling task the one a raise wakes. It takes no fact: every
     /// queue end of the task shares this signal, and a fact raised for an
     /// end the poll already checked would go with its wake. A poll outside
-    /// the signal's executor registers nothing; the composition places every
-    /// end that notifies through a signal on that signal's executor.
+    /// the signal's executor registers nothing, so it is woken at once and
+    /// asks again: the composition places every end that notifies through a
+    /// signal on that signal's executor, where the next poll registers.
     fn register_task(self, cx: &mut Context<'_>) {
-        let _registered = self.0.poll_register(cx);
+        if self.0.poll_register(cx).is_err() {
+            cx.waker().wake_by_ref();
+        }
     }
 }
 

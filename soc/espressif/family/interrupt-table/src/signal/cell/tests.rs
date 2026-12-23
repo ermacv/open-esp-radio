@@ -56,6 +56,22 @@ fn registering_leaves_pending_facts_to_the_service_and_clears_delivered_ones() {
 }
 
 #[test]
+fn a_task_is_woken_once_until_it_polls_again() {
+    let (signal, list, token) = storage();
+    let mut woken = Vec::new();
+    assert_eq!(signal.poll_take(4, list, &token), Poll::Pending);
+    for facts in [0b01, 0b10] {
+        signal.raise(facts);
+        list.service(&token, |task| woken.push(task));
+    }
+    assert_eq!(woken, [4], "the second raise finds it woken already");
+    assert_eq!(signal.poll_take(4, list, &token), Poll::Ready(Ok(0b11)));
+    signal.raise(0b1);
+    list.service(&token, |task| woken.push(task));
+    assert_eq!(woken, [4, 4], "it polled since");
+}
+
+#[test]
 fn borrowed_list_refuses_registration_without_publishing_a_partial_link() {
     let (signal, list, token) = storage();
     signal.raise(0b10);
@@ -71,7 +87,10 @@ fn borrowed_list_refuses_registration_without_publishing_a_partial_link() {
             );
             list.service(&token, |_| panic!("borrowed list must not wake"));
             assert_eq!(signal.pending.load(Ordering::Acquire), 0b10);
-            assert_eq!(signal.owned(&token, |owned| owned.linked), Some(false));
+            assert_eq!(
+                signal.owned(&token, |owned| matches!(owned.waiter, Waiter::None)),
+                Some(true)
+            );
         }),
         Some(())
     );
@@ -133,7 +152,17 @@ fn cross_thread_raiser_publishes_only_atomic_facts_for_owner_service() {
     .join()
     .expect("raiser thread");
     assert_eq!(
-        signal.owned(&token, |owned| (owned.delivered, owned.task)),
+        signal.owned(&token, |owned| {
+            let owed = match owned.waiter {
+                Waiter::Linked {
+                    task,
+                    wake: Wake::Owed,
+                    ..
+                } => Some(task),
+                Waiter::Linked { .. } | Waiter::None => None,
+            };
+            (owned.delivered, owed)
+        }),
         Some((0, Some(3)))
     );
     let mut wakes = Vec::new();

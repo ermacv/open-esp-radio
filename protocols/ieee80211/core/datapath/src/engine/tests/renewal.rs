@@ -25,8 +25,8 @@ pub(super) fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, Stat
 }
 
 /// The chain on the air ends as `air` says, and the next one is held.
-pub(super) fn ends<'id>(
-    engine: &mut Engine<'id>,
+pub(super) fn ends<'id, const LENT: usize>(
+    engine: &mut StationEngine<'id, LENT>,
     around: &mut Around<'id, StationModel>,
     air: Air,
 ) {

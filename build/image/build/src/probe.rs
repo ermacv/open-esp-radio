@@ -285,6 +285,7 @@ fn analysis(
         stack_guard: stacks.task_guard,
         hot: crate::hot::of_metadata(metadata, package)?,
         installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
+        stack_reviews: crate::stack_reviews::of_metadata(metadata, package)?,
     })
 }
 
