@@ -195,6 +195,81 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "hil/probes/",
 ];
 
+/// The homes whose library's tests Miri does not run, by the boundary's
+/// entry, each with why. Every other one is run by CI's `miri` job, a new one
+/// from the day it is below the boundary.
+const OUTSIDE_MIRI: &[(&str, &str)] = &[
+    (
+        "soc/espressif/esp32s31/pac",
+        "its library has no test: its one block is the chip's claim",
+    ),
+    (
+        "soc/espressif/esp32s31/hal",
+        "the receive ring's tests write as the hardware by the static's own pointer, which the \
+         arena's exclusive borrow forbids them, and its 725 tests would take some quarter of an hour",
+    ),
+    (
+        "soc/espressif/esp32s31/platform/board",
+        "its library has no test: its blocks are the chip's",
+    ),
+    (
+        "os/process",
+        "its tests start processes and join their pipes, which Miri does not run",
+    ),
+    ("os/serial", "its library has no test: it opens a port"),
+    (
+        "soc/espressif/esp32s31/bootstrap",
+        "it is built for the chip alone",
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/psram",
+        "its one block is the slice over the mapped window, which its tests do not make, and \
+         they take some five minutes",
+    ),
+    ("hil/probes/", "a probe is built for the chip alone"),
+];
+
+/// The packages, by name, whose tests Miri runs: those below the boundary
+/// that [`OUTSIDE_MIRI`] does not name.
+fn miri_packages() -> Vec<String> {
+    packages(&root())
+        .into_iter()
+        .filter(|(path, _)| {
+            below_the_boundary(path)
+                && !OUTSIDE_MIRI.iter().any(|(entry, _)| {
+                    path == entry || path.starts_with(entry) && entry.ends_with('/')
+                })
+        })
+        .filter_map(|(_, manifest)| {
+            Some(manifest.get("package")?.get("name")?.as_str()?.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn every_home_outside_miri_is_a_home_and_some_are_inside() {
+    for (entry, why) in OUTSIDE_MIRI {
+        assert!(
+            BELOW_THE_BOUNDARY.contains(entry),
+            "{entry} is not below the boundary: its entry goes"
+        );
+        assert!(!why.is_empty());
+    }
+    let packages = miri_packages();
+    for home in ["oer-portable-memory-dma", "oer-portable-memory-placement"] {
+        assert!(packages.iter().any(|package| package == home), "{home}");
+    }
+}
+
+/// CI's `miri` job reads what this prints, a line `miri: <package>` each.
+#[test]
+#[ignore = "prints the packages whose tests CI runs under Miri"]
+fn print_the_packages_miri_runs() {
+    for package in miri_packages() {
+        std::println!("miri: {package}");
+    }
+}
+
 fn below_the_boundary(package: &str) -> bool {
     BELOW_THE_BOUNDARY
         .iter()
