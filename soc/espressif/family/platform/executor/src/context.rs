@@ -1,9 +1,8 @@
 //! Which executor's context runs on a core: the executor that entered it
 //! and the interrupt level it entered at.
 //!
-//! An executor runs its context at one level: a thread-mode executor at the
-//! core's thread level, an interrupt-mode executor at its software
-//! interrupt's. A hardware interrupt that preempts it runs at a higher level
+//! An executor runs its context at one level, the core's thread level. A hardware
+//! interrupt that preempts it runs at a higher level
 //! (the interrupt controller admits only a higher one), so it is never the
 //! executor's context, though the executor stays entered beneath it. Only
 //! code at the level the executor entered at runs as the executor.

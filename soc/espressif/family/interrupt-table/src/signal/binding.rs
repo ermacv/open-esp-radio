@@ -2,28 +2,21 @@
 
 use core::marker::PhantomData;
 
-use crate::{Class, Context, Entry, InterruptSource};
+use crate::{Entry, InterruptSource, SourceNumber};
 
 use super::SignalExecutor;
 
 /// An interrupt table handler strictly above the receiving executor.
 pub struct FromHandler<E>(PhantomData<E>);
 
-/// A task of executor `X`, whose interrupt or thread-wake entry is `E`.
-pub struct FromTask<X, E>(PhantomData<(X, E)>);
-
-/// A task of the receiving executor `X` itself (interrupt or thread-wake
-/// entry `E`). It cannot preempt that executor's round: its facts are
+/// A task of the receiving executor `X` itself, whose wake entry is `E`. It
+/// cannot preempt that executor's round: its facts are
 /// serviced by the next round, which the raise pends.
 pub struct FromOwnTask<X, E>(PhantomData<(X, E)>);
 
 mod sealed {
     pub trait Sealed {}
     impl<E: crate::Entry> Sealed for super::FromHandler<E> {}
-    impl<X: super::SignalExecutor, E: crate::Entry> Sealed for super::FromTask<X, E> where
-        E::Part: crate::InterruptSource
-    {
-    }
     impl<X: super::SignalExecutor, E: crate::Entry> Sealed for super::FromOwnTask<X, E> where
         E::Part: crate::InterruptSource
     {
@@ -41,32 +34,23 @@ pub trait Raisers: sealed::Sealed {
 /// Const-only scheduling metadata for a signal's declared raisers.
 #[doc(hidden)]
 pub enum Raising {
-    Handler(Context),
-    Task(Context),
-    OwnTask(Context),
+    /// A handler, on this hart.
+    Handler(u8),
+    /// A task of the executor of this source.
+    OwnTask(SourceNumber),
     Pair(&'static Raising, &'static Raising),
 }
 
 impl<E: Entry> Raisers for FromHandler<E> {
-    const CONTEXTS: Raising = Raising::Handler(E::CONTEXT);
-}
-
-impl<X: SignalExecutor, E: Entry> Raisers for FromTask<X, E>
-where
-    E::Part: InterruptSource,
-{
-    const CONTEXTS: Raising = match executor_context::<X, E>() {
-        Ok(context) => Raising::Task(context),
-        Err(why) => panic!("{}", why),
-    };
+    const CONTEXTS: Raising = Raising::Handler(E::HART);
 }
 
 impl<X: SignalExecutor, E: Entry> Raisers for FromOwnTask<X, E>
 where
     E::Part: InterruptSource,
 {
-    const CONTEXTS: Raising = match executor_context::<X, E>() {
-        Ok(context) => Raising::OwnTask(context),
+    const CONTEXTS: Raising = match executor_hart::<X, E>() {
+        Ok(_) => Raising::OwnTask(X::SOURCE),
         Err(why) => panic!("{}", why),
     };
 }
@@ -75,63 +59,38 @@ impl<A: Raisers, B: Raisers> Raisers for (A, B) {
     const CONTEXTS: Raising = Raising::Pair(&A::CONTEXTS, &B::CONTEXTS);
 }
 
-/// The context executor `X`'s tasks run in, through its entry `E`: the
-/// entry must name `X`'s own software interrupt, an interrupt-mode
-/// executor's entry polls its tasks (class `Executor`) and a thread-mode
-/// executor's is its wake entry (class `Hardware`), whose tasks run at level
-/// zero. A raiser or requester names its executor through it.
-pub const fn executor_context<X: SignalExecutor, E: Entry>() -> Result<Context, &'static str>
+/// The hart executor `X`'s tasks run on, through its wake entry `E`: the entry must
+/// name `X`'s own software interrupt.
+pub(super) const fn executor_hart<X: SignalExecutor, E: Entry>() -> Result<u8, &'static str>
 where
     E::Part: InterruptSource,
 {
     if !<E::Part as InterruptSource>::SOURCE.is(X::SOURCE) {
         return Err("an executor's entry must name its software interrupt");
     }
-    if X::INTERRUPT_MODE {
-        if !matches!(E::CLASS, Class::Executor) {
-            return Err("an interrupt-mode executor's entry must poll its tasks");
-        }
-        Ok(E::CONTEXT)
-    } else {
-        if !matches!(E::CLASS, Class::Hardware) {
-            return Err("a thread executor needs its wake entry");
-        }
-        Ok(Context {
-            level: 0,
-            hart: E::HART,
-        })
-    }
+    Ok(E::HART)
 }
 
 impl Raising {
-    pub(super) const fn check(&self, executor: Context) -> Result<(), &'static str> {
+    /// Whether each raiser may raise a signal of the executor of `source` on `hart`. A
+    /// handler is above every executor, which polls below the handlers.
+    pub(super) const fn check(&self, hart: u8, source: SourceNumber) -> Result<(), &'static str> {
         match self {
             Self::Handler(from) => {
-                if from.hart != executor.hart {
+                if *from != hart {
                     return Err("a signal and its raiser must share a hart");
                 }
-                if from.level <= executor.level {
-                    return Err("a signal handler must be above its executor");
-                }
             }
-            Self::Task(from) => {
-                if from.hart != executor.hart {
-                    return Err("a signal and its raiser must share a hart");
-                }
-                if from.level >= executor.level {
-                    return Err("a signal task must be below its executor");
-                }
-            }
-            Self::OwnTask(from) => {
-                if from.hart != executor.hart || from.level != executor.level {
+            Self::OwnTask(own) => {
+                if !own.is(source) {
                     return Err("an own-task raiser must be a task of its receiving executor");
                 }
             }
             Self::Pair(a, b) => {
-                if let Err(why) = a.check(executor) {
+                if let Err(why) = a.check(hart, source) {
                     return Err(why);
                 }
-                return b.check(executor);
+                return b.check(hart, source);
             }
         }
         Ok(())

@@ -21,9 +21,10 @@
 //! so a change of one never writes another, and the attribute byte keeps
 //! its privilege mode. The pending and the enable bytes are each hart's
 //! shared blocks of stored images (`ClicPending`, `ClicEnables`, in their
-//! static places): the controller clears a pending byte and enables or
+//! static places): the controller clears a pending byte and
 //! disables a line by storing the line's whole byte, and reads none back: what
-//! it stored it holds. A source
+//! it stored it holds. It enables none: a line's enable byte ([`EnableByte`]) is the
+//! right to its handler, which the router gives. A source
 //! and a line are the controller's own values ([`Source`], [`Line`]), made
 //! for each of the bank's sources and the CLIC's lines in a constant, so no
 //! write converts a number or refuses one.
@@ -412,10 +413,13 @@ impl<const H: u8> HartLines<H> {
 /// [`HartLines`] on the chip, or a host test's two owners over their memory.
 /// Sealed: only a hart's line bytes are.
 pub trait LineStores<const H: u8>: line_stores::Sealed {
+    /// The enable byte of one line, for the holder of its right.
+    #[doc(hidden)]
+    type Byte: Clone + Send + Sync + 'static;
+    #[doc(hidden)]
+    fn byte(&self, index: Index<{ clic::ip::COUNT }>) -> Self::Byte;
     #[doc(hidden)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
-    #[doc(hidden)]
-    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
     #[doc(hidden)]
     fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
 }
@@ -426,13 +430,13 @@ mod line_stores {
 }
 
 impl<const H: u8> LineStores<H> for HartLines<H> {
+    type Byte = LineEnable<H>;
+    fn byte(&self, index: Index<{ clic::ip::COUNT }>) -> LineEnable<H> {
+        EnableByte::new(self.enables, index)
+    }
     #[inline(always)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
         self.pending.clear_line(index, hart);
-    }
-    #[inline(always)]
-    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
-        self.enables.enable_line(index, hart);
     }
     #[inline(always)]
     fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
@@ -466,14 +470,61 @@ impl<const H: u8> line_stores::Sealed for HostLines<'_, H> {}
 
 #[cfg(test)]
 impl<const H: u8> LineStores<H> for HostLines<'_, H> {
+    type Byte = tests::HostByte<H>;
+    fn byte(&self, _: Index<{ clic::ip::COUNT }>) -> tests::HostByte<H> {
+        tests::HostByte
+    }
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
         self.pending.clear_line(index, hart);
     }
-    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
-        self.enables.enable_line(index, hart);
-    }
     fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
         self.enables.disable_line(index, hart);
+    }
+}
+
+/// The enable byte of one line on hart `H`, its line fixed at the bind: two stores of
+/// the whole byte, which read nothing
+/// ([`LineByte`](oer_soc_espressif_family_interrupt_table::LineByte)). The CLIC enters no
+/// line whose byte is zero.
+///
+/// SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no other). How
+/// soon the CLIC follows the store is not measured, and nothing rests on it.
+pub struct EnableByte<'b, const H: u8, P: Placement = At<instances::Clic>> {
+    enables: &'b ClicEnables<H, P>,
+    index: Index<{ clic::ip::COUNT }>,
+}
+
+/// The enable byte an image's interrupt table names.
+pub type LineEnable<const H: u8> = EnableByte<'static, H>;
+
+impl<const H: u8, P: Placement> Clone for EnableByte<'_, H, P> {
+    fn clone(&self) -> Self {
+        Self::new(self.enables, self.index)
+    }
+}
+
+impl<'b, const H: u8, P: Placement> EnableByte<'b, H, P> {
+    const fn new(enables: &'b ClicEnables<H, P>, index: Index<{ clic::ip::COUNT }>) -> Self {
+        Self { enables, index }
+    }
+    #[inline(always)]
+    fn store_open(&self, hart: &OnHart<H>) {
+        self.enables.enable_line(self.index, hart);
+    }
+    #[inline(always)]
+    fn store_closed(&self, hart: &OnHart<H>) {
+        self.enables.disable_line(self.index, hart);
+    }
+}
+
+impl<const H: u8> oer_soc_espressif_family_interrupt_table::LineByte<H> for LineEnable<H> {
+    #[inline(always)]
+    fn open(&self, hart: &OnHart<H>) {
+        self.store_open(hart);
+    }
+    #[inline(always)]
+    fn close(&self, hart: &OnHart<H>) {
+        self.store_closed(hart);
     }
 }
 
@@ -560,7 +611,7 @@ impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
 /// Hart `H`'s pend lines: the one thing it does is give the pend handle of
 /// a line fixed at build ([`LinePend`]). It holds the hart's pending bytes
 /// and gives no clear, no index made at run time and no access to them: a
-/// clear is the controller's, at a task line's bind.
+/// clear is the controller's, when it writes a task's line, and its control's.
 ///
 /// ```
 /// use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
@@ -699,11 +750,17 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
         });
     }
 
-    fn bind(&mut self, line: Line, control: Control) {
-        self.write_line(line, LineWrite::Bind(control));
+    type Byte = P::Byte;
+
+    fn byte(&self, line: Line) -> P::Byte {
+        self.bytes.byte(line.ctrl)
     }
 
-    fn bind_task(&mut self, line: Line, control: Control) {
+    fn wire(&mut self, line: Line, control: Control) {
+        self.write_line(line, LineWrite::Routed(control));
+    }
+
+    fn wire_task(&mut self, line: Line, control: Control) {
         self.write_line(line, LineWrite::Task(control));
     }
 
@@ -742,7 +799,7 @@ pub struct TaskControl<const H: u8> {
 
 #[expect(unsafe_code, reason = "a task line's stores are its trait's contract")]
 // SAFETY: `disable` stores zero in the line's own enable byte, and the CLIC
-// enters no line whose byte is zero; the byte's other writer is the bind, which
+// enters no line whose byte is zero; the byte's other writer is the install, which
 // ran before this control was given. The store is a device access of the hart
 // that takes the line's entries, in order with the pending byte's `clear` after
 // it. How soon the CLIC follows the store is not measured: a pending byte's
@@ -767,9 +824,9 @@ unsafe impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineContr
 }
 
 #[expect(unsafe_code, reason = "a task line's stores are its trait's contract")]
-// SAFETY: `write_line` of a task's line stores the enable byte zero and never the
-// enabled image, and the control is that line's index's.
-// The router gives each line to one entry, so no other binding writes it.
+// SAFETY: the install stored the line's enable byte zero before `write_line` wrote it as a
+// task's, which stores no enable byte, and the control is that line's index's.
+// The router gives each line to one entry, so no other right to it is made.
 unsafe impl<B: RouteBank, const H: u8, C: Placement>
     oer_soc_espressif_family_interrupt_table::TaskController<H>
     for InterruptController<B, H, C, HartLines<H>>
@@ -779,8 +836,7 @@ where
     type TaskPend = TaskPend<H>;
     type TaskControl = TaskControl<H>;
 
-    fn bind_task_line(&mut self, line: Line, control: Control) -> (TaskPend<H>, TaskControl<H>) {
-        self.write_line(line, LineWrite::TaskLine(control));
+    fn task_line(&self, line: Line) -> (TaskPend<H>, TaskControl<H>) {
         (
             TaskPend {
                 pending: self.bytes.pending,
@@ -795,19 +851,16 @@ where
     }
 }
 
-/// What a line write leaves: the line disabled, bound for its routed source
-/// at a control byte, or a level task's at a control byte.
+/// What a line write leaves: the line disabled, or closed as it was, wired for its
+/// routed source at a control byte or as a level task's at one.
 #[derive(Clone, Copy, Debug)]
 enum LineWrite {
     Disable,
-    Bind(Control),
+    Routed(Control),
     Task(Control),
-    /// A level task's line bound and left disabled: its enable is its
-    /// holder's.
-    TaskLine(Control),
 }
 
-/// The trigger of a bound line whose source is routed to it: level, its
+/// The trigger of a line whose source is routed to it: level, its
 /// pending bit following the source.
 ///
 /// SOURCE: `ESP_HAL_1F646C5_CLIC_LEVEL_LINES` in the register model.
@@ -837,7 +890,7 @@ fn line_record<P: Placement>(clic: &ClicObserver<P>, index: Index<{ clic::ip::CO
     ])
 }
 
-/// One write of a line's bind or take-down, each to one byte register.
+/// One write of a line's wiring or take-down, each to one byte register.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LineStep {
     /// The enable byte off.
@@ -852,75 +905,55 @@ enum LineStep {
     /// The pending byte cleared: only of a level task's line, whose trigger
     /// is already an edge.
     PendingClear,
-    /// The enable byte on.
-    EnableOn,
 }
 
-/// A line's bind and take-down, one byte a step, in order. The bind: the
-/// enable off, whatever it was, the attributes (vectored, the trigger) and the
-/// level, then the enable on last, so the line is never enabled with
-/// another level or trigger than its binding's. The take-down: the enable
-/// off first, then the attributes and the level of a disabled line (not
-/// vectored, level byte 0).
+/// A line's wiring and take-down, one byte a step, in order. The take-down: the enable
+/// off first, whatever it was, then the attributes and the level of a disabled line (not
+/// vectored, level byte 0). The wiring, of a line that is off: the attributes (vectored,
+/// the trigger) and the level. It leaves the line off, whose enable byte is its right's
+/// holder's, so a line is never enabled with another level or trigger than its row's.
 ///
-/// A bound line is hardware-vectored. A routed line is level-triggered
+/// A routed line is level-triggered
 /// ([`ROUTED_TRIGGER`]): its pending byte follows its source and is not the
-/// router's, so neither its bind nor the take-down reads or writes it. A
+/// router's, so neither its wiring nor the take-down reads or writes it. A
 /// level task's line is edge-triggered ([`TASK_TRIGGER`]): its pending byte
-/// is software's, and its bind clears it after the trigger is an edge and
-/// before the enable, so the line enters for its raisers' pends alone.
+/// is software's, and its wiring clears it after the trigger is an edge, so the line
+/// enters for its raisers' pends alone.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/clic_reg.h`
 /// `:113-160` (the four byte registers); `HW_S31_CLIC_LINE_BYTES_20261119`
 /// (a store of one byte changes it and no other).
-fn line_steps(write: LineWrite) -> [Option<LineStep>; 4] {
-    let off = Some(LineStep::EnableOff);
+fn line_steps(write: LineWrite) -> [Option<LineStep>; 2] {
     match write {
-        LineWrite::Bind(control) => [
-            off,
+        LineWrite::Routed(control) => [
             Some(LineStep::AttributesAndLevel {
                 vectoring: clic::attr::Shv::Vectored,
                 trigger: ROUTED_TRIGGER,
                 control,
             }),
-            Some(LineStep::EnableOn),
             None,
         ],
         LineWrite::Task(control) => [
-            off,
             Some(LineStep::AttributesAndLevel {
                 vectoring: clic::attr::Shv::Vectored,
                 trigger: TASK_TRIGGER,
                 control,
             }),
             Some(LineStep::PendingClear),
-            Some(LineStep::EnableOn),
-        ],
-        LineWrite::TaskLine(control) => [
-            off,
-            Some(LineStep::AttributesAndLevel {
-                vectoring: clic::attr::Shv::Vectored,
-                trigger: TASK_TRIGGER,
-                control,
-            }),
-            Some(LineStep::PendingClear),
-            None,
         ],
         LineWrite::Disable => [
-            off,
+            Some(LineStep::EnableOff),
             Some(LineStep::AttributesAndLevel {
                 vectoring: clic::attr::Shv::NonVectored,
                 trigger: ROUTED_TRIGGER,
                 control: Control::DISABLED,
             }),
-            None,
-            None,
         ],
     }
 }
 
 impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptController<B, H, C, P> {
-    /// The line's bind or take-down ([`line_steps`]), each step one byte.
+    /// The line's wiring or take-down ([`line_steps`]), each step one byte.
     fn write_line(&mut self, line: Line, write: LineWrite) {
         let index = line.ctrl;
         for step in line_steps(write).into_iter().flatten() {
@@ -939,7 +972,6 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
                     });
                 }
                 LineStep::PendingClear => self.bytes.clear(index, &self.hart),
-                LineStep::EnableOn => self.bytes.enable(index, &self.hart),
             }
         }
     }

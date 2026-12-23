@@ -199,7 +199,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
         TableEntry {
             kind: oer_build_image_stack::Kind::Routed {
                 source: 7,
-                class: oer_build_image_stack::Class::Executor,
+                class: oer_build_image_stack::Class::Hardware,
             },
             core: 0,
             line: 16,
@@ -209,7 +209,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
         TableEntry {
             kind: oer_build_image_stack::Kind::Routed {
                 source: 8,
-                class: oer_build_image_stack::Class::Executor,
+                class: oer_build_image_stack::Class::Hardware,
             },
             core: 1,
             line: 16,

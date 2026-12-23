@@ -83,12 +83,13 @@ dependencies = ["oer-soc-espressif-family-interrupt-table", "oer-portable-memory
     let source = r#"#![forbid(unsafe_code)]
 oer_soc_espressif_family_interrupt_table::__fake_parts!();
 oer_soc_espressif_family_interrupt_table::__fake_controller!();
-pub fn on_timer(_: &mut TimerIrq) {}
+pub fn on_timer(_: &mut TimerIrq) -> oer_soc_espressif_family_interrupt_table::Leaves { oer_soc_espressif_family_interrupt_table::Leaves::Over }
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: FAKE_LINES,
     handler_attributes: [#[inline(never)]];
+    byte: [FakeByte];
     contexts { executor: 2; hardware: 3; }
-    radio: RadioToken = RadioIrq => OnExecutor, line 17, context executor, hart 0, Executor;
+    radio: RadioToken = RadioIrq => on_executor, line 17, context executor, hart 0, Hardware;
     timer: TimerToken = TimerIrq => on_timer, line 18, context hardware, hart 0, Hardware;
     #[cfg(any())]
     absent: AbsentToken = AbsentIrq => missing_handler, line 19, context executor, hart 0, Hardware;
@@ -132,11 +133,11 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
         ),
         (
             "direct-proof",
-            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<TimerIrq, TimerToken> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
+            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<oer_soc_espressif_family_interrupt_table::Placed<TimerToken>, TimerToken> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
         ),
         (
             "direct-vector",
-            "oer_soc_espressif_family_interrupt_table::__private::vector::<TimerToken>(|_part, _here| {})",
+            "oer_soc_espressif_family_interrupt_table::__private::vector::<TimerToken, 0>(|_part, _here| oer_soc_espressif_family_interrupt_table::Leaves::Over)",
         ),
         (
             "direct-task-vector",

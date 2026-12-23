@@ -9,7 +9,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_hal::types::{MacInterruptRawSnapshot, MacInterruptSnapshot};
-use oer_soc_espressif_family_interrupt_table::{Entry, Here, Pend, PendLine};
+use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Pend, PendLine};
 
 /// The MAC bank's event words as its handler reads them: RAW, then STATUS,
 /// and the acknowledgement of one sample. The HAL's event registers are the
@@ -132,7 +132,8 @@ pub fn wifi_interrupt<E, T, R, X, L>(
     events: &mut E,
     raise: &mut MacRaise<T, R, X, L>,
     here: Here<'_, R>,
-) where
+) -> Leaves
+where
     E: MacEvents,
     T: Entry,
     R: Entry,
@@ -172,6 +173,9 @@ pub fn wifi_interrupt<E, T, R, X, L>(
     if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
         raise.keeper.from_handler(&here);
     }
+    // What a fatal cause leaves after its clear is not known: `Over`, as it was, until
+    // the port answers it.
+    Leaves::Over
 }
 
 #[cfg(test)]

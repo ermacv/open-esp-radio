@@ -13,9 +13,9 @@ note: erroneous constant encountered
  --> src/signal.rs
   |
   | /         const {
-  | |             match binding::executor_context::<E, Target>() {
-  | |                 Ok(executor) => {
-  | |                     if let Err(why) = R::CONTEXTS.check(executor) {
+  | |             match binding::executor_hart::<E, Target>() {
+  | |                 Ok(hart) => {
+  | |                     if let Err(why) = R::CONTEXTS.check(hart, E::SOURCE) {
 ... |
   | |         };
   | |_________^

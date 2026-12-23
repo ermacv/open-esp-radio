@@ -10,7 +10,7 @@ use super::*;
 use crate::{
     Root, SoftwareInterrupt,
     task::{
-        Current, PollToken, Tasks, Thread, poll_round,
+        Current, PollToken, Tasks, poll_round,
         tests::{TestBinding, ready},
     },
     timer_queue::WakeQueue,
@@ -46,7 +46,6 @@ impl Waits for TestBinding {
 struct NoTasks;
 impl Tasks for NoTasks {
     type Binding = TestBinding;
-    type Mode = Thread;
     const EXECUTOR: u8 = EXECUTOR;
     const COUNT: u8 = 0;
     fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}

@@ -17,8 +17,7 @@
 //!
 //! The interrupt's part moves once, into the handler's storage, which needs
 //! it `Send`; the image's interrupt table routes that handler to the
-//! driver's hart. Enabling events takes that part's `Bound` or `Silent`
-//! proof, including when the task registers are used directly.
+//! driver's hart. The events' enable is the task's own: alone it lets nobody in.
 
 use core::marker::PhantomData;
 
@@ -263,8 +262,6 @@ fn parts<P: Placement, B: Placement, C: Placement>(
 }
 
 impl<P: Placement> EndpointRegisters for Endpoint<P> {
-    type Interrupt = UsbInterrupt<P>;
-
     fn has_room(&self) -> bool {
         self.0.read_ep1_conf().serial_in_ep_data_free()
     }
@@ -285,10 +282,7 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
         self.0.pop_ep1()
     }
 
-    fn enable_events(
-        &mut self,
-        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
-    ) {
+    fn enable_events(&mut self) {
         self.0.modify_int_ena(|enables| {
             enables
                 .set_serial_in_empty_int_ena()
@@ -298,8 +292,6 @@ impl<P: Placement> EndpointRegisters for Endpoint<P> {
 }
 
 impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
-    type Interrupt = UsbInterrupt<P>;
-
     fn has_room(&self) -> bool {
         self.0.has_room()
     }
@@ -320,11 +312,8 @@ impl<P: Placement> EndpointRegisters for UsbEndpoint<P> {
         self.0.pop()
     }
 
-    fn enable_events(
-        &mut self,
-        authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
-    ) {
-        self.0.enable_events(authority);
+    fn enable_events(&mut self) {
+        self.0.enable_events();
     }
 }
 

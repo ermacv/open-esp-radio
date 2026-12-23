@@ -1,10 +1,11 @@
 # oer-soc-espressif-family-interrupt-table
 
 Espressif interrupt-matrix bindings and vector ABI, including the symbols
-consumed by the staged runtime. A chip's controller binds a line at a level
-(`Control`, from `oer_portable_machine_riscv::clic`) and disables it; the trigger,
-enable and vectoring of a bound line are the chip's. It is the one writer of these
-words and reads none back to decide anything. Chip facts select geometry and MNLBITS. Chip crates
+consumed by the staged runtime. A chip's controller writes a line at a level
+(`Control`, from `oer_portable_machine_riscv::clic`) and closes it; the trigger
+and vectoring of a line are the chip's. It is the one writer of these
+words and reads none back to decide anything. A line's enable byte is the right to its
+handler. Chip facts select geometry and MNLBITS. Chip crates
 and firmware use this crate directly.
 
 Each image's static table of its interrupt bindings, declared once per image
@@ -16,10 +17,12 @@ One line, one part, one direct call. Each entry binds one interrupt part
 to one CPU line at a level on a hart:
 
 ```text
+byte: [LineEnable];
 contexts { app_wake: 1; radio_executor: 2; radio: 3; }
 field: Token = Part => handler, line LINE, context radio, hart HART, CLASS;
 ```
 
+`byte` names the chip's enable byte of a line (`LineByte`), by its path without the hart.
 Contexts name levels once per image. Every entry selects a declared context;
 an unknown name fails to compile. The level check enforces the chip facts'
 range for every declared context, including unused ones. Entries at each
@@ -31,10 +34,7 @@ The sources come from the part's type (`oer_portable_machine_mmio::InterruptSour
 source of an `oer_portable_machine_mmio::InterruptSource`, which the PAC generator implements
 for a block's interrupt side, or the several sources of a part one handler
 serves together), never from the entry's text, and the handler is a
-`fn(&mut Part)` or, for an `Executor` entry, a type implementing
-`ExecutorHandler<Token>` (the executor's `Round<Tasks>`), which the entry's
-token states (`ExecutorEntry::Handler`) so that the executor's start can
-check the task set it binds at compile time; it learns which source fired from its peripherals' status,
+`fn(&mut Part) -> Leaves`; it learns which source fired from its peripherals' status,
 never from the matrix. A part made of several members builds its sources
 with `interrupt_sources![Member, ...]`, at compile time; a source listed
 twice fails to compile. For each entry the macro defines:
@@ -46,7 +46,7 @@ twice fails to compile. For each entry the macro defines:
   gets its witness through `task_vector`). An
   entry that asks for the witness names it after its handler
   (`=> on_wifi, with here, line ...`), whose handler is then a
-  `fn(&mut Part, Here<'_, Token>)`; the caller of an entry point promises to
+  `fn(&mut Part, Here<'_, Token>) -> Leaves`; the caller of an entry point promises to
   be that vector, which has no name, and an entry's handler cell is the
   crate's own;
 - a token type, neither `Copy` nor `Clone`, which `Table::tokens` hands out for the
@@ -68,7 +68,7 @@ entry's line, level, hart, class and handler.
 A level between the handlers and the application runs one task: an entry
 of class `LevelTask` whose part lists no source, with the token, proof,
 cell, storage and `Router::bind` of every entry, and a handler
-`fn(&mut Part)`:
+`fn(&mut Part) -> Leaves`:
 
 ```text
 keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
@@ -80,25 +80,23 @@ at 1, hart at 2 (`u8` each), the handler's word at 4, 8 bytes on the chip
 (`TaskBinding`), with no source and no class; it has no element in the
 source table. The table fails to compile when a `LevelTask` entry's part
 lists a source or another entry's part lists none, two tasks share a level
-and hart, or an entry of another class (an `Executor` or one with a
-source) sits on the level of its hart's task. Hardware reaches a level's
+and hart, or an entry with a source sits on the level of its hart's task. Hardware reaches a level's
 task only through a handler above it, which pends it: a timer a task one
 day needs is a `Hardware` entry that pends it, which is why a task's part
 never has a source.
 
 A level task's entry of the `Task` form names its host for its part's place
 (`TaskPart => Host, …, Task`, class `LevelTask`): it has no cell, its vector
-enters the host (`TaskHost`), and `Router::bind_task_line` binds its line
-hardware-vectored, positive-edge, its pending byte cleared and the line left
-disabled, and gives, once, the line's pend (`TaskLinePend`: shared, what the
+enters the host (`TaskHost`), its line is written by the hart's start
+hardware-vectored, positive-edge and its pending byte cleared, and
+`Router::bind_task_line` gives, once, the line closed, the line's pend (`TaskLinePend`: shared, what the
 raisers and a waker's slot hold) and its control (`TaskLineControl`: enable,
 disable and clear, by `&mut`, its one holder's) with the proof of the bind
 (`TaskBound`). A handler that raises a level task holds its `Pend` in its
-part, `WithPend<P, D>`: `P`'s sources, and a bound entry of it is `P`'s event
-authority. The router writes a line only in its
-install, before any router exists, and in a bind, which consumes the entry's
-token, so after the bind the line's enable is written by its control's holder
-alone.
+part, `WithPend<P, D>`: `P`'s sources, and the right to such an entry is the right to `P`'s
+handler. The router writes a line only in its
+install, before any router exists, so after the bind the line's enable is written by its
+control's holder alone.
 
 A wake from the same hart is the CLIC's pend of the woken line.
 `Here<'_, E>`, zero-sized, neither `Send` nor `Sync` and bounded by the
@@ -114,7 +112,7 @@ is `X`, which raises with its hart's proof (`Pend::from_task(&OnHart<H>)`,
 from the runtime's `Hart<H>::on_hart`).
 A line whose raisers above sit on two levels has a pend for each, both of
 its line (the radio task's line 17 in the pair: the alarm's handler's and the
-keeper's). `Pend::new` takes `T`'s `Bound` proof and the chip's handle of `T`'s line
+keeper's). `Pend::new` takes the right to `T`'s line and the chip's handle of `T`'s line
 (`PendLine<H>`, its line fixed at build), and the build checks that `T` is
 a level task of hart `H` on that line, `R` strictly above it and `X`
 strictly below it, all on hart `H`. A raiser holds the pend, never the
@@ -122,14 +120,12 @@ pending bytes with an index: nothing in a raiser can pend another line.
 
 The table fails to compile when an entry's line, level or hart is outside
 the chip's `Lines`, when two entries share a line and hart, when two entries
-or one part list a source twice, when
-two `Executor` entries share a level and hart, or a `Hardware` entry sits
-on an executor's level of its hart. A handler that takes another
-part than its entry's, a token bound with a foreign part, a part bound twice
-and a `Bound` made outside a binding fail too (the crate's compile-fail
+or one part list a source twice. A handler that takes another
+part than its entry's or does not say what it leaves, a token bound with a foreign part,
+a part bound twice
+and a `Line` made outside a binding fail too (the crate's compile-fail
 tests). Each entry ends with its `Class`: `Hardware` (capture, acknowledge,
-latch, raise a signal; strict code), `Executor` (an executor's interrupt:
-strict up to its task polls) or `Task` (a level's one task); the image gate
+latch, raise a signal; strict code) or `Task` (a level's one task); the image gate
 checks each class's code.
 
 The table is `INTERRUPT_TABLE`, a slice of `#[repr(C)]` `Binding`s exported
@@ -144,7 +140,7 @@ name, kind and complete type, including function ABI. Each vector is an
 `unsafe extern "C"` function inside its entry's proof, where no code has a name
 for it; the table holds its address as a `Vector`, which has no operation.
 
-`Router` is the one writer of a hart's routes and lines, over the chip's
+`Router` is the one writer of a hart's routes, triggers and levels, over the chip's
 `Controller` (the hart's interrupt-matrix bank and its own CLIC; each chip
 HAL's `platform::interrupt_controller` implements it on the typed blocks and
 gives the CLIC three level bits). `install` takes the controller by value
@@ -159,35 +155,44 @@ entry binds is routed on no bank:
   image's `InterruptTable`, or `NoBindings`, the table of no entry). A table
   whose entry names a source, a line or a level the controller has not fails
   to compile, and so does a controller of another hart than `H`
-  (`Controller::HART`). `Router::install` silences every source and disables
-  every line of the hart, and refuses nothing: the controller's geometry is the
-  chip facts';
+  (`Controller::HART`). `Router::install` silences every source and closes
+  every line of the hart, then writes the table's rows of that hart: each line at its
+  level (`Controller::wire`, hardware-vectored, with the trigger the chip's lines have; a
+  level task's by `Controller::wire_task`, positive-edge with its pending bit cleared) and
+  the route of each of its part's sources. No code writes them after it, no line is
+  opened, and nothing refuses: the controller's geometry is the chip facts';
 - `Router::bind` consumes an entry's token and its part, moves the part where
-  only the entry's handler reaches it, binds the entry's line at its level
-  (`Controller::bind` with its control byte, `oer_portable_machine_riscv::clic::Control`:
-  enabled, hardware-vectored, with the trigger the chip's bound lines have)
-  and only then routes each of the part's
-  sources to it (a `LevelTask` entry's line is bound by `Controller::bind_task`,
-  positive-edge with its pending bit cleared before its enable, and nothing
-  is routed to it), and returns
-  `Bound<Entry>`, carrying `LEVEL`, `HART` and `CONTEXT` from that entry, the proof a driver takes before it enables the peripheral's
-  interrupt. An entry of another table or another hart than the router's
+  only the entry's handler reaches it, and gives the right to the entry's line, `Line<Entry>`,
+  closed. It writes nothing to the controller, so an entry is bound at any time. An entry of
+  another table or another hart than the router's
   fails to compile, and nothing else refuses a binding. **A bound entry lives as
-  long as the program**: bindings are made by a hart's start, whose executor takes
-  the router, and an entry whose peripheral is off receives nothing, since the
-  source is silenced where it is raised. A level's task alone has an end: its
-  place holds its line's enable and disables it;
-- `Router::silent` returns `Silent<Part>`, the proof that no entry of the table
-  binds a source of the part (at compile time), so that the router, which silenced
-  it, never routes it, which a driver that
-  polls the part's events takes instead of `Bound` (both implement the
-  sealed `EventAuthority`);
+  long as the program**; what comes and goes is the right to its line;
 - a controller's sources and lines are its own values (`Controller::Source`
   and `Line`), one for each it has in its constants `SOURCES` and `LINES`,
   which the router takes by an entry's number at compile time: a write names
-  only what the controller has and returns nothing. The controller writes a
-  line's enable apart from its attributes and control, so a line is never
-  enabled with another level or trigger than its binding's.
+  only what the controller has and returns nothing.
+
+## The right to a handler
+
+The right is the switch of the line: the enable byte in the hart's controller, one value a
+row, which nobody else can open.
+
+- **`Line<E>`** opens its line for as long as a guard lives (`open`, `Open`), closes it
+  whatever a forgotten guard left (`close`), or opens it for the program's life, for a
+  handler nobody takes apart (`open_for_good`: an executor's wake and alarm). Each takes the
+  proof of the hart. A right that is dropped leaves its line closed for good.
+- **A block needs no proof to enable its own interrupts**: alone they let nobody in. A part
+  no entry binds reaches no line, so its block is polled.
+- **A handler says what it leaves**, `Leaves::Over` or `Leaves::Stands`. What stands closes
+  the handler's own line, in its entry; the right's holder, whom the handler told, opens it
+  again (`Open::again`). It is the one byte with two writers: both are on one hart, each
+  stores it whole and reads nothing, and the entry only closes. Every handler answers `Over`
+  today.
+- **No memory rests on the byte.** The handler reaches its own part alone, which never leaves
+  its cell, so nothing waits for an entry the controller took before a closing store reached
+  it.
+
+## Signals
 
 An interrupt handler reaches its task only through a static signal
 (`signal`), never through the router or a lock. A signal binds its executor's
@@ -200,18 +205,14 @@ IrqSignal::<AppExecutor>::new::<
 >()
 ```
 
-`FromHandler<Entry>` must run above the receiving executor; `FromTask<X, Entry>`
-must be a lower executor's task on its hart. `FromOwnTask<X, Entry>` is a
+`FromHandler<Entry>` is a handler of the receiving executor's hart, above it as every
+handler is. `FromOwnTask<X, Entry>` is a
 task of the receiving executor itself: it cannot preempt the executor's
 round, so its raise publishes facts and pends the next round, which services them. A task on
-another hart raises no signal: it wakes the receiving task. A raising handler is
-always strictly above its executor: no handler raises on its executor's
-level.
+another hart raises no signal: it wakes the receiving task.
 
-Each executor entry must name its actual software interrupt source, all
-participating contexts share a hart, and an
-interrupt-mode executor's entry has class `Executor`. A thread-mode executor's
-wake entry represents its tasks at level zero. Nested pairs declare several
+An executor's wake entry must name its actual software interrupt source, and all
+participating contexts share a hart. Nested pairs declare several
 raisers of one signal; the signal's layout and atomic publication are unchanged.
 The composition must keep `raise` calls within those declared contexts;
 `raise` itself does not check the caller. A raise publishes its facts

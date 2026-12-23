@@ -31,7 +31,6 @@ use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals};
-use oer_soc_espressif_family_interrupt_table::EventAuthority;
 
 /// Where timer group one lies.
 pub type TimerPlacement = At<instances::Timg1>;
@@ -97,11 +96,7 @@ impl Timg1Timer1Program {
     ///
     /// # Errors
     /// [`InvalidDelay`] before any mutation, preserving the previous alarm.
-    pub fn arm_after(
-        &mut self,
-        delay: Duration,
-        _authority: &impl EventAuthority<Timg1Timer1Interrupt>,
-    ) -> Result<(), InvalidDelay> {
+    pub fn arm_after(&mut self, delay: Duration) -> Result<(), InvalidDelay> {
         self.arm(delay)
     }
 
@@ -113,11 +108,7 @@ impl Timg1Timer1Program {
     /// # Errors
     /// [`InvalidDelay`] for a target past the counter's range, before any
     /// write.
-    pub fn alarm_at(
-        &mut self,
-        target: Duration,
-        _authority: &impl EventAuthority<Timg1Timer1Interrupt>,
-    ) -> Result<(), InvalidDelay> {
+    pub fn alarm_at(&mut self, target: Duration) -> Result<(), InvalidDelay> {
         self.move_alarm(target)
     }
 }
@@ -209,11 +200,7 @@ impl Timg1AlarmProgram {
     ///
     /// # Errors
     /// [`InvalidDelay`] before any mutation, preserving the previous alarm.
-    pub fn arm_after(
-        &mut self,
-        delay: Duration,
-        _authority: &impl EventAuthority<Timg1AlarmInterrupt>,
-    ) -> Result<(), InvalidDelay> {
+    pub fn arm_after(&mut self, delay: Duration) -> Result<(), InvalidDelay> {
         arm_after(&mut self.0, delay)
     }
 
@@ -230,11 +217,7 @@ impl Timg1AlarmProgram {
     /// # Errors
     /// [`InvalidDelay`] for a target past the counter's range, before any
     /// write.
-    pub fn alarm_at(
-        &mut self,
-        target: Duration,
-        _authority: &impl EventAuthority<Timg1AlarmInterrupt>,
-    ) -> Result<(), InvalidDelay> {
+    pub fn alarm_at(&mut self, target: Duration) -> Result<(), InvalidDelay> {
         alarm_at(self, target)
     }
 }
