@@ -133,14 +133,14 @@ impl WholeMsdu<'_> {
     /// The number of its context among its owner's, which no other MSDU has
     /// while this one is out.
     pub const fn number(&self) -> Index<CONTEXTS> {
-        self.0.number
+        self.0.shelf
     }
 }
 
 /// Written out: the frame's octets are a peer's data.
 impl core::fmt::Debug for WholeMsdu<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_tuple("WholeMsdu").field(&self.0.number).finish()
+        f.debug_tuple("WholeMsdu").field(&self.0.shelf).finish()
     }
 }
 
@@ -188,7 +188,7 @@ struct Begun {
 /// The memory of one MSDU.
 pub struct FragmentContext {
     /// Its number among its owner's contexts, given with its memory.
-    number: Index<CONTEXTS>,
+    shelf: Index<CONTEXTS>,
     is: ContextIs,
     /// The MSDU begun in it last, or [`Begun::VACANT`]: a begun one's fragments
     /// so far, a whole one's transmitter and length.
@@ -206,7 +206,7 @@ impl FragmentContext {
     /// One that holds nothing, built where it lies.
     pub const fn new() -> Self {
         Self {
-            number: Index::FIRST,
+            shelf: Index::FIRST,
             is: ContextIs::Free,
             msdu: Begun::VACANT,
             bytes: [0; CAPACITY],
@@ -333,7 +333,7 @@ impl<'m> Fragments<'m> {
         };
         let mut shelves = [const { Shelf::Away }; CONTEXTS];
         for ((shelf, number), context) in shelves.iter_mut().zip(Index::every()).zip(contexts) {
-            context.number = number;
+            context.shelf = number;
             context.is = ContextIs::Free;
             *shelf = Shelf::Here(context);
         }
@@ -386,7 +386,7 @@ impl<'m> Fragments<'m> {
 
     /// Put a context back at its number, whose shelf is empty while it is out.
     fn shelve(&mut self, WholeMsdu(context): WholeMsdu<'m>) {
-        let number = context.number;
+        let number = context.shelf;
         *number.slot(&mut self.contexts) = Shelf::Here(context);
     }
 

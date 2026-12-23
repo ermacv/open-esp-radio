@@ -11203,12 +11203,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
     ),
     (
-        "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the unit, its need, link and place, the port's places, the clock and the room",
-    ),
-    (
         "protocols/ieee80211/core/roles/ap/src/machine.rs",
         "clippy::large_enum_variant",
         1,
