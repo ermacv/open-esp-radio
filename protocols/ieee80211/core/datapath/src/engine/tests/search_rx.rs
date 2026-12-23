@@ -58,14 +58,18 @@ pub(super) enum Agreement {
     Protected,
     /// None, on an open link whose access point sends its frames again.
     Retried,
+    /// None, and data enough to take every place.
+    Crowded,
+    /// As [`Self::Tid0`], and data enough to take every place, a hole among it.
+    CrowdedTid0,
 }
 
 impl Agreement {
     /// Whether the link's data is reordered.
     fn agreed(self) -> bool {
         match self {
-            Self::Tid0 | Self::Protected => true,
-            Self::None | Self::Retried => false,
+            Self::Tid0 | Self::Protected | Self::CrowdedTid0 => true,
+            Self::None | Self::Retried | Self::Crowded => false,
         }
     }
 }
@@ -127,6 +131,25 @@ const RETRIED: [(Kind, u16); 5] = [
     (Kind::Retry, 0),
 ];
 
+/// Data for each of the small port's places, and what passes through the last one.
+const CROWDED: [(Kind, u16); 5] = [
+    (Kind::Data, 0),
+    (Kind::Data, 0),
+    (Kind::Data, 0),
+    (Kind::Data, 0),
+    (Kind::Management, 0),
+];
+
+/// The same under an agreement: number 2 is lost on the air, so what is behind it is
+/// retained while the places fill.
+const CROWDED_AGREED: [(Kind, u16); 5] = [
+    (Kind::Data, 0),
+    (Kind::Data, 1),
+    (Kind::Data, 3),
+    (Kind::Data, 4),
+    (Kind::Management, 0),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum Kind {
     /// The last data frame that arrived, sent again.
@@ -166,6 +189,41 @@ enum Move {
     Stop,
     /// A round owed.
     Round,
+}
+
+/// What a search must have reached, by its configuration: properties that hold of the
+/// worlds visited say nothing of those the world never offered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fact {
+    /// The network gave a lent unit back.
+    LentCameBack,
+    /// A unit that had waited for the network was delivered.
+    WaitedAndWent,
+    /// A unit was refused for its age.
+    RefusedLate,
+    /// A unit was refused for want of a place to wait.
+    RefusedForPlace,
+    /// Data was refused for the link's hold.
+    RefusedByTheHold,
+    /// The data stopped while a unit waited.
+    StoppedOverAWait,
+    /// A lent unit came back to stopped data.
+    CameBackAfterTheStop,
+    /// The gap gave a hole up, and what the reorder retained behind it went on.
+    ReleasedByTheGap,
+    /// The hole's own frame came, and what the reorder retained behind it went on.
+    ReleasedByItsFrame,
+    /// A unit behind a hole came to the last place, and the hole gave way.
+    TheHoleGaveWay,
+    /// The data stopped while the reorder retained a unit.
+    StoppedOverTheReorder,
+    /// A recorded frame was refused, and a later one of the access point delivered.
+    WentPastARecordedOne,
+    /// The controller read a stranger's EAPOL frame, and a later frame of the access
+    /// point was delivered.
+    WentPastAStranger,
+    /// A retry of a delivered frame was refused.
+    RetryRefused,
 }
 
 /// The link as the world's controller left it.
@@ -210,6 +268,7 @@ struct World<'w, 'id, const P: usize, const W: usize> {
     /// the micros it began to wait, kept apart from the engine's.
     waits: Vec<(u8, u64)>,
     owed: Rest,
+    reached: Vec<Fact>,
     problems: Vec<&'static str>,
 }
 
@@ -256,6 +315,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             link: Link::Carrying,
             waits: Vec::new(),
             owed: Rest::Wake(None),
+            reached: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -288,7 +348,13 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                             .any(|id| self.arrived[usize::from(*id) - 1] == 1)
                 })
                 .collect(),
-            Agreement::None | Agreement::Retried => {
+            // Each inside the window: what comes before the hole came.
+            Agreement::CrowdedTid0 => left
+                .filter(|index| {
+                    *index < 2 || (self.arrived.contains(&0) && self.arrived.contains(&1))
+                })
+                .collect(),
+            Agreement::None | Agreement::Retried | Agreement::Crowded => {
                 let mut sends = Vec::new();
                 for index in left {
                     if kinds[index].0 == Kind::Retry && self.last_data().is_none() {
@@ -322,6 +388,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Agreement::Tid0 => &AGREED,
             Agreement::Protected => &PROTECTED,
             Agreement::Retried => &RETRIED,
+            Agreement::Crowded => &CROWDED,
+            Agreement::CrowdedTid0 => &CROWDED_AGREED,
         }
     }
 
@@ -476,12 +544,14 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 let mut meta = receive::meta();
                 let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
                 let frame = match (kind, self.agreement) {
-                    (Kind::Data, Agreement::Tid0) => receive::qos_data(sequence, id),
+                    (Kind::Data, Agreement::Tid0 | Agreement::CrowdedTid0) => {
+                        receive::qos_data(sequence, id)
+                    }
                     (Kind::Data, Agreement::Protected) => {
                         meta = receive::verified();
                         receive::ciphered(&receive::qos_data(sequence, id), sequence as u8 + 1)
                     }
-                    (Kind::Data, Agreement::None | Agreement::Retried) => {
+                    (Kind::Data, Agreement::None | Agreement::Retried | Agreement::Crowded) => {
                         receive::data(u16::from(id), receive::IPV4, id)
                     }
                     (Kind::Retry, _) => {
@@ -595,32 +665,50 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .push("a frame of the window was refused with nothing held or lent");
         }
         if self.agreement.agreed() {
-            // A frame in order refused as it came for no place to wait: the
-            // reorder took its number, which passes undelivered (a held
-            // link's data is refused before the reorder and takes none).
+            // A unit refused for no place to wait as a frame came: the first of
+            // those the reorder let go, the newcomer or one it retained before.
+            // The reorder took its number, which passes undelivered (a held
+            // link's data is refused before the reorder and takes none), and a
+            // hole before it gave way.
             if let Move::Arrives(index) = action
                 && !self.stopped
                 && self.refusals().no_place_to_wait > refused_before.no_place_to_wait
             {
-                let id = u8::try_from(self.arrived.len()).unwrap_or(u8::MAX);
                 let (kind, number) = self.kinds()[index];
-                let placed = self.around.port.held_places().into_iter().any(|place| {
-                    self.around
-                        .port
-                        .place_bytes(place)
-                        .is_some_and(|bytes| bytes.last() == Some(&id))
-                });
-                if matches!(kind, Kind::Data | Kind::Amsdu)
-                    && !placed
-                    && !self.delivered.contains(&id)
-                    && number.wrapping_sub(self.start) < 0x800
-                {
-                    self.skipped.push(number);
+                let newcomer = matches!(kind, Kind::Data | Kind::Amsdu).then_some(number);
+                let held = self.held_units();
+                let went = &self.delivered[delivered_before..];
+                let went: Vec<u16> = went
+                    .iter()
+                    .map(|id| self.kinds()[self.arrived[usize::from(*id) - 1]].1)
+                    .collect();
+                let refused = held_before
+                    .iter()
+                    .copied()
+                    .chain(newcomer)
+                    .filter(|n| n.wrapping_sub(self.start) < 0x800)
+                    .filter(|n| !held.contains(n) && !went.contains(n))
+                    .min();
+                if let Some(refused) = refused {
+                    let given_up = (self.start..refused).filter(|n| !held.contains(n));
+                    let given_up: Vec<u16> = given_up.collect();
+                    if !given_up.is_empty() {
+                        self.reached.push(Fact::TheHoleGaveWay);
+                    }
+                    self.skipped.extend(given_up);
+                    self.skipped.push(refused);
                 }
             }
             self.advance_start(&held_before, waiting_before, delivered_before);
         }
         drop((waited, services));
+        self.reach(
+            action,
+            refused_before,
+            &waits_before,
+            retained_before,
+            delivered_before,
+        );
         // P5: a round that finds a free place services the ring: a unit
         // the ring held at the step's start, or the one that landed, left
         // it.
@@ -654,6 +742,55 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             places_before,
             engine_refused_before,
         );
+    }
+
+    /// What this step reached.
+    fn reach(
+        &mut self,
+        action: Move,
+        before: RxRefusals,
+        waits_before: &[(u8, u64)],
+        retained_before: usize,
+        delivered_before: usize,
+    ) {
+        let now = self.refusals();
+        let kind = |id: u8| self.kinds()[self.arrived[usize::from(id) - 1]].0;
+        let went = &self.delivered[delivered_before..];
+        let released = self.retained() < retained_before;
+        // A frame of the access point went whose arrival came after one of `of`.
+        let past = |of: Kind| {
+            went.iter()
+                .any(|id| kind(*id) == Kind::Data && (1..*id).any(|earlier| kind(earlier) == of))
+        };
+        let (returns, arrives, stops) = (
+            matches!(action, Move::Returns(_)),
+            matches!(action, Move::Arrives(_)),
+            action == Move::Stop,
+        );
+        let facts = [
+            (Fact::LentCameBack, returns && !self.stopped),
+            (Fact::CameBackAfterTheStop, returns && self.stopped),
+            (
+                Fact::WaitedAndWent,
+                went.iter()
+                    .any(|id| waits_before.iter().any(|(waited, _)| waited == id)),
+            ),
+            (Fact::RefusedLate, now.late > before.late),
+            (
+                Fact::RefusedForPlace,
+                now.no_place_to_wait > before.no_place_to_wait,
+            ),
+            (Fact::RefusedByTheHold, now.link_held > before.link_held),
+            (Fact::StoppedOverAWait, stops && !waits_before.is_empty()),
+            (Fact::StoppedOverTheReorder, stops && retained_before > 0),
+            (Fact::ReleasedByTheGap, action == Move::Gap && released),
+            (Fact::ReleasedByItsFrame, arrives && released),
+            (Fact::WentPastARecordedOne, past(Kind::Recorded)),
+            (Fact::WentPastAStranger, past(Kind::Stranger)),
+            (Fact::RetryRefused, now.duplicate > before.duplicate),
+        ];
+        let reached = facts.into_iter().filter(|(_, is)| *is);
+        self.reached.extend(reached.map(|(fact, _)| fact));
     }
 
     /// The world's record of the waiting units: one that began to wait in
@@ -1100,6 +1237,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
 }
 
 struct Visit {
+    reached: Vec<Fact>,
     problems: Vec<&'static str>,
     moves: Vec<Move>,
     key: String,
@@ -1120,6 +1258,7 @@ fn replay<const P: usize, const W: usize>(
             world.apply(*action);
         }
         Visit {
+            reached: core::mem::take(&mut world.reached),
             problems: core::mem::take(&mut world.problems),
             moves: world.moves(),
             key: world.key(),
@@ -1132,6 +1271,7 @@ pub(super) struct Found {
     pub nodes: usize,
     pub ways: usize,
     pub depth: usize,
+    reached: Vec<Fact>,
     pub problems: Vec<(&'static str, String)>,
 }
 
@@ -1144,6 +1284,7 @@ pub(super) fn search<const P: usize, const W: usize>(
         nodes: 0,
         ways: 0,
         depth: 0,
+        reached: Vec::new(),
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
@@ -1152,6 +1293,11 @@ pub(super) fn search<const P: usize, const W: usize>(
         let visit = replay::<P, W>(&path, bounds, agreement);
         found.ways += 1;
         found.depth = found.depth.max(path.len());
+        for fact in visit.reached {
+            if !found.reached.contains(&fact) {
+                found.reached.push(fact);
+            }
+        }
         for problem in visit.problems {
             if !found.problems.iter().any(|(seen, _)| *seen == problem) {
                 found.problems.push((problem, std::format!("{path:?}")));
@@ -1181,7 +1327,13 @@ pub(super) fn search<const P: usize, const W: usize>(
     found
 }
 
-fn run<const P: usize, const W: usize>(bounds: Bounds, agreement: Agreement, ceiling: usize) {
+/// Search, and hold that nothing was wrong and that each fact of `must` was reached.
+fn run<const P: usize, const W: usize>(
+    bounds: Bounds,
+    agreement: Agreement,
+    ceiling: usize,
+    must: &[Fact],
+) {
     let start = Clock::now();
     let found = search::<P, W>(bounds, agreement, ceiling);
     std::println!(
@@ -1194,26 +1346,27 @@ fn run<const P: usize, const W: usize>(bounds: Bounds, agreement: Agreement, cei
     for (problem, path) in &found.problems {
         std::println!("PROBLEM {problem}\n    by {path}");
     }
+    std::println!("    reached {:?}", found.reached);
     assert!(found.problems.is_empty());
+    let missing: Vec<&Fact> = must
+        .iter()
+        .filter(|fact| !found.reached.contains(fact))
+        .collect();
+    assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }
 
-/// The search's main configuration takes the model's numbers
+/// The search takes the model's numbers
 /// (`design/engine-model-rx.py`): four staging places, a loan of one, a
-/// window of three, so that the last free place lies three units deep. The
-/// model port's eight places with the tests' window of seven stay as one
-/// ordinary bound, for what only a larger port shows.
+/// window of three, so that the last free place lies three units deep.
 const SMALL_PLACES: usize = 4;
 const SMALL_WINDOW: usize = 3;
-const LARGE_PLACES: usize = oer_protocols_ieee80211_testing_model::MODEL_PLACES;
-const LARGE_WINDOW: usize = MODEL_WINDOW;
 
-/// Each bound's ceiling of nodes: about three times what it takes today
-/// (7 052, 26 209 and, over eight places, 7 052), a ceiling against an
+/// Each bound's ceiling of nodes: about three times what the largest under it
+/// takes today (14 220, and 26 429 under an agreement), a ceiling against an
 /// explosion, never a pinned figure. The pressure rule's own orders are
 /// searched by its core (`receive::pressure`); these are the round's.
-const SMALL_CEILING: usize = 25_000;
+const SMALL_CEILING: usize = 45_000;
 const SMALL_AGREED_CEILING: usize = 80_000;
-const LARGE_CEILING: usize = 25_000;
 
 /// The small port at its ordinary bounds, without an agreement.
 #[test]
@@ -1230,6 +1383,14 @@ fn every_order_of_the_receive_sections_keeps_its_properties() {
         },
         Agreement::None,
         SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedByTheHold,
+        ],
     );
 }
 
@@ -1249,6 +1410,17 @@ fn every_order_under_a_receive_agreement_keeps_its_properties() {
         },
         Agreement::Tid0,
         SMALL_AGREED_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedByTheHold,
+            Fact::ReleasedByTheGap,
+            Fact::ReleasedByItsFrame,
+            Fact::StoppedOverTheReorder,
+        ],
     );
 }
 
@@ -1269,6 +1441,17 @@ fn every_order_with_a_strangers_frames_keeps_its_properties() {
         },
         Agreement::Protected,
         SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::ReleasedByItsFrame,
+            Fact::StoppedOverTheReorder,
+            Fact::WentPastARecordedOne,
+            Fact::WentPastAStranger,
+        ],
     );
 }
 
@@ -1288,24 +1471,69 @@ fn every_order_with_retries_keeps_its_properties() {
         },
         Agreement::Retried,
         SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedByTheHold,
+            Fact::RetryRefused,
+        ],
     );
 }
 
-/// The model port's eight places, without an agreement: what only a larger
-/// port shows.
+/// Data takes every place: the last one is the control plane's, so a unit in it is
+/// refused while others wait, and a management frame passes.
 #[test]
-fn every_order_over_eight_places_keeps_its_properties() {
-    run::<LARGE_PLACES, LARGE_WINDOW>(
+fn every_order_with_every_place_taken_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
-            units: 4,
-            returns: 2,
+            units: 5,
+            returns: 1,
             stops: 1,
             frees: 1,
             gaps: 0,
-            holds: 1,
+            holds: 0,
             loans: 1,
         },
-        Agreement::None,
-        LARGE_CEILING,
+        Agreement::Crowded,
+        SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedForPlace,
+        ],
+    );
+}
+
+/// The same under an agreement with a hole.
+#[test]
+fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
+        Bounds {
+            units: 5,
+            returns: 1,
+            stops: 1,
+            frees: 1,
+            gaps: 1,
+            holds: 0,
+            loans: 1,
+        },
+        Agreement::CrowdedTid0,
+        SMALL_CEILING,
+        &[
+            Fact::LentCameBack,
+            Fact::CameBackAfterTheStop,
+            Fact::WaitedAndWent,
+            Fact::RefusedLate,
+            Fact::StoppedOverAWait,
+            Fact::RefusedForPlace,
+            Fact::TheHoleGaveWay,
+            Fact::ReleasedByTheGap,
+        ],
     );
 }
