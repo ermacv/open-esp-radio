@@ -312,15 +312,6 @@ impl<'id> World<'id> {
         assert_eq!(self.take(tag, tid), Intake::Taken(tid));
     }
 
-    /// The rates a plan goes at: a single's and an aggregate's (the plane
-    /// takes the spacing from its plan).
-    fn rates(single: PortRate<'id, ModelCaps>, aggregate: AmpduRate<'id, ModelCaps>) -> Both<'id> {
-        Both {
-            single: Some(once(single)),
-            aggregate: Some(aggregate),
-        }
-    }
-
     /// The rate selection as the test set it.
     fn how(&self) -> Both<'id> {
         Both {
@@ -2096,5 +2087,3 @@ fn withdrawn_numbers_rewind_the_counter_only_when_they_are_its_last_draws() {
     };
     assert_eq!(none.rewind_to(number(6)), None);
 }
-
-mod book;

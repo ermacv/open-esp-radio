@@ -21,7 +21,6 @@ oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
-oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-testing-model = { path = "../../testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
