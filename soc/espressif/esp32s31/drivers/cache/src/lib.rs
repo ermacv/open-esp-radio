@@ -111,7 +111,8 @@ pub const SYNC: BootWait = wait!("cache-sync", Duration::from_millis(50));
 /// for good. The instruction caches keep the loader's: theirs has no such fault.
 ///
 /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION (the modes, and the loader's
-/// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them).
+/// write), ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION (the vendor's word on them),
+/// HW_S31_DCACHE_ARBITRATION_20261224 (0 and 2 beside a hart that polls: both served it).
 pub const ARBITRATION: CacheArbitration = CacheArbitration::HoldUntilFetched;
 
 /// How the caches were found.
