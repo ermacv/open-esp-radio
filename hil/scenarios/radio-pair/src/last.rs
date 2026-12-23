@@ -54,7 +54,18 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let station = fresh_receiver(cx, sender)?;
     target(cx, station)?;
     let mut words = Vec::new();
-    for turn in 0..5 {
+    for turn in 0..6 {
+        // Frames through the stop at every second turn.
+        let posted = if turn % 2 == 0 {
+            Some(cx.device(SENDER)?.post(service::Burst {
+                to: service::To::Receiver { length: 1_000 },
+                frames: 250,
+                gap_micros: 0,
+                rate: service::Rate::Ofdm6M,
+            })?)
+        } else {
+            None
+        };
         let turned = cx.device(RECEIVER)?.call(
             service::Turn {
                 millis: 20,
@@ -64,6 +75,11 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
         )?;
         if !matches!(turned, service::Turned::Turned { .. }) {
             return Err(Failure::Fail(format!("turn {turn}: {turned:?}")));
+        }
+        if let Some(posted) = posted {
+            let _sent: service::Bursted = cx
+                .device(SENDER)?
+                .wait(posted, crate::ring_full::burst_bound(250))?;
         }
         words.push(cx.device(RECEIVER)?.call(service::ResetWords, STEP)?);
     }

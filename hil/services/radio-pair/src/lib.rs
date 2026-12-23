@@ -1587,6 +1587,9 @@ pub struct MeasuredWords {
     pub a: [u32; 20],
     pub b: [u32; 20],
     pub c: [u32; 20],
+    pub d: [u32; 20],
+    pub e: [u32; 20],
+    pub f: [u32; 20],
 }
 
 /// The words `hal_deinit` writes in the MAC's block, by their fields.

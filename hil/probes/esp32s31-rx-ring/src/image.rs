@@ -2787,6 +2787,9 @@ async fn running<'x>(
                                 a: part(0),
                                 b: part(20),
                                 c: part(40),
+                                d: part(60),
+                                e: part(80),
+                                f: part(100),
                             }
                         },
                     },
