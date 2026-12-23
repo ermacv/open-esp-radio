@@ -435,7 +435,9 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
                 }
                 bye().await;
                 // What was in its lane is read first, whoever ended.
+                let mut awaited = Awaited::new("end of the connection");
                 let last = loop {
+                    awaited.turn();
                     match reader.received().await {
                         Said::Text(text) => said.extend_from_slice(text.octets()),
                         Said::Finished => {}

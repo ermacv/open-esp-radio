@@ -1,9 +1,11 @@
 # The Espressif family
 
-What every chip of the family shares. A crate here names no chip and depends
+What every chip of the family shares. The code here names no chip and depends
 on no chip crate: it works over a contract the chip's HAL implements or over
-values. A directory exists here only for code proved neutral, so a chip may
-hold a directory the family lacks.
+values. Where a build needs one chip's geometry, that chip's HAL says which by
+a feature of `contracts/platform`, whose recipe renders it and gives the id to
+the recipes of the family. A directory exists here only for code proved
+neutral, so a chip may hold a directory the family lacks.
 
 | Directory | Holds |
 | --- | --- |

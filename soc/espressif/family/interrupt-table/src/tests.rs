@@ -232,6 +232,25 @@ fn a_router_of_one_hart_refuses_the_controller_of_another() {
     );
 }
 
+/// Enter `vector` in place of its line.
+#[expect(unsafe_code, reason = "a test stands in for the line")]
+fn enter(vector: crate::Vector) {
+    // SAFETY: each test's thread stands in for the line and makes one call at
+    // a time.
+    unsafe { vector.enter() }
+}
+
+/// The private part of a token beside the table's once gate.
+#[expect(
+    unsafe_code,
+    reason = "the test checks that a second token binds nothing"
+)]
+fn forged() -> crate::__private::Unique {
+    // SAFETY: the router refuses the second token's binding, which these tests
+    // check; no part is placed twice.
+    unsafe { crate::__private::Unique::new() }
+}
+
 // The only test that takes the tokens and binds: both are once per image.
 #[test]
 fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
@@ -247,7 +266,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
 
     // Before its binding the timer's handler finds no part and runs nothing.
     assert!(<TimerToken as Entry>::PROOF.cell().with(|_| ()).is_none());
-    timer_handler();
+    enter(timer_handler);
 
     let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default()).unwrap();
     assert_eq!(crate::Bound::<TimerToken>::SOURCE, SourceNumber::new(3));
@@ -271,8 +290,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
             .with(|part| part.handled),
         Some(0)
     );
-    timer_handler();
-    timer_handler();
+    enter(timer_handler);
+    enter(timer_handler);
     // Each call of the line's symbol ran the entry's handler on the bound
     // part once.
     assert_eq!(
@@ -305,25 +324,25 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
         ]
     );
     zero.verify().unwrap();
-    pair_handler();
+    enter(pair_handler);
     assert_eq!(
         <PairToken as Entry>::PROOF.cell().with(|part| part.handled),
         Some(1)
     );
 
     // Bypassing the once gate cannot replace a bound part or write a route.
-    let forged = TimerToken(crate::__private::Unique::new());
+    let forged = TimerToken(forged());
     let before = zero.controller.writes.len();
     let fault = zero.bind(forged, TimerIrq::default()).unwrap_err();
     assert_eq!(fault.fault.kind, crate::BindFaultKind::StorageClaimed);
     assert_eq!(zero.controller.writes.len(), before);
-    timer_handler();
+    enter(timer_handler);
     assert_eq!(TimerToken::PROOF.cell().with(|part| part.handled), Some(3));
 
     // The keeper's level task: its part placed, its line bound as a task's
     // and nothing routed; before its binding its handler runs nothing.
     let keeper_handler = LEVEL_TASK_TABLE[0].handler.unwrap();
-    keeper_handler();
+    enter(keeper_handler);
     assert!(<KeeperToken as Entry>::PROOF.cell().with(|_| ()).is_none());
     let before = zero.controller.writes.len();
     let routes = zero.controller.routes;
@@ -339,8 +358,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     );
     assert_eq!(zero.controller.routes, routes);
     zero.verify().unwrap();
-    keeper_handler();
-    keeper_handler();
+    enter(keeper_handler);
+    enter(keeper_handler);
     assert_eq!(
         <KeeperToken as Entry>::PROOF
             .cell()
@@ -396,7 +415,7 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
     let (Some(first), Some(second)) = (pair_4.handler, pair_7.handler) else {
         panic!("both bindings of the pair have its handler");
     };
-    assert!(core::ptr::fn_addr_eq(first, second));
+    assert!(core::ptr::fn_addr_eq(first.0, second.0));
     assert!(absent.handler.is_none());
 }
 
@@ -424,7 +443,7 @@ fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing(
     // A part another context installed in the entry's cell before it.
     let previous = std::boxed::Box::leak(std::boxed::Box::new(OccupiedIrq::default()));
     let _installed = OccupiedToken::PROOF.cell().install(previous).ok().unwrap();
-    let token = OccupiedToken(crate::__private::Unique::new());
+    let token = OccupiedToken(forged());
     let before = router.controller.writes.len();
     let error = router.bind(token, OccupiedIrq::default()).unwrap_err();
     assert_eq!((error.fault.line, error.fault.hart), (19, 0));
@@ -436,7 +455,7 @@ fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing(
     assert_eq!(router.controller.writes.len(), before);
     assert_eq!(router.controller.routes[2], None);
     let vector = INTERRUPT_TABLE[4].handler.unwrap();
-    vector();
+    enter(vector);
     assert_eq!(
         OccupiedToken::PROOF.cell().with(|part| part.handled),
         Some(1)

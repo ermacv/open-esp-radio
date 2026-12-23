@@ -13,7 +13,9 @@ it:
   (`tools/test/layers`) checks each library and executable root against the
   boundary below. Sans-IO membership is defined in [architecture](architecture.md).
 - A crate below the boundary starts with
-  `#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]`, permits unsafe
+  `#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]` (a probe
+  that holds no `unsafe` forbids it; at its root the S31's PSRAM driver denies
+  neither yet, its bootstrap the second alone), permits unsafe
   code only through documented item- or module-level allowances and retains
   `unsafe_op_in_unsafe_fn = "deny"` from `[workspace.lints]`. Being below is
   not blanket permission to add unsafe operations.
@@ -101,11 +103,8 @@ why they are sound in a plain comment above them, since Clippy reserves
 gives the cell to one context at a time; a `SAFETY:` comment at each access names
 the state that holds it.
 
-Memory operations move into `oer-portable-memory-placement` and `oer-portable-memory-dma`,
-architectural instructions into
-`oer-portable-machine-riscv`, and PSRAM slice creation into the PSRAM's driver. Their unsafe counts
-may grow only by the relocated operations while the branch total falls and
-no calling crate's count grows. Runtime panic counts never increase. Image
+Where a block lies says [the boundary](#the-boundary). A move does not raise the
+total of the packages it touches. Runtime panic counts never increase. Image
 panic budgets report counts and sites without gating builds; zero reachable
 panics remains the code goal.
 Compiler `panic_const_async_fn_resumed` sites have a separate row outside
@@ -131,11 +130,6 @@ Conditional branches out of a function count as tail transfers, like direct
 jumps: their destination's bound counts below the source's retained stack
 depth. Missing entries, interior targets and unknown frames remain unresolved.
 
-Only `oer-portable-memory-placement` and `oer-portable-memory-dma` define
-`unsafe impl Sync` or `Send`; the layer test
-`unsafe_sync_and_send_impls_stay_in_oer_memory` maintains the shrinking
-file-to-count list of existing exceptions and rejects new or stale entries.
-
 An extern declaration without a memory-safety precondition is declared
 `safe fn` or `safe static`. A `safe static` requires the bytes at its address
 to be a valid, immutable value of its declared type. A linker symbol used
@@ -151,23 +145,71 @@ host. Generated PAC code has no crate-root unsafe attribute.
 
 ## The boundary
 
-Below it are, by directory (`/` ends a domain), for the S31 workspace:
+A block's argument relies on what its value's private fields hold, so who can
+write those fields is who must be read, and the block lies in that value's
+package. Where the package lies says the one rule of the tree
+([repository layout](repository-layout.md)): by what its code knows.
 
-| Kind | Directories |
+| The argument needs | So the block lies |
 | --- | --- |
-| Volatile register words and their claim | `portable/machine/mmio` |
-| Semantic PACs and the HAL | `soc/espressif/esp32s31/pac`, `soc/espressif/esp32s31/hal` |
-| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/machine/riscv` |
-| Memory the hardware reads or writes | `portable/memory/dma` |
-| Where a value lies and who enters it | `portable/memory/placement`, `soc/espressif/family/contracts/layout` |
-| The hand-over between contexts (the queue's slots, the request slot's place) | `portable/memory/hand-over` |
-| The hot-code attribute | `portable/memory/hot` |
-| The host's operating-system bindings | `os/process`, `os/serial` |
-| Bootstrap and probe images | `soc/espressif/esp32s31/bootstrap/`, `hil/probes/` |
-| The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
+| its own fields alone: a cell, a claimed place, a queue, a waker's cell | in `portable/memory` where two packages read the value, and a hand-over always; with one reader, in that reader's package |
+| what a word or a buffer shared with the hardware is, and who holds its bytes | in `portable/memory/dma` |
+| what an instruction or a register's access means | in `portable/machine` |
+| that the chip's registers are claimed once | in the PAC |
+| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
+| when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
+| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the executor the time driver's names, which it alone fulfils; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
+| that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
+| what this computer's system gives | in `os/process` and `os/serial` |
+
+Where an argument rests on another package's proof too (a release on the receive
+list's `Completed`), the block lies with who observed the hardware. A probe's
+blocks answer for their own image, which nothing else uses. What stands in for
+the hardware in a test, a line's entry, a context or a hart's proof, is behind
+`test-support`, which no image takes.
+
+These packages hold `unsafe`; the library and the programs of every other forbid
+it. The list is the layer tests' (`BELOW_THE_BOUNDARY`), which hold this table
+to it; `/` ends a folder of packages.
+
+| Directory | What its blocks argue from |
+| --- | --- |
+| `portable/machine/mmio` | volatile words of registers and their claim; a volatile load or store of a borrowed value |
+| `portable/machine/riscv` | architectural instructions, the running hart |
+| `portable/memory/placement` | cells, claimed places, records that outlive a reset |
+| `portable/memory/hand-over` | the slots of the queue and of the request |
+| `portable/memory/waker` | one task's waker in its cell |
+| `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
+| `soc/espressif/family/contracts/layout` | the proofs of the hand-off between the stages and of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
+| `soc/espressif/family/interrupt-table` | an entry's part and its witness, the names of the vectors and tables |
+| `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once, the time driver's names |
+| `soc/espressif/family/platform/runtime` | entries, traps, stacks, the critical section, the statics of the link |
+| `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
+| `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
+| `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor, release proofs |
+| `soc/espressif/esp32s31/platform/board` | the mapping the bootstrap left |
+| `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
+| `soc/espressif/esp32s31/bootstrap` | the chip's first image |
+| `hil/probes/` | whatever a probe needs, but no `asm!` |
+| `os/process` | this computer's processes and descriptors |
+| `os/serial` | an open serial port's descriptor |
+
+An `unsafe impl` of `Sync` or `Send` lies with its value, as every block does.
+Outside `portable/memory/placement` and `portable/memory/dma` each is counted by
+its file (`sync_impls.rs`): a new file or another count fails, in a probe too; in
+those two, review alone sees a new one. `portable/memory/hot` holds none: it forbids `unsafe`, and its one
+attribute is written into its caller ([below](#the-hot-attribute)).
+
+What the rule asks and the tree does not yet have. Some mechanisms are
+written twice: the cell written once, the claimed cell, the turn of a future in
+its slot, the handle of a filled place, a static's section, the placed DMA
+address. `HandlerCell`, which three packages read, lies in the interrupt table and
+not in `portable/memory`. Most unsafe attributes say nothing of why they are
+sound. These are debt.
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
-operation on it, each naming who may call it: its stage (`Empty`, `Started`,
+operation on it, each naming who may call it. The place's type is its
+host's (`LevelPlace<H>`), so no other host has it. It holds its stage (`Empty`, `Started`,
 `Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
 it is disabled; its future's storage, made and dropped in place by the
@@ -177,15 +219,15 @@ lend theirs the same way); the line's pend in a slot that the bind writes once, 
 use, and nothing writes again; and the end's one-slot hand-over, which
 carries the output. The owner's handle stays in its owner's place; its
 transitions take it by `&mut`, the order kept by two zero-sized proofs
-(`LevelIdle`, made by the bind and by the return to rest, taken by a start;
-`LevelEnded`, made by the end, taken by the return to rest). Its `unsafe`
+(`Resting<H>`, made by the bind and by the return to rest, taken by a start;
+`Ended<H>`, made by the end, taken by the return to rest). Its `unsafe`
 operations are the bind (once, before any other use: the entry's token), the
 entry (only the line's entry: the vector's witness), the return to rest (the
 line disabled now) and the read of a pend slot from a waker's word; the
 start and the end are safe. The executor's `level` module makes one call
 of each, and two sites of its own: the level waker's
 `Waker::from_raw` and its wake's read of the slot. The binding's one waker
-vtable tells the level kind by the word's tag bit: a task's word is odd (its
+vtable (`WakerVtable<W>`, whose only functions are its binding's) tells the level kind by the word's tag bit: a task's word is odd (its
 encoding checked at build), a slot's address even (its alignment checked at
 build). No PHY code wakes itself through it: the PHY's procedures are plain
 functions.
@@ -194,27 +236,30 @@ functions.
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
-types; signal execution proofs belong to `oer-portable-memory-placement`. Every safe `Entry` implementation carries
-`EntryProof<Self>`; root Clippy policy restricts both proof and token
-constructors to the table macro. This policy requires an explicit lint waiver
-to bypass; it cannot validate scheduling metadata supplied under such a waiver.
+types; the signal's proofs of its context lie in `oer-portable-memory-placement`. Every safe `Entry` implementation carries
+`EntryProof<Self>`. The control of a level task's line and the controller that
+gives it are `unsafe trait`s (`TaskLineControl`, `TaskController`): the task's
+place rests on `disable`. What the table's macro needs in public (`vector`, `task_vector`,
+`EntryProof::new`, `Unique::new`) is `unsafe fn`, each with its contract. A vector has
+no name, and its address in the table (`Vector`) no operation: the line enters it, no
+code calls it.
 An entry's membership of its router's table, its class and its vector/cell
 identity are the table's by type; its source, line, level and hart are
 checked at compile time. A binding refused after its storage is claimed keeps its owners, which are not released before the reset. Memory cells enforce
-exclusive access independently of entry metadata. The memory core owns the
+exclusive access independently of entry metadata. The table's `link_fn!` owns the
 symbol-export attributes. Chip crates and firmware consume the bindings directly.
 An entry's vector reaches its part and the witness of the call (`Here<'_, E>`,
-neither `Send` nor `Sync`, bounded by the call) through one hidden entry
-point, `__private::vector`, which root and every local Clippy policy forbid
-outside the table macro's vector (`disallowed-methods`), as they forbid a
-direct `EntryProof::new`; an entry's handler cell is the crate's own. The
+neither `Send` nor `Sync`, bounded by the call) through a hidden entry point,
+`__private::vector`, a level's task through `__private::task_vector`: their
+caller promises to be that vector. An entry's handler cell is the crate's own. The
 crate's one call of the hart's promise, `OnHart::assume` in
 `Here::on_hart`, gives the proof of the entry's hart, checked at build to be
 the asked hart. Its `// SAFETY:` names three facts: only the entry's vector
-calls `vector` (the lint policy), that vector is exported as
+calls its entry point (that contract), that vector is exported as
 `__oer_interrupt_h<HART>_l<LINE>`, which only that hart's vector table names
 (generated from the facts), and the router binds the entry only on its hart.
-The crate has 7 unsafe sites, the promise's one call among them.
+
+### The hot attribute
 
 `oer-portable-memory-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
 writes `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`
@@ -250,9 +295,13 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   used only on hart `h` (a runtime hart check when it becomes a controller,
   which is `!Send`).
   Only the root's owned partitions authorize register access.
-  A probe may reclaim a block only after dropping its previous owner, with
-  one exception: the timer facts probe (`hil/probes/esp32s31-timer-facts`,
-  `src/comparators.rs`) makes one second claim of the system timer's
+  A probe may reclaim a block only after dropping its previous owner, but for
+  three, each of which claims words another owner holds and says at its site
+  why no two contexts write one: the receive ring's probe (`src/phy.rs`, the
+  modem's bus clock while no registration lives), the case C sender
+  (`src/image/queues.rs`, the queues' words between its own handle's
+  operations) and the timer facts probe (`hil/probes/esp32s31-timer-facts`,
+  `src/comparators.rs`), which makes one second claim of the system timer's
   `Systimer` part and counter latch beside the executor's time driver, which
   holds the root's. It does not keep the letter of this contract; its
   `// SAFETY:` holds the table of which context writes which word, so that
@@ -260,8 +309,9 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   leave that module.
   Generated const assertions exclude overlapping claims. The HAL's safe
   `cores::fatal` masks its hart before lending `Fatal` and halts if the path
-  returns. Keeping interrupts masked is a correctness requirement, not an
-  unsafe precondition: safe architectural APIs can enable them. Fatal paths
+  returns. Masking is safe; admitting interrupts again
+  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since a
+  critical section's memory is excluded by the mask alone. Fatal paths
   use `StopTheWorld` to prepare reset; they do not revoke or take over
   another owner's peripheral.
 - The private `DeviceWord::{load, store}` pair implements volatile reads
@@ -365,25 +415,22 @@ place.
 operations: CSR access, hart and cycle reads, interrupt masking, CLIC threshold,
 debug triggers, waits and barriers, and `illegal_instruction`, the
 illegal-instruction trap a HIL test image raises on request to check its
-exception path. Its safe functions have no memory precondition. It owns the
+exception path. Its safe functions touch no memory. It owns the
 proof that code runs on a hart, `OnHart<H>` (zero-sized, neither `Send` nor
-`Sync`): `OnHart::check` makes it safely where a proof is taken once, as a
-hart starts (the platform runtime's `Hart<H>::on_hart`, with no `unsafe` of
-its own), by reading `mhartid`; `OnHart::assume` is the `unsafe` promise of
-code that runs on its hart by construction, which only the interrupt
-table's entry witness calls; a host test makes one with the test-only
+`Sync`): `OnHart::check` makes it safely, by reading `mhartid`: the interrupt
+controller once, as it is made, and the executor at each wake of a level's task
+that holds no proof (`Wakes::level_hart`); `OnHart::assume` is the
+`unsafe` promise of code that runs on its hart by construction, which the
+interrupt table's entry witness and the runtime's `Hart<H>::on_hart` give; a host test makes one with the test-only
 `test-support` feature (`OnHart::host`), never on the target. The proof
 guards stores that would reach another hart's copy of a hart-local block
-(the CLIC's pending bytes); a read needs none. The crate has 34 unsafe
-sites, the promise's declaration among them. Installing trap vectors and `mscratch` is unsafe because the
+(the CLIC's pending bytes); a read needs none. Installing trap vectors and `mscratch` is unsafe because the
 entries, table and exclusive interrupt stack must implement a live trap ABI.
 Entering stage two is unsafe: `jump_to_entry` requires the checked entry of a
 published image that installs its own stack. Its inlined assembly disables
 interrupts, executes both instruction-publication barriers and jumps to the
 constant entry in one block.
-Every instruction site has one narrow `// SAFETY:` proof. Moving instructions
-into this crate may increase its unsafe count only while the branch total
-decreases and no caller's count increases; runtime panic counts never increase.
+Every instruction site has one narrow `// SAFETY:` proof.
 Device ordering is `oer_portable_machine_riscv::fence` (`fence iorw, iorw`), `fence_w_o`
 (memory writes before device outputs: a producer's facts before its
 software-interrupt raise) and `fence_o_rw` (device outputs before memory
@@ -550,9 +597,7 @@ No new unsafe boundary is involved.
 
 The crates below cover distinct obligations: singleton acquisition and MMIO
 serialization, stable addresses and CPU/DMA transfer, target ABI and placement,
-and one-time static resource or interrupt binding. The Embassy network
-adapter stays above this boundary and forbids unsafe code. It publishes
-packet-pool owners without adopting detached DMA storage. Preserve the proof
+and one-time static resource or interrupt binding. Preserve the proof
 at the smallest operation; a safe state machine in a crate below the boundary
 remains safe.
 
@@ -608,7 +653,8 @@ Timer registration wakes the task to register after the enclosing access
 ends; timer service leaves its alarm state untouched when refused. No
 interrupt masking, waiting or lock is used.
 
-`oer-portable-memory-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
+`oer-portable-memory-hand-over`'s `AffineSpscQueue` holds `unsafe`, as does its
+`RequestSlot` (next): its
 slots are entered by the side its cursors name. The latch, the question, the
 word, the ends of one executor and the circulation's own module forbid
 `unsafe`. The cursors lie in words of one parameter (`Word`, which nobody else
@@ -624,9 +670,8 @@ only with one. A sender that holds a ticket therefore finds, among the
 `DEPTH` sends before its own, one ticket sent twice, whose receive came
 before its second send. So the read of the cell being written happened
 before the write. The Release/Acquire transfer moves each complete owner
-once. Its sealed cursor layouts retain the default cache-line-separated counters
-for existing queues and permit compact atomic counters for the same-core
-P1/P2 handoff. Layout selection changes no endpoint or publication authority.
+once. The two cursors are plain words beside the slots, with no padding to a
+cache line ([why](../portable/memory/hand-over/README.md#one-layout-of-the-cursors)).
 
 `oer-portable-memory-hand-over`'s `RequestSlot` carries one request at a time from a client to a server and
 its answer back, in one place. Its state (`IDLE`, `POSTED`, `WORKING`,
@@ -646,8 +691,8 @@ including client/server races on separate host threads.
 an Acquire reader can copy a Copy + Sync payload only after Release publishes
 it. Other owners stay opaque until exclusive reset/destruction. A preempted
 writer is already observable as a request, but readers never wait for it.
-Reset requires exclusive access after the old endpoints ended. The S31 port
-uses it for the first fault cause and durable retention of failed messages.
+Reset requires exclusive access after the old endpoints ended. The executor
+keeps the line of each software interrupt and its time driver's pairs in it.
 
 `retained` holds records in memory selected for best-effort reset retention;
 the reset source determines whether bytes survive. `NOLOAD` only excludes
@@ -656,8 +701,8 @@ startup initialization ([fatal/reset limits](architecture.md#fatal-decisions-and
 as a `T`, so every bit pattern must be a value; `try_lock` hands the record
 to one holder at a time without waiting, and its claim lives in a section
 every boot zeroes, so a reset never leaves the record claimed. The cell is
-defined only by `__retained_static!`, whose two statics are its own; the
-staged runtime's `retained_static!` names the sections.
+defined only by the layout contract's `retained_static!`, whose two statics are its
+own and which names their sections; `zeroed_static!` beside it names the critical BSS.
 `oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
 with a volatile load; `write_volatile` stores a `Copy` value through an
 exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
@@ -665,14 +710,14 @@ through an atomic pointer that interrupt handlers and the panic path read
 without a lock. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
-Safe declarations and definitions check all three; private emission arms also
-check the name, so a direct call cannot select another symbol. The former
-unrestricted `define fn` and string-named `export` forms are unavailable.
+Definitions check all three; the emission arms also
+check the name, so a direct call cannot select another symbol. Nothing declares
+one: a vector's reader is the linker's script, a table's the image's tools.
 The table owns its table and vector slot contracts and emits
 their attributes, preserving the image ABI.
 Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
-must keep its declared name/type consistent with every foreign reader; safe
-exports cannot establish that external contract on the owner's behalf.
+must keep its declared name/type consistent with every foreign reader; exports
+cannot establish that external contract on the owner's behalf.
 Calls remain direct for stack analysis.
 
 The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
@@ -703,11 +748,13 @@ nested one. A caller that does not find its state is refused without
 waiting. It is `Sync` only for `T: Send`, and its drop drops a value it
 still holds (`FREE`, `SEALED` or held).
 
-`platform-staged-layout` declares the stage-two handoff contract: the unsafe
+`oer-soc-espressif-family-contracts-layout` declares the stage-two handoff contract: the unsafe
 trait `AdoptsBootstrapMapping`, a board's promise that its adoption of the
-bootstrap's PSRAM mapping neither resets nor remaps PSRAM, and the
-`StageTwoHandoff` proof only the staged runtime's entry mints. It holds no
-other unsafe code. Its memory regions keep their geometry private: const
+bootstrap's PSRAM mapping neither resets nor remaps PSRAM, and two proofs the
+staged runtime alone mints: `StageTwoHandoff`, by its entry, and
+`SecondaryEntry`, by its generated entry of a secondary hart. Beside it lie the
+statics of the sections whose first content the boot decides
+(`zeroed_static!`, `retained_static!`). Its memory regions keep their geometry private: const
 admission rejects address overflow and out-of-bounds subregions. Generated
 maps and chip linker bindings check fixed geometry in const initializers;
 the bootstrap handles refusal of a dynamic runtime PSRAM window as an
@@ -716,8 +763,9 @@ invalid header.
 ## The host's operating-system bindings
 
 `oer-os-process` holds the host's raw system calls that rustix does not
-make safe: `launch_handoff` for the descriptor passed across `exec` (the LAB
-service adopts the socket systemd hands it), and, behind the `linux-socket`
+make safe: `socket_activation` for the descriptor passed across `exec` (the LAB
+service takes the socket systemd hands it: descriptor 3, for the process the
+launcher names, and only if this process did not open it), and, behind the `linux-socket`
 feature, `linux_socket` for the link-layer address. `oer-os-serial`
 takes an open serial port's descriptor; it is its own crate so that the
 fixture helpers, which link `oer-os-process`, do not link `serialport`.
@@ -732,7 +780,7 @@ needs:
 - The staged runtime defines the image entry and its panic handler (`entry!`,
   whose optional `hook` parameter exports the image's panic hook symbol, the
   `Handoff` and `Adopted::enable_interrupts`), the sections the linker script
-  maps (`placed_static!`, `retained_static!`), the exception handler symbol
+  maps (`placed_static!`), the exception handler symbol
   (the common binding in `entry!`, with an optional supplemental `exception`
   hook), trap snapshots and vector-table reads (`trap`), and the linked sections (`layout`).
   Images and HIL agents reach these through safe APIs and forbid unsafe code.
@@ -764,15 +812,17 @@ needs:
   its own read-only flash sections.
 - The PSRAM's driver (`oer-soc-espressif-esp32s31-drivers-psram`) takes the reset
   root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
-  the cold bring-up over the devices it is lent. Its private `start`
-  alone makes the mapping's value, the MMU's owner with the range it mapped;
+  the cold bring-up over the devices it is lent. Its private `start` holds the
+  owner through the mapping and ends it before the loan;
   a failure gives the owner back in `NotMapped`. The MMU's window is a
   constant of the driver's private table (the chip facts' rendered base, the
   PAC's entries and page field), so caller-supplied geometry cannot
-  authorize a slice at an arbitrary address. Its `bring_up` consumes the
-  mapping's value, retires the MMU's owner and creates one
-  `&'static mut [u8]`, at its single unsafe site; no public function takes
-  or gives that value. Observed ranges and other owners
+  authorize a slice at an arbitrary address. Its `bring_up` makes
+  the mapped memory once, at its single unsafe site, as whole lines of the data
+  cache (`&'static mut [Line]`). The memory goes to the cache's sync engine,
+  which drops its lines and gives it back with the command's end
+  (`Discarded`), and leaves as one `&'static mut [u8]`; no public function
+  makes memory of a range. Observed ranges and other owners
   cannot authorize that loan. Chip UI twins
   (`soc/espressif/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
   boundaries. The safe `stage`
@@ -780,6 +830,9 @@ needs:
   returning typed errors.
   Its `Staged` result retains the exclusive payload loan through its own
   publication, which alone makes the `Published` image the handoff enters.
+  The jump trusts bytes no type checks, so the cold start (`startup::run`) and
+  its `hand_off` are `unsafe fn`: their caller, the image's root function,
+  promises the payload is this chip's image and `ENTRY` its entry.
   The bootstrap checks the physical PSRAM base before the probe
   and its flash source immediately after the probe, before header/CRC reads.
   Payload copying iterates over the checked equal-length source and destination.
@@ -792,23 +845,29 @@ needs:
   entries), with that code's C signatures, and keeps its fixtures in statics
   the verifier's serial calls reach one at a time.
 
-The bootstrap and probe crates deny `clippy::undocumented_unsafe_blocks`, and
-each unsafe attribute in them carries its `// SAFETY:` comment as well.
+A root function an entry reaches by its symbol (`bootstrap_main`,
+`runtime_main`, the exception handler, `oer_unhandled_interrupt`, an interrupt's
+vector) is written inside a constant's block: the symbol is exported, and no
+code can name or call it.
+
+The workspace's table denies `clippy::undocumented_unsafe_blocks` in the bootstrap
+and the probes too.
 
 ## PAC dependency authority
 
 Direct dependencies on the PAC are restricted independently of unsafe
-syntax. The allowed consumers are the chip's `hal` under `esp32s31/` and the timer
-facts probe `hil/probes/esp32s31-timer-facts` for the part types of its one
-second claim (above). Any other package requires a separate layer-test
-admission. All other drivers and adapters reach registers through HAL owners. Check the executable
+syntax. The consumers are those the layer tests
+admit (`pac_authority`): the chip's `hal`, its blocks and models, and the three
+probes above, each for the part types of its second claim; some drivers take it
+for their tests alone. Any other package requires an admission there. All other drivers and adapters reach registers through HAL owners. Check the executable
 list when changing this boundary.
 
 Upper layers use opaque, finite capabilities rather than raw pointers,
 unchecked lifetimes, generic PAC callbacks or independently reusable interrupt
-owners. MMIO outside the restricted PAC must use typed accessors. Missing
-register fields are reviewed in `soc/<vendor>/<soc>/registers/` and regenerated
-into the PAC, never reconstructed with local masks in a HAL or adapter.
+owners. MMIO outside the restricted PAC must use typed accessors. A missing
+register field is reviewed in `soc/<vendor>/<soc>/registers/`, a unit's in its
+`facts/`, and the next build renders it; it is never reconstructed with local
+masks in a HAL or adapter.
 
 The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
 to keep: it keeps the first RAW word in a queue of depth one and

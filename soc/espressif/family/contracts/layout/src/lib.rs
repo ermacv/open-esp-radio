@@ -29,7 +29,8 @@
 //! type; [`stage_two`] the image header and the place of its checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
 //! zeroes; [`section!`] the input section names the code writes, each one a
-//! row of the family's links places. The links read the same layout from the
+//! row of the family's links places; [`statics`] the statics of the sections
+//! whose first content the boot decides. The links read the same layout from the
 //! chip's facts (`oer-build-chip-render`'s `link`).
 
 pub mod boot;
@@ -37,6 +38,7 @@ pub mod boot_stage;
 pub mod handoff;
 pub mod memory;
 pub mod stage_two;
+pub mod statics;
 pub mod zeroed;
 
 pub use memory::{Layout, LayoutFault, LinkAlignments, Region};

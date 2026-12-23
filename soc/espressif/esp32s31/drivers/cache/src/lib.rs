@@ -28,6 +28,8 @@
 //!   the freeze awaited, the cache thawed, the thaw awaited. What it gives,
 //!   and what it does not, is [`Suspended`]'s. A wait that ran out leaves
 //!   the cache thawed and the bus open.
+//! - **A work of the sync engine** ([`sync`]): what the engine is asked to do
+//!   ([`Work`]), awaited to its end and given back.
 //! - **The publication** ([`publish`]): code the boot copied through the
 //!   data cache reaches instruction fetch once its lines are written back,
 //!   twice, and the instruction caches' copies dropped. The caller executes
@@ -52,7 +54,9 @@ extern crate std;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_ip_cache_block::{Autoload, Caches, Command};
+use oer_soc_espressif_esp32s31_ip_cache_block::{
+    Autoload, DropInstructions, SyncEngine, Work, WriteBack,
+};
 pub use oer_soc_espressif_esp32s31_ip_cache_block::{
     CORE_0, CORE_1, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,
 };
@@ -162,6 +166,24 @@ pub fn suspend<'a, const CORE: usize, P: Placement, C: Clock + ?Sized>(
     deadline.carry(waits.thaw, thawing, |thawing| thawing.thawed())
 }
 
+/// Do `work` with the caches' sync engine and give it back: each of its
+/// three polls (the engine idle, its start taken, its end) by `wait`.
+///
+/// # Errors
+///
+/// The wait that ran out. The work ends with it: the engine may still hold
+/// it, so a memory given to be dropped does not come back.
+pub fn sync<W: Work, P: Placement, C: Clock + ?Sized>(
+    engine: SyncEngine<'_, P>,
+    work: W,
+    wait: BootWait,
+    deadline: &BootDeadline<'_, C>,
+) -> Result<W, WaitFailure> {
+    let idle = deadline.carry(wait, engine, |engine| engine.idle())?;
+    let running = deadline.carry(wait, idle.over(work), |ready| ready.start())?;
+    deadline.carry(wait, running, |running| running.ended())
+}
+
 /// Publish `lines` to instruction fetch, each command's start and end
 /// awaited by `wait`.
 ///
@@ -174,16 +196,9 @@ pub fn publish<P: Placement, C: Clock + ?Sized>(
     wait: BootWait,
     deadline: &BootDeadline<'_, C>,
 ) -> Result<(), WaitFailure> {
-    for (command, caches) in [
-        (Command::Writeback, Caches::Data),
-        (Command::Writeback, Caches::Data),
-        (Command::Invalidate, Caches::Instruction),
-    ] {
-        let idle = deadline.carry(wait, cache.sync_engine(), |engine| engine.idle())?;
-        let running = deadline.carry(wait, idle, |idle| idle.start(command, caches, lines))?;
-        let _ended = deadline.carry(wait, running, |running| running.ended())?;
-    }
-    Ok(())
+    let written = sync(cache.sync_engine(), WriteBack(lines), wait, deadline)?;
+    let WriteBack(lines) = sync(cache.sync_engine(), written, wait, deadline)?;
+    sync(cache.sync_engine(), DropInstructions(lines), wait, deadline).map(drop)
 }
 
 /// Open the second core's instruction bus to its cache, by that cache's

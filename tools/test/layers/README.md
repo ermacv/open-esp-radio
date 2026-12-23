@@ -33,8 +33,8 @@ for `contracts/lower-mac`, whose role `port` a backend fulfils).
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `Ip` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
-| `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
-| `HardwareDriver` | a family's `boot`, `drivers/*`, `radio/**`; a chip's `drivers/radio/phy` | HAL, blocks, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `IpDriver` | a chip's `drivers/*` but `drivers/aes` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` | HAL, blocks, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | beside the path: `family/radio/ieee80211/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
@@ -56,7 +56,9 @@ for `contracts/lower-mac`, whose role `port` a backend fulfils).
 What knows less is used by what knows more, never the reverse:
 
 - `a_package_uses_its_own_root_and_those_before_it`: the order is `ROOTS`,
-  the chip's roots first, so no code of a chip uses the computer's;
+  the chip's roots first, so no code of a chip uses the computer's; that of
+  `hil/`, which stands late, is held by its roles
+  (`no_product_package_reaches_a_host_tool`);
 - `no_folders_of_one_level_use_one_another_in_a_circle`: at every level.
   Cargo refuses a circle of packages and sees none of folders;
 - `the_computers_system_takes_portable_alone` and
@@ -66,9 +68,7 @@ What knows less is used by what knows more, never the reverse:
   with the two edges of one test into a chip's code;
 - `a_package_s_tests_keep_the_order_of_the_roots`: a test that joins two
   packages lies with the one that knows more. The runner of compile-fail
-  cases, which knows no package, is taken by every root's tests; what is
-  left against the order is listed with what ends it
-  (`TESTS_ON_A_LATER_ROOT`);
+  cases, which knows no package, is taken by every root's tests;
 - `a_chip_s_bootstrap_is_the_package_the_image_s_maker_names`: the maker
   names it by the chip's id alone.
 

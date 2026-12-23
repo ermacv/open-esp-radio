@@ -1,8 +1,8 @@
 # ESP32-S31 SDK RPC image
 
 The image of the radio-free scenarios ([AES](../../scenarios/aes/README.md)): an
-application of the entry `oer` (`oer`, features
-`esp32s31` and `console`, without `wifi`). Its boot takes the AES
+application of the entry (`oer`, with the feature
+`console` alone). Its boot takes the AES
 accelerator as the library's synchronous AES engine (`AesPeripheral::engine`)
 and the USB Serial/JTAG console (`Console::open`); the library holds the AES
 interrupt silent, places the console's interrupt and the executor, and

@@ -2007,6 +2007,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
@@ -2072,6 +2073,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2119,6 +2121,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2182,6 +2185,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
@@ -3288,6 +3292,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
@@ -3434,6 +3439,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-ip-ap-memory-octal-psram-block",
  "oer-ip-ap-memory-octal-psram-model",
  "oer-portable-bus-contracts-command-port",
@@ -3627,10 +3633,13 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-cache-block"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-machine-riscv",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -3891,6 +3900,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-portable-memory-placement",
  "oer-portable-values-checksum",
 ]
 

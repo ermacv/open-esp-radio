@@ -88,15 +88,15 @@ pub trait TaskHost: 'static {
 }
 
 /// How the wakers of a chip binding reach its executors: the binding's one
-/// waker vtable, which its declaration makes from [`waker_vtable`], and the
+/// waker vtable, which its declaration makes from [`WakerVtable`], and the
 /// pend of an executor for a task its ready mask holds. Every executor
 /// binding has it.
-pub trait Wakes: 'static {
+pub trait Wakes: Sized + 'static {
     /// The pend of a level task's line on hart 0, as the binding's chip
     /// gives it: what a level waker pends.
     type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
-    /// The binding's one waker vtable.
-    fn vtable() -> &'static RawWakerVTable;
+    /// The binding's one waker vtable, of a type no other binding has.
+    fn vtable() -> &'static WakerVtable<Self>;
     /// The proof that the running hart is hart 0, or the running hart.
     fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize>;
     /// A level waker woken on hart `current`, not its task's: the
@@ -480,29 +480,54 @@ impl TaskId {
 
     /// The task `waker` wakes, when it is one of binding `W`'s wakers.
     pub(crate) fn of<W: Wakes>(waker: &Waker) -> Option<Self> {
-        core::ptr::eq(waker.vtable(), W::vtable())
+        core::ptr::eq(waker.vtable(), W::vtable().functions())
             .then(|| Self::from_data(waker.data()))
             .flatten()
     }
 
     /// The task's waker.
     pub(crate) fn waker<W: Wakes>(self) -> Waker {
-        // SAFETY: the binding's vtable is `waker_vtable::<W>()`, whose
+        // SAFETY: the vtable is binding `W`'s own by its type, and its
         // functions keep the `RawWaker` contract: the data is a plain value,
         // so cloning copies it and dropping does nothing, and waking only
         // sets an atomic bit and pends the executor, from any context.
-        unsafe { Waker::new(self.data(), W::vtable()) }
+        unsafe { Waker::new(self.data(), W::vtable().functions()) }
     }
 }
 
 /// The waker vtable of binding `W`, which its declaration holds as its one
-/// `static`: the image checks find exactly one waker vtable.
-pub const fn waker_vtable<W: Wakes>() -> RawWakerVTable {
-    RawWakerVTable::new(clone::<W>, wake_data::<W>, wake_data::<W>, drop_data)
+/// `static`: the image checks find exactly one waker vtable. It has `W`'s
+/// functions and no others, whoever makes it, so a waker over it reads its
+/// word as `W` wrote it.
+#[repr(transparent)]
+pub struct WakerVtable<W> {
+    functions: RawWakerVTable,
+    _binding: PhantomData<fn() -> W>,
+}
+
+impl<W: Wakes> Default for WakerVtable<W> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<W: Wakes> WakerVtable<W> {
+    /// The vtable of `W`'s functions.
+    pub const fn new() -> Self {
+        Self {
+            functions: RawWakerVTable::new(clone::<W>, wake_data::<W>, wake_data::<W>, drop_data),
+            _binding: PhantomData,
+        }
+    }
+
+    /// The functions, as a waker holds them.
+    pub(crate) const fn functions(&'static self) -> &'static RawWakerVTable {
+        &self.functions
+    }
 }
 
 fn clone<W: Wakes>(data: *const ()) -> RawWaker {
-    RawWaker::new(data, W::vtable())
+    RawWaker::new(data, W::vtable().functions())
 }
 
 fn wake_data<W: Wakes>(data: *const ()) {
@@ -736,7 +761,7 @@ fn ready(executor: u8) -> Option<&'static Ready> {
 impl<B: crate::Binding> Wakes for B {
     type LevelPend = B::LevelPend;
     #[inline(always)]
-    fn vtable() -> &'static RawWakerVTable {
+    fn vtable() -> &'static WakerVtable<Self> {
         B::waker_vtable()
     }
     fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {

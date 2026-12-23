@@ -10,34 +10,13 @@ use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc};
 
 use oer_lab_arbiter::Arbiter;
 use oer_os_process::{
-    launch_handoff::LaunchHandoff,
     lock::{FileLock, Mode, Moved},
+    socket_activation::activated,
 };
 
 use crate::{service::Service, stand::StandDrivers};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-/// The listening socket systemd hands over (`sd_listen_fds`): descriptor 3,
-/// for the process `LISTEN_PID` names.
-const ACTIVATION: LaunchHandoff = LaunchHandoff {
-    name: "the LAB service's socket activation",
-    descriptor: 3,
-    marker: "LISTEN_PID",
-    environment: &["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"],
-};
-
-/// The socket systemd handed over, when it handed one.
-fn activated() -> Result<Option<UnixListener>> {
-    if std::env::var_os(ACTIVATION.marker).is_none() {
-        return Ok(None);
-    }
-    if std::env::var("LISTEN_FDS").as_deref() != Ok("1") {
-        return Err("systemd must hand the service exactly one socket (LISTEN_FDS=1)".into());
-    }
-    let socket = ACTIVATION.adopt(&std::process::id().to_string())?;
-    Ok(Some(UnixListener::from(std::os::fd::OwnedFd::from(socket))))
-}
 
 /// The exit code of the service's own failure: what `main` gives an error
 /// of [`serve`] (`ExitCode::FAILURE`).
@@ -74,12 +53,12 @@ fn time_or_cause(
 
 /// Serve the stand until the process ends, as run `run`. `root` holds the
 /// files the service reads (`oer_build_chip_profile::service_inputs`): its
-/// chip profiles describe the boards. Call it first in `main`, before any
-/// thread starts: it takes the socket systemd handed over. It ends with
+/// chip profiles describe the boards. It serves the socket systemd handed
+/// over, or its own. It ends with
 /// the process: on a stop, or when a client of another run or protocol
 /// found it holding nothing ([`Service::retired`]), for that run to start.
 pub fn serve(parent: oer_os_process::Parent, root: PathBuf, run: String) -> Result<()> {
-    let handed = activated()?;
+    let handed = activated()?.map(UnixListener::from);
     let _signals = oer_os_process::install_signal_handlers()?;
     let arbiter = Arbiter::open(Arc::new(oer_os_files::Host))?;
     let instance = FileLock::try_acquire(

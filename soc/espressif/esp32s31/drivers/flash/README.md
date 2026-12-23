@@ -1,8 +1,8 @@
 # Flash driver (ESP32-S31)
 
 `oer-soc-espressif-esp32s31-drivers-flash` owns the flash's two controllers, the
-cache-side one (`SPI0`, the block `ip/spi-mem-c`) and the command port
-(`SPI1`, the block `ip/spi1-mem-c`), and joins them to the module's flash
+cache-side one (`SPI0`, the block `esp32s31/ip/spi-mem-c`) and the command port
+(`SPI1`, the block `esp32s31/ip/spi1-mem-c`), and joins them to the module's flash
 (`ip/jedec/spi-nor`) where the chip's facts wire it. The bootstrap
 holds its `Flash` and calls, in this order, the take, the map of the image's
 pages and the sweep of the timing.
@@ -15,13 +15,13 @@ pages and the sweep of the timing.
   `AtRest`, which holds that proof. The end of the guard opens the
   interface, whatever ended it: a wait that ran out too.
 - **The take.** One reset reaches both controllers, and it is a word of
-  the clock tree's keeper (`ip/hp-sys-clkrst`), so one owner holds both
+  the clock tree's keeper (`esp32s31/ip/hp-sys-clkrst`), so one owner holds both
   blocks and is lent the keeper. Each block answers whether its words read
   as its set-up writes them, and the flash clock is compared with the
   start's (the crystal, undivided). All equal, the driver writes nothing
   (`Flash::compare` answers `Found::AsWanted`). Otherwise it answers the
   difference, whose set-up (`Difference::set_up`) takes the proof that core
-  0's fetch is suspended (`Suspended` of `ip/cache`), which its caller made:
+  0's fetch is suspended (`Suspended` of `esp32s31/ip/cache`), which its caller made:
   1. it closes the cache's interface, so that no transfer enters;
   2. it waits, by a named wait with its own bound, for the cache-side
      controller at rest (every queue empty, its state machine idle). A
@@ -75,8 +75,8 @@ pages and the sweep of the timing.
   and the reset clears them.
 
 Its tests run the take, the reads, the map and the sweep over the journal
-of register accesses, with the command port's model (`ip/spi1-mem-c/model`), the caches'
-(`ip/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
+of register accesses, with the command port's model (`esp32s31/ip/spi1-mem-c/model`), the caches'
+(`esp32s31/ip/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
 whose transfers end some reads after its interface is closed, or never. The
 stand fails a write that needs the controllers at rest and does not find
 them so.

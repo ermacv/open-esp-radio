@@ -498,7 +498,12 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
         // secondary path leaves it unestablished, and interrupts stay masked
         // (`mstatus.MIE`) until `enable_interrupts`.
         #[cfg(target_arch = "riscv32")]
-        oer_portable_machine_riscv::restore_interrupt_threshold(0);
+        #[expect(unsafe_code, reason = "the hart's start admits every level")]
+        // SAFETY: the hart's start, before any code of the image ran on it: no
+        // critical section is held.
+        unsafe {
+            oer_portable_machine_riscv::restore_interrupt_threshold(0);
+        }
         Ok(crate::Adopted {
             router,
             admission: self.admission,

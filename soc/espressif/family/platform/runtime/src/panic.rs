@@ -126,7 +126,7 @@ impl Payload {
         bytes
     }
 }
-crate::retained_static! { pub(crate) static SLOT: Record; }
+oer_soc_espressif_family_contracts_layout::retained_static! { pub(crate) static SLOT: Record; }
 
 /// Read the previous boot's panic, if the retained slot holds one, without
 /// writing or clearing anything. Output acknowledgement, through
@@ -357,7 +357,7 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
 ) -> ! {
     let recorded = with_panic_mask(
         || {
-            let _ = oer_portable_machine_riscv::swap_interrupt_threshold(u8::MAX);
+            let _ = oer_portable_machine_riscv::mask_interrupt_threshold();
         },
         oer_portable_machine_riscv::disable_interrupts,
         || {

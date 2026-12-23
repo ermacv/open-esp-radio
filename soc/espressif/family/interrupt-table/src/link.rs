@@ -92,51 +92,24 @@ pub unsafe trait LinkSlot {
     const KIND: SlotKind;
 }
 
-/// The fixtures' slot, for this crate's tests and the tests that expand its
-/// macros: a safe Rust `fn() -> u64` under a name no image defines.
+/// The fixtures' slot, for the tests that expand this crate's macros: an
+/// `unsafe extern "C" fn() -> u64` under a name no image defines.
 #[doc(hidden)]
 pub enum __FakeClockSlot {}
-// SAFETY: the fixtures' sole name denotes a safe Rust `fn() -> u64`; every
-// declaration and definition of it checks this same slot.
+// SAFETY: the fixtures' sole name denotes one function type; every definition
+// of it checks this same slot.
 unsafe impl LinkSlot for __FakeClockSlot {
-    type Value = fn() -> u64;
+    type Value = unsafe extern "C" fn() -> u64;
     const NAME: SlotName = SlotName(&[NamePart::Text("__oer_test_clock")]);
     const KIND: SlotKind = SlotKind::Function;
 }
 
-/// Declare or define an unsafe-owned typed symbol slot. Ordinary function
-/// names are identifiers; interrupt names come from fixed families. Internal
-/// emission arms also const-check the complete name against the slot owner,
+/// Define the symbol of an unsafe-owned typed slot: an entry's vector or an
+/// image's table, whose names come from fixed families. The internal emission
+/// arms const-check the complete name against the slot owner,
 /// so calling an emission arm directly cannot choose another symbol.
 #[macro_export]
 macro_rules! link_fn {
-    (declare $slot:ty => $(#[$attribute:meta])* fn $symbol:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;) => {
-        const _: () = {
-            if !<$slot as $crate::LinkSlot>::NAME.matches(stringify!($symbol)) {
-                panic!("foreign declaration names another slot");
-            }
-            if !matches!(<$slot as $crate::LinkSlot>::KIND, $crate::SlotKind::Function) {
-                panic!("a static slot cannot declare a function");
-            }
-            let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<fn($($ty),*) $(-> $ret)?>;
-        };
-        // The declaration is sound: the unsafe slot owner reserves this exact
-        // name for this ABI/signature with no caller precondition; both
-        // halves check it.
-        unsafe extern "Rust" {
-            $(#[$attribute])*
-            safe fn $symbol($($argument: $ty),*) $(-> $ret)?;
-        }
-    };
-    (define $slot:ty => fn $symbol:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? = $definition:path;) => {
-        const _: () = {
-            $crate::link_fn! { @function $slot, stringify!($symbol) =>
-                extern "Rust" fn definition($($argument: $ty),*) $(-> $ret)? {
-                    $definition($($argument),*)
-                }
-            }
-        };
-    };
     (interrupt $slot:ty, hart $hart:literal, line $line:literal => $($definition:tt)*) => {
         $crate::link_fn! { @function $slot, concat!("__oer_interrupt_h", $hart, "_l", $line) => $($definition)* }
     };
@@ -146,13 +119,13 @@ macro_rules! link_fn {
     (task_table $slot:ty => $($definition:tt)*) => {
         $crate::link_fn! { @static $slot, "__OER_LEVEL_TASK_TABLE" => $($definition)* }
     };
-    (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
+    (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis unsafe extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
         $(#[$attribute])*
         // The export is sound: the unsafe slot owner reserves the exact
         // name/kind/type; inline const checks reject any name, kind or
         // signature mismatch.
         #[unsafe(export_name = $symbol)]
-        $vis extern $abi fn $name($($argument: $ty),*) $(-> $ret)? {
+        $vis unsafe extern $abi fn $name($($argument: $ty),*) $(-> $ret)? {
             const {
                 if !<$slot as $crate::LinkSlot>::NAME.matches($symbol) {
                     panic!("definition names another slot");
@@ -160,7 +133,7 @@ macro_rules! link_fn {
                 if !matches!(<$slot as $crate::LinkSlot>::KIND, $crate::SlotKind::Function) {
                     panic!("a static slot cannot define a function");
                 }
-                let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<extern $abi fn($($ty),*) $(-> $ret)?>;
+                let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<unsafe extern $abi fn($($ty),*) $(-> $ret)?>;
             }
             $body
         }
@@ -188,17 +161,6 @@ macro_rules! link_fn {
 mod tests {
     extern crate std;
     use super::{NamePart, SlotName};
-
-    crate::link_fn! { declare crate::__FakeClockSlot => fn __oer_test_clock() -> u64; }
-    fn eight() -> u64 {
-        8
-    }
-    crate::link_fn! { define crate::__FakeClockSlot => fn __oer_test_clock() -> u64 = eight; }
-
-    #[test]
-    fn a_linked_function_calls_its_typed_definition() {
-        assert_eq!(__oer_test_clock(), 8);
-    }
 
     #[test]
     fn indexed_names_accept_only_the_exact_decimal_components() {

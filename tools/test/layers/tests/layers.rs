@@ -170,12 +170,9 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
     assert!(!bridge.contains(".layout()") && !bridge.contains("instance_mir"));
 }
 
-/// The packages below the unsafe boundary (`docs/unsafe.md`), by directory
-/// or, ending in `/`, by domain: the generated and the semantic PACs, the
-/// HAL, the platform and executor bindings, the volatile
-/// register-access core, the cores of memory the hardware shares, the host's operating-system bindings, the C-driver
-/// stand, and the bootstrap and probe images. Every other package forbids
-/// unsafe code.
+/// The packages below the unsafe boundary, by directory or, ending in `/`, by
+/// a folder of packages. `docs/unsafe.md` says of each what its blocks argue
+/// from; every other package forbids unsafe code. The owner alone adds one.
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
     "soc/espressif/esp32s31/hal",
@@ -205,6 +202,34 @@ fn below_the_boundary(package: &str) -> bool {
             Some(domain) => package.starts_with(entry) || package == domain,
             None => package == *entry,
         })
+}
+
+/// The packages the page on `unsafe` lists as holding it.
+fn listed_homes(page: &str) -> BTreeSet<&str> {
+    page.lines()
+        .skip_while(|line| *line != "| Directory | What its blocks argue from |")
+        .skip(2)
+        .take_while(|line| line.starts_with('|'))
+        .filter_map(|line| Some(line.strip_prefix("| `")?.split_once('`')?.0))
+        .collect()
+}
+
+/// `CLAUDE.md` hands the list of the packages that hold `unsafe` to
+/// `docs/unsafe.md`: the page and the boundary are one list.
+#[test]
+fn the_page_on_unsafe_lists_the_packages_that_hold_it() {
+    let page = include_str!("../../../../docs/unsafe.md");
+    assert_eq!(
+        listed_homes(page),
+        BELOW_THE_BOUNDARY.iter().copied().collect::<BTreeSet<_>>()
+    );
+    assert_eq!(
+        listed_homes(
+            "| Directory | What its blocks argue from |\n| --- | --- |\n| `a/b` | x |\n| `c/` | y |\n\n| `d` | z |\n"
+        ),
+        BTreeSet::from(["a/b", "c/"])
+    );
+    assert!(listed_homes("| Directory | Holds |\n| --- | --- |\n| `a/b` | x |\n").is_empty());
 }
 
 #[test]
@@ -8278,8 +8303,13 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
-        4,
+        3,
         BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/family/contracts/layout/src/statics.rs",
+        1,
+        "correct: what the statics' macros name in their caller",
     ),
     ("oer/src/print.rs", 1, BY_PUMP),
 ];
@@ -10275,6 +10305,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a host-test root claims the typed blocks of its fictitious chip",
     ),
     (
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+        "unsafe_code",
+        2,
+        "a task line's stores are its trait's contract",
+    ),
+    (
         "soc/espressif/esp32s31/pac/src/lib.rs",
         "clippy::disallowed_methods",
         1,
@@ -10339,6 +10375,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         2,
         "the one home of a table's read by its index: reduced below the table's length",
+    ),
+    (
+        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "an address and a size of the chip have 32 bits",
+    ),
+    (
+        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
+        "clippy::disallowed_macros",
+        1,
+        "bytemuck's derive asserts the layout at build time",
     ),
     (
         "soc/espressif/family/boot/src/lib.rs",
@@ -10411,6 +10459,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "publishes and enters the stage-two image",
+    ),
+    (
+        "soc/espressif/family/platform/bootstrap/src/startup.rs",
+        "unsafe_code",
+        1,
+        "enters the stage-two image",
     ),
     (
         "soc/espressif/family/platform/executor/src/binding.rs",
@@ -10540,12 +10594,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::disallowed_methods",
-        5,
-        "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
@@ -10565,8 +10613,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "unsafe_code",
-        2,
-        "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
+        7,
+        "a test stands in for the line / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
@@ -10631,8 +10679,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        6,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        7,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -10667,8 +10715,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         "unsafe_code",
-        1,
-        "the handshake is placed in internal SRAM",
+        2,
+        "the handshake is placed in internal SRAM / the hart's start admits every level",
     ),
     (
         "soc/espressif/family/platform/runtime/src/stacks.rs",
@@ -11005,6 +11053,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/task.rs",
+        "unsafe_code",
+        2,
+        "a level's task rests on its line being disabled",
     ),
     (
         "portable/memory/placement/src/occupied.rs",

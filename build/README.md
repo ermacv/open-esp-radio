@@ -14,7 +14,7 @@ names packages of this root alone; the rules are in the
 | `regulatory/` | `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render |
 | `pins/` | what comes from outside: `artifacts/` reads and fetches the vendor pins, `cli/` is `cargo pins` |
 
-It stands on `portable/`, `analysis/` and `os/`, uses no code of a chip and
-opens no board. What fetches or starts a
-program (`pins/`, `image/esp-idf`) is reached by no recipe. `cargo fw`, which also
+It stands on `portable/`, `analysis/` and `os/`, uses no code of a chip but in
+tests that hold what it makes against that code, and opens no board. What fetches
+or starts a program (`pins/`, `image/esp-idf`) is reached by no recipe. `cargo fw`, which also
 speaks to boards, stands above it: [`tools/fw`](../tools/fw/README.md).

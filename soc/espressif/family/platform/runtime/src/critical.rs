@@ -23,8 +23,8 @@
 
 /// The hart's interrupt mask, as a section changes it.
 pub(crate) trait Mask {
-    /// Write `threshold` and return the previous raw threshold.
-    fn swap_threshold(&mut self, threshold: u8) -> u8;
+    /// Raise the threshold to its maximum and return the previous raw one.
+    fn mask_threshold(&mut self) -> u8;
     /// Clear MIE and return whether it was set.
     fn take_interrupts(&mut self) -> bool;
     /// Set MIE.
@@ -38,7 +38,7 @@ const MIE: u32 = 1 << 3;
 
 /// Acquire: mask every level by the threshold, then clear MIE.
 pub(crate) fn acquire(mask: &mut impl Mask) -> u32 {
-    let threshold = mask.swap_threshold(u8::MAX);
+    let threshold = mask.mask_threshold();
     let enabled = mask.take_interrupts();
     (u32::from(threshold) << 8) | if enabled { MIE } else { 0 }
 }
@@ -61,8 +61,8 @@ pub(crate) mod hart {
 
     impl super::Mask for Csrs {
         #[inline(always)]
-        fn swap_threshold(&mut self, threshold: u8) -> u8 {
-            oer_portable_machine_riscv::swap_interrupt_threshold(threshold)
+        fn mask_threshold(&mut self) -> u8 {
+            oer_portable_machine_riscv::mask_interrupt_threshold()
         }
 
         #[inline(always)]
@@ -72,12 +72,15 @@ pub(crate) mod hart {
 
         #[inline(always)]
         fn give_interrupts(&mut self) {
-            oer_portable_machine_riscv::enable_interrupts();
+            // SAFETY: `release` alone calls it, and ends the section it is
+            // given the token of.
+            unsafe { oer_portable_machine_riscv::enable_interrupts() };
         }
 
         #[inline(always)]
         fn restore_threshold(&mut self, threshold: u8) {
-            oer_portable_machine_riscv::restore_interrupt_threshold(threshold);
+            // SAFETY: as `give_interrupts`: the section's end.
+            unsafe { oer_portable_machine_riscv::restore_interrupt_threshold(threshold) };
         }
     }
 
@@ -118,9 +121,9 @@ mod tests {
     }
 
     impl Mask for Fake {
-        fn swap_threshold(&mut self, threshold: u8) -> u8 {
+        fn mask_threshold(&mut self) -> u8 {
             self.writes.push("threshold");
-            core::mem::replace(&mut self.threshold, threshold)
+            core::mem::replace(&mut self.threshold, u8::MAX)
         }
         fn take_interrupts(&mut self) -> bool {
             self.writes.push("clear mie");

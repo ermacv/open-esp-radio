@@ -106,7 +106,7 @@ fn enter(fatal: Option<u32>, seen: MacInterruptSeenSet) -> (Vec<Ack>, u32) {
     *SEEN.lock().unwrap() = seen;
     ACKS.lock().unwrap().clear();
     let before = PENDS.load(Ordering::Relaxed);
-    MacToken::__handler();
+    oer_soc_espressif_family_interrupt_table::__enter!(MacToken);
     let acks = ACKS.lock().unwrap().clone();
     (acks, PENDS.load(Ordering::Relaxed) - before)
 }
