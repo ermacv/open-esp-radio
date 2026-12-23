@@ -4271,14 +4271,6 @@ fn a_package_uses_its_own_root_and_those_before_it() {
 /// are tests alone.
 const UI_CASES: &str = "tools/test/ui-cases";
 
-/// A test against the order of the roots, with what removes it.
-const TESTS_ON_A_LATER_ROOT: [(&str, &str); 1] = [(
-    "protocols/ieee80211/core/datapath [dev-dependencies]: \
-     oer-soc-espressif-family-radio-ieee80211-transmit-book \
-     (soc/espressif/family/radio/ieee80211/transmit-book)",
-    "tasks/731, 1: the test of the two together lies with the book, which knows more",
-)];
-
 /// A test joins what it tests, so it lies with the one that knows more: tests
 /// keep the order of the roots too, but for the runner of compile-fail cases.
 #[test]
@@ -4297,13 +4289,7 @@ fn a_package_s_tests_keep_the_order_of_the_roots() {
             .map(move |breach| format!("{from} [dev-dependencies]: {breach}"))
         })
         .collect::<BTreeSet<_>>();
-    assert_eq!(
-        found,
-        TESTS_ON_A_LATER_ROOT
-            .iter()
-            .map(|(edge, _)| (*edge).to_owned())
-            .collect()
-    );
+    assert_eq!(found, BTreeSet::new());
 }
 
 /// The image's maker names a chip's bootstrap by the chip's id alone, so only

@@ -10,7 +10,8 @@
 //! ([`TransmitGate`]).
 //!
 //! A place's state is read as a proof that borrows it (`now`), and the
-//! transitions are the proof's. Every statement here that moves a right
+//! transitions are the proof's; a pairwise key's place has one write, which
+//! its state chooses ([`KeyPlace::write`]). Every statement here that moves a right
 //! is marked `RIGHTS:`.
 
 use core::marker::PhantomData;
@@ -37,47 +38,60 @@ pub enum KeyIs {
     Installed,
 }
 
-enum KeyState<'id, I, L> {
-    Empty(PairwiseSlot<'id, I>),
+enum KeyState<'id, I, L, W> {
+    Empty(PairwiseSlot<'id, I>, W),
     Installed(InstalledPairwise<'id, I>, L),
 }
 
-/// A pairwise key's place of the interface `I`: empty, or its key
-/// installed, with `L`, what the holder keeps of the installed key.
-pub struct KeyPlace<'id, I, L = ()> {
-    state: KeyState<'id, I, L>,
+/// A pairwise key's place of the interface `I`: empty, with `W`, what the
+/// holder keeps while it is, or its key installed, with `L`, what the holder
+/// keeps of the key. What is kept begins and ends with the state it is of.
+pub struct KeyPlace<'id, I, L = (), W = ()> {
+    state: KeyState<'id, I, L, W>,
 }
 
-/// The proof of a pairwise key's place's state, borrowing the place.
-pub enum KeyNow<'p, 'id, I, L> {
+/// What the holder keeps in a pairwise key's place, by its state, lent.
+pub enum KeyNow<W, L> {
     /// Empty.
-    Empty(EmptyKey<'p, 'id, I, L>),
+    Empty(W),
     /// A key is installed.
-    Installed(LiveKey<'p, 'id, I, L>),
+    Installed(L),
 }
 
-/// An empty pairwise key's place.
-pub struct EmptyKey<'p, 'id, I, L> {
-    place: &'p mut KeyPlace<'id, I, L>,
+/// A pairwise key to install: the peer's, with the association's SPP A-MSDU
+/// decision, and what the holder keeps of it while it is installed.
+pub struct NewPairwise<L> {
+    /// The peer whose frames go under it.
+    pub peer: IndividualAddress,
+    /// The key.
+    pub key: Ccmp128Key,
+    /// The association's SPP A-MSDU decision.
+    pub spp: Spp,
+    /// What the holder keeps of it.
+    pub live: L,
 }
 
-/// A pairwise key's place with its key installed.
-pub struct LiveKey<'p, 'id, I, L> {
-    place: &'p mut KeyPlace<'id, I, L>,
+/// What a write of a pairwise key's place did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyWritten {
+    /// The key is installed.
+    Installed,
+    /// The key is removed: the place is empty.
+    Removed,
 }
 
-impl<'id, I, L> KeyPlace<'id, I, L> {
-    /// The place of `slot`, empty.
-    pub const fn new(slot: PairwiseSlot<'id, I>) -> Self {
+impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
+    /// The place of `slot`, empty, with `kept`.
+    pub const fn new(slot: PairwiseSlot<'id, I>, kept: W) -> Self {
         Self {
-            state: KeyState::Empty(slot),
+            state: KeyState::Empty(slot, kept),
         }
     }
 
     /// The place's index among its interface's.
     pub const fn index(&self) -> u8 {
         match &self.state {
-            KeyState::Empty(slot) => slot.index,
+            KeyState::Empty(slot, _) => slot.index,
             KeyState::Installed(installed, _) => installed.index,
         }
     }
@@ -85,109 +99,87 @@ impl<'id, I, L> KeyPlace<'id, I, L> {
     /// What the place is.
     pub const fn is(&self) -> KeyIs {
         match self.state {
-            KeyState::Empty(_) => KeyIs::Empty,
+            KeyState::Empty(..) => KeyIs::Empty,
             KeyState::Installed(..) => KeyIs::Installed,
         }
     }
 
-    /// What the holder keeps of the installed key; none when the place is
-    /// empty.
-    pub const fn live(&self) -> Option<&L> {
+    /// What the holder keeps in the place now, lent to read.
+    pub const fn seen(&self) -> KeyNow<&W, &L> {
         match &self.state {
-            KeyState::Installed(_, live) => Some(live),
-            KeyState::Empty(_) => None,
+            KeyState::Empty(_, kept) => KeyNow::Empty(kept),
+            KeyState::Installed(_, live) => KeyNow::Installed(live),
         }
     }
 
-    /// The same, lent.
-    pub const fn live_mut(&mut self) -> Option<&mut L> {
+    /// The same, lent to change.
+    pub const fn now(&mut self) -> KeyNow<&mut W, &mut L> {
         match &mut self.state {
-            KeyState::Installed(_, live) => Some(live),
-            KeyState::Empty(_) => None,
-        }
-    }
-
-    /// The proof of the place's state.
-    pub const fn now(&mut self) -> KeyNow<'_, 'id, I, L> {
-        match self.state {
-            KeyState::Empty(_) => KeyNow::Empty(EmptyKey { place: self }),
-            KeyState::Installed(..) => KeyNow::Installed(LiveKey { place: self }),
+            KeyState::Empty(_, kept) => KeyNow::Empty(kept),
+            KeyState::Installed(_, live) => KeyNow::Installed(live),
         }
     }
 
     /// The radio stopped: its reset cleared the hardware's entry, so the
-    /// place is empty; what the holder kept of a key installed goes to
-    /// `ended`. It cannot refuse.
-    pub fn rest(&mut self, _stopped: &Stopped<'id>, ended: impl FnOnce(&mut L)) {
-        let at = self.index();
-        if let KeyState::Installed(_, live) = &mut self.state {
-            ended(live);
-        }
+    /// place is empty, with `kept`. It cannot refuse.
+    pub fn rest(&mut self, _stopped: &Stopped<'id>, kept: W) {
         // RIGHTS: the place's right is re-made empty from its index.
-        self.state = KeyState::Empty(pairwise_slot(at));
+        self.state = KeyState::Empty(pairwise_slot(self.index()), kept);
     }
 
-    /// The empty slot, for the data's stop that gives its rights back.
+    /// The empty slot with what the holder kept, for the data's stop that
+    /// gives its rights back.
     ///
     /// # Errors
     ///
     /// The place, as it is: a key is installed.
-    pub fn into_slot(self) -> Result<PairwiseSlot<'id, I>, Self> {
+    pub fn into_slot(self) -> Result<(PairwiseSlot<'id, I>, W), Self> {
         match self.state {
-            KeyState::Empty(slot) => Ok(slot),
+            KeyState::Empty(slot, kept) => Ok((slot, kept)),
             installed @ KeyState::Installed(..) => Err(Self { state: installed }),
         }
     }
 }
 
-impl<'p, 'id, I: InterfaceRole, L> EmptyKey<'p, 'id, I, L> {
-    /// Install `key` for `peer` with the association's SPP A-MSDU decision
-    /// `spp`; `live` is what the holder keeps of it while it is installed.
-    pub fn install<P: LinkCommands<'id>>(
-        self,
+impl<'id, I: InterfaceRole, L, W> KeyPlace<'id, I, L, W> {
+    /// Write what the place's state asks for: in an empty place the key that
+    /// `install` gives of what is kept there; the removal of an installed key
+    /// when `remove` gives, of what is kept of it, what the empty place keeps
+    /// next. `None` when neither gives anything: nothing is written.
+    ///
+    /// The state chooses the write, so none is asked of a place that is in
+    /// the other.
+    pub fn write<P: LinkCommands<'id>>(
+        &mut self,
         port: &mut P,
-        peer: IndividualAddress,
-        key: &Ccmp128Key,
-        spp: Spp,
-        live: L,
-    ) -> LiveKey<'p, 'id, I, L> {
-        let place = self.place;
-        // RIGHTS: an empty view is made of an empty place only; its slot is
-        // lent to the port's write and the installed key, its successor,
-        // written over it.
-        if let KeyState::Empty(slot) = &place.state {
-            let at = slot.index;
-            port.install_pairwise(Sealed::new(), slot, peer, key, spp);
-            place.state = KeyState::Installed(installed_pairwise(at), live);
+        install: impl FnOnce(&mut W) -> Option<NewPairwise<L>>,
+        remove: impl FnOnce(&mut L) -> Option<W>,
+    ) -> Option<KeyWritten> {
+        match &mut self.state {
+            KeyState::Empty(slot, kept) => {
+                let NewPairwise {
+                    peer,
+                    key,
+                    spp,
+                    live,
+                } = install(kept)?;
+                // RIGHTS: the slot is lent to the port's write and the
+                // installed key, its successor, written over it.
+                let at = slot.index;
+                port.install_pairwise(Sealed::new(), slot, peer, &key, spp);
+                self.state = KeyState::Installed(installed_pairwise(at), live);
+                Some(KeyWritten::Installed)
+            }
+            KeyState::Installed(installed, live) => {
+                let kept = remove(live)?;
+                // RIGHTS: the key is lent to the port's write and the empty
+                // slot, its successor, written over it.
+                let at = installed.index;
+                port.remove_pairwise(Sealed::new(), installed);
+                self.state = KeyState::Empty(pairwise_slot(at), kept);
+                Some(KeyWritten::Removed)
+            }
         }
-        LiveKey { place }
-    }
-}
-
-impl<'p, 'id, I: InterfaceRole, L> LiveKey<'p, 'id, I, L> {
-    /// What the holder keeps of the installed key.
-    pub const fn live(&mut self) -> Option<&mut L> {
-        self.place.live_mut()
-    }
-
-    /// Remove the installed key; what the holder kept of it goes to
-    /// `ended`.
-    pub fn remove<P: LinkCommands<'id>>(
-        self,
-        port: &mut P,
-        ended: impl FnOnce(&mut L),
-    ) -> EmptyKey<'p, 'id, I, L> {
-        let place = self.place;
-        // RIGHTS: an installed view is made of a place whose key is
-        // installed; the key is lent to the port's write and the empty
-        // slot, its successor, written over it.
-        if let KeyState::Installed(installed, live) = &mut place.state {
-            let at = installed.index;
-            port.remove_pairwise(Sealed::new(), installed);
-            ended(live);
-            place.state = KeyState::Empty(pairwise_slot(at));
-        }
-        EmptyKey { place }
     }
 }
 

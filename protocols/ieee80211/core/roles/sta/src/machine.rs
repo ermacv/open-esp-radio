@@ -84,9 +84,9 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
-    SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
-    SupportedEdca, SupportedFilter, TxOutcome,
+    AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, KeyWritten, MpduLength,
+    RxMetadata, SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive,
+    SupportedChannel, SupportedEdca, SupportedFilter, TxOutcome,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -141,7 +141,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use crate::link::{FrameNumber, LinkAction, LinkHandover};
-use oer_protocols_ieee80211_core_datapath::engine::{Carrying, KeyEnd};
+use oer_protocols_ieee80211_core_datapath::engine::Carrying;
 use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -322,7 +322,7 @@ pub enum StaInput<'id, T: StaTypes, K> {
     /// ([`StaAction::InstallPairwiseKey`]), or removed, as its link's end
     /// does ([`LinkAction::Return`]). A write out at the port's stop has no
     /// end: the stop is the end of the run's keys ([`Station::finish`]).
-    PairwiseKeyEnded(KeyEnd),
+    PairwiseKeyEnded(KeyWritten),
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
     /// also after the join that asked for it, a stop or a restart.
     Computed(Completion<StationAsker>),
@@ -3290,8 +3290,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             StaInput::PairwiseKeyEnded(end) => {
                 self.keys.pairwise = match (self.keys.pairwise, end) {
                     // The handshake's group keys follow it.
-                    (PairwiseKey::Installing, KeyEnd::Installed) => PairwiseKey::Installed,
-                    (PairwiseKey::Ending, KeyEnd::Removed) => PairwiseKey::None,
+                    (PairwiseKey::Installing, KeyWritten::Installed) => PairwiseKey::Installed,
+                    (PairwiseKey::Ending, KeyWritten::Removed) => PairwiseKey::None,
                     // The link ended as its key was being written.
                     (now, _) => now,
                 };

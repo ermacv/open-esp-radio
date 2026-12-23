@@ -144,9 +144,6 @@ pub enum ApManagementRequest<'a> {
         legacy_rate: Option<LegacyRate>,
         /// Complete one-stream HT receive facts supplied by the peer.
         ht_capabilities: Option<HtPeerCapabilities>,
-        /// A QoS STA: the peer supplied WMM information or HT, both of which
-        /// imply QoS data framing for this profile.
-        qos: crate::data::PeerQos,
         /// The shortest DSSS preamble the peer receives: short when its
         /// Capability Information sets Short Preamble (IEEE Std
         /// 802.11-2020, 9.4.1.4).
@@ -184,6 +181,22 @@ pub enum ApAssociationKind {
 pub enum WmmInformation {
     Present,
     Absent,
+}
+
+impl WmmInformation {
+    /// Whether the client's data has QoS framing: only if its request had the
+    /// element. Its HT Capabilities change nothing in that: such a client
+    /// has no agreement, and is sent single MPDUs.
+    ///
+    /// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 3.1.1 (the procedure at
+    /// an access point). The vendor's marks its node so at a request
+    /// ([`ApAssociationResponse::write`]).
+    pub const fn qos(self) -> crate::data::PeerQos {
+        match self {
+            Self::Present => crate::data::PeerQos::Qos,
+            Self::Absent => crate::data::PeerQos::NonQos,
+        }
+    }
 }
 
 /// What an association request asked that its response follows.
@@ -381,11 +394,6 @@ pub fn parse_ap_management_request<'a>(
                 security: association_security_observation(information_elements, capabilities),
                 legacy_rate: shared_legacy_rate(profile, information_elements, preamble),
                 ht_capabilities,
-                qos: if ht_capabilities.is_some() || wmm == WmmInformation::Present {
-                    crate::data::PeerQos::Qos
-                } else {
-                    crate::data::PeerQos::NonQos
-                },
                 preamble,
             })
         }

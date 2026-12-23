@@ -20,6 +20,7 @@ oer-protocols-network-contracts-ethernet = { path = "../contracts/ethernet" }
 oer-protocols-network-wire = { path = "../wire" }
 
 [dev-dependencies]
+oer-protocols-network-core = { path = "../core", features = ["test-support"] }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }

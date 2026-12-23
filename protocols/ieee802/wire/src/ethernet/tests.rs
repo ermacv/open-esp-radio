@@ -1,7 +1,6 @@
 use super::{EthernetHeader, HEADER_LEN};
-use crate::vlan::{TAG_LEN, VlanTag};
+use crate::{EtherType, Eui48};
 use oer_portable_values_wire::{Error, Writer};
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
 const FRAME: [u8; 18] = [
     0x02, 0x11, 0x22, 0x33, 0x44, 0x55, // destination
@@ -49,17 +48,4 @@ fn a_header_writes_its_octets_or_nothing() {
     let mut writer = Writer::new(&mut short);
     assert!(header.write(&mut writer).is_err());
     assert_eq!(short, [0xee; 13], "a refused write leaves the buffer");
-}
-
-#[test]
-fn a_vlan_tag_reads_its_priority_and_inner_type() {
-    // PCP 5, DEI 0, VID 0x123; inner IPv6.
-    let tag = [0xa1, 0x23, 0x86, 0xdd, 0x60];
-    let (parsed, rest) = VlanTag::parse(&tag).unwrap();
-    assert_eq!(parsed.tci.pcp(), 5);
-    assert!(!parsed.tci.dei());
-    assert_eq!(parsed.tci.vid(), 0x123);
-    assert_eq!(parsed.ether_type, EtherType::IPV6);
-    assert_eq!(rest, &[0x60]);
-    assert!(VlanTag::parse(&tag[..TAG_LEN - 1]).is_err());
 }

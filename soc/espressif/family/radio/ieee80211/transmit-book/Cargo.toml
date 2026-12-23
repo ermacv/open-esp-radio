@@ -15,7 +15,15 @@ oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protoc
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 
 [dev-dependencies]
+oer-portable-records-contracts-events = { path = "../../../../../../portable/records/contracts/events" }
+oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-protocols-ieee80211-core-datapath = { path = "../../../../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../../../../protocols/ieee80211/core/upper-mac" }
 oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protocols/ieee80211/testing/conformance" }
+oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
+oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
+oer-protocols-radio-contracts-installation = { path = "../../../../../../protocols/radio/contracts/installation" }
+oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory", features = ["test-support"] }
 
 [lints]
 workspace = true

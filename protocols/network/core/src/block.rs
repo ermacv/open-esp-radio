@@ -4,7 +4,7 @@ use crate::brand::{Brand, NetworkClaim};
 use crate::loans::Loans;
 use crate::serial::Serials;
 use core::marker::PhantomData;
-use core::mem::replace;
+use core::mem::{MaybeUninit, replace};
 
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::Writer;
@@ -66,29 +66,17 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
     )
 }
 
-/// One block's place in a pool's storage: its octets, and what its block and
-/// its pool know of it. The pool has it while the block is free, and the block
-/// while it is out.
+/// One block's place in a pool's storage. It holds nothing until a pool claims
+/// it: the pool makes the block where it lies, so no storage is ever built
+/// elsewhere and moved in.
 #[derive(Debug)]
-pub struct BlockPlace<'m, const SIZE: usize> {
-    link: Link<'m, SIZE>,
-    /// How many octets the block holds, and the group it counts toward: set
-    /// when it is taken, and read by the block that was.
-    length: Length<SIZE>,
-    group: GroupIndex,
-    bytes: [u8; SIZE],
-}
+pub struct BlockPlace<'m, const SIZE: usize>(MaybeUninit<Placed<'m, SIZE>>);
 
 impl<const SIZE: usize> BlockPlace<'_, SIZE> {
     /// A place of no pool yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            link: Link::Off,
-            length: Length::ZERO,
-            group: GroupIndex::SHARED,
-            bytes: [0; SIZE],
-        }
+        Self(MaybeUninit::uninit())
     }
 }
 
@@ -96,6 +84,19 @@ impl<const SIZE: usize> Default for BlockPlace<'_, SIZE> {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// What lies in a place: a block's octets, and what the block and its pool know
+/// of it. The pool has it while the block is free, and the block while it is
+/// out.
+#[derive(Debug)]
+struct Placed<'m, const SIZE: usize> {
+    link: Link<'m, SIZE>,
+    /// How many octets the block holds, and the group it counts toward: set
+    /// when it is taken, and read by the block that was.
+    length: Length<SIZE>,
+    group: GroupIndex,
+    bytes: [u8; SIZE],
 }
 
 /// Whether a place is on its pool's chain of free ones.
@@ -111,18 +112,18 @@ enum Link<'m, const SIZE: usize> {
 #[derive(Debug)]
 enum Chain<'m, const SIZE: usize> {
     End,
-    Head(&'m mut BlockPlace<'m, SIZE>),
+    Head(&'m mut Placed<'m, SIZE>),
 }
 
 impl<'m, const SIZE: usize> Chain<'m, SIZE> {
     /// Put `place` first.
-    fn push(&mut self, place: &'m mut BlockPlace<'m, SIZE>) {
+    fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
         place.link = Link::On(replace(self, Self::End));
         *self = Self::Head(place);
     }
 
     /// Take the first place, if there is one.
-    fn pop(&mut self) -> Option<&'m mut BlockPlace<'m, SIZE>> {
+    fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
         let Self::Head(place) = replace(self, Self::End) else {
             return None;
         };
@@ -136,7 +137,7 @@ impl<'m, const SIZE: usize> Chain<'m, SIZE> {
 /// One block of stack memory and the octets it holds: the handle of its place.
 #[derive(Debug)]
 pub struct Block<'m, B, const SIZE: usize> {
-    place: &'m mut BlockPlace<'m, SIZE>,
+    place: &'m mut Placed<'m, SIZE>,
     brand: Tag<B>,
 }
 
@@ -302,7 +303,12 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     fn new(storage: &'m mut [BlockPlace<'m, SIZE>; BLOCKS]) -> Self {
         let mut free = Chain::End;
         for place in storage {
-            free.push(place);
+            free.push(place.0.write(Placed {
+                link: Link::Off,
+                length: Length::ZERO,
+                group: GroupIndex::SHARED,
+                bytes: [0; SIZE],
+            }));
         }
         // The shared group, and the streams'.
         let groups = heapless::Vec::from_array(

@@ -263,7 +263,9 @@ pub struct Producer<'a, B, P: Produce, const CREDITS: usize> {
 }
 
 impl<'a, B, P: Produce, const CREDITS: usize> Producer<'a, B, P, CREDITS> {
-    pub(crate) const fn new(producer: P, end: &'a LocalEnd) -> Self {
+    /// `producer`, owned by value, for the service to call in its own turns once
+    /// it is bound. `end` is the image's flag the service's end sets.
+    pub const fn new(producer: P, end: &'a LocalEnd) -> Self {
         Self {
             producer,
             socket: None,

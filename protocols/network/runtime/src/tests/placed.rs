@@ -4,13 +4,11 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
-use oer_protocols_network_core::{ConnectionStorage, LocalNetwork};
+use oer_protocols_network_core::{ConnectionStorage, First, ImageNetwork};
 
 use crate::{LendingLanes, ReturnLane, SeatStorage, SocketLanes, StopLane, down_lane, up_lane};
 
-/// A brand a static can name. No scope gives it out yet, so what lies here is
-/// placed and never used: the types say that it can be.
-type Brand = LocalNetwork<'static>;
+type Brand = ImageNetwork<First>;
 const SIZE: usize = 256;
 
 type Zeroed<T> = ZeroedStatic<MaybeUninit<T>>;

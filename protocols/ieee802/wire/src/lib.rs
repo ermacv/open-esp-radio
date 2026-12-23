@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 
 //! What every IEEE 802 wire carries alike: the 48-bit addresses and the
-//! EtherType.
+//! EtherType, and the header of an Ethernet frame ([`ethernet`]), in which a
+//! network hands its frames to any of them.
 //!
 //! An [`Eui48`] is an address field's octets, whatever they are: a header
 //! from the air may hold any. [`Eui48::kind`] tells an [`IndividualAddress`]
@@ -12,6 +13,8 @@
 //! SOURCE: IEEE Std 802-2014, 8.2 (Universal addresses) and 9.2 (EtherTypes).
 
 use oer_portable_values_wire::{Error, Reader};
+
+pub mod ethernet;
 
 /// A 48-bit address, of either kind.
 ///

@@ -40,7 +40,7 @@ pub use observation::{
 };
 pub use returns::{NotHome, ReturnEnd, ReturnLane, Returner};
 pub use service::{
-    BindRefused, EndCause, Ended, MemoryPolicy, Service, StopLane, serve_late_loans,
+    BindRefused, EndCause, Ended, MemoryPolicy, Opening, Service, StopLane, serve_late_loans,
 };
 pub use socket::{
     LateSocket, LateSocketState, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD,

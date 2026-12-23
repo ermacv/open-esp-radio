@@ -252,8 +252,8 @@ pub struct Publication {
 /// The link an arena is opened for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModelLink {
-    /// Whether the link's frames are protected.
-    pub protected: bool,
+    /// The pairwise key place its frames go under; none on an open link.
+    pub key: Option<u8>,
 }
 
 /// What the air does with the next frame of a queue.
@@ -361,9 +361,8 @@ pub struct Counts {
     /// The units neither a data, a management nor a control frame: given
     /// back to the ring at their staging.
     pub dropped: u32,
-    /// The pairwise key writes (an installation or a removal) of an
-    /// interface while a chain published under its protected links was on
-    /// the air: what the port's barrier held before the engine's order
+    /// The writes (an installation or a removal) of a pairwise key's place
+    /// while a chain published under it was on the air: what the port's barrier held before the engine's order
     /// did. A test asserts none.
     pub keys_under_air: u32,
     /// The shut gate used (a retune begun, or an opening) while the modelled
@@ -528,9 +527,9 @@ struct Laid<R> {
     record: R,
     /// The MPDU as the engine wrote it, and as a settlement rewrote it.
     mpdu: Vec<u8>,
-    /// The interface whose protected link it was laid for: it goes under
-    /// that interface's pairwise key.
-    under: Option<VifRole>,
+    /// The interface and the key place of the protected link it was laid for:
+    /// it goes under the pairwise key there.
+    under: Option<(VifRole, u8)>,
 }
 
 /// The lists of the logical queues that ever had a frame.
@@ -1589,7 +1588,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         let frame = Laid {
             record,
             mpdu: buffer,
-            under: link.protected.then_some(I::ROLE),
+            under: link.key.map(|place| (I::ROLE, place)),
         };
         self.lists.push(queue, frame);
         Ok(())
@@ -1789,7 +1788,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
     ) {
         // The model programs none of the key's values but its peer.
         self.call();
-        self.key_written::<I>();
+        self.key_written::<I>(slot.index());
         self.set_pairwise::<I>(slot.index(), Some(peer));
         self.stamp_key(I::ROLE, slot.index(), KeyOf::Pairwise(peer));
     }
@@ -1800,7 +1799,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         key: &InstalledPairwise<'id, I>,
     ) {
         self.call();
-        self.key_written::<I>();
+        self.key_written::<I>(key.index());
         self.set_pairwise::<I>(key.index(), None);
         self.unstamp_key(I::ROLE, key.index(), |of| matches!(of, KeyOf::Pairwise(_)));
     }
@@ -1949,16 +1948,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// A pairwise key of `I` is written: a chain under its protected
-    /// links still on the air is counted.
-    fn key_written<I: InterfaceRole>(&mut self) {
+    /// The pairwise key at `place` of `I` is written: a chain under it still
+    /// on the air is counted.
+    fn key_written<I: InterfaceRole>(&mut self, place: u8) {
         let lists = &self.lists;
         let under = self.chains.iter().any(|chain| {
             matches!(chain.is, ChainIs::OnAir(_))
                 && lists
                     .of(chain.from)
                     .take(chain.count.get())
-                    .any(|frame| frame.under == Some(I::ROLE))
+                    .any(|frame| frame.under == Some((I::ROLE, place)))
         });
         if under {
             self.counts.keys_under_air = self.counts.keys_under_air.saturating_add(1);
@@ -2010,7 +2009,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 continue;
             };
-            let Ok(place) = u8::try_from(free) else {
+            // A port of the model has at most the contract's places.
+            let Ok(place) = oer_portable_values_bounded::Index::<
+                { oer_protocols_ieee80211_contracts_lower_mac::PLACES },
+            >::new(free) else {
                 break;
             };
             if let Some(slot) = self.places.get_mut(free) {
@@ -2024,9 +2026,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                     lent: false,
                 });
             }
-            if !staged.push(place) {
-                break;
-            }
+            staged.push(place);
         }
         self.held.set(self.places_held());
         staged

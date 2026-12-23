@@ -121,6 +121,16 @@ pub enum TxBlockAckResponseDisposition {
     /// The response names no live negotiation, such as one that already
     /// timed out: it changes no agreement and does not end the link.
     StaleDialogToken(DialogToken),
+    /// The Action is no ADDBA Response: nothing changed.
+    NotAResponse,
+    /// The response names the negotiation of this TID and grants what cannot
+    /// be used. The negotiation ended and the TID is closed
+    /// ([`TxBlockAckOriginator::queue`]); the peer may keep an agreement of
+    /// its own, so it is owed a DELBA.
+    Unusable {
+        tid: WmmUserPriority,
+        error: TxBlockAckError,
+    },
 }
 
 /// Why no negotiation of a TID was queued ([`TxBlockAckOriginator::queue`]).
@@ -132,7 +142,8 @@ pub enum TxNotQueued {
     Negotiating,
     /// The TID has its agreement.
     Operational,
-    /// The peer refused it, its attempts ran out, or it was closed.
+    /// The peer refused it or granted what cannot be used, or its attempts
+    /// ran out.
     Closed,
     /// The retry policy allows no attempt.
     NoAttempts,
@@ -300,19 +311,6 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
         Ok(())
     }
 
-    /// End the agreement or negotiation of `tid` and offer it no more:
-    /// [`Self::queue`] refuses it until [`Self::queue_initial`] or
-    /// [`Self::stop_all`]. What it ended.
-    pub fn close(&mut self, tid: WmmUserPriority) -> TxBlockAckEnded {
-        let Some(agreement) = self.agreement_mut(tid) else {
-            return TxBlockAckEnded::NotOwned;
-        };
-        let ended = agreement.end();
-        agreement.negotiation = Negotiation::Closed;
-        agreement.attempts = 0;
-        ended
-    }
-
     /// Whether `tid` is closed to [`Self::queue`].
     pub fn is_closed(&self, tid: WmmUserPriority) -> bool {
         self.agreement(tid)
@@ -389,17 +387,14 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
     ) -> Result<TxBlockAckResponseDisposition, TxBlockAckOriginatorError> {
         let action =
             parse_block_ack_action(body).ok_or(TxBlockAckOriginatorError::MalformedResponse)?;
-        self.on_response_action(action)
+        Ok(self.on_response_action(action))
     }
 
     /// Route one parsed ADDBA Response by its Dialog Token. The peer's
     /// answer, an agreement or a refusal, ends the TID's attempts.
-    pub fn on_response_action(
-        &mut self,
-        action: BlockAckAction,
-    ) -> Result<TxBlockAckResponseDisposition, TxBlockAckOriginatorError> {
+    pub fn on_response_action(&mut self, action: BlockAckAction) -> TxBlockAckResponseDisposition {
         let BlockAckAction::AddbaResponse { dialog_token, .. } = action else {
-            return Err(TxBlockAckOriginatorError::MalformedResponse);
+            return TxBlockAckResponseDisposition::NotAResponse;
         };
         let Some(agreement) = self
             .agreements
@@ -407,24 +402,25 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
             .flatten()
             .find(|agreement| agreement.session.awaiting_dialog_token() == Some(dialog_token))
         else {
-            return Ok(TxBlockAckResponseDisposition::StaleDialogToken(
-                dialog_token,
-            ));
+            return TxBlockAckResponseDisposition::StaleDialogToken(dialog_token);
         };
         let tid = agreement.tid;
-        let response = agreement
-            .session
-            .on_response_action(action)
-            .map_err(|error| TxBlockAckOriginatorError::Session { tid, error })?;
+        let response = agreement.session.on_response_action(action);
         agreement.attempts = 0;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                agreement.session.stop();
+                agreement.negotiation = Negotiation::Closed;
+                return TxBlockAckResponseDisposition::Unusable { tid, error };
+            }
+        };
         agreement.negotiation = if matches!(response, TxBlockAckResponse::Rejected(_)) {
             Negotiation::Closed
         } else {
             Negotiation::Idle
         };
-        Ok(TxBlockAckResponseDisposition::Matched(
-            TxBlockAckOriginatorResponse { tid, response },
-        ))
+        TxBlockAckResponseDisposition::Matched(TxBlockAckOriginatorResponse { tid, response })
     }
 
     /// Consume at most one negotiation whose response is overdue at `now`

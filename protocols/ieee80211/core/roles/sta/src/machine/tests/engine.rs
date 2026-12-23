@@ -10,14 +10,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, Aggregating, ClientEvent, CopyPermit, DataPlace, Engine, EthernetSpan,
-    FlowingData, FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, Network, NewKey, Peer as At,
+    ACCESS_POINT, ClientEvent, CopyPermit, DataPlace, Engine, EthernetSpan, FlowingData,
+    FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, Network, NewKey, NewLink, Peer as At,
     PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
-use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, PpduPlan, RateLesson,
-};
+use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -32,8 +30,7 @@ type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
 type StationEngine<'m> = Engine<
     'm,
     Port<'m>,
-    Aggregating,
-    EngineKey,
+    oer_protocols_ieee80211_contracts_lower_mac::Station,
     1,
     8,
     MODEL_GROUPS,
@@ -138,7 +135,7 @@ struct Controller(VecDeque<EngineTold>);
 impl<'m> Told<'m> for Controller {
     fn tbtt(&mut self, _event: TbttEvent) {}
     fn gate_closed(&mut self) {}
-    fn key_ended(&mut self, end: KeyEnd) {
+    fn key_ended<const PEERS: usize>(&mut self, _peer: At<PEERS>, end: KeyWritten) {
         self.0.push_back(EngineTold::KeyEnded(end));
     }
     fn reply_owed<const PEERS: usize>(&mut self, _peer: At<PEERS>) {}
@@ -294,16 +291,18 @@ impl DataEngine for Meeting<'_, '_> {
                 let protected = data.peer.header.protection() == LinkProtection::Ccmp;
                 let link = StationLink {
                     // The same link at the model's capabilities.
-                    data: DataLink {
-                        bss: BssData {
-                            edca: SupportedEdca::new(data.bss.edca.get()).unwrap(),
-                            protection: data.bss.protection,
-                            color: data.bss.color,
-                        },
-                        peer: data.peer,
+                    bss: BssData {
+                        edca: SupportedEdca::new(data.bss.edca.get()).unwrap(),
+                        protection: data.bss.protection,
+                        color: data.bss.color,
                     },
-                    port: ModelLink { protected },
-                    numbers,
+                    link: NewLink {
+                        data: data.peer,
+                        port: ModelLink {
+                            key: protected.then_some(0),
+                        },
+                        numbers,
+                    },
                 };
                 {
                     let mut data = flowing(self.engine);
@@ -354,7 +353,7 @@ impl DataEngine for Meeting<'_, '_> {
                 peer,
                 key,
                 spp,
-                transmit: engine_key(),
+                step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
             };
             let _ = empty.install(key, &mut turn!(self, now));
         });
@@ -426,6 +425,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 &mut slot,
                 8,
                 policy,
+                BssData::unknown(),
                 install.data,
                 install.gate,
                 &mut [] as &mut [FragmentContext; 0],
@@ -433,7 +433,9 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let DataPlace::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");
             };
-            let _ = data.flows();
+            let _ = data.flows(
+                oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+            );
             let mut meeting = Meeting {
                 engine,
                 port,

@@ -178,6 +178,8 @@ struct Bench<'p> {
     frame: Vec<u8>,
     number: ApFrameNumber,
     curve: CurveEngine,
+    /// What the last link was made of.
+    made: Option<ClientFacts>,
 }
 
 /// The curve engine beside the machine.
@@ -253,6 +255,7 @@ impl<'p> Bench<'p> {
             heard: 0,
             did: Vec::new(),
             frame: Vec::new(),
+            made: None,
             number: ApFrameNumber::Written,
             curve: CurveEngine::Runs,
         }
@@ -324,7 +327,10 @@ impl<'p> Bench<'p> {
                     words(&transmit)
                 }
                 ApAction::Link { client, link } => match link {
-                    ApLink::Make { protection, .. } => {
+                    ApLink::Make {
+                        protection, facts, ..
+                    } => {
+                        self.made = Some(facts);
                         format!("{}: link made {protection:?}", client.get())
                     }
                     ApLink::Carry(carriage) => format!("{}: link {carriage:?}", client.get()),
