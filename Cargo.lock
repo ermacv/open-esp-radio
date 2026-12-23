@@ -2516,6 +2516,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-wifi-mac-block"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-memory-dma",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-jedec-spi-nor-block"
 version = "0.1.0"
 dependencies = [
@@ -3647,6 +3658,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -3907,6 +3919,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",

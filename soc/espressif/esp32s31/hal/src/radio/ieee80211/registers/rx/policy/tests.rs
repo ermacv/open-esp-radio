@@ -2,7 +2,8 @@
 //! what it keeps.
 
 use crate::radio::ieee80211::registers::interface_index;
-use oer_soc_espressif_esp32s31_pac::{instances, wifi_mac::WifiMacInterfaceAddress};
+use oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{
     ACCESS_POINT, COLD_RECEIVE_QUEUE_INTERFACES, MacRoleReceivePolicy, MacStaPolicyMode, SNIFFER,
@@ -17,7 +18,7 @@ const BSSID: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 #[test]
 fn the_cold_policy_clears_the_first_three_interfaces_and_keeps_their_high_bits() {
     let mut words = std::vec![u32::MAX; instances::wifi_mac::SIZE.div_ceil(4)];
-    let mut block = WifiMacInterfaceAddress::host(&mut words).expect("memory holds the part");
+    let mut block = InterfaceAddress::host(&mut words).expect("memory holds the part");
     for interface in COLD_RECEIVE_QUEUE_INTERFACES.into_iter().flatten() {
         clear_cold_interface_address(&mut block, interface);
     }
@@ -30,7 +31,7 @@ fn the_cold_policy_clears_the_first_three_interfaces_and_keeps_their_high_bits()
         assert_eq!(high.bytes_4_5(), 0, "{interface:?} address bytes cleared");
         assert!(
             (high.rx_policy_enable()
-                == oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled),
+                == oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled),
             "{interface:?} enable kept"
         );
         assert_ne!(
@@ -79,7 +80,7 @@ fn the_cold_policy_marks_only_the_access_point_bank_soft_ap_and_disables_checks(
         );
         assert_eq!(
             bssid.address_check_enable(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled
+            oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled
         );
     }
     // Only the four filter words change from zero.
@@ -206,7 +207,7 @@ fn closing_promiscuous_receive_restores_queue_three_filtering_and_auto_ack() {
     let filter = owners.registers.mac.wifi_mac_rx_filter.read_policy(SNIFFER);
     assert_eq!(
         filter.auto_ack_disable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::policy::AutoAckDisable::AutoAck
+        oer_ip_espressif_wifi_mac_block::registers::policy::AutoAckDisable::AutoAck
     );
     assert!(filter.dump_unicast_check_da() && filter.dump_unicast_check_bssid());
     assert!(filter.dump_broadcast_check_bssid() && filter.abort_group());
@@ -252,13 +253,13 @@ fn ap_receive_policy_snapshot<M: MacPlacement>(
     MacApReceivePolicySnapshot {
         bssid: bssid(bssids, ACCESS_POINT),
         bssid_address_check_enabled: (bssid_high.address_check_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled),
         interface_is_soft_ap: bssid_high.interface_is_soft_ap(),
         interface_rx_policy_enabled: registers
             .interface
             .read_address_high(interface_index(MacInterface::AccessPoint))
             .rx_policy_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+            == oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled,
     }
 }
 
@@ -283,10 +284,10 @@ fn sta_receive_policy_snapshot<M: MacPlacement>(
         association_id: bssid_high.association_id().to_u16(),
         minimum_mpdu_start_spacing: bssid_high.minimum_mpdu_start_spacing().to_u8(),
         bssid_address_check_enabled: (bssid_high.address_check_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled),
         interface_is_soft_ap: bssid_high.interface_is_soft_ap(),
         interface_rx_policy_enabled: (interface.rx_policy_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled),
         beacon_filter_enabled: beacon_filter.beacon_filter_enable(),
         broadcast_wakeup_enabled: beacon_filter.broadcast_wakeup_enable(),
         unicast_wakeup_enabled: beacon_filter.unicast_wakeup_enable(),
@@ -295,7 +296,7 @@ fn sta_receive_policy_snapshot<M: MacPlacement>(
 
 /// The six BSSID bytes of one bank.
 fn bssid<P: oer_portable_machine_mmio::Placement>(
-    bssids: &oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacBssidPolicy<P>,
+    bssids: &oer_ip_espressif_wifi_mac_block::registers::BssidPolicy<P>,
     bank: oer_portable_values_bounded::Index<4>,
 ) -> [u8; 6] {
     let [b0, b1, b2, b3] = bssids.read_bssid_low(bank).bytes_0_3().to_le_bytes();

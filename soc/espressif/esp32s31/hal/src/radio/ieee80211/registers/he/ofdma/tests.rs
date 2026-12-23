@@ -139,7 +139,7 @@ fn a_trigger_queue_links_its_lengths_and_publishes_validity_last() {
         (last.mpdu_length().get(), last.next_link()),
         (
             300,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::NextLink::End.bits()
+            oer_ip_espressif_wifi_mac_block::registers::he_scratch::NextLink::End.bits()
         )
     );
     // Logical queue one is CONF1 element six.
@@ -246,7 +246,7 @@ fn a_tid_bit_and_the_obss_disable_are_published() {
     assert_eq!(control.class_disable().get(), 0x1f);
     assert_eq!(
         control.global_disable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::GlobalDisable::Disabled
+        oer_ip_espressif_wifi_mac_block::registers::he_obss_narrow_band_ru_control::GlobalDisable::Disabled
     );
 }
 

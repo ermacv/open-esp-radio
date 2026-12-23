@@ -77,7 +77,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     let registers = &owners.registers;
     let links = &registers.mac.wifi_mac_he_init_suffix;
     for index in oer_portable_values_bounded::Index::<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT },
+        { oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT },
     >::every()
     {
         let link = links.read_he_scratch(index);
@@ -91,11 +91,11 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
             .read_protection(element(physical));
         assert_eq!(
             protection.software_cts(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None
+            oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None
         );
         assert_eq!(
             protection.software_rts(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::Requested
+            oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::Requested
         );
     }
     let suffix = &registers.mac.wifi_mac_he_init_suffix;
@@ -132,7 +132,7 @@ fn every_link_word_is_stored_whole() {
         .filter(|word| **word == 0)
         .count();
     assert!(
-        zero_words >= oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT,
+        zero_words >= oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT,
         "{zero_words} whole zero words"
     );
 }

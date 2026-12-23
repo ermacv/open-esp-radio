@@ -1,7 +1,7 @@
 //! The receive-interface address publication over host memory.
 
 use crate::radio::ieee80211::registers::interface_index;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{address_high, address_low};
+use oer_ip_espressif_wifi_mac_block::registers::{address_high, address_low};
 
 use crate::radio::ieee80211::registers::{HostWords, MacInterface};
 
@@ -41,7 +41,7 @@ fn an_interface_address_is_stored_whole_and_then_enabled() {
     assert_eq!(high.bytes_4_5(), 0x5544);
     assert_eq!(
         high.rx_policy_enable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled
+        oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled
     );
     assert_eq!(high.bits_17_31_opaque().get(), 0);
 }

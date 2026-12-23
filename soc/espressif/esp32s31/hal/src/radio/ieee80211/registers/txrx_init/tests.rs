@@ -105,7 +105,7 @@ fn suffix_stops_the_walker_and_publishes_its_own_words() {
         let mut owners = memory.owners();
         owners.rx_dma.dma.modify_rx_control(|w| {
             w.set_walker_enable(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Enabled,
             );
         });
         owners
@@ -116,7 +116,7 @@ fn suffix_stops_the_walker_and_publishes_its_own_words() {
     let owners = memory.owners();
     assert_eq!(
         owners.rx_dma.dma.read_rx_control().walker_enable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Disabled
+        oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Disabled
     );
     let mac = &owners.registers.mac;
     let hang = mac.wifi_mac_txrx_callbacks.read_bb_rx_hang_control();

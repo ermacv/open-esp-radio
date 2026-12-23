@@ -1,8 +1,9 @@
 //! PHY register sets assembled from the PAC's unique ownership parts.
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
+use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{fe, instances, wifi_bb, wifi_bb_brx, wifi_mac};
+use oer_soc_espressif_esp32s31_pac::{fe, instances, wifi_bb, wifi_bb_brx};
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -45,7 +46,7 @@ pub struct AgcRegisters<P: PhyPlacement = ChipPlacement> {
 pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::PhyBasebandConfigOracleFe<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_mac: wifi_mac::PhyBasebandConfigOracleWifiMac<P::WifiMac>,
+    pub(crate) wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
 }
 
 #[cfg(test)]
@@ -71,7 +72,7 @@ impl<'a> BasebandRegisters<HostPlacement<'a>> {
         Ok(Self {
             fe: fe::PhyBasebandConfigOracleFe::host(fe)?,
             wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb::host(wifi_bb)?,
-            wifi_mac: wifi_mac::PhyBasebandConfigOracleWifiMac::host(wifi_mac)?,
+            wifi_mac: wifi_mac::I2cTxRate::host(wifi_mac)?,
         })
     }
 }
@@ -86,7 +87,7 @@ pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
 pub struct FrequencyRegisters<P: PhyPlacement = ChipPlacement> {
     pub(crate) fe: fe::PhyFrequencyChannelOracleFe<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb<P::WifiBb>,
-    pub(crate) wifi_mac: wifi_mac::PhyFrequencyChannelOracleWifiMac<P::WifiMac>,
+    pub(crate) wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
 }
 
 #[cfg(test)]
@@ -112,7 +113,7 @@ impl<'a> FrequencyRegisters<HostPlacement<'a>> {
         Ok(Self {
             fe: fe::PhyFrequencyChannelOracleFe::host(fe)?,
             wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb::host(wifi_bb)?,
-            wifi_mac: wifi_mac::PhyFrequencyChannelOracleWifiMac::host(wifi_mac)?,
+            wifi_mac: wifi_mac::ChannelOffset::host(wifi_mac)?,
         })
     }
 }

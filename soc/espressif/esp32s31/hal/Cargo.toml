@@ -24,6 +24,7 @@ test-support = [
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-radio-phy = { path = "../../family/radio/phy" }
 oer-soc-espressif-family-radio-power = { path = "../../family/radio/power" }

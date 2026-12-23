@@ -136,50 +136,54 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         callbacks.modify_ack_rate_table(|w| {
             w.set_bpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_rate_table::BpskRate::Ofdm6m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::BpskRate::Ofdm6m.into(),
             )
             .set_qpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_rate_table::QpskRate::Ofdm12m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::QpskRate::Ofdm12m
+                    .into(),
             )
             .set_qam16_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_rate_table::Qam16Rate::Ofdm24m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_rate_table::Qam16Rate::Ofdm24m
+                    .into(),
             )
             .set_bits_24_31_opaque(0);
         });
         callbacks.modify_cts_rate_table(|w| {
             w.set_bpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_rate_table::BpskRate::Ofdm6m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::BpskRate::Ofdm6m.into(),
             )
             .set_qpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_rate_table::QpskRate::Ofdm12m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::QpskRate::Ofdm12m
+                    .into(),
             )
             .set_qam16_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_rate_table::Qam16Rate::Ofdm24m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_rate_table::Qam16Rate::Ofdm24m
+                    .into(),
             )
             .set_bits_24_31_opaque(0);
         });
         callbacks.modify_ack_cck_rate_table(|w| {
             w.set_rate_1m(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_cck_rate_table::Rate1m::Dsss1m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate1m::Dsss1m.into(),
             )
             .set_rate_2m(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_cck_rate_table::Rate2m::Dsss2m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate2m::Dsss2m.into(),
             )
             .set_rate_2m_short_preamble(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+                oer_ip_espressif_wifi_mac_block::registers::ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
             )
             .set_bits_24_27_opaque(U32::constant::<0>())
             .clear_bit_30_opaque();
         });
         callbacks.modify_cts_cck_rate_table(|w| {
             w.set_rate_1m(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_cck_rate_table::Rate1m::Dsss1m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate1m::Dsss1m.into(),
             )
             .set_rate_2m(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_cck_rate_table::Rate2m::Dsss2m.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate2m::Dsss2m.into(),
             )
             .set_rate_2m_short_preamble(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
+                oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
             );
         });
         callbacks.modify_bb_rx_hang_control(|w| {

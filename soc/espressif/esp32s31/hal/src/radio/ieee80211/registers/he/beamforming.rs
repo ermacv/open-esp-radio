@@ -21,10 +21,11 @@ pub enum MacHeBeamformingReportProfileError {
 /// rely on unsigned wrap and field truncation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeBeamformingReportProfile {
-    signal_mode:
-        U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_SIGNAL_MODE_WIDTH }>,
+    signal_mode: U32<
+        { oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::QAM16_SIGNAL_MODE_WIDTH },
+    >,
     normalized_rate:
-        U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::QAM16_RATE_WIDTH }>,
+        U32<{ oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::QAM16_RATE_WIDTH }>,
     dcm: crate::types::MacHeBeamformingReportDcm,
     extended_range_single_user: crate::types::MacHeBeamformingReportErsu,
 }

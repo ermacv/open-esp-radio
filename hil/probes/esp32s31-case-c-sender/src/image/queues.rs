@@ -15,6 +15,7 @@ use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
@@ -31,7 +32,6 @@ use oer_soc_espressif_esp32s31_hal::types::{
     MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxPowerTable, MacTxProgram, MacTxProtection,
     MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
 };
-use oer_soc_espressif_esp32s31_pac::wifi_mac;
 use service::{BankWords, EndWords, LaneEnds, Order, QueueRan, QueueRun, SharedWords};
 
 /// A frame's octets, without its FCS.
@@ -61,18 +61,18 @@ static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
 
 /// The MAC's transmit words, all eight queues'.
 struct Blocks {
-    common: wifi_mac::WifiMacTxCommon,
-    control: wifi_mac::WifiMacTxQueueControl,
-    vector: wifi_mac::WifiMacTxQueueVector,
-    completion: wifi_mac::WifiMacTxCompletion,
-    high: wifi_mac::WifiMacTxHighQueues,
+    common: wifi_mac::TxCommon,
+    control: wifi_mac::TxQueueControl,
+    vector: wifi_mac::TxQueueVector,
+    completion: wifi_mac::TxCompletion,
+    high: wifi_mac::TxHighQueues,
     /// `BANK_CONTROL%s`: queues 4 to 7's `LENGTH_CONTROL`.
-    antenna: wifi_mac::WifiMacAntennaInit,
+    antenna: wifi_mac::AntennaInit,
     /// `QUEUE_CONTROL%s`.
-    suffix: wifi_mac::WifiMacHeInitSuffix,
+    suffix: wifi_mac::HeInitSuffix,
     /// `TX_QUEUE_INFORMATION_Q0` to `_Q7`.
-    information: wifi_mac::WifiMacBlockAck,
-    events: wifi_mac::WifiMacInterruptEvents,
+    information: wifi_mac::BlockAck,
+    events: wifi_mac::InterruptEvents,
 }
 
 /// Where a queue's bank lies in the model's arrays.
@@ -151,30 +151,30 @@ impl Blocks {
         let ((common, control, vector, completion), (high, antenna, suffix, information, events)) = unsafe {
             oer_portable_machine_mmio::assume_owned::<(
                 (
-                    wifi_mac::WifiMacTxCommonClaim,
-                    wifi_mac::WifiMacTxQueueControlClaim,
-                    wifi_mac::WifiMacTxQueueVectorClaim,
-                    wifi_mac::WifiMacTxCompletionClaim,
+                    wifi_mac::TxCommonWords__,
+                    wifi_mac::TxQueueControlWords__,
+                    wifi_mac::TxQueueVectorWords__,
+                    wifi_mac::TxCompletionWords__,
                 ),
                 (
-                    wifi_mac::WifiMacTxHighQueuesClaim,
-                    wifi_mac::WifiMacAntennaInitClaim,
-                    wifi_mac::WifiMacHeInitSuffixClaim,
-                    wifi_mac::WifiMacBlockAckClaim,
-                    wifi_mac::WifiMacInterruptEventsClaim,
+                    wifi_mac::TxHighQueuesWords__,
+                    wifi_mac::AntennaInitWords__,
+                    wifi_mac::HeInitSuffixWords__,
+                    wifi_mac::BlockAckWords__,
+                    wifi_mac::InterruptEventsWords__,
                 ),
             )>()
         };
         Self {
-            common: wifi_mac::WifiMacTxCommon::new(common),
-            control: wifi_mac::WifiMacTxQueueControl::new(control),
-            vector: wifi_mac::WifiMacTxQueueVector::new(vector),
-            completion: wifi_mac::WifiMacTxCompletion::new(completion),
-            high: wifi_mac::WifiMacTxHighQueues::new(high),
-            antenna: wifi_mac::WifiMacAntennaInit::new(antenna),
-            suffix: wifi_mac::WifiMacHeInitSuffix::new(suffix),
-            information: wifi_mac::WifiMacBlockAck::new(information),
-            events: wifi_mac::WifiMacInterruptEvents::new(events),
+            common: wifi_mac::TxCommon::new(common),
+            control: wifi_mac::TxQueueControl::new(control),
+            vector: wifi_mac::TxQueueVector::new(vector),
+            completion: wifi_mac::TxCompletion::new(completion),
+            high: wifi_mac::TxHighQueues::new(high),
+            antenna: wifi_mac::AntennaInit::new(antenna),
+            suffix: wifi_mac::HeInitSuffix::new(suffix),
+            information: wifi_mac::BlockAck::new(information),
+            events: wifi_mac::InterruptEvents::new(events),
         }
     }
 

@@ -146,11 +146,11 @@ fn protection_replaces_both_software_requests() {
     let protection = control.read_protection(bank(MacTxQueueIndex::constant::<2>()));
     assert_eq!(
         protection.software_rts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::Requested
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::Requested
     );
     assert_eq!(
         protection.software_cts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None
     );
     configure_protection(
         control,
@@ -160,11 +160,11 @@ fn protection_replaces_both_software_requests() {
     let protection = control.read_protection(bank(MacTxQueueIndex::constant::<2>()));
     assert_eq!(
         protection.software_rts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::None
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::None
     );
     assert_eq!(
         protection.software_cts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::Requested
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::Requested
     );
     configure_protection(
         control,
@@ -174,11 +174,11 @@ fn protection_replaces_both_software_requests() {
     let protection = control.read_protection(bank(MacTxQueueIndex::constant::<2>()));
     assert_eq!(
         protection.software_rts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::None
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::None
     );
     assert_eq!(
         protection.software_cts(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None
+        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None
     );
 }
 
