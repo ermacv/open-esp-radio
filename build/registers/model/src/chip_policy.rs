@@ -317,16 +317,6 @@ fn check_unit_rows(
             return Err(refuse(entity, &instance));
         }
     }
-    for read in &file.partition_image_reads {
-        let parts = file
-            .partitions
-            .iter()
-            .filter(|partition| partition.name == read.partition)
-            .flat_map(|partition| &partition.parts);
-        if let Some(part) = parts.into_iter().find(|part| part.division.is_some()) {
-            return Err(refuse(&read.name, &part.instance));
-        }
-    }
     for unclaimed in &file.unclaimed {
         if let Some(instance) = unclaimed
             .instance

@@ -21,8 +21,8 @@ pub(super) fn check(
             path: &block.path,
             ..context
         };
-        // A unit's pointers point to its own layouts, and cite its own sources,
-        // which it has checked.
+        // A unit's pointers point to its own layouts, and they and its interrupt
+        // pairs cite its own sources, which it has checked.
         let unit = units.get(block.name());
         let layouts = unit.map_or(layouts, |placed| placed.unit.layouts());
         // The fixed address prefix each high field supplies, by field.
@@ -36,6 +36,11 @@ pub(super) fn check(
                     }
                     check_pointer(context, block, key, field, layouts, regions, &mut prefixes)?;
                 }
+            }
+        }
+        if unit.is_none() {
+            for pair in &block.file.interrupt_pairs {
+                context.sources(&pair_entity(block, pair), &pair.sources)?;
             }
         }
         check_pairs(context, block)?;
@@ -167,13 +172,17 @@ fn check_pointer<'b>(
     Ok(())
 }
 
+/// How an error names a pair of `block`.
+fn pair_entity(block: &BlockType, pair: &mmio::InterruptPair) -> String {
+    format!("{}.{} -> {}", block.name(), pair.status, pair.clear)
+}
+
 fn check_pairs(context: Context<'_>, block: &BlockType) -> Result<(), Error> {
     let mut seen = BTreeSet::new();
     for pair in &block.file.interrupt_pairs {
-        let entity = format!("{}.{} -> {}", block.name(), pair.status, pair.clear);
+        let entity = pair_entity(block, pair);
         let fail =
             |reason: String| refused(context, &entity, mmio::ErrorKind::InterruptPair(reason));
-        context.sources(&entity, &pair.sources)?;
         if !seen.insert(&pair.status) {
             return Err(fail(
                 "a status register has exactly one clear register".into(),

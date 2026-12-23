@@ -12,6 +12,7 @@ head's leading word stays unchanged and changes start at its linked successor;
 this does not establish whole-head freshness or general detach/recycle safety."""
 size = 12
 align = 4
+placement = ["dma-window"]
 
 [layout.review]
 sources = ["HW18_RX_HEAD_LEADING_PRESERVATION_20261027", "HW18_RX_OWNER_BARRIER_20261027", "HW18_RX_COMMITTED_PREFIX_20261027", "HW18_RX_FCS_CORRELATION_20261027", "HW18_RX_UNCOMMITTED_WRITES_20261027", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_W1_RX_WALKER_2026_10_18", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]

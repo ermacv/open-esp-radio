@@ -49,6 +49,30 @@ writer = "hardware"
 description = "Project-assigned name. The received PPDU's signal mode, as the libpp sig_mode diagnostic names it: one for an HT PPDU, whose HE_SIGA1 word is its HT-SIG. Which of two and three an HE PPDU reports is not established; BB_FORMAT names the HE formats. The public esp_wifi_rxctrl_t comments these bits reserved for its interface; the pinned libpp reads them."
 
 [[layout.bytes]]
+name = "RATE_CONTROL_FLAGS"
+offset = 0x03
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "RXMATCH0"
+bits = "4"
+writer = "hardware"
+description = "Reception matched interface 0; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes.fields]]
+name = "RXMATCH1"
+bits = "5"
+writer = "hardware"
+description = "Reception matched interface 1; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes.fields]]
+name = "RXMATCH2"
+bits = "6"
+writer = "hardware"
+description = "Reception matched interface 2; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes]]
 name = "HE_SIGA1"
 offset = 0x04
 size = 4
@@ -371,3 +395,35 @@ provenance = "reviewed"
 accuracy = "exact"
 completeness = "complete"
 naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS"
+sources = ["BLOB_LIBPP_RX_RATE_ROUTE"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH0"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH1"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH2"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"

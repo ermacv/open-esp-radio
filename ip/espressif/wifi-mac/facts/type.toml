@@ -1,5 +1,6 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The Wi-Fi MAC's registers, known from the vendor's binaries and from runs on
+# the ESP32-S31: no vendor header or SVD describes this block. What it cites
+# is in sources.toml.
 schema = 3
 
 [type]
