@@ -293,7 +293,7 @@ fn a_grant_names_every_priority_that_goes_its_way() {
             let _ = free.link(to, Carrying::Carrying, &mut around.turn());
         }
         let lowered = [WmmUserPriority::UP4, WmmUserPriority::UP5];
-        let tids = lowered.map(|asked| engine.places.plane.tid(ACCESS_POINT, asked));
+        let tids = lowered.map(|asked| engine.parts.0.plane.tid(ACCESS_POINT, asked));
         assert_eq!(tids[0], tids[1], "both are lowered to one");
         for (id, asked) in (1..).zip(lowered) {
             around.net.offer(id, asked, DESTINATION);

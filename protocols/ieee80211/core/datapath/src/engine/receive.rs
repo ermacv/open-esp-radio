@@ -372,7 +372,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C> Section<'s, 'p, 'id, P, N, C> {
 }
 
 /// The receive half's state while the data runs.
-pub(super) struct Receive<'id> {
+pub struct Receive<'id> {
     delivery: Delivery<'id>,
     /// The MSDUs of the unit being delivered, found before any is written:
     /// kept in place and filled again for each unit. What is decided of the unit

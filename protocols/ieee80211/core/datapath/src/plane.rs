@@ -1059,7 +1059,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
-        _gate: &OpenGate<'_, 'id>,
+        gate: &OpenGate<'_, 'id>,
         goes: impl Fn(Peer<PEERS>) -> bool,
         choose: impl Fn(QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
         mut starting: Starting<'_, R, D>,
@@ -1072,15 +1072,16 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         D: BackoffSource,
     {
         publish_chosen(port, goes, choose, |port, queue| {
-            self.attempt(port, queue, &mut starting, events)
+            self.attempt(port, gate, queue, &mut starting, events)
         })
     }
 
-    /// Publish the frames at the head of `queue`, or withdraw a head that is
-    /// not to go any more.
-    fn attempt<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
+    /// Publish the frames at the head of `queue`, behind the open gate, or withdraw a head
+    /// that is not to go any more.
+    pub(crate) fn attempt<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
+        _gate: &OpenGate<'_, 'id>,
         queue: QueueId<PEERS>,
         starting: &mut Starting<'_, R, D>,
         events: &mut E,

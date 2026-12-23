@@ -345,12 +345,12 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn gate_open(&mut self) -> bool {
-        self.flowing() && self.engine.places.gate.is() == GateIs::Open
+        self.flowing() && self.engine.gate.is() == GateIs::Open
     }
 
     /// Whether the gate is shut.
     fn gate_shut(&self) -> bool {
-        self.engine.places.gate.is() == GateIs::Shut
+        self.engine.gate.is() == GateIs::Shut
     }
 
     /// What the key's place offers: an installation, a removal, or nothing.

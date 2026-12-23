@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, ClientEvent, CopyPermit, DataPlace, Engine, EthernetSpan, FlowingData,
+    ACCESS_POINT, ClientEvent, CopyPermit, DataPlace, EngineOfOne, EthernetSpan, FlowingData,
     FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, NewKey, NewLink, Peer as At, PeerPlace,
     Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
 };
@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
 type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
-type StationEngine<'m> = Engine<
+type StationEngine<'m> = EngineOfOne<
     'm,
     Port<'m>,
     oer_protocols_ieee80211_contracts_lower_mac::Station,

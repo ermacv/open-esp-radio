@@ -4,7 +4,12 @@
 code, has no runtime panic path and touches no port, frame buffer or clock of
 its own: every instant and every arena is its caller's. It holds today:
 
-- `engine`: one interface's engine over the port, the network's end
+- `engine`: an installation's engine: the radio, once, and its parts, an interface each
+  (`Part`; one today). The radio's are the queues of all peers with the accounts of the air,
+  the gate, the receive round with what waits for the network, the turn's budget and the
+  buffers that are out. A part has all that has its role: its data's state, its peers and
+  their links, its BSS, keys, groups, agreements and rule. The radio asks a part by one list
+  of questions (`engine/part.rs`), and nothing else crosses. It runs over the port, the network's end
   (`Network`), the rate policy (`Rates`) and the controller's end
   (`Told`): its transmit half and its receive half (below). It is written
   once where it lives (`Engine::place`, of its interface's

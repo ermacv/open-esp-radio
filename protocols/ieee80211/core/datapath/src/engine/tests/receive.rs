@@ -1079,8 +1079,8 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
                 };
                 data.rest(stopped, port, seen);
             });
-        assert_eq!(engine.places.agreements.retained(), 0);
-        assert!(engine.places.agreements.is_free());
+        assert_eq!(engine.parts.0.agreements.retained(), 0);
+        assert!(engine.parts.0.agreements.is_free());
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
@@ -1101,7 +1101,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             station_with_radio(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
-        assert!(!engine.places.agreements.is_free(), "the agreement runs");
+        assert!(!engine.parts.0.agreements.is_free(), "the agreement runs");
         station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(
             agreement_writes(&around),
@@ -1109,7 +1109,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             "the data's stop writes no end"
         );
         assert!(
-            !engine.places.agreements.is_free(),
+            !engine.parts.0.agreements.is_free(),
             "the place holds the agreement until the rest"
         );
         let seen = &mut around.seen;
@@ -1121,7 +1121,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
                 data.rest(stopped, port, seen);
             });
         assert!(
-            engine.places.agreements.is_free(),
+            engine.parts.0.agreements.is_free(),
             "every agreement's place rests free"
         );
         assert_eq!(
@@ -1143,7 +1143,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             [(0, true)],
             "added again in the same place, no end"
         );
-        assert!(!engine.places.agreements.is_free(), "the agreement runs");
+        assert!(!engine.parts.0.agreements.is_free(), "the agreement runs");
     });
 }
 
@@ -1268,7 +1268,7 @@ fn architect_a_peers_delba_ends_its_agreement_at_once() {
             [(0, true), (0, false)],
             "the end is the port's"
         );
-        assert_eq!(engine.places.gate.is(), GateIs::Open);
+        assert_eq!(engine.gate.is(), GateIs::Open);
         let _ = close_gate!(station_flowing(&mut *engine), around);
     });
 }

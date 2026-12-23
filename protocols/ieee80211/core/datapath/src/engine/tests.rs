@@ -88,22 +88,23 @@ pub(super) type StationEngine<'id, const LENT: usize> =
 
 /// A station's engine over a model port of `P` staging places, its receive
 /// window `W`: the search's small port takes the model's numbers.
-pub(super) type StationEngineOn<'id, const LENT: usize, const P: usize, const W: usize> = Engine<
-    'id,
-    ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
-    StationRole,
-    1,
-    LENT,
-    MODEL_GROUPS,
-    MODEL_AGREEMENTS,
-    MSDU,
-    MODEL_TX_BYTES,
-    MODEL_TX_BUFFERS,
-    W,
->;
+pub(super) type StationEngineOn<'id, const LENT: usize, const P: usize, const W: usize> =
+    EngineOfOne<
+        'id,
+        ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
+        StationRole,
+        1,
+        LENT,
+        MODEL_GROUPS,
+        MODEL_AGREEMENTS,
+        MSDU,
+        MODEL_TX_BYTES,
+        MODEL_TX_BUFFERS,
+        W,
+    >;
 
 /// An access point's engine of `PEERS` clients over the model port.
-pub(super) type ApEngine<'id, const PEERS: usize, const LENT: usize> = Engine<
+pub(super) type ApEngine<'id, const PEERS: usize, const LENT: usize> = EngineOfOne<
     'id,
     ModelPort<'id, AccessPointModel<PEERS>, MODEL_PLACES, Frame, QueueId<PEERS>>,
     AccessPointRole,
@@ -967,8 +968,8 @@ fn remove_key<'id, const LENT: usize>(
 /// Whether the station holds a transmit key: its port key is installed, and
 /// no write waits.
 fn transmit_key<const LENT: usize>(engine: &StationEngine<'_, LENT>) -> bool {
-    match &engine.data {
-        Data::Flowing(_) => engine.places.keys[0].is() == KeyIs::Installed,
+    match &engine.parts.0.data {
+        Data::Flowing(_) => engine.parts.0.keys[0].is() == KeyIs::Installed,
         Data::Stopped | Data::Rested => false,
     }
 }
@@ -1746,7 +1747,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
         // nothing is told.
         assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
         assert_eq!(
-            engine.places.gate.is(),
+            engine.gate.is(),
             GateIs::Open,
             "the gate rests at the radio's stop"
         );
@@ -1760,7 +1761,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
             });
         assert_eq!(around.told.keys, [] as [KeyWritten; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
-        assert_eq!(engine.places.gate.is(), GateIs::Shut);
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         assert_eq!(around.told.gates, 0, "a rest is no closing's end");
     });
 }
@@ -2094,7 +2095,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
             "the radio's stop ended the chain: its frame is lost unknown once"
         );
         assert!(laid(&around).is_empty(), "the book rests empty");
-        assert_eq!(engine.places.gate.is(), GateIs::Shut);
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
@@ -2176,7 +2177,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         halt(&mut *engine, &mut around, running, &mut right);
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         assert_eq!(
-            engine.places.keys[0].is(),
+            engine.parts.0.keys[0].is(),
             KeyIs::Empty,
             "the place rests empty"
         );
@@ -2676,7 +2677,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
             "the radio's stop ended 1: lost unknown once"
         );
         assert!(laid(&around).is_empty());
-        assert_eq!(engine.places.gate.is(), GateIs::Shut);
+        assert_eq!(engine.gate.is(), GateIs::Shut);
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
@@ -2740,19 +2741,19 @@ fn the_access_points_engine_size_at_two_and_fifteen_clients() {
 #[test]
 fn the_sizes_of_the_values_built_into_a_variant() {
     use core::mem::size_of;
-    type Station = super::Places<
+    type Station = super::Part<
         'static,
-        StationRole,
         ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
+        StationRole,
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
         MODEL_WINDOW,
     >;
-    type Ap = super::Places<
+    type Ap = super::Part<
         'static,
-        AccessPointRole,
         ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, QueueId<2>>,
+        AccessPointRole,
         2,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,

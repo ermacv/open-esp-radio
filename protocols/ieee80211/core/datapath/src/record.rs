@@ -767,7 +767,7 @@ where
 }
 
 /// What came of publishing one queue's head.
-pub(crate) enum Attempt {
+pub enum Attempt {
     /// A chain went.
     Went,
     /// Its hardware queue has a chain out.

@@ -2,4 +2,4 @@ error[E0599]: no method named `peer` found for struct `StoppedData<'a, E>` in th
   --> tests/ui/request_on_stopped_data.rs:31:22
    |
 31 |         let _ = data.peer(ACCESS_POINT); // ui-error: E0599
-   |                      ^^^^ method not found in `StoppedData<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 8, 2, 2, 1500, 2304, 32, 7>>`
+   |                      ^^^^ method not found in `StoppedData<'_, Engine<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, (oer_protocols_ieee80211_core_datapath::engine::Part<'_, ModelPort<'_, RadioLayout<(InterfaceLayout<oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2>,)>, 8, oer_protocols_ieee80211_core_datapath::engine::Frame, QueueId<1>>, oer_protocols_ieee80211_contracts_lower_mac::Station, 1, 2, 2, 7>,), 1, 8, 1500, 2304, 32>>`
