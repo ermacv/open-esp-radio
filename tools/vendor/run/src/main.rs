@@ -48,6 +48,22 @@ const ROM: &str = "rom";
 const LIBRARY: &str = "libphy";
 /// The pinned artifact of the MAC library.
 const MAC_LIBRARY: &str = "libpp";
+/// ESP-IDF's scripts of the ROM's names, which a link of a radio firmware
+/// takes: a name one assigns is the ROM's, also where a library defines it.
+///
+/// SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d,
+/// `components/esp_rom/CMakeLists.txt`: `rom.ld`, and at the ESP32-S31
+/// `phy`, `coexist`, `net80211` and `pp`, without a condition.
+/// The scripts it links by the configuration (the C library's, the
+/// floating point's, the flash's) assign no name `libphy.a` or `libpp.a`
+/// defines.
+const ROM_SCRIPTS: [&str; 5] = [
+    "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.ld",
+    "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.phy.ld",
+    "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.coexist.ld",
+    "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.net80211.ld",
+    "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld",
+];
 /// The ROM's function whose calls are taken as holds of `a0` microseconds:
 /// its own code reads the CPU's counter, which is no instruction of the
 /// set.
@@ -125,9 +141,9 @@ enum Command {
     Pins,
     /// A pair, or every pair: the vendor's function against ours from a
     /// stated start, each case read at the bus's level with its time, and
-    /// whether ours is what the pair's expectation computes from the
-    /// vendor's steps. Exit 0 where every case holds, 1 where one parts, 2
-    /// where the tool could not run.
+    /// whether both ended well and ours is what the pair's expectation
+    /// computes from the vendor's steps. Exit 0 where every case holds, 1
+    /// where one parts or a side stopped, 2 where the tool could not run.
     Pair {
         /// The pair; every pair when none is named.
         pair: Option<pairs::Paired>,
@@ -293,6 +309,10 @@ fn read(path: &std::path::Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+fn text(path: &std::path::Path) -> Result<String, String> {
+    String::from_utf8(read(path)?).map_err(|_| format!("{}: not UTF-8", path.display()))
+}
+
 /// The address of `function`, the vendor's function whose calls are the
 /// case's spans of kind "same result", where the case names one; the head
 /// line naming it is added to `out`.
@@ -330,6 +350,79 @@ fn sram() -> Result<(Address<ImageSpace>, Address<ImageSpace>), String> {
         .ok_or_else(|| "the chip's facts state no memory".to_owned())
 }
 
+/// A vendor's library linked over the ROM.
+#[derive(Clone, Copy)]
+enum Library {
+    /// `libphy.a`, for the registration, what follows it and the PHY's pairs.
+    Phy,
+    /// `libpp.a`, for the pairs of the MAC: the names of the other libraries
+    /// stand at zero (the pairs' functions reach none).
+    Mac,
+}
+
+/// The image of `library` over the ROM, bound as the vendor's firmware binds
+/// them ([`ROM_SCRIPTS`]), its pins' lines and the directory of its link.
+fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), String> {
+    let (id, families, outside, entry, more, directory, missing) = match library {
+        Library::Phy => (
+            LIBRARY,
+            LINKED_FAMILIES,
+            &registration::OUTSIDE[..],
+            registration::FUNCTION,
+            None,
+            "target/vendor-run/registration",
+            link::Missing::Refused,
+        ),
+        Library::Mac => (
+            MAC_LIBRARY,
+            MAC_LINKED_FAMILIES,
+            &[][..],
+            pairs::mac_stop::PAIR.vendor,
+            // The other pair's function is a root of the link too.
+            Some(pairs::mac_quiet::PAIR.vendor),
+            "target/vendor-run/mac",
+            link::Missing::AtZero,
+        ),
+    };
+    let sram = sram()?;
+    let (rom_path, mut pins) = pinned(root, ROM)?;
+    let rom_bytes = read(&rom_path)?;
+    let (library_path, pin) = pinned(root, id)?;
+    pins.push_str(&pin);
+    let mut scripts = Vec::new();
+    for id in ROM_SCRIPTS {
+        let (path, pin) = pinned(root, id)?;
+        pins.push_str(&pin);
+        scripts.push(text(&path)?);
+    }
+    let rom = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
+        .map_err(|error| format!("the ROM: {error}"))?;
+    let scripts: Vec<&str> = scripts.iter().map(String::as_str).collect();
+    let assigned = link::assigned(&rom, &scripts).map_err(|error| error.to_string())?;
+    let mut script = link::script(
+        link::defined(&rom),
+        &assigned,
+        outside,
+        sram.0,
+        entry,
+        families,
+    )
+    .map_err(|error| error.to_string())?;
+    if let Some(root) = more {
+        script.push_str(&format!("EXTERN({root})\n"));
+    }
+    let directory = root.join(directory);
+    let library = link::link(&library_path, &script, &directory, missing)
+        .map_err(|error| error.to_string())?;
+    pins.push_str(&format!(
+        "  link   {} (script and image, not in git)\n",
+        directory.display()
+    ));
+    let image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
+        .map_err(|error| error.to_string())?;
+    Ok((image, pins))
+}
+
 /// Run `comparison` over the pins of `root`'s checkout (by default this
 /// tool's): its report and its judgement.
 fn compare(
@@ -341,14 +434,12 @@ fn compare(
         None => Checkout::discover("vendor-run"),
     }
     .map_err(|error| error.to_string())?;
-    let sram = sram()?;
-    let (rom_path, rom_pin) = pinned(&checkout.root, ROM)?;
-    let rom_bytes = read(&rom_path)?;
-    let mut out = String::new();
-    out.push_str(&format!("vendor-run {}\n{rom_pin}", comparison.name()));
+    let mut out = format!("vendor-run {}\n", comparison.name());
     match comparison {
         Comparison::PbusClear => {
-            let rom = Image::load(&rom_bytes, None, sram, &RAM_FAMILIES)
+            let (rom_path, rom_pin) = pinned(&checkout.root, ROM)?;
+            out.push_str(&rom_pin);
+            let rom = Image::load(&read(&rom_path)?, None, sram()?, &RAM_FAMILIES)
                 .map_err(|error| error.to_string())?;
             out.push_str(&format!(
                 "  rom    sections not placed: {}\n",
@@ -393,32 +484,11 @@ fn compare(
         | Comparison::TrackTxPower
         | Comparison::TrackCalibration
         | Comparison::TrackCalibrationForced { .. } => {
-            let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
-            out.push_str(&library_pin);
-            let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
-                .map_err(|error| format!("the ROM: {error}"))?;
-            let script = link::script(
-                link::defined(&elf),
-                &registration::OUTSIDE,
-                sram.0,
-                registration::FUNCTION,
-                LINKED_FAMILIES,
-            )
-            .map_err(|error| error.to_string())?;
-            let directory = checkout.root.join("target/vendor-run/registration");
-            let library = link::link(&library_path, &script, &directory, link::Missing::Refused)
-                .map_err(|error| error.to_string())?;
-            out.push_str(&format!(
-                "  link   {} (script and image, not in git)\n",
-                directory.display()
-            ));
+            let (mut image, pins) = linked(&checkout.root, Library::Phy)?;
+            out.push_str(&pins);
             let (init_path, init_pin) = pinned(&checkout.root, init_data::ARTIFACT)?;
             out.push_str(&init_pin);
-            let source = String::from_utf8(read(&init_path)?)
-                .map_err(|_| format!("{}: not UTF-8", init_path.display()))?;
-            let table = init_data::table(&source)?;
-            let mut image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
-                .map_err(|error| error.to_string())?;
+            let table = init_data::table(&text(&init_path)?)?;
             registration::give(&mut image, table).map_err(|error| error.to_string())?;
             out.push_str(&format!(
                 "  image  sections not placed: {}\n",
@@ -524,18 +594,25 @@ fn all(
     // The pairs: one row each, its report beside the comparisons'.
     match pair_runs(root, None) {
         Ok(runs) => {
-            for (pair, text, parted, cases) in runs {
+            for (pair, ran) in runs {
+                let (text, ran) = match ran {
+                    Ok((text, parted, cases)) => (
+                        text,
+                        table::Ran::Paired {
+                            code: u8::from(parted > 0),
+                            cases,
+                            parted,
+                            differences: pair.differences(),
+                        },
+                    ),
+                    Err(error) => (format!("vendor-run: {error}\n"), table::Ran::Failed),
+                };
                 if let Some(out) = out {
                     write(&out.join(format!("pair-{}.txt", pair.name())), &text)?;
                 }
                 rows.push(table::Row {
                     name: format!("{}{}", table::PAIR, pair.name()),
-                    ran: table::Ran::Paired {
-                        code: u8::from(parted > 0),
-                        cases,
-                        parted,
-                        differences: pair.differences(),
-                    },
+                    ran,
                 });
             }
         }
@@ -555,84 +632,32 @@ fn all(
         write(&out.join("table.tsv"), &table::rows(&rows))?;
     }
     let base = match since {
-        Some(path) => Some(table::Base::of(
-            &String::from_utf8(read(path)?)
-                .map_err(|_| format!("{}: not UTF-8", path.display()))?,
-        )),
+        Some(path) => Some(table::Base::of(&text(path)?)),
         None => None,
     };
     Ok((table::markdown(&rows, base.as_ref()), 0))
 }
 
-/// The library-linked image a pair of [`pairs::Start::RomInLibrary`] runs
-/// in, its PHY state pointer on the pair's block, its pins' lines, and the
-/// installer's address.
+/// The image a pair of the PHY's runs in, its PHY state pointer on the pair's
+/// block, its pins' lines, and the installer's address.
 fn pair_image(root: &std::path::Path) -> Result<(Image, String, Address<ImageSpace>), String> {
-    let sram = sram()?;
-    let (rom_path, rom_pin) = pinned(root, ROM)?;
-    let rom_bytes = read(&rom_path)?;
-    let (library_path, library_pin) = pinned(root, LIBRARY)?;
-    let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
-        .map_err(|error| format!("the ROM: {error}"))?;
-    let script = link::script(
-        link::defined(&elf),
-        &registration::OUTSIDE,
-        sram.0,
-        registration::FUNCTION,
-        LINKED_FAMILIES,
-    )
-    .map_err(|error| error.to_string())?;
-    let directory = root.join("target/vendor-run/registration");
-    let library = link::link(&library_path, &script, &directory, link::Missing::Refused)
-        .map_err(|error| error.to_string())?;
-    let image = pairs::with_state_block(
-        Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
-            .map_err(|error| error.to_string())?,
-    )?;
+    let (image, pins) = linked(root, Library::Phy)?;
+    let image = pairs::with_state_block(image)?;
     let installer = image
         .function(pairs::INSTALLER)
         .ok_or_else(|| format!("the image has no `{}`", pairs::INSTALLER))?;
-    Ok((image, format!("{rom_pin}{library_pin}"), installer))
+    Ok((image, pins, installer))
 }
 
-/// The library-linked image a pair of [`pairs::Start::Mac`] runs in:
-/// the pinned `libpp.a` over the ROM, the names of the other libraries at zero
-/// (the pairs' functions reach none); and its pins' lines.
-fn mac_pair_image(root: &std::path::Path) -> Result<(Image, String), String> {
-    let sram = sram()?;
-    let (rom_path, rom_pin) = pinned(root, ROM)?;
-    let rom_bytes = read(&rom_path)?;
-    let (library_path, library_pin) = pinned(root, MAC_LIBRARY)?;
-    let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
-        .map_err(|error| format!("the ROM: {error}"))?;
-    let mut script = link::script(
-        link::defined(&elf),
-        &[],
-        sram.0,
-        pairs::mac_stop::PAIR.vendor,
-        MAC_LINKED_FAMILIES,
-    )
-    .map_err(|error| error.to_string())?;
-    // The other pair's function is a root of the link too.
-    script.push_str(&format!("EXTERN({})\n", pairs::mac_quiet::PAIR.vendor));
-    let library = link::link(
-        &library_path,
-        &script,
-        &root.join("target/vendor-run/mac"),
-        link::Missing::AtZero,
-    )
-    .map_err(|error| error.to_string())?;
-    let image = Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
-        .map_err(|error| error.to_string())?;
-    Ok((image, format!("{rom_pin}{library_pin}")))
-}
+/// A pair run: its report, how many of its cases do not hold and how many it
+/// has; or why the tool could not run it.
+type PairRun = Result<(String, usize, usize), String>;
 
-/// Each pair of `which` (every pair when none): its report, and per pair
-/// how many of its cases part.
+/// Each pair of `which` (every pair when none).
 fn pair_runs(
     root: Option<&std::path::Path>,
     which: Option<pairs::Paired>,
-) -> Result<Vec<(pairs::Paired, String, usize, usize)>, String> {
+) -> Result<Vec<(pairs::Paired, PairRun)>, String> {
     let checkout = match root {
         Some(root) => Checkout::new(root),
         None => Checkout::discover("vendor-run"),
@@ -653,37 +678,49 @@ fn pair_runs(
             }
             pairs::Start::Mac => {
                 if mac.is_none() {
-                    mac = Some(mac_pair_image(&checkout.root)?);
+                    mac = Some(linked(&checkout.root, Library::Mac)?);
                 }
                 mac.as_ref().map(|(image, pins)| (image, pins, None))
             }
         }
         .ok_or("no image")?;
-        let entry = image
+        let ran = image
             .function(pair.vendor())
-            .ok_or_else(|| format!("the image has no `{}`", pair.vendor()))?;
-        let (text, parted, cases) = pair.report(image, (installer, entry), image.function(HOLD));
-        out.push((
-            pair,
-            format!("vendor-run pair {}\n{pins}{text}", pair.name()),
-            parted,
-            cases,
-        ));
+            .ok_or_else(|| format!("the image has no `{}`", pair.vendor()))
+            .and_then(|entry| pair.report(image, (installer, entry), image.function(HOLD)))
+            .map(|(text, parted, cases)| {
+                (
+                    format!("vendor-run pair {}\n{pins}{text}", pair.name()),
+                    parted,
+                    cases,
+                )
+            });
+        out.push((pair, ran));
     }
     Ok(out)
 }
 
-/// The reports of the pairs of `which`, and how many cases parted in all.
+/// The reports of the pairs of `which`, and the exit code: 0 where every
+/// case holds, 1 where one does not, 2 where the tool could not run a pair.
 fn pair_reports(
     root: Option<&std::path::Path>,
     which: Option<pairs::Paired>,
-) -> Result<(String, usize), String> {
-    let runs = pair_runs(root, which)?;
-    let parted = runs.iter().map(|(_, _, parted, _)| *parted).sum();
-    Ok((
-        runs.into_iter().map(|(_, text, _, _)| text).collect(),
-        parted,
-    ))
+) -> Result<(String, u8), String> {
+    let mut out = String::new();
+    let mut code = 0;
+    for (pair, ran) in pair_runs(root, which)? {
+        match ran {
+            Ok((text, parted, _)) => {
+                out.push_str(&text);
+                code = code.max(u8::from(parted > 0));
+            }
+            Err(error) => {
+                out.push_str(&format!("vendor-run pair {}: {error}\n", pair.name()));
+                code = 2;
+            }
+        }
+    }
+    Ok((out, code))
 }
 
 fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
@@ -700,11 +737,14 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             .map(|(text, judged)| (text, report::code(judged.verdict))),
         Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
         Command::Pins => Ok((
-            format!("{ROM}\n{LIBRARY}\n{MAC_LIBRARY}\n{}\n", init_data::ARTIFACT),
+            format!(
+                "{ROM}\n{LIBRARY}\n{MAC_LIBRARY}\n{}\n{}\n",
+                init_data::ARTIFACT,
+                ROM_SCRIPTS.join("\n")
+            ),
             0,
         )),
-        Command::Pair { pair } => pair_reports(cli.root.as_deref(), *pair)
-            .map(|(text, parted)| (text, u8::from(parted > 0))),
+        Command::Pair { pair } => pair_reports(cli.root.as_deref(), *pair),
     }
 }
 

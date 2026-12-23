@@ -727,7 +727,7 @@ pub fn compare(
         }),
         run::Calls {
             marked: &parents,
-            ..registration::calls(hold, span, &paired, &overridden)
+            ..registration::calls(image, hold, span, &paired, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),

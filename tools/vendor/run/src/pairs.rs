@@ -2,7 +2,8 @@
 //! procedure in which ours departs from the vendor by decision, and for no
 //! other. A pair runs both from a stated start on the same models, reads
 //! each side at the bus's level with what it asks of time, and holds where
-//! ours is what the pair's expectation computes from the vendor's steps.
+//! both sides ended well and ours is what the pair's expectation computes
+//! from the vendor's steps.
 //!
 //! The expectation ([`Pair::expected`]) is a function of the vendor's
 //! steps: each stated difference with its reason and its `SOURCE:` in the
@@ -336,12 +337,32 @@ pub struct Ran {
     pub vendor: Vec<Step>,
     pub expected: Vec<Step>,
     pub vendor_end: run::Ended,
+    /// The weak functions of the library the vendor's side called.
+    pub weak: std::collections::BTreeSet<Address<Space>>,
+}
+
+/// What a case came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    /// Both sides ended well, and ours is what the pair expects.
+    Holds,
+    /// Both ended well, and ours is something else.
+    Parts,
+    /// Ours failed, or the vendor's did not return as its ABI asks: their
+    /// steps are not the whole of either, and are not judged.
+    Stopped,
 }
 
 impl Ran {
-    /// Whether ours is what the pair expects.
-    pub fn holds(&self) -> bool {
-        holds(&self.ours, &self.expected)
+    /// What the case came to.
+    pub fn outcome(&self) -> Outcome {
+        if self.ours_end.is_err() || !matches!(self.vendor_end, run::Ended::Returned { .. }) {
+            Outcome::Stopped
+        } else if holds(&self.ours, &self.expected) {
+            Outcome::Holds
+        } else {
+            Outcome::Parts
+        }
     }
 }
 
@@ -350,13 +371,19 @@ impl<C: Copy> Pair<C> {
     /// [`Self::start`] says, its installer, where the start has one, at
     /// `installer`), each call to
     /// `hold` taken as a hold. The vendor's steps are its function's alone.
+    ///
+    /// # Errors
+    ///
+    /// The image does not hold what the pair names: a call it answers, a
+    /// pointer, the object it points to, or a place for its structures. The
+    /// pair is then no comparison of that image.
     pub fn run(
         &self,
         image: &Image,
         (installer, entry): (Option<Address<Space>>, Address<Space>),
         hold: Option<Address<Space>>,
         case: C,
-    ) -> Ran {
+    ) -> Result<Ran, String> {
         let mut ours_log = JournalLog::marked((self.models)(case));
         let memories = RadioMemories::new(&mut ours_log, self.fill);
         let ended = {
@@ -379,41 +406,25 @@ impl<C: Copy> Pair<C> {
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
-        let answered: Vec<(Address<Space>, u32)> = self
-            .answered
-            .iter()
-            .filter_map(|(name, value)| image.function(name).map(|at| (at, *value)))
-            .collect();
+        let mut answered = Vec::with_capacity(self.answered.len());
+        for (name, value) in self.answered {
+            let at = image
+                .function(name)
+                .ok_or_else(|| format!("the image has no `{name}`, which the pair answers"))?;
+            answered.push((at, *value));
+        }
         let mut image = image.clone();
         for (pointer, object) in self.pointers {
-            let given = image
+            let to = image
                 .object(object)
-                .ok_or_else(|| format!("the image has no `{object}`"))
-                .and_then(|to| pointed(image.clone(), pointer, to));
-            match given {
-                Ok(given) => image = given,
-                Err(error) => {
-                    return Ran {
-                        ours_end: ours_end.and(Err(error)),
-                        ours,
-                        vendor: Vec::new(),
-                        expected: Vec::new(),
-                        vendor_end: run::Ended::Unmade,
-                    };
-                }
-            }
+                .ok_or_else(|| format!("the image has no `{object}`"))?;
+            image = pointed(image, pointer, to)?;
         }
         if let Some(structures) = &self.structures {
             for segment in (structures.given)(case) {
-                if let Err(error) = image.give(segment) {
-                    return Ran {
-                        ours_end: ours_end.and(Err(format!("the vendor's structures: {error:?}"))),
-                        ours,
-                        vendor: Vec::new(),
-                        expected: Vec::new(),
-                        vendor_end: run::Ended::Unmade,
-                    };
-                }
+                image
+                    .give(segment)
+                    .map_err(|error| format!("the vendor's structures: {error:?}"))?;
             }
         }
         let calls = run::Calls {
@@ -423,8 +434,9 @@ impl<C: Copy> Pair<C> {
             span: None,
             paired: &[],
             overridden: &[],
+            weak: image.weak(),
         };
-        let (vendor_end, begins, left, answer) = match installer {
+        let (ran, begins, left) = match installer {
             Some(installer) => {
                 let (installed, read) = run::run_after(
                     &image,
@@ -436,42 +448,39 @@ impl<C: Copy> Pair<C> {
                     &mut |_, _| {},
                 );
                 match read {
-                    Some(read) => (
-                        read.run.ended,
-                        read.begins,
-                        Some(read.left),
-                        read.run.answer,
-                    ),
-                    None => (installed.ended, 0, None, None),
+                    Some(read) => (read.run, read.begins, Some(read.left)),
+                    None => (installed, 0, None),
                 }
             }
-            None => {
-                let ran = run::run(
+            None => (
+                run::run(
                     &image,
                     entry,
                     &(self.arguments)(case),
                     calls,
                     &vendor_log,
                     &mut |_, _| {},
-                );
-                (ran.ended, 0, None, ran.answer)
-            }
+                ),
+                0,
+                None,
+            ),
         };
         let mut vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
         if let (Some(structures), Some(left)) = (&self.structures, &left) {
             vendor.extend((structures.left)(left));
         }
         if self.answers == Answers::Compared {
-            vendor.extend(answer.map(Step::Answer));
+            vendor.extend(ran.answer.map(Step::Answer));
         }
         let expected = (self.expected)(case, &vendor);
-        Ran {
+        Ok(Ran {
             ours_end,
             ours,
             vendor,
             expected,
-            vendor_end,
-        }
+            vendor_end: ran.ended,
+            weak: ran.weak,
+        })
     }
 }
 
@@ -581,12 +590,16 @@ impl Paired {
 
     /// Run every case of the pair over `image` (its start's) and report it:
     /// the text, how many cases did not hold, and how many it has.
+    ///
+    /// # Errors
+    ///
+    /// The image does not hold what the pair names ([`Pair::run`]).
     pub fn report(
         self,
         image: &Image,
         functions: (Option<Address<Space>>, Address<Space>),
         hold: Option<Address<Space>>,
-    ) -> (String, usize, usize) {
+    ) -> Result<(String, usize, usize), String> {
         match self {
             Self::TsensTempRead => report(&tsens::PAIR, image, functions, hold, |case| {
                 format!("DAC {} code {}", case.dac, case.code)
@@ -622,14 +635,15 @@ impl Paired {
 }
 
 /// `pair`'s cases run and printed: per case whether it holds, and where
-/// it does not, each side's steps and the expectation.
+/// it does not, each side's steps and the expectation; and the weak
+/// functions the vendor's side called, over every case.
 fn report<C: Copy>(
     pair: &Pair<C>,
     image: &Image,
     functions: (Option<Address<Space>>, Address<Space>),
     hold: Option<Address<Space>>,
     label: impl Fn(&C) -> String,
-) -> (String, usize, usize) {
+) -> Result<(String, usize, usize), String> {
     let mut out = format!(
         "pair {}: vendor {}, ours {}, start {:?}, answered {:?}, {} stated differences: {}\n",
         pair.name,
@@ -641,21 +655,27 @@ fn report<C: Copy>(
         pair.differences.join("; ")
     );
     let mut parted = 0_usize;
+    let mut weak = std::collections::BTreeSet::new();
     for case in pair.cases {
-        let ran = pair.run(image, functions, hold, *case);
-        let holds = ran.holds();
-        if !holds {
+        let mut ran = pair.run(image, functions, hold, *case)?;
+        weak.append(&mut ran.weak);
+        let outcome = ran.outcome();
+        if outcome != Outcome::Holds {
             parted = parted.saturating_add(1);
         }
         out.push_str(&format!(
             "  case {}: {} (ours {:?}, vendor {:?}, {} steps)\n",
             label(case),
-            if holds { "holds" } else { "PARTS" },
+            match outcome {
+                Outcome::Holds => "holds",
+                Outcome::Parts => "PARTS",
+                Outcome::Stopped => "STOPPED",
+            },
             ran.ours_end,
             ran.vendor_end,
             ran.vendor.len()
         ));
-        if !holds {
+        if outcome != Outcome::Holds {
             for (side, steps) in [
                 ("vendor", &ran.vendor),
                 ("ours", &ran.ours),
@@ -673,7 +693,10 @@ fn report<C: Copy>(
         pair.cases.len().saturating_sub(parted),
         pair.cases.len()
     ));
-    (out, parted, pair.cases.len())
+    out.push_str(&crate::report::weak(&weak, &|at| {
+        image.function_at(at).map(|function| function.name.as_str())
+    }));
+    Ok((out, parted, pair.cases.len()))
 }
 
 /// The first address of each pair's vendor function in `image`: the calls

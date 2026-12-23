@@ -30,6 +30,7 @@ const HELD: Calls<'static> = Calls {
     span: None,
     paired: &[],
     overridden: &[],
+    weak: &[],
 };
 /// No call taken.
 const NOTHING: Calls<'static> = Calls {
@@ -39,6 +40,7 @@ const NOTHING: Calls<'static> = Calls {
     span: None,
     paired: &[],
     overridden: &[],
+    weak: &[],
 };
 /// An answered function's address in these tests, and its answer.
 const ANSWERED: (u32, u32) = (0x4000_2000, 40);
@@ -259,6 +261,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
             span: None,
             paired: &[],
             overridden: &[],
+            weak: &[],
         },
         &mut quiet,
     );
@@ -508,6 +511,45 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     assert!(second.is_none());
 }
 
+/// Each run tells which of the archive's weak functions it called; the
+/// second's, every entry's so far.
+#[test]
+fn the_weak_functions_called_are_told_over_every_entry() {
+    use oer_analysis_riscv_execute::{Contents, Memory, Segment};
+
+    const FIRST: u32 = CODE;
+    const SECOND: u32 = CODE + 4;
+    const CALLED: u32 = CODE + 8;
+    const NOT_CALLED: u32 = CODE + 12;
+    const RET: u32 = 0x0000_8067;
+    const JUMP_8: u32 = 0x0080_006f;
+    let bytes = [JUMP_8, RET, RET, RET]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let memory = Memory::new(vec![
+        Segment::new(at(CODE), Contents::Code(bytes)),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
+    ])
+    .unwrap();
+    let image = Image::of(memory, at(0x3000_0100));
+    let (ran, second) = run_after(
+        &image,
+        (at(FIRST), &[]),
+        &[],
+        (at(SECOND), |_: &Memory| Vec::new()),
+        Calls {
+            weak: &[at(CALLED), at(NOT_CALLED)],
+            ..NOTHING
+        },
+        &log(),
+        &mut |_, _| {},
+    );
+    let called = [at(CALLED)].into();
+    assert_eq!(ran.weak, called);
+    assert_eq!(second.expect("the first returned").run.weak, called);
+}
+
 #[test]
 fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_second() {
     use oer_analysis_riscv_execute::{Contents, Memory, Segment};
@@ -609,6 +651,7 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
             span: None,
             paired: &[],
             overridden: &[],
+            weak: &[],
         },
         &mut quiet,
     );
@@ -660,6 +703,7 @@ fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
             span: None,
             paired: &[],
             overridden: &[],
+            weak: &[],
         },
         &mut quiet,
     );
@@ -710,6 +754,7 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
             span: Some(at(SPAN)),
             paired: &[],
             overridden: &[],
+            weak: &[],
         },
         &mut at_edge,
     );
@@ -764,6 +809,7 @@ fn a_call_of_a_paired_function_is_marked_to_its_return() {
             span: None,
             paired: PAIRS,
             overridden: &[],
+            weak: &[],
         },
         &mut at_edge,
     );
@@ -794,6 +840,7 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
     const WEAK: u32 = 0x4000_8000;
     const OTHER: u32 = 0x4000_9000;
     const OVERRIDDEN: &[(Address<Space>, &str)] = &[(at(WEAK), "weak")];
+    const WEAKS: &[Address<Space>] = &[at(WEAK), at(0x4000_a000)];
     let log = log();
     let mut quiet = |_: Mark, _: &AsWritten| {};
     let mut bus = JournalBus::new(
@@ -805,6 +852,7 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
             span: None,
             paired: &[],
             overridden: OVERRIDDEN,
+            weak: WEAKS,
         },
         &mut quiet,
     );
@@ -823,4 +871,6 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
             Entry::Mark(Mark::Overridden("weak")),
         ]
     );
+    // And told once among the weak functions called.
+    assert_eq!(bus.weak, [at(WEAK)].into());
 }

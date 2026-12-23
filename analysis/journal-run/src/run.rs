@@ -19,6 +19,8 @@
 //!   a function neither file defines, whose answer is a fact of the chip.
 //! - Every other call runs as the image's code.
 
+use std::collections::BTreeSet;
+
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{
     Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
@@ -120,6 +122,9 @@ pub struct Calls<'c> {
     /// replaces by its own, with its name: a call to it is marked
     /// [`Mark::Overridden`], and its own code runs.
     pub overridden: &'c [(Address<Space>, &'static str)],
+    /// The first address of each weak function of the linked archive
+    /// ([`Image::weak`]): the run tells which it called ([`Run::weak`]).
+    pub weak: &'c [Address<Space>],
 }
 
 /// The run's bus onto a journal.
@@ -149,6 +154,8 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     /// The paired function called and that call's return address, while
     /// it runs.
     paired_return: Option<(Address<Space>, Address<Space>)>,
+    /// The archive's weak functions the run called.
+    weak: BTreeSet<Address<Space>>,
 }
 
 impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
@@ -166,6 +173,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
             marked_return: vec![None; calls.marked.len()],
             span_return: None,
             paired_return: None,
+            weak: BTreeSet::new(),
         }
     }
 
@@ -253,6 +261,9 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
     }
 
     fn call(&mut self, target: Address<Space>, registers: &mut Registers) -> Called {
+        if self.calls.weak.contains(&target) {
+            self.weak.insert(target);
+        }
         // A span is a call of its function to that call's return: the bus
         // sees every transfer, the call's link written, and the return is
         // the transfer back to that link.
@@ -346,6 +357,9 @@ pub struct Run {
     /// left the register undefined.
     pub answer: Option<u32>,
     pub labels: Vec<(EntryIndex, Address<Space>)>,
+    /// The first address of each weak function of the linked archive the run
+    /// called: another link may run another definition there.
+    pub weak: BTreeSet<Address<Space>>,
 }
 
 /// Run the function at `entry` of `image` with `arguments` in its
@@ -377,6 +391,7 @@ pub type Call<'a> = (Address<Space>, &'a [(Reg, u32)]);
 
 /// The second of two entries run in one machine.
 pub struct Second {
+    /// Its run; its weak functions are every entry's so far.
     pub run: Run,
     /// The journal's entries the first made: the second's begin after them.
     pub begins: usize,
@@ -406,9 +421,12 @@ pub fn run_after<A: Answers>(
     let Ended::Returned { .. } = ran.ended else {
         return (ran, None);
     };
+    let mut weak = ran.weak.clone();
     for &entry in between {
         let begins = log.entries().len();
-        let (then, left) = run_on(image, memory, entry, calls, log, at_edge);
+        let (mut then, left) = run_on(image, memory, entry, calls, log, at_edge);
+        weak.append(&mut then.weak);
+        then.weak.clone_from(&weak);
         let Ended::Returned { .. } = then.ended else {
             return (
                 ran,
@@ -423,7 +441,8 @@ pub fn run_after<A: Answers>(
     }
     let begins = log.entries().len();
     let arguments = arguments(&memory);
-    let (then, left) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
+    let (mut then, left) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
+    then.weak.append(&mut weak);
     (
         ran,
         Some(Second {
@@ -453,6 +472,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
                     ended: Ended::Unmade,
                     answer: None,
                     labels: bus.labels,
+                    weak: bus.weak,
                 },
                 image.memory.clone(),
             );
@@ -509,6 +529,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
             ended,
             answer,
             labels: bus.labels,
+            weak: bus.weak,
         },
         machine.memory().clone(),
     )

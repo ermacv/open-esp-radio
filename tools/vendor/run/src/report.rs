@@ -97,6 +97,26 @@ fn vendor_end<'n>(
     }
 }
 
+/// The line that names the library's `weak` functions a vendor's run called,
+/// nothing where it called none: the vendor's firmware may link another
+/// definition of each, which the run does not know.
+pub fn weak<'n>(
+    weak: &std::collections::BTreeSet<Address<Image>>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+) -> String {
+    if weak.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = weak
+        .iter()
+        .map(|&at| names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned))
+        .collect();
+    format!(
+        "  weak     the library's own ran, which a firmware may replace: {}\n",
+        named.join(", ")
+    )
+}
+
 /// A side's counts: its accesses, its places of time, and its waits'
 /// samples, which are not compared.
 fn counts(view: &[Viewed]) -> String {
@@ -815,6 +835,7 @@ pub fn registration<'n>(
         counts(&compared.ours_view),
         counts(&compared.vendor_view),
     ));
+    out.push_str(&weak(&compared.vendor.weak, names));
     // Outside the spans, where the case names them, the planes are
     // compared as before; inside them, not at all.
     let outside = compared.spans.as_ref().map(|spans| {

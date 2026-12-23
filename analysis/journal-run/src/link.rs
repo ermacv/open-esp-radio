@@ -4,17 +4,20 @@
 //! The archive's outside names are the base image's, by its ELF's own
 //! symbol table, and those the caller gives that neither holds, each at an
 //! address no segment holds: a call there is the bus's to take, or stops
-//! the run at the name. Its sections lie from the base the caller gives,
+//! the run at the name. Where both files define a name the archive's wins,
+//! but for the names a script of the base image assigns ([`assigned`]):
+//! those are the base image's, as in every link that takes the script. Its sections lie from the base the caller gives,
 //! the input families the caller gives beside the toolchain's, and a
 //! section the script does not place fails the link.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
 };
 
 use oer_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
+use oer_analysis_riscv_decode::{Base, Extensions, Instruction, Reg, decode};
 use oer_portable_values_address_space::{Address, Image};
 
 /// The input section families the script places beside the toolchain's,
@@ -57,8 +60,97 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
         .map(|symbol| (symbol.name, symbol.address))
 }
 
+/// A name a linker script assigns, with its address.
+type Assignment = (String, u32);
+
+/// The names `script`, a linker script of a base image, assigns outright,
+/// each with its address: `name = 0x…;`. A `PROVIDE` yields to an archive's
+/// definition and is not among them.
+///
+/// # Errors
+///
+/// A statement that is neither.
+fn assignments(script: &str) -> Result<Vec<Assignment>, LinkError> {
+    let mut code = String::new();
+    let mut rest = script;
+    while let Some((before, comment)) = rest.split_once("/*") {
+        code.push_str(before);
+        rest = comment.split_once("*/").map_or("", |(_, after)| after);
+    }
+    code.push_str(rest);
+    code.split(';')
+        .map(str::trim)
+        .filter(|statement| !statement.is_empty() && !statement.starts_with("PROVIDE"))
+        .map(|statement| {
+            statement
+                .split_once('=')
+                .and_then(|(name, address)| {
+                    let digits = address.trim().strip_prefix("0x")?;
+                    Some((
+                        name.trim().to_owned(),
+                        u32::from_str_radix(digits, 16).ok()?,
+                    ))
+                })
+                .filter(|(name, _)| plain(name))
+                .ok_or_else(|| LinkError::Statement(statement.to_owned()))
+        })
+        .collect()
+}
+
+/// Whether `address` is `target`'s, or that of a slot whose one
+/// instruction, a jump that links nothing, leads there; `code` gives the
+/// bytes at an address.
+fn leads(address: u32, target: u64, code: impl Fn(u64) -> Option<[u8; 4]>) -> bool {
+    u64::from(address) == target
+        || code(u64::from(address))
+            .and_then(|bytes| decode(&bytes, Extensions::EMPTY).ok())
+            .and_then(|decoded| match decoded.instruction() {
+                Instruction::I(Base::Jal { offset, dest }) if dest == Reg::ZERO => {
+                    Some(address.wrapping_add_signed(offset.as_i32()))
+                }
+                _ => None,
+            })
+            .is_some_and(|led| u64::from(led) == target)
+}
+
+/// The names the linker `scripts` of the image `base` assign: `base`'s own,
+/// whatever an archive linked over it defines. Each is checked: the address
+/// a script gives is the global's of that name in `base`, or a slot that
+/// jumps to it, so that [`script`] may bind the name to the global itself.
+///
+/// # Errors
+///
+/// A statement of a script that cannot be read; a name `base` does not
+/// define, or whose address leads elsewhere: the script is of another image.
+pub fn assigned(base: &Executable<'_>, scripts: &[&str]) -> Result<BTreeSet<String>, LinkError> {
+    let globals: BTreeMap<&str, u64> = defined(base).collect();
+    let sections: Vec<_> = base.sections().collect();
+    let code = |address: u64| {
+        sections
+            .iter()
+            .filter(|section| section.executable)
+            .find_map(|section| section.word(address))
+            .map(u32::to_le_bytes)
+    };
+    let mut names = BTreeSet::new();
+    for script in scripts {
+        for (name, address) in assignments(script)? {
+            if !globals
+                .get(name.as_str())
+                .is_some_and(|&target| leads(address, target, code))
+            {
+                return Err(LinkError::Elsewhere { name, address });
+            }
+            names.insert(name);
+        }
+    }
+    Ok(names)
+}
+
 /// The script that links the archive over the base image's global `names` at
-/// `base`, kept alive by `entry`: each name provided at its address, each
+/// `base`, kept alive by `entry`: each name of `assigned` ([`assigned`]) at
+/// its address whatever the archive defines, each other name provided at its
+/// address where the archive defines none, each
 /// of `outside` provided after them, the library's code, constants and
 /// data placed from `base` in that order (with `families` beside the
 /// toolchain's), and its comments, unwind tables, GNU property notes and
@@ -70,6 +162,7 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 /// choice; a name a script cannot hold unquoted.
 pub fn script<'n>(
     names: impl Iterator<Item = (&'n str, u64)>,
+    assigned: &BTreeSet<String>,
     outside: &[(&str, Address<Image>)],
     base: Address<Image>,
     entry: &str,
@@ -84,6 +177,9 @@ pub fn script<'n>(
             return Err(LinkError::Unscriptable(name.to_owned()));
         }
         match given.insert(name, address) {
+            None if assigned.contains(name) => {
+                out.push_str(&format!("{name} = {address:#010x};\n"));
+            }
             None => out.push_str(&format!("PROVIDE({name} = {address:#010x});\n")),
             Some(earlier) if earlier == address => {}
             Some(earlier) => {
@@ -128,6 +224,11 @@ pub enum LinkError {
     /// The base image gives a global name a linker script cannot hold
     /// unquoted.
     Unscriptable(String),
+    /// A script of the base image holds a statement that assigns no name.
+    Statement(String),
+    /// A script of the base image assigns a name an address that is not, and
+    /// does not lead to, the image's global of that name.
+    Elsewhere { name: String, address: u32 },
     /// The pinned toolchain's linker could not be found or started.
     Toolchain(String),
     /// The linker refused, with its own words.
@@ -153,6 +254,16 @@ impl std::fmt::Display for LinkError {
                     "the base image's global `{name}` cannot stand in a linker script"
                 )
             }
+            Self::Statement(statement) => {
+                write!(
+                    f,
+                    "a script of the base image: `{statement}` assigns no name"
+                )
+            }
+            Self::Elsewhere { name, address } => write!(
+                f,
+                "a script of the base image assigns `{name}` {address:#010x}, which is not the image's `{name}` and does not lead to it"
+            ),
             Self::Toolchain(why) => write!(f, "the pinned toolchain's rust-lld: {why}"),
             Self::Refused(words) => write!(f, "rust-lld refused the link:\n{words}"),
             Self::File(path, error) => write!(f, "{}: {error}", path.display()),
@@ -247,6 +358,7 @@ mod tests {
             kind,
             defined,
             global,
+            weak: false,
             section: None,
         }
     }
@@ -281,6 +393,7 @@ mod tests {
                 ("table", 0x2f07_fc3c),
             ]
             .into_iter(),
+            &BTreeSet::new(),
             &[
                 ("print", Address::new(0xfffe_0000)),
                 ("format", Address::new(0xfffe_0010)),
@@ -315,10 +428,70 @@ mod tests {
         assert!(script.contains("  . = 0x2f000000;\n  .text : "));
     }
 
+    /// A name a script of the base image assigns is bound outright: an
+    /// archive's own definition does not take it. Every other global yields.
+    #[test]
+    fn a_name_the_base_s_script_assigns_does_not_yield_to_the_archive() {
+        let script = script(
+            [("rom_leaf", 0x2f80_1000), ("patched", 0x2f80_2000)].into_iter(),
+            &["rom_leaf".to_owned()].into(),
+            &[],
+            Address::new(0x2f00_0000),
+            "entry",
+            NONE,
+        )
+        .unwrap();
+        assert!(script.contains("\nrom_leaf = 0x2f801000;\n"), "{script}");
+        assert!(
+            script.contains("\nPROVIDE(patched = 0x2f802000);\n"),
+            "{script}"
+        );
+    }
+
+    #[test]
+    fn a_script_s_assignments_are_read_and_what_yields_or_is_commented_out_is_not() {
+        let read = assignments(
+            "/* Functions */\nleaf = 0x2f801000;\n/* patched = 0x2f801004; */\n\
+             PROVIDE( given = 0x2f801008 );\ntable = 0x2f07fc3c;\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read,
+            [
+                ("leaf".to_owned(), 0x2f80_1000),
+                ("table".to_owned(), 0x2f07_fc3c)
+            ]
+        );
+        for bad in ["leaf = other;", "leaf;", "leaf = 0x10 + 4;", "a.b = 0x10;"] {
+            assert!(
+                matches!(assignments(bad), Err(LinkError::Statement(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_assigned_address_is_the_global_s_or_a_slot_that_jumps_to_it() {
+        // `j +0x10` at 0x1000, `jal ra, +0x10` at 0x1004.
+        let code = |address| match address {
+            0x1000 => Some(0x0100_006f_u32.to_le_bytes()),
+            0x1004 => Some(0x0100_00ef_u32.to_le_bytes()),
+            _ => None,
+        };
+        assert!(leads(0x1000, 0x1010, code));
+        assert!(!leads(0x1000, 0x1014, code));
+        // A call returns to the slot: no slot's jump.
+        assert!(!leads(0x1004, 0x1014, code));
+        // Data: the address itself.
+        assert!(leads(0x2000, 0x2000, code));
+        assert!(!leads(0x2000, 0x2004, code));
+    }
+
     #[test]
     fn a_global_at_two_addresses_or_one_a_script_cannot_hold_refuses_the_link() {
         let two = script(
             [("f", 0x10), ("g", 0x20), ("f", 0x14)].into_iter(),
+            &BTreeSet::new(),
             &[],
             Address::new(0),
             "f",
@@ -330,6 +503,7 @@ mod tests {
         ));
         let unscriptable = script(
             [("f", 0x10), (".Lanchor", 0x20)].into_iter(),
+            &BTreeSet::new(),
             &[],
             Address::new(0),
             "f",
@@ -347,10 +521,26 @@ mod tests {
             code: &[".iram1"],
             data: &[".dram1"],
         };
-        let with = script(core::iter::empty(), &[], Address::new(0), "f", given).unwrap();
+        let with = script(
+            core::iter::empty(),
+            &BTreeSet::new(),
+            &[],
+            Address::new(0),
+            "f",
+            given,
+        )
+        .unwrap();
         assert!(with.contains("  .text : { *(.text .text.* .iram1 .iram1.*) }\n"));
         assert!(with.contains("  .data : { *(.data .data.* .sdata .sdata.* .dram1 .dram1.*) }\n"));
-        let without = script(core::iter::empty(), &[], Address::new(0), "f", NONE).unwrap();
+        let without = script(
+            core::iter::empty(),
+            &BTreeSet::new(),
+            &[],
+            Address::new(0),
+            "f",
+            NONE,
+        )
+        .unwrap();
         assert!(without.contains("  .text : { *(.text .text.*) }\n"));
         assert!(without.contains("  .data : { *(.data .data.* .sdata .sdata.*) }\n"));
         assert!(without.contains("  .bss : { *(.bss .bss.* .sbss .sbss.* COMMON) }\n"));

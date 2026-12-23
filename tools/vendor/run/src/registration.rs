@@ -394,10 +394,11 @@ pub fn overridden(image: &Image) -> Vec<(ImageAddress<Space>, &'static str)> {
         .collect()
 }
 
-/// The vendor's calls taken: the hold, the answered names, the function
+/// The vendor's calls taken in `image`: the hold, the answered names, the function
 /// whose calls are spans, where the case names one, the functions the
 /// pairs hold, and the overridden functions found in the image.
-pub const fn calls<'c>(
+pub fn calls<'c>(
+    image: &'c Image,
     hold: Option<ImageAddress<Space>>,
     span: Option<ImageAddress<Space>>,
     paired: &'c [ImageAddress<Space>],
@@ -410,6 +411,7 @@ pub const fn calls<'c>(
         span,
         paired,
         overridden,
+        weak: image.weak(),
     }
 }
 
@@ -496,7 +498,7 @@ pub fn compare(
         &ARGUMENTS,
         run::Calls {
             marked: &parents,
-            ..calls(hold, span, &paired, &overridden)
+            ..calls(image, hold, span, &paired, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
