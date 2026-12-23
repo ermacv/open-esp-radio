@@ -54,12 +54,17 @@ fn message3_of_handshake(
     key_id: u8,
     material: u8,
 ) -> Vec<u8> {
-    let ptk = keys_of(nonce);
     let mut plain = Vec::from(rsn);
     plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, key_id, 0x00]);
     plain.extend_from_slice(&[material; 16]);
     plain.extend_from_slice(&[0xdd, 0]);
-    let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+    message3_carrying(counter, nonce, &plain)
+}
+
+/// Message 3 of the handshake of `nonce`, with the key data `plain`.
+fn message3_carrying(counter: u64, nonce: Nonce, plain: &[u8]) -> Vec<u8> {
+    let ptk = keys_of(nonce);
+    let wrapped = software_wrap(ptk.kek(), plain).unwrap();
     let message = RsnTxFrame::<512>::message3(
         Akm::Psk,
         Eui48::new(LOCAL),
@@ -329,6 +334,33 @@ fn a_newer_renewal_replaces_one_whose_message_4_was_not_delivered() {
             ]
         );
     });
+}
+
+/// The connected station takes a protected Deauthentication under the key in
+/// use alone: after a renewal one under the old key is nobody's.
+#[test]
+fn a_deauthentication_under_the_old_key_does_not_end_a_renewed_connection() {
+    for renews in [false, true] {
+        installed(|mint| {
+            let (mut world, _, _) = super::management::connected(mint);
+            if renews {
+                let mut rsn = RSN;
+                rsn[20] |= 0x80;
+                let keys = super::management::key_data(Some(&rsn), 0x55, 0x66);
+                world.receive_verified(at(50), &message1(3));
+                world.receive_verified(at(51), &message3_carrying(4, NEW_ANONCE, &keys));
+                assert!(
+                    world
+                        .take()
+                        .iter()
+                        .any(|event| matches!(event, Seen::InstallPairwise(_)))
+                );
+            }
+            assert!(world.station.is_connected());
+            world.receive(at(60), &super::management::protected_deauthentication());
+            assert_eq!(world.station.is_connected(), renews);
+        });
+    }
 }
 
 /// Protected management frames are taken under the new key from the renewal on,
