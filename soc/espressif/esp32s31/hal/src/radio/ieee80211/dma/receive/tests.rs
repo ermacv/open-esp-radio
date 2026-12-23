@@ -72,9 +72,13 @@ where
     }
 }
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
+use crate::radio::ieee80211::client::{OpenMac, ResetMac};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_landed_word};
-use crate::radio::ieee80211::init::RxStopReset;
-use crate::radio::ieee80211::mac::MacCoreOpen;
+use crate::radio::ieee80211::registers::{HostMemory, HostWords};
+use crate::radio::ieee80211::station_wake::StationWakeState;
+use crate::system::owner::RadioAccess;
+
+use crate::radio::ieee80211::registers::rx::walker::held::{Held, Key, Operations};
 
 /// The walker's registers as the ring uses them: what it was told, and the
 /// cursor each read reports (the last one again when none is queued); or,
@@ -98,6 +102,17 @@ pub(crate) struct ModelWalker {
 }
 
 impl Walker for ModelWalker {
+    type Placement = HostMemory<'static>;
+}
+
+impl Held for ModelWalker {
+    type Operations = Self;
+    fn operations(&mut self, Key { _private: () }: Key) -> &mut Self {
+        self
+    }
+}
+
+impl Operations for ModelWalker {
     fn cursor(&mut self) -> (u32, u32) {
         if let Some(links) = &self.links {
             return links.cursor();
@@ -357,9 +372,10 @@ struct Bench<B: Brand<Window = DmaWindow> + 'static> {
     place: *mut u8,
 }
 
-/// The core opened, as `WifiMacHal::open_core` gives it.
-fn core_open() -> MacCoreOpen {
-    MacCoreOpen { _private: () }
+/// The registers of a MAC of the model walker's placement.
+fn mac() -> RadioAccess<HostMemory<'static>> {
+    let words = Box::leak(Box::new(HostWords::filled(0)));
+    RadioAccess::from_clocked(words.owners().registers, StationWakeState::default())
 }
 
 fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>() -> Bench<B> {
@@ -377,7 +393,8 @@ fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>() -> Bench<
         arena,
         ring,
     };
-    let (ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core_open());
+    let (ring, start) =
+        RxRing::publish_cold::<LONGEST, _>(place, parts, &mut OpenMac::for_journal(mac()));
     Bench {
         ring,
         start: Some(start),
@@ -881,7 +898,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     assert!(!bench.ring.walker.enabled, "the walker's edge");
     let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
     let Bench { ring, spares, .. } = bench;
-    let (parts, place) = RxRing::release(ring, RxStopReset { _private: () });
+    let (parts, place) = RxRing::release(ring, &ResetMac::for_journal(mac()));
     assert_eq!(
         parts
             .ring
@@ -896,7 +913,8 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
         COUNT,
         "the lent unit is out, every other buffer back"
     );
-    let (again, _start) = RxRing::publish_cold::<LONGEST>(place, parts, core_open());
+    let (again, _start) =
+        RxRing::publish_cold::<LONGEST, _>(place, parts, &mut OpenMac::for_journal(mac()));
     let buffers: Vec<u32> = again
         .table
         .descriptors

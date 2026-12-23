@@ -2,7 +2,7 @@
 
 use crate::{
     radio::coex::{CoexEventId, CoexPti},
-    radio::ieee80211::mac::WifiMacColdHal,
+    radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters},
     types::MacPti,
 };
 
@@ -117,19 +117,16 @@ impl MacColdCoexPti {
     }
 }
 
-pub trait MacColdCoexHardware {
-    fn initialize_cold_coex(&mut self, pti: MacColdCoexPti);
-}
-
-impl MacColdCoexHardware for WifiMacColdHal<'_> {
-    fn initialize_cold_coex(&mut self, pti: MacColdCoexPti) {
-        self.initialize_coex(
-            pti.rx_ack.pti(),
-            pti.wifi_default.pti(),
-            pti.tb.map(MacCoexPti::pti),
-            pti.beamforming.map(MacCoexPti::pti),
-            pti.multi_target[0].value(),
-            pti.multi_target[1].pti(),
+impl MacColdCoexPti {
+    /// The complete cold setter graph over `mac`.
+    pub(crate) fn program<M: MacPlacement>(self, mac: &mut WifiRadioRegisters<M>) {
+        mac.initialize_mac_coex(
+            self.rx_ack.pti(),
+            self.wifi_default.pti(),
+            self.tb.map(MacCoexPti::pti),
+            self.beamforming.map(MacCoexPti::pti),
+            self.multi_target[0].value(),
+            self.multi_target[1].pti(),
         );
     }
 }

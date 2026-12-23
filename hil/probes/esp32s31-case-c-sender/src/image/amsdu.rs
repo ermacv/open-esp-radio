@@ -3,7 +3,7 @@
 //! [`case_c`](crate::case_c)'s cases a round, each awaited, in the round's
 //! drawn order; counted per case and per the frame before it.
 use super::transmit::Sender;
-use super::{Failure, RadioAccess, Timer, service};
+use super::{Failure, OpenMac, Timer, service};
 #[cfg(not(feature = "ccmp"))]
 use crate::case_c::{CASES, before_index, byte, order};
 
@@ -40,7 +40,7 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 /// emptied first.
 pub(super) async fn series(
     parts: AmsduParts<'_, '_, '_>,
-    access: &mut RadioAccess,
+    access: &mut OpenMac,
     timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
@@ -58,7 +58,7 @@ pub(super) async fn series(
 #[cfg(not(feature = "ccmp"))]
 async fn rounds(
     parts: AmsduParts<'_, '_, '_>,
-    access: &mut RadioAccess,
+    access: &mut OpenMac,
     timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {

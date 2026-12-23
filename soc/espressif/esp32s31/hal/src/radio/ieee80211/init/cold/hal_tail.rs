@@ -1,6 +1,6 @@
 //! Ownership boundary for the direct pre-COEX tail of `hal_init`.
 
-use crate::{radio::ieee80211::mac::WifiMacColdHal, types::MacRtcCalibration};
+use crate::types::MacRtcCalibration;
 
 /// Availability of the platform slow-clock calibration used by the MAC RTC.
 ///
@@ -30,15 +30,5 @@ impl MacSlowClockCalibration {
             Self::Unavailable => MacRtcCalibration::ZERO,
             Self::Calibrated(value) => value,
         }
-    }
-}
-
-pub trait MacColdHalTailHardware {
-    fn initialize_hal_tail(&mut self, slow_clock_calibration: MacSlowClockCalibration);
-}
-
-impl MacColdHalTailHardware for WifiMacColdHal<'_> {
-    fn initialize_hal_tail(&mut self, slow_clock_calibration: MacSlowClockCalibration) {
-        WifiMacColdHal::initialize_hal_tail(self, slow_clock_calibration.register_value());
     }
 }

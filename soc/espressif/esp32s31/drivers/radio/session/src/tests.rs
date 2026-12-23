@@ -33,7 +33,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
-    HaltedMac, MacAtRest, ResetMac, UnresetMac, WifiOff, WifiOn,
+    HaltedMac, MacAtRest, OpenMac, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
@@ -299,7 +299,7 @@ impl Rig {
         })
         .expect("each memory holds its block's window");
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        HaltedMac::halt(access, edge, self.log.time())
+        HaltedMac::halt(OpenMac::for_journal(access), edge, self.log.time())
     }
 
     fn wifi(&self) -> WifiOff<Placed> {
@@ -356,7 +356,7 @@ impl Port {
     }
     /// The stop of a run whose core was open.
     async fn end(&mut self) {
-        let (mac, _stopped) = self.reset.call(self.rig.halted()).await;
+        let mac = self.reset.call(self.rig.halted()).await;
         self.home.call(mac.into()).await;
     }
     /// A run from its start to its stop.
@@ -523,7 +523,7 @@ impl Wifi {
             before(rig, on.over());
             let _lent: ResetMac<Placed> = on.first_reset(mac, PhyChannelWidth::Mhz20);
             during(rig, on.over());
-            let (mac, _stopped) = on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20);
+            let mac = on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20);
             mac.into()
         });
     }
@@ -699,7 +699,7 @@ fn a_run_is_tracked_at_the_policy_s_period_until_its_halt() {
             assert_eq!(port.tune(HOME).await, Ok(()));
             port.pass_time(LONG).await;
             port.pass_time(LONG).await;
-            let (mac, _stopped) = port.reset.call(port.rig.halted()).await;
+            let mac = port.reset.call(port.rig.halted()).await;
             port.pass_time(LONG).await;
             port.home.call(mac.into()).await;
         },

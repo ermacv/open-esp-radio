@@ -76,11 +76,17 @@ pub struct MacRaise<T, R, X, L> {
 
 /// What the MAC handler raised, as its reader takes it.
 pub struct MacSeen {
-    seen: LatchTake<MacInterruptSeenSet>,
-    fatal: AffineSpscReceiver<'static, u32, 1>,
+    pub(crate) seen: LatchTake<MacInterruptSeenSet>,
+    pub(crate) fatal: AffineSpscReceiver<'static, u32, 1>,
 }
 
 impl MacSeen {
+    /// Empty it for a run that begins: what lies there is an ended run's.
+    pub fn begin(&mut self) {
+        self.take();
+        self.fatal_word();
+    }
+
     /// Everything the handler saw since the last take.
     pub fn take(&mut self) -> MacInterruptSeenSet {
         self.seen.take()

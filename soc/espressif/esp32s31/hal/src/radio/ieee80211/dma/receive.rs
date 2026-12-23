@@ -44,10 +44,10 @@ use oer_soc_espressif_family_radio_ieee80211_receive_list::{
 };
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
+use crate::radio::ieee80211::client::{OpenMac, ResetMac};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
-use crate::radio::ieee80211::init::RxStopReset;
-use crate::radio::ieee80211::mac::MacCoreOpen;
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
+use crate::radio::ieee80211::registers::{Reload, Walker};
 
 #[cfg(test)]
 mod tests;
@@ -62,88 +62,6 @@ pub const RELOAD_SETTLE: SettleLimit = SettleLimit::constant::<20>();
 
 /// The descriptors of a receive ring. Placed by the image (`dma_static!`).
 pub type RxDescriptors<const N: usize> = [WifiRxDmaDescriptor; N];
-
-/// What the ring reads of and writes to the walker's registers.
-///
-/// Sealed: [`WifiRxDmaRegisters`] is its implementation, and this module's
-/// host tests model the walker behind it.
-pub trait Walker: sealed::Sealed {
-    /// `RX_LAST_DESCRIPTOR` then `RX_NEXT_DESCRIPTOR`, each read after the
-    /// one before, then a device fence: their low address bits.
-    fn cursor(&mut self) -> (u32, u32);
-    /// The walker's buffer configuration, before the first BASE.
-    fn initialize_prefix(&mut self);
-    /// Select the descriptors' address window.
-    fn configure_window(&mut self);
-    /// Publish `RX_DESCRIPTOR_BASE`.
-    fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>);
-    /// Start the walker.
-    fn enable(&mut self);
-    /// Clear the walker's enable: its edge.
-    fn disable(&mut self);
-    /// Ring the append/reload doorbell.
-    fn ring(&mut self);
-    /// Whether the walker accepted the doorbell.
-    fn reload(&mut self) -> Reload;
-    /// Order descriptor memory and MMIO.
-    fn fence(&mut self);
-}
-
-mod sealed {
-    pub trait Sealed {}
-    impl<M: crate::radio::ieee80211::registers::MacPlacement> Sealed
-        for crate::radio::ieee80211::registers::WifiRxDmaRegisters<M>
-    {
-    }
-    #[cfg(test)]
-    impl Sealed for super::tests::ModelWalker {}
-}
-
-impl<M: MacPlacement> Walker for WifiRxDmaRegisters<M> {
-    fn cursor(&mut self) -> (u32, u32) {
-        let last = self.mac_rx_last_descriptor_low();
-        self.order_device_accesses();
-        let next = self.mac_rx_next_descriptor().address_low();
-        self.order_device_accesses();
-        (last, next)
-    }
-
-    fn initialize_prefix(&mut self) {
-        self.initialize_mac_rx_buffer_prefix();
-    }
-
-    fn configure_window(&mut self) {
-        self.configure_mac_rx_descriptor_window();
-    }
-
-    fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
-        self.write_mac_rx_descriptor_base(head);
-    }
-
-    fn enable(&mut self) {
-        self.publish_mac_rx_walker_enable();
-    }
-
-    fn disable(&mut self) {
-        self.clear_mac_rx_walker_enable();
-    }
-
-    fn ring(&mut self) {
-        self.request_mac_rx_descriptor_reload();
-    }
-
-    fn reload(&mut self) -> Reload {
-        if self.mac_rx_reload_pending() {
-            Reload::Pending
-        } else {
-            Reload::Accepted
-        }
-    }
-
-    fn fence(&mut self) {
-        self.order_device_accesses();
-    }
-}
 
 /// Where the walker's NEXT points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,13 +85,6 @@ pub struct Standing {
     pub tail_done: bool,
     /// The cursor read the same before and after the tail's word.
     pub unchanged: bool,
-}
-
-/// The doorbell's state: still pending, or accepted by the walker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Reload {
-    Pending,
-    Accepted,
 }
 
 /// A ring's descriptor table, placed once: its descriptors, which the walker
@@ -221,7 +132,8 @@ pub struct RxRingParts<B: Brand, const BYTES: usize, const N: usize, W> {
 ///
 /// ```compile_fail,E0382
 /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, Walker, WalkerStart};
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, WalkerStart};
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
 /// use oer_portable_memory_dma::arena::Brand;
 /// fn twice<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W: Walker>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
@@ -242,6 +154,22 @@ pub struct WalkerStart {
 /// ```compile_fail,E0451
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled;
 /// let _made = WalkerEnabled { _private: () };
+/// ```
+///
+/// One publication has one edge:
+///
+/// ```compile_fail,E0382
+/// use oer_portable_memory_dma::arena::Brand;
+/// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, WalkerEnabled};
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
+/// fn twice<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W: Walker>(
+///     ring: &mut RxRing<B, BYTES, N, W>,
+///     enabled: WalkerEnabled,
+/// ) {
+///     let _first = ring.stop_walker(enabled);
+///     let _second = ring.stop_walker(enabled);
+/// }
 /// ```
 #[must_use = "the walker's edge takes it"]
 pub struct WalkerEnabled {
@@ -303,23 +231,40 @@ where
     /// The cold publication, built in its place: the walker's buffer
     /// configuration; every descriptor armed with one of the parts' buffers
     /// and linked to the next, the last one's link zero; the window selected
-    /// and BASE = the ring's head (`HW_RX_BASE_HEAD_20261122`). It
-    /// takes the MAC core opened with its runtime stop held
-    /// (`WifiMacHal::open_core`), before the one BASE. The walker is not
-    /// started: the start it gives does ([`Self::enable_walker`]).
-    pub fn publish_cold<const LONGEST: usize>(
-        place: &mut MaybeUninit<Self>,
+    /// and BASE = the ring's head (`HW_RX_BASE_HEAD_20261122`). It is made
+    /// over the open MAC of the walker's instance, its runtime stop held. The
+    /// walker is not started: the start it gives does ([`Self::enable_walker`]).
+    ///
+    /// A MAC that is not open takes no ring:
+    ///
+    /// ```compile_fail,E0308
+    /// use core::mem::MaybeUninit;
+    /// use oer_portable_memory_dma::arena::Brand;
+    /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, RxRingParts};
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+    /// fn early<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>(
+    ///     place: &mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    ///     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
+    ///     mut mac: PreparedMac,
+    /// ) {
+    ///     let _ = RxRing::publish_cold::<1600, _>(place, parts, &mut mac);
+    /// }
+    /// ```
+    pub fn publish_cold<'p, const LONGEST: usize, Q>(
+        place: &'p mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
-        core: MacCoreOpen,
-    ) -> (Occupied<'_, Self>, WalkerStart) {
+        _mac: &mut OpenMac<W::Placement, Q>,
+    ) -> (Occupied<'p, Self>, WalkerStart) {
         let () = Self::HEADER;
-        let MacCoreOpen { .. } = core;
         let RxRingParts {
             table,
-            mut walker,
+            walker: mut held,
             arena,
             ring,
         } = parts;
+        let walker = of(&mut held);
         let descriptors = &*table.descriptors;
         walker.initialize_prefix();
         walker.configure_window();
@@ -350,7 +295,7 @@ where
                 table,
                 arena,
                 slots,
-                walker,
+                walker: held,
                 list: ReceiveList::published::<Self, LONGEST>(),
             },
         );
@@ -360,9 +305,10 @@ where
     /// Start the walker on the published ring, once a publication.
     pub fn enable_walker(&mut self, start: WalkerStart) -> WalkerEnabled {
         let WalkerStart { _private: () } = start;
-        self.walker.fence();
-        self.walker.enable();
-        self.walker.fence();
+        let walker = of(&mut self.walker);
+        walker.fence();
+        walker.enable();
+        walker.fence();
         WalkerEnabled { _private: () }
     }
 
@@ -371,19 +317,37 @@ where
     /// stop request). Nothing is read back.
     pub fn stop_walker(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
         let WalkerEnabled { _private: () } = enabled;
-        self.walker.disable();
-        self.walker.fence();
+        let walker = of(&mut self.walker);
+        walker.disable();
+        walker.fence();
         WalkerEdge { _private: () }
     }
 
-    /// The ring's release after the MAC block's reset: every buffer's handle
-    /// back with the table, the walker's registers and the arena, and the
-    /// place, empty. The handles' spans are the whole buffer above the floor.
+    /// The ring's release over the MAC at its reset, `_mac`: every buffer's
+    /// handle back with the table, the walker's registers and the arena, and
+    /// the place, empty. The handles' spans are the whole buffer above the
+    /// floor.
+    ///
+    /// A MAC only asked to stop releases nothing:
+    ///
+    /// ```compile_fail,E0308
+    /// use oer_portable_memory_dma::arena::Brand;
+    /// use oer_portable_memory_placement::Occupied;
+    /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing;
+    /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+    /// fn early<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>(
+    ///     ring: Occupied<'_, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    ///     mac: &HaltedMac,
+    /// ) {
+    ///     let _ = RxRing::release(ring, mac);
+    /// }
+    /// ```
     pub fn release<'p>(
         ring: Occupied<'p, Self>,
-        reset: RxStopReset,
+        _mac: &ResetMac<W::Placement>,
     ) -> (RxRingParts<B, BYTES, N, W>, &'p mut MaybeUninit<Self>) {
-        let RxStopReset { .. } = reset;
         let (ring, place) = ring.vacate();
         let RxRing {
             table,
@@ -397,12 +361,15 @@ where
                 unsafe_code,
                 reason = "the receive ring's release proof: the block's reset"
             )]
-            // SAFETY: `reset` is made only as the receive part of the radio
-            // domain's reset of the MAC block after a stop (`WifiOn::reset_halted`), which
-            // takes the MAC's stop request, which takes the walker's edge,
-            // which takes the walker's one start of a publication: the reset
-            // followed this ring's edge and stop request. The ring holds the
-            // walker's registers, so no other ring was published meanwhile.
+            // SAFETY: the MAC of the walker's instance is at its reset, and it
+            // was reset after this ring's stop. There is one value of the MAC
+            // of a placement; this ring was published over it open, and an
+            // open MAC comes to its reset only by `HaltedMac::halt`, which
+            // takes the walker's edge, which takes the walker's one start of a
+            // publication, and by `WifiOn::reset_halted`. The ring holds the
+            // walker's registers, so no other ring was published meanwhile and
+            // the edge is this ring's. The next preparation takes the MAC by
+            // value, so a borrow of it at its reset is of no earlier run.
             // After such a reset no buffer or descriptor changed
             // (`HW_RST_WIFIMAC_AFTER_STOP_PORT_ORDER_20261119`,
             // `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
@@ -425,12 +392,12 @@ where
     /// which the ring decides nothing by.
     pub fn standing(&mut self) -> Standing {
         let base = self.table.base();
-        let (last, next) = self.walker.cursor();
+        let (last, next) = of(&mut self.walker).cursor();
         let tail = self.list.tail();
         let tail_done = RxDescriptor::of(tail.entry(&self.table.descriptors))
             .word0()
             .rx_done();
-        let again = self.walker.cursor();
+        let again = of(&mut self.walker).cursor();
         Standing {
             last: cursor_ring_index(last, base, N),
             next: match next {
@@ -558,7 +525,7 @@ where
     }
 
     fn doorbell(&mut self) -> Result<(), Unsettled> {
-        let walker = &mut *self.walker;
+        let walker = of(self.walker);
         walker.fence();
         walker.ring();
         walker.fence();
@@ -580,7 +547,7 @@ where
     type Last = LastBytes<B>;
 
     fn cursor(&mut self) -> Raw {
-        let (last, next) = self.walker.cursor();
+        let (last, next) = of(self.walker).cursor();
         let base = self.at.address().get();
         Raw {
             last: cursor_ring_index(last, base, N),
@@ -697,9 +664,9 @@ where
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
         let first = self.at.element(first);
-        self.walker.fence();
+        of(self.walker).fence();
         self.descriptor(tail).publish_next(Some(first));
-        self.walker.fence();
+        of(self.walker).fence();
     }
 
     fn ring(&mut self) -> Rung {
@@ -710,7 +677,7 @@ where
     }
 
     fn ring_until_left(&mut self) -> LeftRaw {
-        let walker = &mut *self.walker;
+        let walker = of(self.walker);
         walker.fence();
         walker.ring();
         walker.fence();
@@ -719,7 +686,7 @@ where
         });
         match left {
             Ok(()) => LeftRaw::Moved(self.cursor()),
-            Err(Unsettled) if self.walker.reload() == Reload::Pending => LeftRaw::Pending,
+            Err(Unsettled) if of(self.walker).reload() == Reload::Pending => LeftRaw::Pending,
             Err(Unsettled) => LeftRaw::Stayed,
         }
     }

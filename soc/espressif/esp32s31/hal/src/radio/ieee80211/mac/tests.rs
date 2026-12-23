@@ -7,7 +7,7 @@ use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, com
 use oer_portable_time_values::Duration;
 
 use super::{MAC_STOP_HOLD, WifiMacHal};
-use crate::radio::ieee80211::client::{HaltedMac, WifiOn};
+use crate::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
 use crate::radio::ieee80211::dma::receive::WalkerEdge;
 use crate::radio::ieee80211::registers::channel::model::{BusyFor, MacActivityModel};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
@@ -129,13 +129,12 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     let edge = WalkerEdge::of_modelled_ring(&mut walker);
                     let before = log.time().now();
-                    let halted = HaltedMac::halt(access, edge, log.time());
+                    let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log.time());
                     assert!(
                         log.time().now() - before >= MAC_STOP_HOLD.micros(),
                         "the request is held"
                     );
-                    let (_mac, _stopped) =
-                        WifiOn::for_journal(&mut radio).reset_halted(halted, width);
+                    let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, width);
                 })
                 .expect("each memory holds its block's window");
             },
@@ -152,7 +151,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     access
                         .registers
                         .request_mac_channel_stop_without_power_save();
-                    let _reset = radio.reset_wifi_mac_block(width);
+                    radio.reset_wifi_mac_block(width);
                 })
                 .expect("each memory holds its block's window");
             },

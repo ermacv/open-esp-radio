@@ -47,9 +47,10 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
+        client::OpenMac,
         dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
-        tx_queue::TxQueues,
+        tx_queue::NoTransmit,
     },
     system::owner::{MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters},
     system::root::Root,
@@ -2129,12 +2130,11 @@ struct Banks {
     power: MacPowerInterruptRegisters,
 }
 
-/// The port up: the keeper running over the published ring, the MAC's run and
-/// the queues' rights, which the receiver gives to no device.
+/// The port up: the keeper running over the published ring, and the MAC's run,
+/// which sends nothing.
 struct RingUp<'e> {
     running: crate::receive::Running<'e>,
-    run: crate::radio::MacRun<'e>,
-    queues: TxQueues,
+    run: crate::radio::MacRun<'e, NoTransmit>,
 }
 
 /// The port's start: the MAC of the session, its cold preparation and its first
@@ -2150,6 +2150,8 @@ async fn start<'e>(
         Ok(cold) => cold,
         Err(failure) => return Err((rest, failure)),
     };
+    // Masked before the MAC's cold preparation, until the keeper runs.
+    let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut banks.mac);
     let first = &mut kept.first_words;
     let started =
         apart!(
@@ -2163,8 +2165,9 @@ async fn start<'e>(
         Err(failure) => return Err((rest, failure)),
     };
     let RingRest { parts, place, at } = rest;
-    let (run, ring, enabled, queues) = begin::<_, BYTES, RING, RING_LONGEST>(
+    let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
         prepared,
+        OpenMac::without_transmit,
         oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut banks.power),
         place,
         parts,
@@ -2175,18 +2178,11 @@ async fn start<'e>(
             oer_soc_espressif_esp32s31_drivers_radio_ieee80211::HalRing::new(ring, kept.cycles),
         ),
         enabled,
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut banks.mac),
+        (bank, &mut kept.seen),
         oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         kept.own.hart(),
     );
-    Ok((
-        RingUp {
-            running,
-            run,
-            queues,
-        },
-        waited,
-    ))
+    Ok((RingUp { running, run }, waited))
 }
 
 /// The port down: the ring at rest, the MAC home.
@@ -2198,15 +2194,10 @@ struct RingDown {
 }
 
 /// The one stop of a run: the port's (the MAC bank masked, the keeper's end),
-/// the MAC's halt and its block's reset, the ring's release, the queues' rights
-/// taken back, what the keeper sent down given back up, the two banks' guards
+/// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up, the two banks' guards
 /// ended while the MAC's block is clocked, and the MAC home.
 async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
-    let RingUp {
-        running,
-        run,
-        queues,
-    } = up;
+    let RingUp { running, run } = up;
     let crate::receive::Stopped {
         bank,
         at,
@@ -2218,7 +2209,6 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let words = taken_back(&run.readings().taken_back_words());
     let crate::radio::Stopped {
         mac,
-        transmit,
         parts,
         place,
         power,
@@ -2232,8 +2222,6 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     )
     .await;
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
-    // No chain is on a transmit queue of the receiver.
-    transmit.retire(queues);
     drop((bank, power));
     kept.questions.home.call(mac.into()).await;
     RingDown {
@@ -2597,15 +2585,14 @@ async fn turned<'x>(
 /// channels, asked of the session. After a failure the MAC is quiet or did not
 /// go idle: the stop's.
 async fn moved(up: &mut RingUp<'_>, kept: &mut Kept<'_>) -> Result<service::Moved, Failure> {
-    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::{NothingOut, Run};
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::Run;
     let away = Ghz2_4Channel::mhz20(AWAY).map_err(|_| (MOVE, 0))?;
     let Run::Up(running) = up.run.now() else {
         return Err((MOVE, 1));
     };
     let asked = kept.cycles.sample();
-    // The receiver starts no chain: its queues' rights are idle.
     let quiet = running
-        .quiet(NothingOut::from(&up.queues), &kept.cycles)
+        .quiet_unsent(&kept.cycles)
         .map_err(|busy| (MOVE, 0x10 | u32::from(busy.activity.number())))?;
     let quiet_cycles = kept.cycles.sample().wrapping_sub(asked);
     let began = kept.timer.now();

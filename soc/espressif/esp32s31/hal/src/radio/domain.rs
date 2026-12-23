@@ -212,8 +212,8 @@ impl<P: RadioPlacement> RadioDomain<P> {
     pub(crate) fn reset_wifi_mac_block(
         &mut self,
         width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) -> crate::radio::ieee80211::init::MacBlockReset {
-        reset_wifi_mac_block(&mut self.state_mut().registers, width)
+    ) {
+        reset_wifi_mac_block(&mut self.state_mut().registers, width);
     }
 
     /// Whether `module` is held, for a test of the accounting.
@@ -333,11 +333,10 @@ impl<P: RadioPlacement> MacBlockResetPort for SharedRadioRegisters<P> {
 pub(crate) fn reset_wifi_mac_block(
     port: &mut impl MacBlockResetPort,
     width: crate::radio::phy::frequency::PhyChannelWidth,
-) -> crate::radio::ieee80211::init::MacBlockReset {
+) {
     port.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted);
     port.set_wifi_mac_reset(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released);
     port.write_back_wifi_mac_foreign_words(width);
-    crate::radio::ieee80211::init::MacBlockReset::after_pulse()
 }
 
 #[cfg(test)]

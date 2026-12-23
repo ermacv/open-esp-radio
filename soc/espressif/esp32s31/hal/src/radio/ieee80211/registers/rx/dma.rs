@@ -52,7 +52,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// SOURCE: first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
-    pub fn initialize_mac_rx_buffer_prefix(&mut self) {
+    pub(crate) fn initialize_mac_rx_buffer_prefix(&mut self) {
         self.dma.modify_word_0c68_opaque(|w| {
             w.set_bits_0_19_opaque(RX_C68_INIT_IMAGE);
         });
@@ -67,11 +67,11 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
         });
     }
 
-    pub fn mac_rx_last_descriptor_low(&self) -> u32 {
+    pub(crate) fn mac_rx_last_descriptor_low(&self) -> u32 {
         self.dma.read_rx_last_descriptor().address_low().get()
     }
 
-    pub fn mac_rx_next_descriptor(&self) -> MacRxNextDescriptorObservation {
+    pub(crate) fn mac_rx_next_descriptor(&self) -> MacRxNextDescriptorObservation {
         let observation = self.dma.read_rx_next_descriptor();
         MacRxNextDescriptorObservation {
             address_low: observation.address_low().get(),
@@ -81,13 +81,13 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
 
     /// Whether the append/reload doorbell is still pending: the hardware
     /// clears it when it accepts the request.
-    pub fn mac_rx_reload_pending(&self) -> bool {
+    pub(crate) fn mac_rx_reload_pending(&self) -> bool {
         self.dma.rx_control_append_descriptor_reload_pending()
     }
 
     /// Select the internal-SRAM address window the descriptors lie in: the
     /// DMA window the link places them in, the field's placement prefix.
-    pub fn configure_mac_rx_descriptor_window(&mut self) {
+    pub(crate) fn configure_mac_rx_descriptor_window(&mut self) {
         self.dma.modify_rx_descriptor_high_window(|w| {
             w.set_address_high_prefix();
         });
@@ -102,7 +102,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     }
 
     /// Start the walker.
-    pub fn publish_mac_rx_walker_enable(&mut self) {
+    pub(crate) fn publish_mac_rx_walker_enable(&mut self) {
         self.set_walker(
             oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled,
         );
@@ -111,7 +111,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Ask the live walker to follow newly published descriptor links: ring
     /// the append/reload doorbell. Its completion is
     /// [`Self::mac_rx_reload_pending`] reading false.
-    pub fn request_mac_rx_descriptor_reload(&mut self) {
+    pub(crate) fn request_mac_rx_descriptor_reload(&mut self) {
         self.dma.trigger_rx_control_append_descriptor_reload();
     }
 

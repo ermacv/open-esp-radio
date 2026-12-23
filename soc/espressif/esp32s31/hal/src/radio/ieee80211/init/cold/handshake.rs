@@ -1,6 +1,6 @@
-//! Ownership boundary for the cold MAC handshake prefix.
+//! The cold MAC handshake.
 
-use crate::radio::ieee80211::mac::WifiMacColdHal;
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 
@@ -30,44 +30,29 @@ pub struct MacColdStartOutcome {
     pub handshake_observations: u32,
 }
 
-pub trait MacColdHandshakeHardware {
-    /// Request the cold MAC start.
-    fn request_cold_handshake(&mut self);
-
-    /// Sample whether the cold MAC start is ready.
-    fn sample_cold_handshake_ready(&mut self) -> bool;
-}
-
-impl MacColdHandshakeHardware for WifiMacColdHal<'_> {
-    fn request_cold_handshake(&mut self) {
-        self.request_handshake();
-    }
-
-    fn sample_cold_handshake_ready(&mut self) -> bool {
-        self.sample_handshake_ready()
-    }
-}
-
 /// Request the cold start, sample the ready edge once, then again after each
 /// [`MAC_COLD_HANDSHAKE_RESAMPLE`] wait on `timer` until `deadline` has
 /// passed.
+///
+/// SOURCE: complete pinned `libpp[hal_mac.o]::hal_init`, offsets
+/// `0x00..0x3a`; the vendor waits forever for the ready edge.
 ///
 /// One sample always occurs; a not-ready sample at or past the deadline
 /// times the handshake out. The vendor's interrupt cleanup after the ready
 /// edge (mask and clear every MAC event) is the radio interrupt handler's:
 /// it keeps the MAC's banks masked between epochs and clears them when it
 /// activates one.
-pub async fn run_cold_handshake<H: MacColdHandshakeHardware, T: Timer>(
-    hardware: &mut H,
+pub(crate) async fn run_cold_handshake<M: MacPlacement, T: Timer>(
+    mac: &mut WifiRadioRegisters<M>,
     timer: &T,
     deadline: Duration,
 ) -> Result<MacColdStartOutcome, MacColdStartError> {
-    hardware.request_cold_handshake();
+    mac.request_mac_cold_start();
     let end = timer
         .deadline_after(deadline)
         .map_err(|_| MacColdStartError::TimerOverflow)?;
     let mut samples = 0_u32;
-    while !hardware.sample_cold_handshake_ready() {
+    while !mac.sample_mac_cold_start_ready() {
         samples = samples.saturating_add(1);
         if timer.now() >= end {
             return Err(MacColdStartError::HandshakeTimedOut { samples, deadline });
