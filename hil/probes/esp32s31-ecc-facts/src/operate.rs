@@ -5,16 +5,23 @@ use oer_hil_services_ecc_facts::{self as service, Number, Operate, Operated, Ope
 use oer_portable_crypto_contracts_engine::curve::{
     self, FieldElement, Kind, LEN, MAP_LEN, Point, Request, Scalar, Step,
 };
-use oer_portable_time_contracts_clock::Timer as _;
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
+use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_platform_executor::Executor;
 
-type Engine<'h, 's> = EccEngine<'h, 's, Executor<Esp32s31, 0>>;
+type Engine<'h, 's, 't> = EccEngine<'h, 's, Executor<Esp32s31, 0>, Timer<'t>>;
+
+/// What an operation is timed and limited by.
+#[derive(Clone, Copy)]
+pub(crate) struct Pace<'t> {
+    pub(crate) cycles: CycleCounter,
+    pub(crate) timer: Timer<'t>,
+}
 
 /// Who asks: one operation at a time.
 struct Asker;
@@ -80,18 +87,20 @@ fn given(point: &Point) -> service::Point {
 
 /// `step`'s answer and its cycles, or why there is none.
 async fn ask<'s, S: Step<Lent<'s> = ()>>(
-    engine: &mut Engine<'_, '_>,
-    cycles: CycleCounter,
+    engine: &mut Engine<'_, '_, '_>,
+    pace: Pace<'_>,
     step: &'s S,
     let_go: Option<u16>,
 ) -> Result<(u32, <S::Kind as Kind>::Answer), Operated> {
-    let start = cycles.sample();
+    let start = pace.cycles.sample();
     let limit = async {
         match let_go {
             Some(micros) => {
-                let _passed = EmbassyClock
-                    .wait_for(Duration::from_micros(u64::from(micros)))
-                    .await;
+                let end = pace
+                    .timer
+                    .now()
+                    .saturating_add(Duration::from_micros(u64::from(micros)));
+                pace.timer.wait_until(end).await;
             }
             None => core::future::pending().await,
         }
@@ -104,7 +113,7 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
     else {
         return Err(Operated::LetGo);
     };
-    let taken = cycles.sample().wrapping_sub(start);
+    let taken = pace.cycles.sample().wrapping_sub(start);
     match completion.answer(step) {
         Ok(answer) => Ok((taken, answer)),
         Err(_) => Err(Operated::Stopped(engine.last_stop().map(
@@ -126,11 +135,11 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
 
 /// The point of `given`'s coordinates, by the engine.
 async fn point(
-    engine: &mut Engine<'_, '_>,
-    cycles: CycleCounter,
+    engine: &mut Engine<'_, '_, '_>,
+    pace: Pace<'_>,
     given: &service::Point,
 ) -> Result<Point, Operated> {
-    let (_, point) = ask(engine, cycles, &is_point(given)?, None).await?;
+    let (_, point) = ask(engine, pace, &is_point(given)?, None).await?;
     point.ok_or(Operated::Refused)
 }
 
@@ -144,11 +153,11 @@ fn is_point(given: &service::Point) -> Result<IsPoint, Operated> {
 
 /// `request` on `engine`, which is on.
 pub(crate) async fn run(
-    engine: &mut Engine<'_, '_>,
-    cycles: CycleCounter,
+    engine: &mut Engine<'_, '_, '_>,
+    pace: Pace<'_>,
     request: &Operate,
 ) -> Operated {
-    match answered(engine, cycles, request).await {
+    match answered(engine, pace, request).await {
         Ok((cycles, point)) => Operated::Ended {
             cycles,
             point: point.as_ref().map(given),
@@ -158,26 +167,26 @@ pub(crate) async fn run(
 }
 
 async fn answered(
-    engine: &mut Engine<'_, '_>,
-    cycles: CycleCounter,
+    engine: &mut Engine<'_, '_, '_>,
+    pace: Pace<'_>,
     request: &Operate,
 ) -> Result<(u32, Option<Point>), Operated> {
     let let_go = request.let_go;
     Ok(match &request.operation {
         Operation::Multiply { k, point: by } => {
-            let point = point(engine, cycles, by).await?;
+            let point = point(engine, pace, by).await?;
             let scalar = Scalar::new(&octets(k)).ok_or(Operated::Refused)?;
-            let (cycles, product) = ask(engine, cycles, &Times(scalar, point), let_go).await?;
+            let (cycles, product) = ask(engine, pace, &Times(scalar, point), let_go).await?;
             (cycles, Some(product))
         }
-        Operation::Check(point) => ask(engine, cycles, &is_point(point)?, let_go).await?,
+        Operation::Check(point) => ask(engine, pace, &is_point(point)?, let_go).await?,
         Operation::Add { first, second } => {
-            let first = point(engine, cycles, first).await?;
-            let step = Plus(first, point(engine, cycles, second).await?);
-            ask(engine, cycles, &step, let_go).await?
+            let first = point(engine, pace, first).await?;
+            let step = Plus(first, point(engine, pace, second).await?);
+            ask(engine, pace, &step, let_go).await?
         }
         Operation::Map(value) => {
-            let (cycles, point) = ask(engine, cycles, &Mapped(octets(value)), let_go).await?;
+            let (cycles, point) = ask(engine, pace, &Mapped(octets(value)), let_go).await?;
             (cycles, Some(point))
         }
         Operation::Decompress { x, parity } => {
@@ -189,7 +198,7 @@ async fn answered(
                 Parity::Odd => 1,
             };
             let step = Of(octets(x), curve::Parity::of(&octets(&of_parity)));
-            let (cycles, candidate) = ask(engine, cycles, &step, let_go).await?;
+            let (cycles, candidate) = ask(engine, pace, &step, let_go).await?;
             (cycles, candidate.point())
         }
     })

@@ -27,7 +27,7 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
         // What commands: the service's commanding trait on the engine.
         let mut commander = Engine::new(engine);
         let mount = Mount { writer, observer: &mut (), commander: &mut commander };
-        serve::<_, Request, _, _, _>(console, oer::boot_id(), records, IMAGE, mount, Error::Console)
+        serve::<_, Request, _, _, _>(console, oer::boot_id(), &records, IMAGE, mount, Error::Console)
             .await
     }))
 }

@@ -261,6 +261,21 @@ impl<P: Placement> FlashController<P> {
         });
     }
 
+    /// Take entry `index`'s mapping down: its valid flag is cleared, and
+    /// [`Self::read_entry`] answers `None`. A line the cache took through it stays
+    /// until it is dropped.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:374-394`
+    /// (`mmu_ll_set_entry_invalid`: index, then a content without the flag, stored
+    /// whole; this keeps the content's other bits).
+    pub fn clear_entry(&mut self, index: EntryIndex) {
+        self.select(index);
+        self.words.modify_mmu_item_content(|w| {
+            w.clear_valid();
+        });
+    }
+
     fn select(&mut self, index: EntryIndex) {
         self.words.modify_spi_mem_mmu_item_index(|w| {
             w.set_spi_mmu_item_index(index.to_u32());

@@ -38,10 +38,11 @@
 use std::{collections::BTreeMap, fmt::Write as _};
 
 use oer_build_registers_shape::{
-    Error, layouts,
+    Error,
+    layouts::{self, Reach},
     mmio::{
-        Space, VendorNarrowing,
-        render::{Region, TypePlan, clean, render_chip_definitions, render_type},
+        DMA_REGION, Space, VendorNarrowing,
+        render::{Addressed, Region, TypePlan, clean, render_chip_definitions, render_type},
     },
     names::{self, push_doc},
 };
@@ -127,7 +128,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
         }
         let plan = TypePlan::new(
             block,
-            &regions,
+            Addressed::Chip(&regions),
             &ranges,
             &narrowings_of(model, policy, name)?,
         )?;
@@ -211,11 +212,56 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
             )
         })
         .collect();
-    let layouts = layouts::render(model.layouts(), &regions)
+    let mut layouts = layouts::render(model.layouts(), Reach::Chip(&regions))
         .map_err(|error| Error::new("layouts", error.to_string()))?;
+    publish_units(&mut layouts, model)?;
     unique::check(&output)?;
     unique::check(&layouts)?;
     Ok((output, layouts))
+}
+
+/// The layouts of the chip's units among its own: a type that names its
+/// instance's memory with this chip's DMA region, the others as they are.
+fn publish_units(layouts: &mut String, model: &ChipModel) -> Result<(), Error> {
+    for placed in model.units().values() {
+        if placed.unit.addresses_memory()
+            && !model
+                .ram_regions()
+                .iter()
+                .any(|region| region.name == DMA_REGION)
+        {
+            return Err(Error::new(
+                placed.unit.name(),
+                format!("it holds addresses, and the chip has no region {DMA_REGION}"),
+            ));
+        }
+        if placed.unit.layouts().is_empty() {
+            continue;
+        }
+        let Some(open) = layouts.strip_suffix("}\n").map(str::len) else {
+            return Err(Error::new(
+                placed.unit.name(),
+                "it has layouts, and the chip has no module of them",
+            ));
+        };
+        layouts.truncate(open);
+        let module = placed.module();
+        // A name here goes before the same name of the glob.
+        let _ = writeln!(
+            layouts,
+            "/// The layouts of `{}`.\npub use {module}::layouts::*;\n",
+            placed.unit.name()
+        );
+        for ty in layouts::of_an_instance(placed.unit.layouts()) {
+            let _ = writeln!(
+                layouts,
+                "/// [`{module}::layouts::{ty}`] in this chip's memory.\n\
+                 pub type {ty} = {module}::layouts::{ty}<DmaWindow>;\n"
+            );
+        }
+        layouts.push_str("}\n");
+    }
+    Ok(())
 }
 
 /// The 32-bit words that hold a bit per source of `count`.
@@ -333,6 +379,18 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             names::camel(&instance.name),
             names::ident(&names::snake(&instance.name)),
         );
+        if model
+            .units()
+            .get(&instance.block_type)
+            .is_some_and(|placed| placed.unit.addresses_memory())
+        {
+            let _ = writeln!(
+                output,
+                "impl oer_portable_machine_mmio::Addresses for {} {{\n\
+                 type Memory = super::layouts::DmaWindow;\n}}\n",
+                names::camel(&instance.name)
+            );
+        }
         if let Some(placed) = model.units().get(&instance.block_type)
             && !placed.unit.outputs().is_empty()
         {

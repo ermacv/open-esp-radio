@@ -10,7 +10,8 @@
 //! convert through `embassy_time::Instant::as_micros`, so any tick rate is
 //! accepted.
 //!
-//! The image's time is the driver's time plus [`CLOCK_EPOCH_OFFSET`]: the
+//! The image's time is the driver's time plus
+//! [`CLOCK_EPOCH_OFFSET`](oer_portable_time_contracts_clock::CLOCK_EPOCH_OFFSET): the
 //! driver's zero reads as 2^31 µs, so code at the boundary with 32-bit
 //! hardware counters meets the wrap at once.
 
@@ -19,8 +20,8 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use oer_portable_time_contracts_clock::{CLOCK_EPOCH_OFFSET, Clock, Timer};
-use oer_portable_time_values::Instant;
+use oer_portable_time_contracts_clock::{Clock, Timer, counted_at, image_instant};
+use oer_portable_time_values::{Duration, Instant};
 
 /// An owned, movable timer wait for manually polled driver operations.
 pub struct WaitUntil {
@@ -30,7 +31,7 @@ pub struct WaitUntil {
 
 impl WaitUntil {
     pub fn new(deadline: Instant) -> Self {
-        let Some(deadline) = driver_micros(deadline) else {
+        let Some(deadline) = counted_at(deadline).map(Duration::as_micros) else {
             return Self {
                 timer: None,
                 elapsed: true,
@@ -68,24 +69,9 @@ impl Future for WaitUntil {
 }
 
 /// The image's monotonic time in microseconds: the driver's time plus
-/// [`CLOCK_EPOCH_OFFSET`].
+/// the epoch's offset.
 pub fn now_micros() -> u64 {
-    image_micros(embassy_time::Instant::now().as_micros())
-}
-
-/// The image's microseconds for the driver's. The sum reaches the end of
-/// `u64` only after some 584 000 years of uptime; it saturates there so
-/// that time never decreases.
-const fn image_micros(driver_micros: u64) -> u64 {
-    driver_micros.saturating_add(CLOCK_EPOCH_OFFSET.as_micros())
-}
-
-/// The driver's microseconds for an image instant, `None` before the
-/// driver's epoch: such an instant has already passed.
-const fn driver_micros(image: Instant) -> Option<u64> {
-    image
-        .as_micros()
-        .checked_sub(CLOCK_EPOCH_OFFSET.as_micros())
+    EmbassyClock.now().as_micros()
 }
 
 /// The `embassy-time` driver as the image's [`Clock`] and [`Timer`].
@@ -94,7 +80,9 @@ pub struct EmbassyClock;
 
 impl Clock for EmbassyClock {
     fn now(&self) -> Instant {
-        Instant::from_micros(now_micros())
+        image_instant(Duration::from_micros(
+            embassy_time::Instant::now().as_micros(),
+        ))
     }
 }
 

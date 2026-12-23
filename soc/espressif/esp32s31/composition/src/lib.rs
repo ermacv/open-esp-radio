@@ -20,14 +20,16 @@
 //!
 //! - [`diagnostic_text`]: a variant path as a record's text, which those
 //!   records and the image's boot-failure reasons share;
-//! - [`exception`]: the exception hook every image passes to `entry!`,
-//!   which retains what the interrupt controller showed after the trap
+//! - [`exception`]: the exception hook of a program that observes the interrupt
+//!   controller at its end (`start::Controller`), which retains what the interrupt controller showed after the trap
 //!   beside the runtime's trap-time frame, and the next boot's report.
 //!
 //! [`level_alarm`] is TIMG0 T0 as a level task's alarm.
 //!
 //! [`sampler`] is the program-counter sampler on TIMG1 T0 an image may
 //! select, reporting through its observer.
+//!
+//! `start` is a program's start: what its `main` is given, and the steps it writes.
 //!
 //! [`secondary`] launches hart 1 during boot, under its own deadline over the
 //! system timer, before the image starts its executor, and hands it its
@@ -56,7 +58,11 @@ oer_soc_espressif_family_platform_executor::bind!(
 impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Platform = oer_soc_espressif_esp32s31_hal::system::platform::Port;
     type Driver = oer_soc_espressif_esp32s31_hal::system::root::RuntimePort;
-    type Hardware = oer_soc_espressif_esp32s31_hal::system::root::Hardware;
+    /// The devices, and the right to the tokens of the program's table.
+    type Hardware = (
+        oer_soc_espressif_esp32s31_hal::system::root::Hardware,
+        oer_portable_memory_placement::Right<oer_soc_espressif_family_interrupt_table::TableRight>,
+    );
     type Interrupts = oer_soc_espressif_esp32s31_hal::system::platform::Hart0Grant;
     type Controller = oer_soc_espressif_esp32s31_hal::system::platform::InterruptController;
 
@@ -93,7 +99,7 @@ impl oer_soc_espressif_family_platform_runtime::adoption::Binding for Esp32s31 {
     fn split(
         parts: oer_soc_espressif_esp32s31_hal::system::root::PlatformParts,
     ) -> (Self::Hardware, Self::Interrupts) {
-        (parts.hardware, parts.interrupts.grant)
+        ((parts.hardware, parts.table), parts.interrupts.grant)
     }
 
     fn controller(
@@ -113,3 +119,5 @@ pub mod platform;
 
 #[cfg(target_arch = "riscv32")]
 pub mod console;
+#[cfg(target_arch = "riscv32")]
+pub mod start;

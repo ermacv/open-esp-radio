@@ -96,15 +96,15 @@ pub struct FlashParts {
 pub struct PlatformParts {
     pub hardware: Hardware,
     pub interrupts: InterruptBlocks,
+    /// The right to the tokens of the program's interrupt table
+    /// ([`Table::tokens`](oer_soc_espressif_family_interrupt_table::Table::tokens)).
+    pub table: Right<TableRight>,
 }
 
 /// Hardware consumed by tasks or a verifier session after driver adoption.
 pub struct Hardware {
     /// The program's rights to its places.
     pub rights: super::ProgramRights,
-    /// The right to the tokens of the program's interrupt table
-    /// ([`Table::tokens`](oer_soc_espressif_family_interrupt_table::Table::tokens)).
-    pub table: Right<TableRight>,
     /// The owner of the cores: a secondary hart's state, park and start. It stays
     /// on the boot hart.
     pub cores: Cores,
@@ -213,10 +213,10 @@ impl Port for RuntimePort {
             cache,
         } = resources;
         PlatformParts {
+            table,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
                 rights,
-                table,
                 cores,
                 aes,
                 crypto_clocks,

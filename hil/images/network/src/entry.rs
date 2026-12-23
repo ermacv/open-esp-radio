@@ -53,7 +53,7 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
         oer_hil_agent::serve::<_, Request, _, _, _>(
             console,
             oer::boot_id(),
-            records,
+            &records,
             services::IMAGE,
             Mount {
                 writer,

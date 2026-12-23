@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 use oer_soc_espressif_family_interrupt_table::signal::{FromPeerHart, IrqSignal, PeerNotify};
-use oer_soc_espressif_family_platform_executor::{AlarmGrant, Executor, Root, TimeDriverReady};
+use oer_soc_espressif_family_platform_executor::{AlarmGrant, Executor, Root, Time};
 use oer_soc_espressif_family_platform_runtime::{Mailbox, Running, SecondaryHandoff};
 
 use super::{
@@ -120,7 +120,7 @@ pub(crate) struct Launch {
 /// records and resets.
 pub(crate) fn launch(
     mailbox: &'static Mailbox<Hart1Grant, Hart1Parts>,
-    timers: (TimeDriverReady<Esp32s31>, SystimerAlarm2),
+    timers: (Time<Esp32s31>, SystimerAlarm2),
     launch: Launch,
 ) -> Running<Port, 1> {
     let (mut ready, comparator) = timers;
@@ -201,5 +201,5 @@ pub fn hart1_main<H: GroupStarted>(
     let mut second = core::pin::pin!(run_app(second.as_mut()));
     observed_root!(second, Group);
     let roots = (Root::new(net.as_mut()), Root::new(second.as_mut()));
-    match executor.run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {}) {}
+    executor.run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {})
 }

@@ -204,9 +204,10 @@ fn with_unit(edits: &[(&str, &str)]) -> Result<String, String> {
     rendered_with(&texts(edits))
 }
 
-/// The unit's two files, its instances and its parts, `edits` applied.
-fn texts(edits: &[(&str, &str)]) -> [String; 4] {
-    let mut texts = [TYPE, UNIT, INSTANCES, PARTITIONS].map(str::to_owned);
+/// The unit's two files, its instances, its parts and its layout, `edits`
+/// applied.
+fn texts(edits: &[(&str, &str)]) -> [String; 5] {
+    let mut texts = [TYPE, UNIT, INSTANCES, PARTITIONS, LAYOUT].map(str::to_owned);
     for (from, to) in edits {
         let text = texts
             .iter_mut()
@@ -217,7 +218,9 @@ fn texts(edits: &[(&str, &str)]) -> [String; 4] {
     texts
 }
 
-fn rendered_with([block, unit, instances, partitions]: &[String; 4]) -> Result<String, String> {
+fn rendered_with(
+    [block, unit, instances, partitions, layout]: &[String; 5],
+) -> Result<String, String> {
     let facts = |file: &str| format!("{DIRECTORY}/facts/{file}");
     let type_path = facts("type.toml");
     let unit_path = facts("unit.toml");
@@ -247,7 +250,7 @@ fn rendered_with([block, unit, instances, partitions]: &[String; 4]) -> Result<S
         (&type_path, "", block),
         (&unit_path, "", unit),
         (&sources_path, "", SOURCES),
-        (&layout_path, "", LAYOUT),
+        (&layout_path, "", layout),
     ])
 }
 
@@ -267,7 +270,7 @@ fn a_unit_s_layout_is_the_unit_s_alone() {
     let rust = with_unit(&[(go, &carrying("PULSE_RECORD.CONTROL"))])
         .expect("the unit's field carries the unit's layout");
     assert!(
-        !rust.contains("PulseRecord"),
+        !rust.contains("pub struct PulseRecord"),
         "the layout is the unit's crate's"
     );
     let error = refusal(&[(go, &carrying("RX_DESCRIPTOR.CONTROL"))]);
@@ -275,6 +278,33 @@ fn a_unit_s_layout_is_the_unit_s_alone() {
         error.contains("RX_DESCRIPTOR.CONTROL names no layout range"),
         "{error}"
     );
+}
+
+/// What a unit places for an address is a type over its instance's memory: the
+/// chip names its own window for the instance and for each such type.
+#[test]
+fn a_unit_s_node_lies_in_the_chip_s_window() {
+    let rust = with_unit(&[
+        (
+            "align = 4\n\n[layout.review]",
+            "align = 4\nplacement = [\"dma-window\"]\n\n[layout.review]",
+        ),
+        (
+            "name = \"GO\"\nbits = \"0\"\nclass = \"plain\"",
+            "name = \"NODE\"\nbits = \"31:0\"\nclass = \"plain\"\npointer = { points-to = \"PULSE_RECORD\", placement = \"dma-window\", encoding = { width = 32, shift = 0 }, sources = [\"PULSE_MANUAL\"] }",
+        ),
+    ])
+    .expect("the chip with a unit that holds addresses renders");
+    let module = "oer_ip_vendor_pulse_block::registers::layouts";
+    for line in [
+        "impl oer_portable_machine_mmio::Addresses for Pulse1 {".to_owned(),
+        format!("pub use {module}::*;"),
+        format!("pub type PulseRecord = {module}::PulseRecord<DmaWindow>;"),
+    ] {
+        assert!(rust.contains(&line), "no {line:?}");
+    }
+    // A word without an address is the glob's.
+    assert!(!rust.contains("pub type PulseRecordControl"));
 }
 
 #[test]

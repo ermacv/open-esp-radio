@@ -9,7 +9,7 @@ use core::{
 use oer_portable_time_contracts_clock::{CLOCK_EPOCH_OFFSET, Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 
-use super::{EmbassyClock, driver_micros, image_micros, now_micros};
+use super::{EmbassyClock, now_micros};
 
 fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
@@ -65,10 +65,6 @@ fn the_clock_starts_at_the_epoch_offset_past_the_driver() {
     let now = EmbassyClock.now().as_micros();
     assert!(now >= offset);
     assert!(now >= driver + offset);
-    assert_eq!(image_micros(0), offset);
-    assert_eq!(image_micros(u64::MAX), u64::MAX);
-    assert_eq!(driver_micros(Instant::from_micros(offset + 7)), Some(7));
-    assert_eq!(driver_micros(Instant::from_micros(offset - 1)), None);
 }
 
 #[test]

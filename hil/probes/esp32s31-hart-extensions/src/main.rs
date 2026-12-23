@@ -1,5 +1,4 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
-#![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
 //! Which of the ISA extensions the chip facts name the S31's hart 1
 //! executes: one instruction of each of Zba, Zbb, Zbs and Zcb, every Zcmp

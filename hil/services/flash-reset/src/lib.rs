@@ -305,11 +305,8 @@ pub enum ShutRead {
     OutOfWindow,
     /// Every entry maps a page: nothing was written.
     NoFreeEntry,
-    /// A command, a wait or an entry's write failed; the entry may be
-    /// left mapped.
+    /// A command, a wait or an entry's write failed.
     Failed(ShutFailure),
-    /// The record is held: no request leaves it so.
-    RecordHeld,
     /// The driver holds the controllers.
     Driven,
 }

@@ -15,6 +15,9 @@ where
     I: Entry<Part = T::Interrupt> + 'static,
     T: SamplerTimer;
 
+/// What [`served`] gives: the image's sampler as its service.
+pub type Serving<I, T, const N: usize> = Served<Sampler<I, T, N>>;
+
 /// The service over a sampler the image opened (`sampler::Storage::init`): an
 /// observing value of the image's console.
 pub fn served<I, T, const N: usize>((sampler, idle): Opened<I, T, N>) -> Served<Sampler<I, T, N>>

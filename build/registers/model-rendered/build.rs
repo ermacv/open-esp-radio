@@ -34,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A unit whose registers hold a word and a byte range of its own layouts.
+/// A unit whose registers hold a word and a byte range of its own layouts, and
+/// the address of a node of its own in the instance's memory: whole, and as its
+/// low bits beside the high ones.
 fn unit_with_layouts() -> Result<String, Box<dyn std::error::Error>> {
     let fs = Memory::new();
     let directory = Path::new("/ip/vendor/pulse");
@@ -45,6 +47,8 @@ fn unit_with_layouts() -> Result<String, Box<dyn std::error::Error>> {
         ("sources.toml", sources),
         ("layouts/pair.toml", PAIR),
         ("layouts/record.toml", RECORD),
+        ("layouts/node.toml", NODE),
+        ("layouts/ring.toml", RING),
     ] {
         fs.put(&directory.join("facts").join(file), text.as_bytes())?;
     }
@@ -706,6 +710,40 @@ name = "LOW"
 bits = "15:8"
 class = "plain"
 carries = ["PAIR.LOW"]
+
+[[registers]]
+name = "HEAD"
+offset = 0x8
+
+[[registers.fields]]
+name = "NODE"
+bits = "31:0"
+class = "plain"
+pointer = { points-to = "NODE", placement = "dma-window", encoding = { width = 32, shift = 0 }, sources = ["SRC_HEADER"] }
+
+[[registers]]
+name = "NEXT"
+offset = 0xc
+
+[[registers.fields]]
+name = "NODE_LOW"
+bits = "19:0"
+class = "plain"
+pointer = { points-to = "NODE", placement = "dma-window", encoding = { width = 20, shift = 0, low-bits = true, high-field = "WINDOW.NODE_HIGH" }, sources = ["SRC_HEADER"] }
+
+[[registers.fields]]
+name = "GO"
+bits = "31"
+class = "plain"
+
+[[registers]]
+name = "WINDOW"
+offset = 0x10
+
+[[registers.fields]]
+name = "NODE_HIGH"
+bits = "31:20"
+class = "plain"
 "#;
 
 const UNIT_DIVISION: &str = r#"[inputs]
@@ -714,7 +752,7 @@ sources = ["SRC_HEADER"]
 [[divisions]]
 name = "Driver"
 description = "The record's words."
-registers = ["RECORD", "TAG"]
+registers = ["RECORD", "TAG", "HEAD", "NEXT", "WINDOW"]
 sources = ["SRC_HEADER"]
 "#;
 
@@ -743,4 +781,77 @@ name = "COUNT"
 bits = "19:12"
 writer = "cpu"
 description = "The count."
+"#;
+
+const NODE: &str = r#"schema = 1
+
+[layout]
+name = "NODE"
+description = "A buffer and the node after it."
+size = 12
+align = 4
+placement = ["dma-window"]
+
+[layout.review]
+sources = ["SRC_HEADER"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[layout.words]]
+name = "STATE"
+offset = 0
+access = "shared"
+
+[[layout.words.fields]]
+name = "OWNED"
+bits = "31"
+writer = "cpu"
+description = "The hardware has it."
+
+[[layout.words]]
+name = "BUFFER"
+offset = 4
+access = "shared"
+
+[[layout.words.fields]]
+name = "ADDRESS"
+bits = "31:0"
+writer = "cpu"
+placement = ["dma-window"]
+description = "The buffer."
+
+[[layout.words]]
+name = "NEXT"
+offset = 8
+access = "shared"
+
+[[layout.words.fields]]
+name = "ADDRESS"
+bits = "31:0"
+writer = "cpu"
+points-to = "NODE"
+description = "The next node."
+"#;
+
+const RING: &str = r#"schema = 1
+
+[layout]
+name = "RING"
+description = "Two nodes."
+size = 24
+align = 4
+placement = ["dma-window"]
+
+[layout.review]
+sources = ["SRC_HEADER"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[layout.array]
+element = "NODE"
+count = 2
 "#;
