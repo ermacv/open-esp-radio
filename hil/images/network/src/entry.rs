@@ -50,7 +50,8 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
     Ok(boot.run(move || async move {
         let mut carrier = Carrier::new(services::Host(wire));
         let mut asks = services::Asks(counted);
-        oer_hil_agent::serve::<Request, _, _>(
+        // Pinned where it is made: a future awaited by value is moved.
+        pin!(oer_hil_agent::serve::<Request, _, _>(
             &mut console,
             oer::boot_id(),
             &records,
@@ -60,7 +61,7 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 observer: &mut carrier,
                 commander: &mut asks,
             },
-        )
+        ))
         .await
     }))
 }

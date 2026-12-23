@@ -282,22 +282,25 @@ fn main(
     // switches them off: `pads` lives to the end of `main`.
     // The owner's cold snapshot, read before the radio is split between its
     // two tasks.
-    let observing = Observing {
-        cold: {
-            let observed = runtime_radio.observe_power();
-            let platform = runtime_radio.observe_platform_clocks(&observed.1);
-            let agc_disable = pair::agc_disable(&runtime_radio, &observed.1);
-            pair::cold(
-                reset_cause.code().get(),
-                observed,
-                runtime_radio.observe_sensor_power_word(),
-                agc_disable,
-                platform,
-                pads.received(),
-                pair::debugger_attached(),
-            )
-        },
+    let Some(HostPlace { writer, cold }) = HOST_PLACE.try_take() else {
+        fail(name!("console-place"; 32));
     };
+    {
+        let observed = runtime_radio.observe_power();
+        let platform = runtime_radio.observe_platform_clocks(&observed.1);
+        let agc_disable = pair::agc_disable(&runtime_radio, &observed.1);
+        pair::cold(
+            cold,
+            reset_cause.code().get(),
+            observed,
+            runtime_radio.observe_sensor_power_word(),
+            agc_disable,
+            platform,
+            pads.received(),
+            pair::debugger_attached(),
+        );
+    }
+    let observing = Observing { cold };
     let identity = Identity { seed, station, ap };
     let Some((session, parts)) = split(runtime_radio, mac_irq, power_irq, identity, runtime_cycles)
     else {
@@ -334,9 +337,6 @@ fn main(
         },
         &on_hart,
     );
-    let Some(writer) = WRITER.try_take() else {
-        fail(name!("writer"; 32));
-    };
     // The probe reads no previous boot's panic or exception record: its
     // diagnostic hook keeps its own (`diagnostic::report_previous`).
     let host = Host {
@@ -402,9 +402,18 @@ oer_protocols_hil_agent::image_keys! {
 /// What the sender announces in its Hello.
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
-/// The console's state: only the console's task touches it.
-static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
-    static_cell::ConstStaticCell::new(oer_hil_agent::Writer::new());
+/// What the console's task keeps where it lies: the console's writer, and the
+/// cold snapshot, which `main` fills before the task starts.
+struct HostPlace {
+    writer: oer_hil_agent::Writer,
+    cold: pair::Readings,
+}
+
+static HOST_PLACE: static_cell::ConstStaticCell<HostPlace> =
+    static_cell::ConstStaticCell::new(HostPlace {
+        writer: oer_hil_agent::Writer::new(),
+        cold: pair::Readings::new(),
+    });
 
 /// What the radio level's task gives for a command: one variant an
 /// endpoint's answer, a refusal included. Its copy into the hand-over's
@@ -603,12 +612,12 @@ impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
 /// What the radio's owner gives at once: its cold snapshot, read at the
 /// composition before the radio's parts went to the radio level's task.
 pub(crate) struct Observing {
-    cold: pair::Readings,
+    cold: &'static pair::Readings,
 }
 
 impl service::SenderObserver for Observing {
     fn snapshot_cold(&mut self, request: service::SnapshotCold) -> service::SnapshotPage {
-        pair::page(&self.cold, request.page)
+        pair::page(self.cold, request.page)
     }
 }
 
