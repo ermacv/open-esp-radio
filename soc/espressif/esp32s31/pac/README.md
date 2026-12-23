@@ -52,17 +52,15 @@ There are no handwritten register modules. The HAL's `root::Root::take`
 wraps this one claim; `into_bootstrap` and `into_runtime` compose the
 phase-specific owners. The PAC holds no boot or radio sequencing.
 
-The USB endpoint owns its raw interrupt observation alongside its enables and
-masked status. The system timer owner holds RAW/ST observation alongside the
-comparator configuration. The timer groups are a unit
-(`ip/espressif/timg`): its crate has their registers and divisions, and the
-PAC their two instances, the sources of their interrupts and the claim of the
-divisions that have an owner. Timer group zero's movable program part is
-`Timer0`: T0's counter/configuration, alarm, load and the entire ENA word.
-Its separate permanent interrupt part, `Timer0Interrupt`, owns the entire
-RAW/ST words and only T0's WT CLR field. There are no other
-TIMG0 interrupt consumers: the watchdog uses reset actions. Plain and status
-words have one owner; the schema does not split their fields.
+A bank of interrupts divides by kind of access. The enable lies with its owner:
+the USB endpoint's, the comparators', a timer group's `InterruptEnable`, the
+MAC's. The raw, status and clear words are one shared part, whose owner is
+`Copy`: the owner's and each handler's value reaches the same words. Which
+clear a handler strobes is its HAL type's to say (`SystimerAlarm0` strobes
+comparator 0's alone). The timer groups are a unit (`ip/espressif/timg`): its
+crate has their registers and divisions, and the PAC their two instances, the
+sources of their interrupts and the claim of the divisions that have an owner.
+Of the modem power block's bank one part still holds all four words.
 
 The watchdog partition owns each group's clock/reset word. Runtime startup
 selects XTAL and enables T0 through the watchdog owner's narrow operation,

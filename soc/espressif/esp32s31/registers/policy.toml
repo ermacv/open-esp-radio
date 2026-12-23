@@ -52,16 +52,16 @@ description = "The USB Serial/JTAG console: its data FIFO, interrupts and pads, 
 [[partitions.parts]]
 name = "UsbSerialJtagTask"
 instance = "USB_DEVICE"
-registers = ["EP1", "EP1_CONF", "INT_RAW", "INT_ST", "INT_ENA"]
+registers = ["EP1", "EP1_CONF", "INT_ENA"]
 
 [[partitions.parts]]
 name = "UsbSerialJtagIrq"
 instance = "USB_DEVICE"
 interrupt = "USB_SERIAL_JTAG"
-registers = ["INT_CLR"]
-observes = ["INT_ST"]
-isr-side = true
-description = "The interrupt handler reads INT_ST and acknowledges exactly what it read in INT_CLR; the task owns the FIFO, its configuration and the interrupt enables, which the handler never touches."
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
+shared = true
+copy = true
+description = "The raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it read of INT_ST in INT_CLR. The enables lie with the FIFO, whose task alone writes them."
 sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
 [[partitions.parts]]
@@ -195,7 +195,7 @@ registers = ["SWD_CONFIG", "SWD_WPROTECT"]
 [[partitions]]
 name = "TimerGroup0Peripherals"
 member = "timer_group0"
-description = "Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word."
+description = "Timer group zero's timer 0 (counter, alarm and load), the group's enable word and its raw, status and clear words, which the alarm's owner and its handler share. WatchdogPeripherals holds the group clock/reset word."
 
 [[partitions.parts]]
 name = "Timg0Timer0"
@@ -203,14 +203,19 @@ instance = "TIMG0"
 division = "Timer0"
 
 [[partitions.parts]]
-name = "Timg0InterruptBank"
+name = "Timg0InterruptEnable"
 instance = "TIMG0"
-division = "Timer0Interrupt"
+division = "InterruptEnable"
+
+[[partitions.parts]]
+name = "Timg0InterruptEvents"
+instance = "TIMG0"
+division = "InterruptEvents"
 
 [[partitions]]
 name = "TimerGroup1Peripherals"
 member = "timer_group1"
-description = "Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word and the group's main watchdog."
+description = "Timer group one's two timers (each counter, alarm and load), the group's enable word and its raw, status and clear words, which the alarms' owners and their handlers share. WatchdogPeripherals holds the group clock/reset word and the group's main watchdog."
 
 [[partitions.parts]]
 name = "Timg1Timer0"
@@ -218,19 +223,19 @@ instance = "TIMG1"
 division = "Timer0"
 
 [[partitions.parts]]
-name = "Timg1InterruptBank"
+name = "Timg1InterruptEnable"
 instance = "TIMG1"
-division = "Timer0Interrupt"
+division = "InterruptEnable"
+
+[[partitions.parts]]
+name = "Timg1InterruptEvents"
+instance = "TIMG1"
+division = "InterruptEvents"
 
 [[partitions.parts]]
 name = "Timg1Timer1"
 instance = "TIMG1"
 division = "Timer1"
-
-[[partitions.parts]]
-name = "Timg1Timer1Interrupt"
-instance = "TIMG1"
-division = "Timer1Interrupt"
 
 [[partitions]]
 name = "SystemTimerPeripherals"
@@ -240,8 +245,8 @@ description = "The system timer: the comparators the time driver programs and th
 [[partitions.parts]]
 name = "Systimer"
 instance = "SYSTIMER"
-registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_HI", "TARGET%s_LO", "TARGET%s_CONF", "COMP%s_LOAD", "INT_ENA", "INT_RAW", "INT_ST"]
-description = "Exclusive unit-zero programming and comparator owner; the shared counter part only latches and reads. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
+registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_HI", "TARGET%s_LO", "TARGET%s_CONF", "COMP%s_LOAD", "INT_ENA"]
+description = "Exclusive unit-zero programming and comparator owner, with every comparator's enable; the shared counter part only latches and reads. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
 
 [[partitions.parts]]
@@ -253,30 +258,13 @@ description = "The counter latch of system timer unit zero, which every context 
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER", "ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
 
 [[partitions.parts]]
-name = "SystimerAlarm0"
+name = "SystimerInterrupts"
 instance = "SYSTIMER"
-triggers = [{ register = "INT_CLR", fields = ["TARGET0_INT_CLR"] }]
-interrupt = "SYSTIMER_TARGET0"
-isr-side = true
-description = "Comparator 0's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
-sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
-
-[[partitions.parts]]
-name = "SystimerAlarm1"
-instance = "SYSTIMER"
-triggers = [{ register = "INT_CLR", fields = ["TARGET1_INT_CLR"] }]
-interrupt = "SYSTIMER_TARGET1"
-isr-side = true
-description = "Comparator 1's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
-sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
-
-[[partitions.parts]]
-name = "SystimerAlarm2"
-instance = "SYSTIMER"
-triggers = [{ register = "INT_CLR", fields = ["TARGET2_INT_CLR"] }]
-interrupt = "SYSTIMER_TARGET2"
-isr-side = true
-description = "Comparator 2's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
+interrupt = ["SYSTIMER_TARGET0", "SYSTIMER_TARGET1", "SYSTIMER_TARGET2"]
+shared = true
+copy = true
+description = "The three comparators' raw, status and clear words, the time driver's and each alarm handler's, on both harts. A handler strobes its own clear bit, zero in the others."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
 
 [[partitions]]
@@ -510,6 +498,11 @@ division = "HeColorCollision"
 name = "WifiMacHeInitPrefix"
 instance = "WIFI_MAC"
 division = "HeInitPrefix"
+
+[[partitions.parts]]
+name = "WifiMacSecondInterruptEnable"
+instance = "WIFI_MAC"
+division = "SecondInterruptEnable"
 
 [[partitions.parts]]
 name = "WifiMacHeInitSuffix"

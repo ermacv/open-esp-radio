@@ -72,6 +72,7 @@ impl Owner<'_> {
             held: match self.mode() {
                 Mode::Shared => Held::Shared {
                     hart_proof: self.part.hart_proof.is_some(),
+                    copy: self.part.copy,
                 },
                 Mode::Read => Held::Read {
                     copy: self.part.copy,

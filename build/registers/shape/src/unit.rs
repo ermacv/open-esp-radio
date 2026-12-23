@@ -96,14 +96,43 @@ pub struct DivisionEntry {
     /// Its fields of words of write triggers that divisions split.
     #[serde(default)]
     pub triggers: Vec<TriggerFields>,
-    /// The interrupt output its owner, an interrupt handler, serves.
-    #[serde(default)]
-    pub interrupt: Option<String>,
+    /// The interrupt outputs its owner's handler serves: one name, or a list
+    /// where the bank of a `shared` division acknowledges several.
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub interrupt: Vec<String>,
     /// Reached by every execution context at once through `&self`: words
     /// whose reads change nothing and whose writes read nothing back.
     #[serde(default)]
     pub shared: bool,
+    /// A `shared` division whose owner is `Copy`, one value a holder: what it
+    /// writes only clears interrupts.
+    #[serde(default)]
+    pub copy: bool,
+    /// Registers another division holds and a `shared` one reads, each
+    /// without a side effect.
+    #[serde(default)]
+    pub observes: Vec<String>,
     pub sources: Vec<String>,
+}
+
+/// A string, or a list of strings.
+///
+/// # Errors
+///
+/// The value is neither.
+pub fn one_or_many<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(name) => vec![name],
+        OneOrMany::Many(names) => names,
+    })
 }
 
 /// Fields of one word of one-bit write triggers.
@@ -484,7 +513,13 @@ impl Unit {
                 return Err(Error::new(&entity, "the division needs a description"));
             }
             cite(&entity, &division.sources)?;
-            if let Some(output) = &division.interrupt {
+            if division.interrupt.len() > 1 && !division.shared {
+                return Err(Error::new(
+                    &entity,
+                    "serves several outputs and is not shared: each has a handler",
+                ));
+            }
+            for output in &division.interrupt {
                 if !block
                     .file
                     .interrupt_outputs
@@ -511,9 +546,22 @@ impl Unit {
                 &division.triggers,
             )?;
             if division.shared {
-                check_shared(&block, &entity, &words)?;
+                check_shared(&block, &entity, &words, division.copy)?;
+            }
+            if !division.shared && (division.copy || !division.observes.is_empty()) {
+                return Err(Error::new(
+                    &entity,
+                    "only a shared division is copied or observes",
+                ));
             }
             reached.push(words);
+        }
+        for (position, division) in file.divisions.iter().enumerate() {
+            let entity = format!("{name}.{}", division.name);
+            let observed = observe(&block, &entity, &reached, position, &division.observes)?;
+            if let Some(words) = reached.get_mut(position) {
+                words.observed = observed;
+            }
         }
         if let Some(undivided) = &file.undivided {
             let entity = format!("{name}.undivided");
@@ -566,6 +614,26 @@ impl Unit {
                 .to_owned();
         }
         let holders = hold(&block, &forms, &reached, &cite)?;
+        // A shared division reads, strobes, stores one field whole and
+        // acknowledges a sample: another form writes a word others write.
+        for form in forms
+            .zero_writes
+            .iter()
+            .map(|zero| &zero.name)
+            .chain(forms.sequences.iter().map(|sequence| &sequence.name))
+        {
+            if holders
+                .get(form)
+                .and_then(|position| file.divisions.get(*position))
+                .is_some_and(|division| division.shared)
+            {
+                return Err(Error::new(
+                    form,
+                    "it writes a word of a shared division, whose one form is a sample with \
+                     its acknowledgement",
+                ));
+            }
+        }
         Ok(Self {
             block,
             file,
@@ -587,7 +655,10 @@ impl Unit {
             description: Some(&division.description),
             sources: &division.sources,
             held: if division.shared {
-                Held::Shared { hart_proof: false }
+                Held::Shared {
+                    hart_proof: false,
+                    copy: division.copy,
+                }
             } else {
                 Held::Owned
             },
@@ -674,14 +745,30 @@ impl Unit {
                 continue;
             };
             owner::render_owner(&mut output, &plan, &owner)?;
-            if let Some(interrupt) = &division.interrupt {
+            // One output names the owner's `InterruptSource`; several, only its
+            // `InterruptSources`, so that it never stands where one is expected.
+            let implements = match division.interrupt.as_slice() {
+                [] => None,
+                [output] => Some(format!(
+                    "InterruptSource for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                     const SOURCE: oer_portable_machine_mmio::SourceNumber = I::{output};\n}}\n",
+                    division.name
+                )),
+                outputs => Some(format!(
+                    "InterruptSources for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                     const SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[{}];\n}}\n",
+                    division.name,
+                    outputs
+                        .iter()
+                        .map(|output| format!("I::{output}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            };
+            if let Some(implements) = implements {
                 line(
                     &mut output,
-                    format_args!(
-                        "impl<I: Outputs> oer_portable_machine_mmio::InterruptSource for {}<oer_portable_machine_mmio::At<I>> {{\n\
-                         const SOURCE: oer_portable_machine_mmio::SourceNumber = I::{interrupt};\n}}\n",
-                        division.name
-                    ),
+                    format_args!("impl<I: Outputs> oer_portable_machine_mmio::{implements}"),
                 );
             }
             let mut body = String::new();
@@ -792,7 +879,25 @@ fn hold(
     }
     for snapshot in &forms.snapshots {
         begin(&snapshot.name, &snapshot.sources)?;
-        place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+        // The holder of the clear word acknowledges; it samples a status it
+        // holds or observes.
+        let observed = block
+            .elements
+            .iter()
+            .find(|element| element.name == snapshot.status)
+            .is_some_and(|status| {
+                reached.iter().any(|words| {
+                    words.observed.contains(&status.offset)
+                        && block.elements.iter().any(|element| {
+                            element.name == snapshot.clear && words.owned.contains(&element.offset)
+                        })
+                })
+            });
+        if observed {
+            place(&snapshot.name, &[&snapshot.clear])?;
+        } else {
+            place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+        }
     }
     for narrowing in &forms.narrowings {
         begin(&narrowing.name, &narrowing.sources)?;
@@ -930,9 +1035,66 @@ fn take(
     Ok(reached)
 }
 
+/// The words the division at `position` reads and another holds.
+fn observe(
+    block: &BlockType,
+    entity: &str,
+    reached: &[Reached],
+    position: usize,
+    registers: &[String],
+) -> Result<BTreeSet<Offset>, Error> {
+    let mut observed = BTreeSet::new();
+    for name in registers {
+        let mut found = false;
+        for element in block
+            .elements
+            .iter()
+            .filter(|element| element.key == *name || element.name == *name)
+        {
+            found = true;
+            let holder = reached
+                .iter()
+                .position(|words| words.owned.contains(&element.offset));
+            if holder.is_none_or(|holder| holder == position) {
+                return Err(Error::new(
+                    entity,
+                    format!("observes {}, which no other division holds", element.name),
+                ));
+            }
+            let free = block.templates.get(&element.key).is_some_and(|register| {
+                register.fifo.is_none()
+                    && register.data_port.is_none()
+                    && register.read_side_effect.is_none()
+                    && !register
+                        .fields
+                        .iter()
+                        .any(|field| field.class == FieldClass::ReadClears)
+            });
+            if !free || !observed.insert(element.offset) {
+                return Err(Error::new(
+                    entity,
+                    format!(
+                        "observes {}, which has no side-effect-free read or is named twice",
+                        element.name
+                    ),
+                ));
+            }
+        }
+        if !found {
+            return Err(Error::new(
+                entity,
+                format!("observes {name}, no register of the type"),
+            ));
+        }
+    }
+    Ok(observed)
+}
+
 /// The words of a shared division: whole ones, each a register every context
-/// may reach at once.
-fn check_shared(block: &BlockType, entity: &str, words: &Reached) -> Result<(), Error> {
+/// may reach at once. Where its owner is copied, each word it writes only
+/// clears interrupts: a copy's other store would change what another holder
+/// relies on.
+fn check_shared(block: &BlockType, entity: &str, words: &Reached, copy: bool) -> Result<(), Error> {
     if !words.triggers.is_empty() {
         return Err(Error::new(
             entity,
@@ -955,8 +1117,22 @@ fn check_shared(block: &BlockType, entity: &str, words: &Reached) -> Result<(), 
             return Err(Error::new(
                 entity,
                 format!(
-                    "{} is no side-effect-free read, strobe or one field stored whole, so no \
+                    "{} is no side-effect-free read, strobe, clear by ones or one field stored whole, so no \
                      shared division holds it",
+                    element.name
+                ),
+            ));
+        }
+        let written = block
+            .templates
+            .get(&element.key)
+            .is_some_and(|register| register.fields.iter().any(|field| field.class.written()));
+        if copy && written && words.owned.contains(&element.offset) && !block.clears(&element.key) {
+            return Err(Error::new(
+                entity,
+                format!(
+                    "{} is no clear word of an interrupt pair and holds other fields than \
+                     write-one-to-clear ones, so no copied division writes it",
                     element.name
                 ),
             ));

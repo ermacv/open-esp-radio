@@ -2798,11 +2798,18 @@ fn render_shared(
     let name = &template.key;
     let module = template.module();
     for (stem, offset) in offsets {
-        for field in template
-            .fields
-            .iter()
-            .filter(|field| field.class == FieldClass::WriteTrigger && !field.zero)
-        {
+        // In a word of write-one-to-clear fields alone each named bit clears
+        // as a strobe does: a one there, zero in every other bit.
+        for field in template.fields.iter().filter(|field| {
+            !field.zero
+                && (field.class == FieldClass::WriteTrigger
+                    || (template.w1c() && field.width == ONE_BIT))
+        }) {
+            let kind = if field.class == FieldClass::WriteTrigger {
+                "write-trigger"
+            } else {
+                "write-one-to-clear"
+            };
             let (parameter, bits) = if field.width == ONE_BIT {
                 (String::new(), with_ones("0", field.mask()))
             } else {
@@ -2814,7 +2821,7 @@ fn render_shared(
             line(
                 body,
                 format_args!(
-                    "/// Strobe the write-trigger field `{}` of `{name}` alone: its value\n\
+                    "/// Strobe the {kind} field `{}` of `{name}` alone: its value\n\
                  /// there, zero in every other bit, nothing read back.\n\
                  #[inline]\npub fn trigger_{stem}_{}(&self{parameter}) {{\n\
                  self.0.write_shared::<0x{offset:x}>({bits});\n}}\n",

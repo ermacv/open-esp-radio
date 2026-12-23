@@ -350,6 +350,56 @@ fn a_shared_store_through_a_shared_borrow_writes_only_its_word() {
     assert_eq!(memory, [1, 0x4000_0000]);
 }
 
+/// A shared block of one word that observes another.
+struct Events;
+impl Registers for Events {
+    type Sharing = super::sharing::Shared;
+    const WORDS: &'static [usize] = &[4];
+    const OBSERVED_WORDS: &'static [usize] = &[0, 8];
+}
+
+/// Each holder has its copy; they reach the same words, and read those the
+/// block observes. The memory covers the observed ones.
+#[test]
+fn the_copies_of_a_shared_block_reach_its_words_and_what_it_observes() {
+    let mut memory = [0x11, 0, 0x33];
+    let owner = Block::<Host<'_>, Events>::host(&mut memory)
+        .expect("three words")
+        .into_copies();
+    let handler = owner;
+    handler.write_shared::<4>(0x22);
+    assert_eq!(
+        [owner.read::<0>(), owner.read::<4>(), handler.read::<8>()],
+        [0x11, 0x22, 0x33]
+    );
+    let mut short = [0; 2];
+    assert!(matches!(
+        Block::<Host<'_>, Events>::host(&mut short),
+        Err(super::HostTooSmall {
+            required: 12,
+            available: 8
+        })
+    ));
+}
+
+#[test]
+fn the_copies_over_device_registers_are_every_context_s() {
+    struct First;
+    impl Instance for First {
+        const BASE: usize = 0x1000;
+    }
+    fn every<T: Copy + Send + Sync>() {}
+    every::<super::Copies<At<First>, Events>>();
+    assert!(crate::observed_words_apart::<Events>());
+    struct Own;
+    impl Registers for Own {
+        type Sharing = super::sharing::Shared;
+        const WORDS: &'static [usize] = &[4];
+        const OBSERVED_WORDS: &'static [usize] = &[4];
+    }
+    assert!(!crate::observed_words_apart::<Own>());
+}
+
 /// A lent block of two words.
 struct Lent;
 impl Registers for Lent {

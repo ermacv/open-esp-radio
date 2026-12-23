@@ -10,7 +10,8 @@
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::{U32, ValueError};
 use oer_soc_espressif_esp32s31_pac::systimer::{
-    Systimer, SystimerClaim, SystimerCounter, SystimerCounterClaim,
+    Systimer, SystimerClaim, SystimerCounter, SystimerCounterClaim, SystimerInterrupts,
+    SystimerInterruptsClaim,
     dictionaries::{ComparatorInterrupt, ComparatorWork},
 };
 use oer_soc_espressif_family_drivers_system_timer::{CounterLatch, Unverified};
@@ -25,10 +26,10 @@ const TWO: Index<3> = Index::constant::<2>();
 
 /// Comparator 1, on the boot hart's thread context: its target, its load
 /// and its raw status.
-pub(crate) struct One(Systimer);
+pub(crate) struct One(Systimer, SystimerInterrupts);
 
 /// Comparator 2, on hart 1: its target, its load and its raw status.
-pub(crate) struct Two(Systimer);
+pub(crate) struct Two(Systimer, SystimerInterrupts);
 
 /// Unit 0's counter latch, read on the boot hart's thread context.
 pub(crate) struct Ticks(SystimerCounter);
@@ -49,7 +50,7 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
         clippy::disallowed_methods,
         reason = "the probe's second claim of the system timer: it writes its targets beside the time driver, which holds the first"
     )]
-    // SAFETY: the words of these three blocks are also listed by the root's
+    // SAFETY: the words of these four blocks are also listed by the root's
     // claim, whose owners the executor's time driver holds; the letter of
     // `assume_owned`'s contract is not kept, and the words are kept apart by
     // hand. Each word has one writing context:
@@ -61,6 +62,9 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     // | hart 1 (`Two`) | `TARGET2_HI`, `TARGET2_LO`, `COMP2_LOAD` | `INT_RAW` |
     // | each comparator's `SystimerAlarmN` part | its own `INT_CLR` bit (a write trigger, zero in the others) | |
     //
+    // The fourth block, the interrupts' shared words, is read here for
+    // `INT_RAW` alone.
+    //
     // The two hart-0 rows run in one context, the executor's thread mode,
     // which never preempts itself: their read-modify-writes of `CONF` and
     // `INT_ENA` do not interleave, and the executor's keep comparators 1 and
@@ -68,13 +72,15 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     // writes. The latch is read in the hart-0 thread context alone: no
     // handler of this image reads the time. The blocks are volatile accesses
     // at fixed addresses with no reference to memory.
-    let (one, two, counter) = unsafe {
+    let (one, two, counter, interrupts) = unsafe {
         oer_portable_machine_mmio::assume_owned::<(
             SystimerClaim,
             SystimerClaim,
             SystimerCounterClaim,
+            SystimerInterruptsClaim,
         )>()
     };
+    let interrupts = SystimerInterrupts::new(interrupts);
     let mut one = Systimer::new(one);
     for index in [ONE, TWO] {
         one.modify_target_conf(index, |conf| {
@@ -94,8 +100,8 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
         enable.set_target1_int_ena(ComparatorInterrupt::Enabled);
     });
     (
-        One(one),
-        Two(Systimer::new(two)),
+        One(one, interrupts),
+        Two(Systimer::new(two), interrupts),
         Ticks(SystimerCounter::new(counter)),
     )
 }
@@ -153,7 +159,7 @@ impl One {
 
     /// `INT_RAW.TARGET1_INT_RAW`.
     pub(crate) fn raised(&self) -> bool {
-        self.0.read_int_raw().target1_int_raw()
+        self.1.read_int_raw().target1_int_raw()
     }
 
     /// Every comparator's enable and interrupt enable, read.
@@ -193,7 +199,7 @@ impl Two {
 
     /// `INT_RAW.TARGET2_INT_RAW`.
     pub(crate) fn raised(&self) -> bool {
-        self.0.read_int_raw().target2_int_raw()
+        self.1.read_int_raw().target2_int_raw()
     }
 }
 

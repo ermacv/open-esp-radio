@@ -2241,12 +2241,21 @@ fn shared_strobe_leaves_a_write_one_to_clear_flag_zero() -> TestResult {
 
 #[test]
 fn shared_word_never_writes_one_to_a_write_one_to_clear_flag() -> TestResult {
-    // No strobe: the only write is an acknowledgement.
+    // Such fields alone are cleared by ones, which reads nothing back.
     let fixture = Fixture::new()?;
     fixture.edit(
         "types/counter.toml",
         "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-trigger\"",
         "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-one-to-clear\"",
+    )?;
+    fixture.load()?;
+    // Beside a field written another way they are not: that write takes the
+    // word whole.
+    let fixture = Fixture::new()?;
+    fixture.edit(
+        "types/counter.toml",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-trigger\"",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-one-to-clear\"\n\n[[registers.fields]]\nname = \"MODE\"\nbits = \"1\"\nclass = \"plain\"",
     )?;
     assert!(matches!(kind_of(&fixture)?, ErrorKind::Shared(_)));
     // A strobe image that writes the flag one.
@@ -2263,6 +2272,26 @@ fn shared_word_never_writes_one_to_a_write_one_to_clear_flag() -> TestResult {
         ),
         "{error}"
     );
+    Ok(())
+}
+
+/// A shared part is copied where every word it writes clears interrupts, and
+/// nowhere else: the counter's latch is a strobe others rely on.
+#[test]
+fn a_shared_part_is_copied_only_where_it_writes_nothing_but_clears() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.edit(
+        "policy.toml",
+        "registers = [\"COUNT\", \"UPDATE\"]\nshared = true",
+        "registers = [\"COUNT\", \"UPDATE\"]\nshared = true\ncopy = true",
+    )?;
+    assert!(matches!(kind_of(&fixture)?, ErrorKind::Shared(_)));
+    fixture.edit(
+        "types/counter.toml",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-trigger\"",
+        "name = \"UPDATE\"\nbits = \"0\"\nclass = \"write-one-to-clear\"",
+    )?;
+    fixture.load()?;
     Ok(())
 }
 

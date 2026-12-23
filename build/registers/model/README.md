@@ -884,16 +884,32 @@ A part's flags:
 | Flag | Meaning | Rule |
 | --- | --- | --- |
 | `observes` | registers of the instance it reads | each reads without a side effect and is held by another part |
-| `isr-side` | an interrupt handler owns it | not `shared`; names its `interrupt` |
+| `isr-side` | an interrupt handler owns it: the older form of a bank, whose words now divide by kind of access (`shared`, below); IEEE 802.15.4's part has it | not `shared`; names its `interrupt` |
 | `interrupt` | the root's interrupt sources the part serves: a name, or a list of names when one bank of the part acknowledges several sources | each bound to the part's instance, listed once; one part per source; the part's owner names one source (`InterruptSource`) or several (`InterruptSources` alone) |
-| `shared` | every context reaches it through `&self` | each word is a side-effect-free read, write-trigger strobes or one `plain` or `write-only` field stored whole; a strobe writes from zero, never a read-modify-write, so a `write-one-to-clear` field beside the strobes takes zero and is only read; no FIFO, data port, command, `read-clears`, and no `write-one-to-clear` field in a word without a strobe; no `observes`, `triggers`, `read-only`, `isr-side`; no transaction |
+| `shared` | every context reaches it through `&self` | each word is a side-effect-free read, write-trigger strobes, `write-one-to-clear` fields alone or one `plain` or `write-only` field stored whole; a strobe writes from zero, never a read-modify-write, so a `write-one-to-clear` field beside the strobes takes zero and is only read, and in a word of such fields alone each one-bit field is cleared by a one, zero in every other bit; no FIFO, data port, command, `read-clears`, and no `write-one-to-clear` field in any other word; no `observes`, `triggers`, `read-only`, `isr-side`; no transaction but an `interrupt-snapshot`, whose acknowledgement keeps no bit as read |
 | `lent` | its owner lends it to the instances whose clock and reset links lie in its words: a view for each, with that instance's setters through `&self`, each one read-modify-write of one field | the links of at least two instances; not `shared`, `isr-side`, `read-only` or `copy`; no `observes`, `triggers` or transaction; alone on its block |
 | `read-only` | the owner only reads its words | each word reads without a side effect; no `triggers`; no writing transaction |
-| `copy` | the read-only owner is `Copy` | only with `read-only` |
+| `copy` | the owner is `Copy`: each holder has a value of its own, and none needs a static place | only with `read-only`, or with `shared` and no `hart-proof` where each written word only clears interrupts: the clear word of an `[[interrupt-pairs]]`, or `write-one-to-clear` fields alone |
 
 **`shared` or `lent`.** Both are written through `&self`. A `shared` part is
 for every context at once, a handler and the other hart among them, so its
-words are ones whose write needs no read: a strobe, a word of one field. A
+words are ones whose write needs no read: a strobe, a clear by ones, a word of
+one field. So a bank of interrupts divides by kind of access: its enable is
+its owner's alone, and its raw, status and clear words are one `shared` part,
+for the owner and the handler, with the sample and its acknowledgement.
+
+A shared part asks for `copy` itself: it is not what every shared part becomes
+(an executor's software line is shared, and its one value is what the executor
+takes). A copy is harmless because its reads have no effect and its stores
+change nothing another holder relies on: a clear by ones of what it has read. A
+raw word with a store of its own is therefore no word of a copied part. The
+store is the owner's division's, and the shared division reads the word through
+`observes`: a reading without an effect of a word another part holds. A unit's
+division may observe so; a shared part of the policy observes nothing.
+
+Two holders that sample at once may both report one event. It does not happen
+where the owner clears only while the handler's line is closed, which its driver
+keeps and the types do not. A
 `lent` part is a word of several users' fields, where every write reads the
 others' and writes them back: it is lost when another write falls between.
 Its views are not `Send` and the part is not `Sync`, so all its users are in

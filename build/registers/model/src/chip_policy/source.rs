@@ -88,7 +88,10 @@ pub struct Part {
     /// part serves: one name, or a list when one bank of the part
     /// acknowledges several sources. Each is bound to the part's instance
     /// and named by no other part. An interrupt handler's part names one.
-    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(
+        default,
+        deserialize_with = "oer_build_registers_shape::unit::one_or_many"
+    )]
     pub interrupt: Vec<String>,
     /// Reached by every execution context at once through `&self`.
     #[serde(default)]
@@ -105,27 +108,14 @@ pub struct Part {
     /// Only reads its words: the owner gave up their writes.
     #[serde(default)]
     pub read_only: bool,
-    /// A `read-only` part whose owner is `Copy`.
+    /// A `read-only` part, or a `shared` one that writes nothing but clears of
+    /// interrupts, whose owner is `Copy`.
     #[serde(default)]
     pub copy: bool,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
     pub sources: Vec<String>,
-}
-
-/// A string, or a list of strings.
-fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum OneOrMany {
-        One(String),
-        Many(Vec<String>),
-    }
-    Ok(match OneOrMany::deserialize(deserializer)? {
-        OneOrMany::One(name) => vec![name],
-        OneOrMany::Many(names) => names,
-    })
 }
 
 /// `count` elements of template `register` from index `first`.

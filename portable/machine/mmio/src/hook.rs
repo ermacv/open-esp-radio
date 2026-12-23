@@ -77,7 +77,8 @@ impl<'a, H: Hook> sealed::Sealed for Hooked<'a, H> {
 
 impl<H: Hook> Placement for Hooked<'_, H> {}
 
-/// The read-only handle on a hook's memory a [`crate::Reader`] keeps.
+/// The handle on a hook's memory a [`crate::Reader`] and a
+/// [`crate::Copies`] keep.
 pub struct HookedReading<'a, H: Hook> {
     hook: &'a H,
     memory: H::Memory,
@@ -95,6 +96,10 @@ impl<H: Hook> Copy for HookedReading<'_, H> {}
 impl<H: Hook> sealed::Reading for HookedReading<'_, H> {
     fn load(&self, offset: usize) -> u32 {
         self.hook.load(self.memory, offset)
+    }
+
+    fn store(&self, offset: usize, value: u32) {
+        self.hook.store(self.memory, offset, value);
     }
 
     fn load_byte(&self, offset: usize) -> u32 {
@@ -115,6 +120,11 @@ impl<'a, H: Hook, R: Registers> Block<Hooked<'a, H>, R> {
             };
             if !(crate::shared_bytes_apart::<R>()) {
                 panic!("a block's observed shared bytes ascend and are none of its words or bytes");
+            };
+            if !(crate::observed_words_apart::<R>()) {
+                panic!(
+                    "a block's observed words ascend and are none of its words or its bytes' words"
+                );
             };
             match crate::block_end::<R>() {
                 Some(end) => end,

@@ -254,14 +254,18 @@ fn resolve_divisions(
                     fields: split.fields.clone(),
                 })
                 .collect();
-            if let Some(output) = &division.interrupt {
-                part.isr_side = true;
+            part.observes.clone_from(&division.observes);
+            if !division.interrupt.is_empty() {
+                part.isr_side = !division.shared;
                 part.interrupt = model
                     .interrupts()
                     .iter()
                     .filter(|interrupt| {
                         interrupt.instance == part.instance
-                            && interrupt.output.as_ref() == Some(output)
+                            && interrupt
+                                .output
+                                .as_ref()
+                                .is_some_and(|output| division.interrupt.contains(output))
                     })
                     .map(|interrupt| interrupt.name.clone())
                     .collect();
@@ -498,6 +502,8 @@ struct Word<'m> {
     unit: bool,
     /// A command register of its type.
     command: bool,
+    /// A write of it clears interrupts and does nothing else.
+    clears: bool,
 }
 
 impl<'m> Word<'m> {
@@ -743,6 +749,7 @@ impl<'m> Index<'m> {
                     .commands
                     .iter()
                     .any(|command| command.register == register.key),
+                clears: block_type.clears(&register.key),
             });
             index
                 .by_identity

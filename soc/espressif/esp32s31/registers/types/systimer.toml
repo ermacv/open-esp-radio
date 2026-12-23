@@ -8,6 +8,11 @@ name = "SYSTIMER"
 description = "The system timer: two counter units and three comparators."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_SYSTIMER"]
 
+[[interrupt-pairs]]
+status = "INT_ST"
+clear = "INT_CLR"
+sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 provenance = "imported"

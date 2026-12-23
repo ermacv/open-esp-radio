@@ -10208,8 +10208,7 @@ description = "WDEV_INT1_RAW snapshot read by print_isr_regs. Complete hal_disab
 [[registers.fields]]
 name = "EVENTS"
 bits = "31:0"
-class = "plain"
-write-range = { min = 0x0, max = 0xffffffff }
+class = "read-observed"
 
 [[registers]]
 name = "INTERRUPT_1_STATUS"

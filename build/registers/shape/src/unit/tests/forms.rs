@@ -235,6 +235,110 @@ fn a_snapshot_s_clear_word_is_written_by_its_acknowledgement_alone() {
     );
 }
 
+/// The owner and the handler of a bank reach one part: it samples and
+/// acknowledges through `&self`, by one store that reads nothing back, and
+/// has no other form.
+#[test]
+fn a_shared_division_samples_and_acknowledges_and_has_no_other_form() {
+    let shared = (
+        "interrupt = \"END\"\n",
+        "interrupt = \"END\"\nshared = true\n",
+    );
+    let zero =
+        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+    let unit = load(&[shared, (zero, "")]).expect("a sample with its acknowledgement is shared");
+    let events = methods(&unit.render().expect("the unit renders"), "Events");
+    assert!(
+        events.contains("pub fn acknowledge_pulse_end(&self, snapshot: PulseEndSnapshot)"),
+        "{events}"
+    );
+    assert!(events.contains("self.0.write_shared::<"), "{events}");
+    assert!(!events.contains("&mut self"), "{events}");
+    refused(&[shared], "a word of a shared division");
+}
+
+/// The raw word with its store of zero is its owner's; the bank's shared
+/// words read it, sample it and are copied.
+#[test]
+fn a_copied_bank_observes_the_raw_word_its_owner_writes() {
+    let owner = (
+        "registers = [\"POWER\", \"IMAGE%s\"]",
+        "registers = [\"POWER\", \"IMAGE%s\", \"RAW\"]",
+    );
+    let bank = "registers = [\"STATUS\", \"CLEAR\", \"RAW\"]\ninterrupt = \"END\"\n";
+    let copied = "registers = [\"STATUS\", \"CLEAR\"]\nobserves = [\"RAW\"]\ninterrupt = \"END\"\nshared = true\ncopy = true\n";
+    let unit = load(&[owner, (bank, copied)]).expect("the unit loads");
+    let rust = unit.render().expect("the unit renders");
+    assert!(
+        rust.contains("oer_portable_machine_mmio::Copies<P, EventsWords>"),
+        "{rust}"
+    );
+    assert!(rust.contains("Copy for Events<P>"));
+    assert!(rust.contains("const OBSERVED_WORDS: &'static [usize] = &[0x8];"));
+    let events = methods(&rust, "Events");
+    assert!(events.contains("pub fn read_raw(&self)"), "{events}");
+    let driver = methods(&rust, "Driver");
+    assert!(
+        driver.contains("pub fn publish_raw_zero(&mut self)"),
+        "{driver}"
+    );
+    // The word it reads is another's, and only a shared division reads one.
+    let own = copied.replace("\"CLEAR\"]", "\"CLEAR\", \"RAW\"]");
+    refused(&[(bank, &own)], "no other division holds");
+    let alone = copied.replace("shared = true\ncopy = true\n", "");
+    refused(&[owner, (bank, &alone)], "only a shared division");
+}
+
+/// A status word that is its own clear, with bits no field declares: the
+/// acknowledgement keeps those as it reads them, which no shared word allows.
+#[test]
+fn a_shared_acknowledgement_reads_nothing_back() {
+    let own = TYPE
+        .replace(
+            "[[interrupt-pairs]]\nstatus = \"STATUS\"\nclear = \"CLEAR\"\nsources = [\"SRC\"]\n",
+            "",
+        )
+        .replacen("class = \"read-only\"", "class = \"write-one-to-clear\"", 2);
+    let zero =
+        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+    let end = "interrupt = \"END\"\n";
+    let shared = format!("{end}shared = true\n");
+    assert!(
+        load_type(&own, &[(zero, "")])
+            .expect("the unit loads")
+            .render()
+            .is_ok()
+    );
+    let error = load_type(&own, &[(zero, ""), (end, &shared)])
+        .expect("the unit loads")
+        .render()
+        .expect_err("the acknowledgement is refused")
+        .to_string();
+    assert!(
+        error.contains("keeps the undeclared bits of STATUS"),
+        "{error}"
+    );
+}
+
+/// A copy's store may only clear interrupts: another holder of the word
+/// relies on every other one.
+#[test]
+fn a_copied_division_writes_nothing_but_clears() {
+    refused(
+        &[
+            (
+                "registers = [\"POWER\", \"IMAGE%s\"]\n",
+                "registers = [\"POWER\"]\nshared = true\ncopy = true\n",
+            ),
+            (
+                "[[snapshots]]",
+                "[undivided]\nregisters = [\"IMAGE%s\"]\nreason = \"Nobody's.\"\n\n[[snapshots]]",
+            ),
+        ],
+        "no copied division writes it",
+    );
+}
+
 #[test]
 fn a_form_whose_words_no_one_division_holds_is_refused() {
     refused(

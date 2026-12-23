@@ -2,7 +2,8 @@
 //! programs ([`SystimerComparators`]), the counter latch every context
 //! reads ([`SystimerCounter`]) and each comparator's alarm part, which its
 //! handler holds to acknowledge its own interrupt ([`SystimerAlarm0`] ..
-//! [`SystimerAlarm2`]).
+//! [`SystimerAlarm2`]): copies of the bank's shared words, each of which
+//! strobes its own comparator's clear.
 //!
 //! The executor's time driver calls these operations; the register
 //! sequences are here.
@@ -10,7 +11,8 @@
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::HpSysClkrstSystimer, instances, ownership::SystemTimerPeripherals, systimer,
+    Interrupt, hp_sys_clkrst::HpSysClkrstSystimer, instances, ownership::SystemTimerPeripherals,
+    systimer,
 };
 use oer_soc_espressif_family_contracts_platform::{AlarmPart, Comparator, Comparators};
 use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
@@ -73,13 +75,13 @@ pub struct SystimerComparators<P: Placement = SystimerPlacement>(systimer::Systi
 pub struct SystimerCounter<P: Placement = SystimerPlacement>(systimer::SystimerCounter<P>);
 
 macro_rules! alarm {
-    ($(#[$doc:meta])* $name:ident, $comparator:ident, $trigger:ident) => {
+    ($(#[$doc:meta])* $name:ident, $comparator:ident, $source:ident, $trigger:ident) => {
         $(#[$doc])*
         #[must_use = "dropping a register owner permanently loses its register authority"]
-        pub struct $name<P: Placement = SystimerPlacement>(systimer::$name<P>);
+        pub struct $name<P: Placement = SystimerPlacement>(systimer::SystimerInterrupts<P>);
 
         impl<P: Placement> InterruptSource for $name<P> {
-            const SOURCE: oer_portable_machine_mmio::SourceNumber = <systimer::$name<P> as InterruptSource>::SOURCE;
+            const SOURCE: oer_portable_machine_mmio::SourceNumber = Interrupt::$source.source();
         }
 
         impl<P: Placement> AlarmPart for $name<P> {
@@ -95,15 +97,15 @@ macro_rules! alarm {
 
 alarm!(
     /// Comparator 0's alarm part.
-    SystimerAlarm0, Zero, trigger_int_clr_target0_int_clr
+    SystimerAlarm0, Zero, SYSTIMER_TARGET0, trigger_int_clr_target0_int_clr
 );
 alarm!(
     /// Comparator 1's alarm part.
-    SystimerAlarm1, One, trigger_int_clr_target1_int_clr
+    SystimerAlarm1, One, SYSTIMER_TARGET1, trigger_int_clr_target1_int_clr
 );
 alarm!(
     /// Comparator 2's alarm part.
-    SystimerAlarm2, Two, trigger_int_clr_target2_int_clr
+    SystimerAlarm2, Two, SYSTIMER_TARGET2, trigger_int_clr_target2_int_clr
 );
 
 /// The running timer's disjoint owners, split from the root.
@@ -121,16 +123,14 @@ impl SystemTimer {
         let SystemTimerPeripherals {
             systimer,
             systimer_counter,
-            systimer_alarm0,
-            systimer_alarm1,
-            systimer_alarm2,
+            systimer_interrupts,
         } = peripherals;
         Self {
             comparators: SystimerComparators(systimer),
             counter: SystimerCounter(systimer_counter),
-            alarm0: SystimerAlarm0(systimer_alarm0),
-            alarm1: SystimerAlarm1(systimer_alarm1),
-            alarm2: SystimerAlarm2(systimer_alarm2),
+            alarm0: SystimerAlarm0(systimer_interrupts),
+            alarm1: SystimerAlarm1(systimer_interrupts),
+            alarm2: SystimerAlarm2(systimer_interrupts),
         }
     }
 }
@@ -321,11 +321,11 @@ pub type HostAlarms<'a> = (
 pub fn alarms_host(
     words: &mut [u32],
 ) -> Result<HostAlarms<'_>, oer_portable_machine_mmio::HostTooSmall> {
-    systimer::systimer_host(words).map(|(zero, one, two)| {
+    systimer::SystimerInterrupts::host(words).map(|interrupts| {
         (
-            SystimerAlarm0(zero),
-            SystimerAlarm1(one),
-            SystimerAlarm2(two),
+            SystimerAlarm0(interrupts),
+            SystimerAlarm1(interrupts),
+            SystimerAlarm2(interrupts),
         )
     })
 }

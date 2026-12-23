@@ -13,8 +13,8 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     HeObssNarrowBandRu, HeTbDiagnostics, HeTbStatistics, HeTriggerRxDiagnostics, InterfaceAddress,
     InternalTxBlockAck, KeyTable, LastRxBuffer, RxBssidList, RxCsiControl, RxCustomType, RxDma,
     RxEndState, RxFilter, RxHangStatistics, RxPowerSave, RxRuntimeResults, RxStatistics,
-    StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit, TxQueueControl,
-    TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
+    SecondInterruptEnable, StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit,
+    TxQueueControl, TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
 };
 use oer_portable_machine_mmio::{At, Placement, Reaches};
 use oer_portable_values_bounded::Index;
@@ -232,6 +232,7 @@ mac_blocks! {
     wifi_mac_he_buffer_status: HeBufferStatus => Mac / wifi_mac,
     wifi_mac_he_color_collision: HeColorCollision => Mac / wifi_mac,
     wifi_mac_he_init_prefix: HeInitPrefix => Mac / wifi_mac,
+    wifi_mac_second_interrupt_enable: SecondInterruptEnable => Mac / wifi_mac,
     wifi_mac_he_init_suffix: HeInitSuffix => Mac / wifi_mac,
     wifi_mac_he_mu_edca_timer: HeMuEdcaTimer => Mac / wifi_mac,
     wifi_mac_he_obss_narrow_band_ru: HeObssNarrowBandRu => Mac / wifi_mac,

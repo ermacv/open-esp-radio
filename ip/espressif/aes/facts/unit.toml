@@ -17,9 +17,10 @@ sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
 
 [[divisions]]
 name = "Interrupt"
-description = "The clear of the interrupt: the owner is the interrupt's handler, and enables nothing."
-triggers = [{ register = "INT_CLEAR", fields = ["INT_CLEAR"] }]
+description = "The clear of the interrupt, the owner's and the handler's. The enable is the engine's."
+registers = ["INT_CLEAR"]
 interrupt = "DONE"
+shared = true
 sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
 
 [undivided]

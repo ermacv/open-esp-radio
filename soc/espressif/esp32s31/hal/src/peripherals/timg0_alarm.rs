@@ -9,7 +9,10 @@
 
 use oer_ip_espressif_timg_block::{
     Divider,
-    registers::{Timer0, Timer0Interrupt, int_ena_timers::T0IntEna, t0alarmhi, t0alarmlo},
+    registers::{
+        InterruptEnable, InterruptEvents, Outputs, Timer0, int_ena_timers::T0IntEna, t0alarmhi,
+        t0alarmlo,
+    },
 };
 use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
@@ -91,27 +94,43 @@ impl Timg0AlarmParts {
     /// Adopt the root's parts without enabling, arming or acknowledging T0.
     pub(crate) fn new(parts: TimerGroup0Peripherals) -> Self {
         Self {
-            program: Timg0AlarmProgram(parts.timg0_timer0),
-            interrupt: Timg0AlarmInterrupt(parts.timg0_interrupt_bank),
+            program: Timg0AlarmProgram(Program {
+                timer: parts.timg0_timer0,
+                enable: parts.timg0_interrupt_enable,
+            }),
+            interrupt: Timg0AlarmInterrupt(parts.timg0_interrupt_events),
         }
     }
+}
+
+/// A group's T0 with the group's whole interrupt-enable word.
+pub(super) struct Program<P: Placement> {
+    pub(super) timer: Timer0<P>,
+    pub(super) enable: InterruptEnable<P>,
 }
 
 /// T0 configuration, alarm, load and the whole interrupt-enable word.
 /// This affine owner moves between actor and handler; it cannot acknowledge.
 #[must_use = "dropping the program part permanently loses its register authority"]
-pub struct Timg0AlarmProgram<P: Placement = TimerPlacement>(Timer0<P>);
+pub struct Timg0AlarmProgram<P: Placement = TimerPlacement>(Program<P>);
 
-/// The group's RAW/ST words and only T0's CLR strobe. This affine owner
-/// stays in the handler for the image's lifetime; it cannot program or enable.
+/// The group's RAW, ST and CLR words, of which it strobes T0's CLR alone.
+/// This affine owner stays in the handler for the image's lifetime; it cannot
+/// program or enable, nor clear another timer's:
+///
+/// ```compile_fail,E0599
+/// use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::Timg0AlarmInterrupt;
+/// fn clear(interrupt: &mut Timg0AlarmInterrupt) {
+///     interrupt.trigger_int_clr_timers_t1_int_clr();
+/// }
+/// ```
 #[must_use = "the interrupt table retains this owner for the image's lifetime"]
-pub struct Timg0AlarmInterrupt<P: Placement = TimerPlacement>(Timer0Interrupt<P>);
+pub struct Timg0AlarmInterrupt<P: Placement = TimerPlacement>(InterruptEvents<P>);
 
 impl InterruptSource for Timg0AlarmInterrupt {
     // SOURCE: generated TIMERGRP0_T0/source25, ESP-IDF 4d80c1b2 interrupt
     // facts and HW7_S31_TIMG0_20261026 in the register model.
-    const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <Timer0Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_machine_mmio::SourceNumber = <instances::Timg0 as Outputs>::T0;
 }
 
 impl Timg0AlarmProgram {
@@ -152,7 +171,10 @@ impl<P: Placement> Timg0AlarmProgram<P> {
 
     /// Whether T0's peripheral delivery lane is enabled.
     pub fn enabled(&self) -> bool {
-        matches!(self.0.read_int_ena_timers().t0_int_ena(), T0IntEna::Enabled)
+        matches!(
+            self.0.enable.read_int_ena_timers().t0_int_ena(),
+            T0IntEna::Enabled
+        )
     }
 }
 
@@ -226,45 +248,45 @@ pub(super) fn acknowledge(registers: &mut impl InterruptRegisters) -> Observatio
     observation
 }
 
-impl<P: Placement> ProgramRegisters for Timer0<P> {
+impl<P: Placement> ProgramRegisters for Program<P> {
     fn stop(&mut self) {
-        Self::stop(self, MICROSECOND);
+        self.timer.stop(MICROSECOND);
     }
 
     fn enable(&mut self, lane: T0IntEna) {
         // Preserve T1, WDT, reserved and unknown lanes. No RAW/CLR authority.
-        self.modify_int_ena_timers(|w| {
+        self.enable.modify_int_ena_timers(|w| {
             w.set_t0_int_ena(lane);
         });
     }
 
     fn load_interval(&mut self, micros: u64) {
         // The vendor's stores; admission above proves `micros` fits them.
-        self.modify_t0alarmlo(|w| {
+        self.timer.modify_t0alarmlo(|w| {
             w.set_t_alarm_lo_window(micros);
         });
-        self.modify_t0alarmhi(|w| {
+        self.timer.modify_t0alarmhi(|w| {
             w.set_t_alarm_hi_window(micros);
         });
-        self.modify_t0loadlo(|w| {
+        self.timer.modify_t0loadlo(|w| {
             w.set_t_load_lo(0);
         });
-        self.modify_t0loadhi(|w| {
+        self.timer.modify_t0loadhi(|w| {
             w.set_t_load_hi(U32::constant::<0>());
         });
         // SOURCE: ESP-IDF 4d80c1b2 components/esp_hal_timg/esp32s31/include/
         // hal/timer_ll.h:293-321 (set_reload_value / trigger_soft_reload).
         // SOURCE: HW23_S31_TIMG0_RELOAD_20261027 observes both counter halves
         // reload to zero and 10/100/1000-us expiry after this sequence on S31.
-        self.trigger_t0load_t_load(1);
+        self.timer.trigger_t0load_t_load(1);
     }
 
     fn start(&mut self) {
-        Self::arm(self, MICROSECOND);
+        self.timer.arm(MICROSECOND);
     }
 }
 
-impl<P: Placement> InterruptRegisters for Timer0Interrupt<P> {
+impl<P: Placement> InterruptRegisters for InterruptEvents<P> {
     fn observe(&self) -> Observation {
         Observation {
             pending: self.read_int_raw_timers().t0_int_raw(),

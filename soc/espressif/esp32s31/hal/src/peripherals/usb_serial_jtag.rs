@@ -419,18 +419,19 @@ impl<'a>
     >
 {
     /// The console's parts over host memory from each block's base: one
-    /// memory for the task's and the handler's divided words, one for the
-    /// pads, one for the bus clock's block and one for the PHY clock's.
+    /// memory for the task's words, one for the shared status and clear
+    /// words, one for the pads, one for the bus clock's block and one for the
+    /// PHY clock's.
     pub fn host(
         words: &'a mut [u32],
+        events: &'a mut [u32],
         pads: &'a mut [u32],
         bus: &'a mut [u32],
         phy: &'a mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        let (task, irq) = oer_soc_espressif_esp32s31_pac::usb_serial_jtag::usb_device_host(words)?;
         Ok(Self {
-            task: Endpoint(task),
-            irq,
+            task: Endpoint(UsbSerialJtagTask::host(words)?),
+            irq: UsbSerialJtagIrq::host(events)?,
             pads: UsbSerialJtagPads::host(pads)?,
             clocks: UsbClocks {
                 bus: UsbSerialJtagBusClock::host(bus)?,
