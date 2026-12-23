@@ -203,7 +203,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["unexpected-hardware"], stays = "mechanism" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
-"hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:panic-macro:panic:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:restart_chip:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::end:terminal-reference:restart_chip:2" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }

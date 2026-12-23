@@ -31,6 +31,11 @@ fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
 }
 
+/// `mcause`'s exception code, its lower twelve bits under the CLIC, and the code of an
+/// illegal instruction (RISC-V Privileged ISA, `mcause`).
+const CAUSE: u32 = 0xfff;
+const ILLEGAL_INSTRUCTION: u32 = 2;
+
 /// A step: what is done to the running program, and what the next start is told.
 struct Step {
     name: &'static str,
@@ -55,7 +60,8 @@ enum Act {
 enum Told {
     Unrecorded,
     Refused(&'static str),
-    Panic,
+    /// An exception on an instruction that is none.
+    IllegalInstruction,
     Program(&'static str),
     Restart,
     Another,
@@ -66,13 +72,16 @@ impl Told {
         match end {
             base::End::Unrecorded => Self::Unrecorded,
             base::End::Refused { reason } if reason.as_str() == REFUSED => Self::Refused(REFUSED),
-            base::End::Panic(_) => Self::Panic,
+            base::End::Exception(fault) if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION => {
+                Self::IllegalInstruction
+            }
             base::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
             base::End::Restart => Self::Restart,
             base::End::Refused { .. }
             | base::End::Program { .. }
             | base::End::Bootstrap { .. }
             | base::End::Exception(_)
+            | base::End::Panic(_)
             | base::End::InvalidHart { .. }
             | base::End::Fault { .. } => Self::Another,
         }
@@ -96,10 +105,10 @@ const STEPS: &[Step] = &[
         starts: 2,
     },
     Step {
-        name: "panic",
-        act: Act::End(Way::Panic),
+        name: "trap",
+        act: Act::End(Way::Trapped),
         cause: ResetReason::Software,
-        end: Told::Panic,
+        end: Told::IllegalInstruction,
         starts: 3,
     },
     Step {

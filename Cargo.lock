@@ -2144,6 +2144,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-last-boot",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",

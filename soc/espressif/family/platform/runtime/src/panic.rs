@@ -337,7 +337,7 @@ fn write_named_fault<E>(
     emit(b"\n")
 }
 
-fn encode_panic(
+pub(crate) fn encode_panic(
     hart: u32,
     in_interrupt: bool,
     mepc: u32,

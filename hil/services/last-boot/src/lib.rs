@@ -23,8 +23,8 @@ pub struct End(pub Way);
 pub enum Way {
     /// It restarts, and the start after it refuses by the name [`REFUSED`].
     RefusedStart,
-    /// By a panic.
-    Panic,
+    /// By a CPU exception: an instruction that is none.
+    Trapped,
     /// It keeps its hart, so that nothing feeds the watchdog.
     Starved,
     /// By a fault of its own, [`FAULT`].

@@ -203,6 +203,37 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_and_an_exception_are_told_from_their_own_records() {
+        let details = panic::PanicDetails {
+            file: "src/first.rs",
+            line: 17,
+            column: 4,
+            message: Some("first panic"),
+        };
+        let panicked = panic::encode_panic(1, false, 0, &details).unwrap();
+        let frame = trap::tests::frame();
+        let trapped = trap::encode_exception(&frame, 0, 0x2f00_1000).unwrap();
+        let tells = |record: Record| {
+            let record = record.of_start(7);
+            told(ENTERED, Start::new(8), Some(&record.peek().unwrap()))
+        };
+        let End::Panic(record) = tells(panicked) else {
+            panic!("a panic");
+        };
+        assert_eq!(
+            (record.start, record.hart, record.line, record.file()),
+            (Start::new(7), 1, 17, "src/first.rs")
+        );
+        let End::Exception(trap) = tells(trapped) else {
+            panic!("an exception");
+        };
+        assert_eq!(
+            (trap.start, trap.mcause, trap.mepc),
+            (Start::new(7), frame.mcause, frame.mepc)
+        );
+    }
+
+    #[test]
     fn a_record_of_an_older_start_or_of_none_tells_nothing() {
         // Two starts ago: the last one was ended by its watchdog.
         for made in [6, 8, 0] {

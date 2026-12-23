@@ -8,7 +8,7 @@ row. The board's hub port has to cut its power.
 | --- | --- | --- |
 | the port goes off and on | nothing recorded, a power-on | 1 |
 | the program restarts, and the next start refuses | the start refused, by its reason | 2 |
-| a panic | the panic | 3 |
+| an illegal instruction | the exception, with its registers | 3 |
 | nothing feeds the watchdog | nothing recorded, the RTC watchdog | 4 |
 | a fault of the program's own | the fault, by its reason | 5 |
 | the program restarts the chip | the restart | 1 |

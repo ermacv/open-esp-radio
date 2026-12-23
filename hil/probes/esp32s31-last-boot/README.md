@@ -2,7 +2,7 @@
 
 A program that ends as the host asks, once in each way that the next start is told of
 ([the service](../../services/last-boot/src/lib.rs)): it restarts and the start after it
-refuses, it panics, it starves its watchdog, it ends by a fault of its own, it restarts the
+refuses, it traps on an illegal instruction, it starves its watchdog, it ends by a fault of its own, it restarts the
 chip. It says it is well when the host asks that. How the last start ended, and how many
 came in a row, answers the base module of the HIL agent (`base/boot`).
 

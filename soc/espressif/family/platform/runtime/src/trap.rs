@@ -126,7 +126,7 @@ const CPU_EXCEPTION: u32 = 1;
 /// The exception record's words: the frame and `mscratch`.
 const EXCEPTION_WORDS: usize = 25;
 
-fn encode_exception(
+pub(crate) fn encode_exception(
     frame: &TrapFrame,
     hart: u32,
     mscratch: u32,
@@ -263,9 +263,9 @@ pub(crate) fn report_exception(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    fn frame() -> TrapFrame {
+    pub(crate) fn frame() -> TrapFrame {
         TrapFrame {
             ra: 1,
             t0: 2,

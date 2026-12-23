@@ -89,19 +89,22 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ask,
         well: hart.well(),
     };
+    let mut observer = Observing;
+    let serve = pin!(oer_hil_agent::serve::<Request, _, _>(
+        &mut console,
+        boot,
+        &last,
+        IMAGE,
+        Mount {
+            writer: WRITER.take(writer),
+            observer: &mut observer,
+            commander: &mut asking,
+        },
+    ));
+    // The future is pinned where it is made; the root holds a pointer to it,
+    // and ends in `()` by its type, though `serve` never ends.
     let host = pin!(async {
-        oer_hil_agent::serve::<Request, _, _>(
-            &mut console,
-            boot,
-            &last,
-            IMAGE,
-            Mount {
-                writer: WRITER.take(writer),
-                observer: &mut Observing,
-                commander: &mut asking,
-            },
-        )
-        .await
+        serve.await;
     });
     let end = pin!(async { end(asked, time.timer(), chip.cores).await });
     let lines = chip.software_interrupts;
@@ -176,8 +179,7 @@ async fn end(
             }
             restart_chip(cores)
         }
-        #[expect(clippy::panic, reason = "the end the host asked for")]
-        Way::Panic => panic!("asked to panic"),
+        Way::Trapped => oer_portable_machine_riscv::illegal_instruction(),
         Way::Starved => loop {
             // It reads the time and gives the hart to nobody: the watchdog ends it.
             let _ = timer.now();
