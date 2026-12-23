@@ -9,6 +9,13 @@ use core::cell::Cell;
 
 use super::{Diagnosis, Diagnostics, Reading};
 
+/// The clock of an image's counts: a type, so that a static can name the
+/// service that reads it.
+pub trait ReadingClock {
+    /// Its count now.
+    fn reading(&mut self) -> Reading;
+}
+
 /// Whether something counts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Counting {
@@ -44,10 +51,16 @@ impl Counters {
     /// ```compile_fail,E0277
     /// fn leaves<T: Send>(_: T) {}
     /// let mut counters = oer_protocols_network_runtime::Counters::new();
-    /// let (_counts, reader) = counters.split(|| oer_protocols_network_runtime::Reading::new(0));
+    /// struct Still;
+    /// impl oer_protocols_network_runtime::ReadingClock for Still {
+    ///     fn reading(&mut self) -> oer_protocols_network_runtime::Reading {
+    ///         oer_protocols_network_runtime::Reading::new(0)
+    ///     }
+    /// }
+    /// let (_counts, reader) = counters.split(Still);
     /// leaves(reader);
     /// ```
-    pub fn split<C: FnMut() -> Reading>(&mut self, clock: C) -> (Counts<'_, C>, CountsReader<'_>) {
+    pub fn split<C: ReadingClock>(&mut self, clock: C) -> (Counts<'_, C>, CountsReader<'_>) {
         let counters = &*self;
         (Counts { counters, clock }, CountsReader { counters })
     }
@@ -59,13 +72,13 @@ pub struct Counts<'a, C> {
     clock: C,
 }
 
-impl<C: FnMut() -> Reading> Diagnostics for Counts<'_, C> {
+impl<C: ReadingClock> Diagnostics for Counts<'_, C> {
     fn on(&mut self) -> bool {
         self.counters.counting.get() == Counting::On
     }
 
     fn clock(&mut self) -> Reading {
-        (self.clock)()
+        self.clock.reading()
     }
 
     fn add(&mut self, counted: &Diagnosis) {

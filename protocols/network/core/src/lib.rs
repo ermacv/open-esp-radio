@@ -138,7 +138,7 @@ pub use block::{
     GroupsFull, Pool, claim,
 };
 pub use brand::{
-    Brand, First, ImageNetwork, ImageNetworks, LocalNetwork, NetworkClaim, Next, with_local_network,
+    Brand, ImageNetwork, ImageNetworks, LocalNetwork, NetworkClaim, Next, Once, with_local_network,
 };
 pub use dhcp::server::{
     LeasePlace, LeaseTable, LeaseTime, Link, NoServer, Probe, Server, ServerEvent, Serves, Serving,

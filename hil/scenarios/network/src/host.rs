@@ -1,0 +1,364 @@
+//! The host: its core, its port, and the pump between them and the wire.
+
+use std::collections::VecDeque;
+use std::mem::MaybeUninit;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use oer_hil_services_ethernet::{Give, Given, Rest, Taken, Worked, parts};
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
+use oer_protocols_network_core::{
+    BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeasePlace, LeaseTable,
+    LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, TcpTerms, Terms,
+    claim_with_tcp, with_local_network,
+};
+use oer_protocols_network_wire::address::Ipv4Address;
+
+/// What the host leases the device: its only address, so the same in each case.
+pub const ADDRESS: Ipv4Address = Ipv4Address::new([192, 0, 2, 100]);
+pub(crate) const OURS: Ipv4Address = Ipv4Address::new([192, 0, 2, 1]);
+pub(crate) const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xFE]);
+
+/// A block holds a frame's packet.
+pub const SIZE: usize = 1536;
+const POOL: usize = 48;
+/// Datagrams the host hears in one pass: more than the device keeps for it.
+const RECEIVED: usize = 16;
+/// Our window, in blocks.
+pub const WINDOW: usize = 8;
+const GIVEN: usize = 8;
+
+/// The other end of the wire, and the time both live in.
+pub trait Device {
+    /// Why it did not answer.
+    type Failure;
+
+    /// # Errors
+    /// It did not answer.
+    fn give(&mut self, part: Give) -> Result<Given, Self::Failure>;
+    /// # Errors
+    /// It did not answer.
+    fn take(&mut self) -> Result<Taken, Self::Failure>;
+    /// What its network counted since this was asked last.
+    ///
+    /// # Errors
+    /// It did not answer.
+    fn work(&mut self) -> Result<Worked, Self::Failure>;
+    fn now(&mut self) -> Instant;
+    /// Nothing is under way: let some time pass.
+    fn rest(&mut self);
+    /// The device broke what the case expects of it.
+    fn broke(&self, what: String) -> Self::Failure;
+}
+
+/// The core of the host, over storage of the case.
+type Core<'s, B> = NetworkOwner<
+    's,
+    B,
+    SIZE,
+    1,
+    4,
+    RECEIVED,
+    2,
+    POOL,
+    Outbox,
+    (),
+    Server<'s>,
+    &'s mut Connections<'s, 's, B, SIZE>,
+>;
+
+/// The core's port: what it writes goes to the host, which puts it on the wire.
+pub struct Outbox(Sender<Vec<u8>>);
+
+impl FramePort for Outbox {
+    type Refusal = ();
+    type Ticket = ();
+
+    fn leaves((): &()) -> WorkLeft {
+        WorkLeft::Waits
+    }
+
+    fn publish<E>(
+        &mut self,
+        meta: FrameMeta,
+        fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
+    ) -> Result<(), Unpublished<(), E>> {
+        let mut frame = vec![0; meta.length];
+        fill(&mut Slot::new(&mut frame, None)).map_err(Unpublished::Fill)?;
+        // The host lives as long as its core, and hears every frame.
+        self.0.send(frame).map_err(|_| Unpublished::Port(()))
+    }
+}
+
+/// The host in the midst of a case.
+pub struct Host<'d, 's, B, D> {
+    device: &'d mut D,
+    pub net: Core<'s, B>,
+    written: Receiver<Vec<u8>>,
+    /// Frames for the device, oldest first.
+    out: VecDeque<Vec<u8>>,
+    /// Frames the case asked for by itself ([`Self::frames`]).
+    heard: Vec<Vec<u8>>,
+    given: u32,
+    taken: u32,
+}
+
+/// What a case does with the host.
+pub trait Case<D: Device> {
+    /// What it measured.
+    type Measured;
+
+    /// # Errors
+    /// The device did not do what the case expects, or did not answer.
+    fn run<'s, B: Brand + 's>(
+        &self,
+        host: &mut Host<'_, 's, B, D>,
+    ) -> Result<Self::Measured, D::Failure>;
+}
+
+/// Run `case` with a new host on `device`'s wire.
+///
+/// # Errors
+/// As the case's.
+pub fn with_host<D: Device, C: Case<D>>(
+    device: &mut D,
+    case: &C,
+) -> Result<C::Measured, D::Failure> {
+    with_local_network(|right| {
+        let mut table = LeaseTable::<[LeasePlace; 1]>::new(terms());
+        let mut blocks = [const { BlockPlace::<SIZE>::new() }; POOL];
+        let mut storage = MaybeUninit::uninit();
+        let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 2, 1> =
+            ConnectionStorage::place(&mut storage);
+        let ((pool, brand), (tcp, _)) = claim_with_tcp(
+            right,
+            &mut blocks,
+            table_of_tcp,
+            tcp_terms(),
+            Secret::new([0x0862, 0x0724]),
+        );
+        let Ok(interface) = Interface::serving(STATION, 1500, table.server()) else {
+            return Err(device.broke("the host's own interface".to_owned()));
+        };
+        let (writes, written) = channel();
+        let net = NetworkOwner::with_tcp(brand, interface, pool, Outbox(writes), tcp);
+        let mut host = Host {
+            device,
+            net,
+            written,
+            out: VecDeque::new(),
+            heard: Vec::new(),
+            given: 0,
+            taken: 0,
+        };
+        case.run(&mut host)
+    })
+}
+
+/// One address for a day, offered at once, by the only server there is.
+const fn terms() -> Terms<1> {
+    const TERMS: Terms<1> = {
+        let Ok(address) = Ipv4::new(OURS, 24, None) else {
+            panic!("the host's address is one");
+        };
+        let Some(lease) = LeaseTime::from_secs(86_400) else {
+            panic!("a day is a lease");
+        };
+        match Terms::new(Serving {
+            address,
+            first: ADDRESS,
+            router: Some(OURS),
+            servers: Servers::of([]),
+            lease,
+            offer: Duration::from_secs(30),
+            kept: Duration::from_secs(20),
+            declined: Duration::from_secs(60),
+            probe: Probe::Never,
+            link: Link::WeAloneServe,
+        }) {
+            Ok(terms) => terms,
+            Err(_) => panic!("the terms go together"),
+        }
+    };
+    TERMS
+}
+
+const fn tcp_terms() -> TcpTerms {
+    const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60))
+    {
+        Ok(terms) => terms,
+        Err(_) => panic!("the terms go together"),
+    };
+    TERMS
+}
+
+impl<'s, B: Brand + 's, D: Device> Host<'_, 's, B, D> {
+    pub fn now(&mut self) -> Instant {
+        self.device.now()
+    }
+
+    /// Frames given to the device and taken from it so far.
+    pub const fn frames(&self) -> (u32, u32) {
+        (self.given, self.taken)
+    }
+
+    /// The device broke what the case expects of it.
+    pub fn broke(&self, what: String) -> D::Failure {
+        self.device.broke(what)
+    }
+
+    /// What the device's network counted since this was asked last.
+    ///
+    /// # Errors
+    /// The device did not answer.
+    pub fn work(&mut self) -> Result<Worked, D::Failure> {
+        self.device.work()
+    }
+
+    /// Put `frame` on the wire, beside what the host's core sends.
+    pub fn send_frame(&mut self, frame: Vec<u8>) {
+        self.out.push_back(frame);
+    }
+
+    /// The device's frames since this was asked last.
+    pub fn frames_heard(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.heard)
+    }
+
+    /// Carry frames both ways until `done` answers, for `within` at most.
+    ///
+    /// # Errors
+    /// The device did not answer, or `what` did not come.
+    pub fn until<R>(
+        &mut self,
+        what: &str,
+        within: Duration,
+        mut done: impl FnMut(&mut Self, Instant) -> Option<R>,
+    ) -> Result<R, D::Failure> {
+        let deadline = self.now().saturating_add(within);
+        loop {
+            let now = self.now();
+            if let Some(result) = done(self, now) {
+                return Ok(result);
+            }
+            if now >= deadline {
+                return Err(self.broke(format!("no {what}")));
+            }
+            let moved = self.carry(now)?;
+            if moved == Moved::Nothing {
+                self.device.rest();
+            }
+        }
+    }
+
+    /// Give the device all the host has for it, and take nothing: what the device
+    /// answers fills its wire.
+    ///
+    /// # Errors
+    /// The device did not answer, or took no more.
+    pub fn pour(&mut self) -> Result<(), D::Failure> {
+        let now = self.now();
+        self.write(now);
+        // A device that has room for one more has it at once.
+        for _ in 0..64 {
+            self.give(&mut Moved::Nothing)?;
+            if self.out.is_empty() {
+                return Ok(());
+            }
+            self.device.rest();
+        }
+        Err(self.broke(format!("{} frames that go to nobody", self.out.len())))
+    }
+
+    /// One pass both ways.
+    fn carry(&mut self, now: Instant) -> Result<Moved, D::Failure> {
+        self.write(now);
+        let mut moved = Moved::Nothing;
+        self.give(&mut moved)?;
+        while let Some(frame) = take(self.device)? {
+            self.taken = self.taken.wrapping_add(1);
+            self.net.input(now, &frame, &mut ());
+            self.heard.push(frame);
+            moved = Moved::Some;
+        }
+        Ok(moved)
+    }
+
+    /// Have the host's core write what it owes.
+    fn write(&mut self, now: Instant) {
+        self.net.tick(now, &mut ());
+        while let Some(demand) = self.net.poll_demand(now) {
+            // The outbox takes every frame, so nothing is refused.
+            if self
+                .net
+                .transmit(now, demand.grant(), |_, (), _| Ok(()), &())
+                .is_err()
+            {
+                break;
+            }
+        }
+        self.out.extend(self.written.try_iter());
+    }
+
+    /// Give the device frames while it takes them.
+    fn give(&mut self, moved: &mut Moved) -> Result<(), D::Failure> {
+        while let Some(frame) = self.out.front() {
+            if give(self.device, frame)? == Went::NoRoom {
+                break;
+            }
+            self.out.pop_front();
+            self.given = self.given.wrapping_add(1);
+            *moved = Moved::Some;
+        }
+        Ok(())
+    }
+}
+
+/// Whether a pass carried a frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Moved {
+    Nothing,
+    Some,
+}
+
+/// Whether a frame reached the device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Went {
+    Whole,
+    /// It goes again from its first part, later.
+    NoRoom,
+}
+
+/// Give `frame` to the device.
+fn give<D: Device>(device: &mut D, frame: &[u8]) -> Result<Went, D::Failure> {
+    for part in parts(frame) {
+        match device.give(Give(part))? {
+            Given::Taken => {}
+            Given::Full => return Ok(Went::NoRoom),
+            refused @ (Given::Gap { .. } | Given::TooLong) => {
+                return Err(device.broke(format!("a part of {}: {refused:?}", frame.len())));
+            }
+        }
+    }
+    Ok(Went::Whole)
+}
+
+/// The device's next frame.
+fn take<D: Device>(device: &mut D) -> Result<Option<Vec<u8>>, D::Failure> {
+    let mut frame = Vec::new();
+    loop {
+        match device.take()? {
+            Taken(None) if frame.is_empty() => return Ok(None),
+            Taken(Some(part)) if usize::from(part.before) == frame.len() => {
+                frame.extend_from_slice(&part.octets);
+                if part.rest == Rest::None {
+                    return Ok(Some(frame));
+                }
+            }
+            other => {
+                return Err(device.broke(format!("behind {} octets came {other:?}", frame.len())));
+            }
+        }
+    }
+}

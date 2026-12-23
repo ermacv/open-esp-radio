@@ -5,7 +5,7 @@ physical execution state; the network core owns its blocks, sockets and the
 choice of work before a frame is built. The application supplies credentials,
 an interface's addressing and socket workloads. The network core carries
 UDP, ARP, DHCP, ICMP echo and TCP; the runtime gives an application a seat
-for each TCP connection. No image uses one yet.
+for each TCP connection.
 
 ## The network core
 
@@ -15,10 +15,11 @@ network is an instance over one port, which carries one interface: an image
 with two interfaces has two instances, each with an address, neighbors,
 sockets and blocks of its own.
 
-No image has a network today. The application entry has no Wi-Fi role in the
-built tree ([oer](../oer/README.md)), and the port's two sides (`NetDevice`,
-`OwnedTransmit`) are implemented by the host tests alone. What a composition
-gives an instance is what its types ask for:
+One image has a network: [`hil-network`](../hil/images/network/README.md), whose
+Ethernet frames come from the host over the HIL console. The application entry
+has no Wi-Fi role in the built tree ([oer](../oer/README.md)), and the radio's
+two sides of a port (`NetDevice`, `OwnedTransmit`) are implemented by the host
+tests alone. What a composition gives an instance is what its types ask for:
 
 - the blocks (`BlockPlace`) and the right to their brand: a number in the type
   that the network's statics name (`ImageNetwork`), whose right the image has once;
@@ -35,8 +36,10 @@ gives an instance is what its types ask for:
   DHCP to others from a table the composition lends (`Interface::serving`), or
   leased by the core's DHCP client (`Interface::dhcp`), whose seed the image
   draws;
-- the task that polls `Service::run` and then calls `Service::retire`. A
-  socket lives on its network's hart.
+- the task that polls `Service::run`. An image makes the service in its place
+  (`Service::place`) in its group's setup and gives it to that task once
+  (`GroupBoot::network`); who retires a service (`Service::retire`) makes it by
+  value. A socket lives on its network's hart.
 
 Two ends:
 

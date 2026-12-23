@@ -4,13 +4,18 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
-use oer_protocols_network_core::{Arrival, First, ImageNetwork, ImageNetworks, Next};
+use oer_protocols_network_core::{Arrival, ImageNetwork, ImageNetworks, Next, Once};
 
 use super::*;
 use crate::{Opening, Watch};
 
-type Station = ImageNetwork<First>;
-type Access = ImageNetwork<Next<First>>;
+/// The test's one right, as an image's entry has it.
+struct ThisImage;
+
+impl Once for ThisImage {}
+
+type Station = ImageNetwork<ThisImage>;
+type Access = ImageNetwork<Next<ThisImage>>;
 
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
 type Udp<B> = Socket<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
@@ -166,7 +171,7 @@ async fn echo_for_good<B: Brand>(net: Ends<B>) {
 
 #[test]
 fn an_image_places_two_networks_and_runs_each_beside_its_application() {
-    let rights = ImageNetworks::of_a_test();
+    let rights = ImageNetworks::of(ThisImage);
     let (station, rights) = rights.next();
     let (access, _rights) = rights.next();
     let (one, other) = (WirePort::default(), WirePort::default());

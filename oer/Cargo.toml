@@ -14,6 +14,16 @@ description = "The Espressif family's application entry: peripherals, drivers an
 esp32s31 = ["dep:oer-soc-espressif-esp32s31-entry"]
 ## The USB Serial/JTAG console as the application's byte stream.
 console = ["oer-soc-espressif-esp32s31-entry?/console"]
+## The network: the core, its runtime and what a port of theirs needs, as the
+## module `network`, and the image's right to its networks.
+network = [
+    "dep:oer-protocols-network-core",
+    "dep:oer-protocols-network-runtime",
+    "dep:oer-protocols-network-contracts-ethernet",
+    "dep:oer-protocols-network-wire",
+    "dep:oer-protocols-ieee802-wire",
+    "oer-soc-espressif-esp32s31-entry?/network",
+]
 ## The task group (`entry!(main, group = setup)`), with the networks it
 ## starts, on its own hart where the chip has a second core. Without it a
 ## task group runs on the application's executor: both are product
@@ -24,6 +34,11 @@ group = ["oer-soc-espressif-esp32s31-entry?/group"]
 oer-soc-espressif-family-entry = { path = "../soc/espressif/family/entry" }
 oer-portable-records-diagnostics = { path = "../portable/records/diagnostics" }
 oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
+oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = true }
+oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
+oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
+oer-protocols-network-runtime = { path = "../protocols/network/runtime", optional = true }
+oer-protocols-network-wire = { path = "../protocols/network/wire", optional = true }
 
 [lints]
 workspace = true

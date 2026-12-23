@@ -8,7 +8,7 @@ mod sealed {
 
 /// A network's identity, which its blocks, groups, loans and handles carry.
 ///
-/// A generative [`LocalNetwork`] implements it, and an image's numbered
+/// A generative [`LocalNetwork`] implements it, and an image's
 /// [`ImageNetwork`]. A brand is a type marker: naming it is no right to its pool.
 pub trait Brand: sealed::Sealed + Copy + Eq + fmt::Debug {}
 
@@ -20,38 +20,66 @@ pub struct LocalNetwork<'n>(PhantomData<fn(&'n ()) -> &'n ()>);
 impl sealed::Sealed for LocalNetwork<'_> {}
 impl Brand for LocalNetwork<'_> {}
 
-/// The brand of an image's network `N`, which a static can name: an image's
-/// storage lives for ever, and so does its brand. The number in the type keeps
-/// two networks of one image apart.
+/// A type of which a program makes one value at most.
+///
+/// Its own crate says so by this impl, and no other crate may: an image's entry
+/// for the value it makes where it takes the chip. So the promise lies at the
+/// type's home, and whoever holds the value holds the image's one right.
+///
+/// ```compile_fail,E0117
+/// impl oer_protocols_network_core::Once for u32 {}
+/// ```
+pub trait Once {}
+
+/// The brand of an image's network, which a static can name: an image's storage
+/// lives for ever, and so does its brand. `N` tells the image's networks apart:
+/// the type of the image's one right for the first, [`Next`] for each after it.
 ///
 /// ```compile_fail,E0308
-/// use oer_protocols_network_core::{Block, First, ImageNetwork, Next, Pool};
-/// type Station = ImageNetwork<First>;
-/// type Access = ImageNetwork<Next<First>>;
-/// fn home<'m>(pool: &mut Pool<'m, Station, 64, 1>, block: Block<'m, Access, 64>) {
+/// use oer_protocols_network_core::{Block, ImageNetwork, Next, Pool};
+/// type Station<R> = ImageNetwork<R>;
+/// type Access<R> = ImageNetwork<Next<R>>;
+/// fn home<'m, R>(pool: &mut Pool<'m, Station<R>, 64, 1>, block: Block<'m, Access<R>, 64>) {
 ///     pool.give(block);
 /// }
 /// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageNetwork<N>(PhantomData<fn(N) -> N>);
 
-impl<N> sealed::Sealed for ImageNetwork<N> {}
-impl<N: Copy + Eq + fmt::Debug> Brand for ImageNetwork<N> {}
-
-/// The number of an image's first network.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct First;
-
-/// The number after `N`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The network after `N`.
 pub struct Next<N>(PhantomData<fn(N) -> N>);
 
-/// The rights to the brands of an image's networks from `N` on. Taking one
-/// consumes them and leaves those after it, so none is given twice:
+impl<N> Clone for ImageNetwork<N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<N> Copy for ImageNetwork<N> {}
+
+impl<N> PartialEq for ImageNetwork<N> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<N> Eq for ImageNetwork<N> {}
+
+impl<N> fmt::Debug for ImageNetwork<N> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ImageNetwork")
+    }
+}
+
+impl<N> sealed::Sealed for ImageNetwork<N> {}
+impl<N> Brand for ImageNetwork<N> {}
+
+/// The rights to the brands of an image's networks from `N` on. The image's one
+/// right makes them, and each network's right leaves those after it, so none is
+/// given twice:
 ///
 /// ```compile_fail,E0382
-/// use oer_protocols_network_core::{First, ImageNetworks};
-/// fn twice(networks: ImageNetworks<First>) {
+/// use oer_protocols_network_core::ImageNetworks;
+/// fn twice<R>(networks: ImageNetworks<R>) {
 ///     let first = networks.next();
 ///     let again = networks.next();
 /// }
@@ -60,27 +88,33 @@ pub struct Next<N>(PhantomData<fn(N) -> N>);
 /// Two of them are of two brands:
 ///
 /// ```
-/// use oer_protocols_network_core::{First, ImageNetwork, ImageNetworks, NetworkClaim, Next};
-/// fn both(networks: ImageNetworks<First>) {
+/// use oer_protocols_network_core::{ImageNetwork, ImageNetworks, NetworkClaim, Next, Once};
+/// fn both<R: Once>(image: R) {
+///     let networks = ImageNetworks::of(image);
 ///     let (station, networks) = networks.next();
 ///     let (access, _others) = networks.next();
-///     let _station: NetworkClaim<ImageNetwork<First>> = station;
-///     let _access: NetworkClaim<ImageNetwork<Next<First>>> = access;
+///     let _station: NetworkClaim<ImageNetwork<R>> = station;
+///     let _access: NetworkClaim<ImageNetwork<Next<R>>> = access;
 /// }
 /// ```
-#[derive(Debug)]
+///
+/// Any value will not do:
+///
+/// ```compile_fail,E0277
+/// let _networks = oer_protocols_network_core::ImageNetworks::of(());
+/// ```
 #[must_use = "it is the image's one right to its networks"]
 pub struct ImageNetworks<N>(PhantomData<fn(N) -> N>);
 
-#[cfg(any(test, feature = "test-support"))]
-impl ImageNetworks<First> {
-    /// As many as a test asks for: no image exists here to have one.
-    pub const fn of_a_test() -> Self {
+impl<R: Once> ImageNetworks<R> {
+    /// All the networks of the image that has `right`.
+    pub fn of(right: R) -> Self {
+        drop(right);
         Self(PhantomData)
     }
 }
 
-impl<N: Copy + Eq + fmt::Debug> ImageNetworks<N> {
+impl<N> ImageNetworks<N> {
     /// The right to network `N`, and those to the networks after it.
     pub const fn next(self) -> (NetworkClaim<ImageNetwork<N>>, ImageNetworks<Next<N>>) {
         (

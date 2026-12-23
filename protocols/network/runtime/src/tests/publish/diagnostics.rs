@@ -5,7 +5,7 @@
 
 use super::super::probe::Probe;
 use super::*;
-use crate::{Counters, Counting, Diagnosis, Reading, STAGES, Stage, Ticks};
+use crate::{Counters, Counting, Diagnosis, Reading, ReadingClock, STAGES, Stage, Ticks};
 
 /// What a script decided: every frame the port took, every result, and every
 /// step the sink heard, turns marked.
@@ -190,6 +190,16 @@ fn diagnostics_switched_on_count_from_the_next_turn() {
     });
 }
 
+/// A clock that counts its readings.
+struct Reads<'a>(&'a core::cell::Cell<u64>);
+
+impl ReadingClock for Reads<'_> {
+    fn reading(&mut self) -> Reading {
+        self.0.set(self.0.get() + 1);
+        Reading::new(self.0.get())
+    }
+}
+
 /// The reader's own work through [`Counters`]: nothing before it says on,
 /// each count in one taking and no other, whole turns in each, and nothing
 /// after it says off.
@@ -198,10 +208,7 @@ fn a_reader_on_the_executor_takes_each_count_once() {
     with_local_network(|right| {
         let reads = core::cell::Cell::new(0);
         let mut counters = Counters::new();
-        let (counts, reader) = counters.split(|| {
-            reads.set(reads.get() + 1);
-            Reading::new(reads.get())
-        });
+        let (counts, reader) = counters.split(Reads(&reads));
         let PlanBench {
             service,
             mut sockets,

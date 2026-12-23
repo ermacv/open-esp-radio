@@ -1,0 +1,191 @@
+//! The network's storage, and its making: all of it lies in one static.
+
+use core::mem::MaybeUninit;
+
+use oer::network::Eui48;
+use oer::network::core::{
+    BlockPlace, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
+    Group, Interface, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
+};
+use oer::network::ethernet::{FramePort, FrameSource};
+use oer::network::runtime::{
+    Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
+    ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
+    Waiting, down_lane, up_lane,
+};
+use oer::network::wire::ip::Dscp;
+use oer_portable_time_values::Duration;
+
+/// The echoes' port, over UDP and over TCP (RFC 862).
+pub const ECHO: u16 = 7;
+const BEST_EFFORT: Dscp = match Dscp::new(0) {
+    Some(dscp) => dscp,
+    None => panic!("a code point of six bits"),
+};
+/// The device's station on the wire: a local one of nobody's.
+pub const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
+
+/// A block holds a frame's packet.
+pub const SIZE: usize = 1536;
+const DATAGRAMS: usize = 6;
+/// The seat's (4 + 4 + 2), one stranger who waits, and the datagrams'.
+const POOL: usize = 17;
+const NEIGHBORS: usize = 4;
+const CREDITS: usize = 4;
+const RECEIVED: usize = 4;
+const REQUESTS: usize = 8;
+const GIVEN: usize = 4;
+const WINDOW: usize = 4;
+const READ: usize = 2;
+const CONNECTIONS: usize = 2;
+const UP: usize = up_lane(GIVEN);
+const DOWN: usize = down_lane(READ);
+
+const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
+    Some(share) => share,
+    None => panic!("a share has some of each"),
+};
+const ONE_WAITS: Waiting = match Waiting::new(1, 1) {
+    Some(waiting) => waiting,
+    None => panic!("one who waits has a window"),
+};
+
+/// One seat, a server's, and one stranger who waits for it.
+struct Shares;
+
+impl Plan<1> for Shares {
+    const SEATS: [Share; 1] = [SHARE];
+    const WAITING: Waiting = ONE_WAITS;
+    const DATAGRAMS: usize = DATAGRAMS;
+}
+
+const LISTEN: Listen = Listen {
+    port: ECHO,
+    waiting: 1,
+    options: ConnectionOptions {
+        dscp: BEST_EFFORT,
+        coalesce: Coalesce::Never,
+        user_timeout: Duration::from_secs(60),
+        closed_window: ClosedWindow::Forever,
+    },
+};
+
+type Table<B> = Connections<'static, 'static, B, SIZE>;
+type Storage<B> =
+    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, 8, 2, 2, 1>;
+type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+/// The network's service, over port `P`, counting by clock `C`.
+pub type Net<B, P, C> = Service<
+    'static,
+    'static,
+    B,
+    SIZE,
+    1,
+    CREDITS,
+    RECEIVED,
+    NEIGHBORS,
+    POOL,
+    REQUESTS,
+    RECEIVED,
+    P,
+    (),
+    Counts<'static, C>,
+    NoServer,
+    &'static mut Table<B>,
+    Seats<'static, 'static, B, SIZE, UP, DOWN, READ>,
+>;
+/// The echo's sockets.
+pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+pub type Tcp<B> = Server<'static, 'static, B, SIZE, UP, DOWN, READ>;
+
+/// All that the network has.
+pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: 'static> {
+    blocks: [BlockPlace<'static, SIZE>; POOL],
+    table: MaybeUninit<Storage<B>>,
+    seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1, UP, DOWN, READ>>,
+    lanes: MaybeUninit<Lanes<B>>,
+    stop: MaybeUninit<StopLane>,
+    counters: MaybeUninit<Counters>,
+    service: MaybeUninit<Net<B, P, C>>,
+}
+
+/// What the network's users have of it.
+pub struct Ends<B: 'static> {
+    pub udp: Udp<B>,
+    pub tcp: Tcp<B>,
+    pub counts: CountsReader<'static>,
+}
+
+/// The network, made.
+pub struct Made<B: 'static, P: FramePort + FrameSource + 'static, C: 'static> {
+    /// For its task, once.
+    pub service: &'static mut Net<B, P, C>,
+    pub ends: Ends<B>,
+}
+
+/// The setup refused: its numbers do not go together, which no run can show
+/// after the first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NotPlaced;
+
+/// Make the network of `right` in `place`: its service, for its task, and its
+/// users' ends. It leases its address by DHCP, asking from `seed` on.
+///
+/// # Errors
+/// [`NotPlaced`].
+pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
+    right: NetworkClaim<B>,
+    place: &'static mut MaybeUninit<Places<B, P, C>>,
+    port: P,
+    clock: C,
+    seed: u64,
+) -> Result<Made<B, P, C>, NotPlaced> {
+    let places = place.write(Places {
+        blocks: [const { BlockPlace::new() }; POOL],
+        table: MaybeUninit::uninit(),
+        seats: MaybeUninit::uninit(),
+        lanes: MaybeUninit::uninit(),
+        stop: MaybeUninit::uninit(),
+        counters: MaybeUninit::uninit(),
+        service: MaybeUninit::uninit(),
+    });
+    let terms =
+        TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)).map_err(|_| NotPlaced)?;
+    let table = ConnectionStorage::place(&mut places.table);
+    let secret = Secret::new([seed, !seed]);
+    let ((mut pool, brand), (tcp, holds)) =
+        claim_with_tcp(right, &mut places.blocks, table, terms, secret);
+    let kept = Kept::<_, Shares, 1>::of(&mut pool, holds).map_err(|_| NotPlaced)?;
+    let interface = Interface::dhcp(STATION, 1500, seed).map_err(|_| NotPlaced)?;
+    // Nobody stops this network: its image runs it for good.
+    let (_stop, stop) = places.stop.write(StopLane::empty()).split();
+    let (counts, reader) = places.counters.write(Counters::new()).split(clock);
+    reader.switch(Counting::On);
+    let (seats, [seat]) = Seats::open(kept, SeatStorage::place(&mut places.seats));
+    let service = Service::place(
+        &mut places.service,
+        Opening {
+            brand,
+            pool,
+            interface,
+            port,
+            tcp,
+            memory: MemoryPolicy::KEEP,
+            stop,
+            producer: (),
+            diagnostics: counts,
+            seats,
+        },
+    );
+    let [tcp] = service.listen(LISTEN, [seat]).map_err(|_| NotPlaced)?;
+    let lanes = SocketLanes::place(&mut places.lanes);
+    let udp = service
+        .bind(ECHO, BEST_EFFORT, Group::shared(), lanes)
+        .map_err(|_| NotPlaced)?;
+    let ends = Ends {
+        udp,
+        tcp,
+        counts: reader,
+    };
+    Ok(Made { service, ends })
+}
