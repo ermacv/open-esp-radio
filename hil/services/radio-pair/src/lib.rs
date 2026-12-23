@@ -1574,11 +1574,19 @@ pub enum ResetWordsRead {
         /// After that stop's reset.
         reset: TakenBack,
         /// MEASURE: `client::MEASURE_740`.
-        measured: [u32; 12],
+        measured: MeasuredWords,
     },
     /// No turn has stopped the MAC since the bring-up.
     NoTurn,
     Refused(Refusal),
+}
+
+/// MEASURE.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MeasuredWords {
+    pub a: [u32; 20],
+    pub b: [u32; 20],
+    pub c: [u32; 20],
 }
 
 /// The words `hal_deinit` writes in the MAC's block, by their fields.

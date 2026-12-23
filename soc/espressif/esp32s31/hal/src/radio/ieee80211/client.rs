@@ -270,6 +270,52 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         mac.erase_keys();
         put(6, measure_cycles().wrapping_sub(began));
         put(7, held(TABLE));
+        // Which words stay, of which value; then the erasure again, and once
+        // more after a wait.
+        let map = |from: usize| {
+            for (word, at) in (0..250_u32).zip(0_usize..) {
+                if measure_word(TABLE + word * 4) != 0
+                    && let Some(cell) = MEASURE_740.get(from + at / 32)
+                {
+                    cell.fetch_or(1 << (word % 32), Relaxed);
+                }
+            }
+        };
+        for at in 12..60 {
+            put(at, 0);
+        }
+        map(12);
+        let mut left = 0_usize;
+        for word in 0..250_u32 {
+            let value = measure_word(TABLE + word * 4);
+            if value != 0 && left < 8 {
+                put(20 + left, value);
+                left += 1;
+            }
+        }
+        mac.erase_keys();
+        map(28);
+        let began = measure_cycles();
+        while measure_cycles().wrapping_sub(began) < 320_000 {}
+        map(36);
+        mac.erase_keys();
+        map(44);
+        put(52, held(TABLE));
+        // The watchdog's word over a millisecond: the bits ever and always set,
+        // and how often it changed.
+        let (mut ever, mut always, mut changes, mut last) = (0, u32::MAX, 0, 0);
+        for _ in 0..1_000 {
+            let word = measure_word(0x2010_7c08);
+            ever |= word;
+            always &= word;
+            changes += u32::from(word != last);
+            last = word;
+            let began = measure_cycles();
+            while measure_cycles().wrapping_sub(began) < 320 {}
+        }
+        put(53, ever);
+        put(54, always);
+        put(55, changes);
         put(8, measure_word(0x2010_7c08));
         put(9, measure_word(0x2010_7c3c));
         put(10, measure_word(0x2010_7c40));
@@ -279,8 +325,8 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 }
 
 /// MEASURE: the last stop's reset.
-pub static MEASURE_740: [core::sync::atomic::AtomicU32; 12] =
-    [const { core::sync::atomic::AtomicU32::new(0) }; 12];
+pub static MEASURE_740: [core::sync::atomic::AtomicU32; 60] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 60];
 
 fn measure_word(at: u32) -> u32 {
     #[expect(unsafe_code, reason = "measure")]

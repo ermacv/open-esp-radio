@@ -54,7 +54,7 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let station = fresh_receiver(cx, sender)?;
     target(cx, station)?;
     let mut words = Vec::new();
-    for turn in 0..20 {
+    for turn in 0..5 {
         let turned = cx.device(RECEIVER)?.call(
             service::Turn {
                 millis: 20,

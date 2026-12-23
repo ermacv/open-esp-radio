@@ -2773,10 +2773,22 @@ async fn running<'x>(
                         first,
                         running,
                         reset,
-                        measured:
-                            oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::MEASURE_740
-                                .each_ref()
-                                .map(|cell| cell.load(core::sync::atomic::Ordering::Relaxed)),
+                        measured: {
+                            let part = |from: usize| {
+                                core::array::from_fn(|at| {
+                                    oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::MEASURE_740
+                                        .get(from + at)
+                                        .map_or(0, |cell| {
+                                            cell.load(core::sync::atomic::Ordering::Relaxed)
+                                        })
+                                })
+                            };
+                            service::MeasuredWords {
+                                a: part(0),
+                                b: part(20),
+                                c: part(40),
+                            }
+                        },
                     },
                     _ => service::ResetWordsRead::NoTurn,
                 })
