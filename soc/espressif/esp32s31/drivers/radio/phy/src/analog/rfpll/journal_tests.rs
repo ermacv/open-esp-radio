@@ -243,7 +243,7 @@ pub(crate) fn bus_commands(accesses: &[Access]) -> Vec<Command> {
         .into_iter()
         .filter_map(|(_, entry)| match entry {
             Entry::Mark(OnTheBus::Command(command)) => Some(command),
-            Entry::Mark(OnTheBus::Mark(())) | Entry::Access(_) => None,
+            _ => None,
         })
         .collect()
 }
