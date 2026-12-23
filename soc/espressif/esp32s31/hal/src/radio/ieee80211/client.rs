@@ -301,62 +301,6 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         mac.erase_keys();
         map(44);
         put(52, held(TABLE));
-        // The watchdog's word, 20 ms a phase: as armed; its period at the
-        // least and its reset off; the timeout cleared, the period again as
-        // armed; the least period with the reset on; as armed again.
-        const STATUS: u32 = 0x2010_7c08;
-        const CONTROL: u32 = 0x2010_7c3c;
-        const ARMED: u32 = 0x2010_7c40;
-        let (control, armed) = (measure_word(CONTROL), measure_word(ARMED));
-        let least = control & !0xffff | 1;
-        for at in 0..60 {
-            put(at + 60, 0);
-        }
-        let phase = |at: usize| {
-            let (mut ever, mut always, mut changes) = (0, u32::MAX, 0);
-            let mut last = measure_word(STATUS);
-            let first = last;
-            for _ in 0..20_000 {
-                let word = measure_word(STATUS);
-                ever |= word;
-                always &= word;
-                changes += u32::from(word != last);
-                last = word;
-                let began = measure_cycles();
-                while measure_cycles().wrapping_sub(began) < 320 {}
-            }
-            for (offset, value) in [
-                first,
-                ever,
-                always,
-                changes,
-                last,
-                measure_word(CONTROL),
-                measure_word(ARMED),
-                measure_word(0x2010_7c00),
-                measure_word(0x2010_7018),
-                measure_word(0x2010_704c),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                put(60 + at * 10 + offset, value);
-            }
-        };
-        phase(0);
-        measure_write(ARMED, 0);
-        measure_write(CONTROL, least);
-        phase(1);
-        measure_write(CONTROL, control);
-        measure_write(ARMED, 0x2000_0000);
-        phase(2);
-        measure_write(CONTROL, least);
-        measure_write(ARMED, armed);
-        phase(3);
-        measure_write(CONTROL, control);
-        measure_write(ARMED, armed | 0x2000_0000);
-        phase(4);
-        measure_write(ARMED, armed);
         put(8, measure_word(0x2010_7c08));
         put(9, measure_word(0x2010_7c3c));
         put(10, measure_word(0x2010_7c40));
@@ -368,6 +312,72 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 /// MEASURE: the last stop's reset.
 pub static MEASURE_740: [core::sync::atomic::AtomicU32; 120] =
     [const { core::sync::atomic::AtomicU32::new(0) }; 120];
+
+/// MEASURE: the watchdog's word while the radio runs.
+pub fn measure_watchdog() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let put = |at: usize, value: u32| {
+        if let Some(cell) = MEASURE_740.get(at) {
+            cell.store(value, Relaxed);
+        }
+    };
+    // The watchdog's word, 20 ms a phase: as armed; its period at the
+    // least and its reset off; the timeout cleared, the period again as
+    // armed; the least period with the reset on; as armed again.
+    const STATUS: u32 = 0x2010_7c08;
+    const CONTROL: u32 = 0x2010_7c3c;
+    const ARMED: u32 = 0x2010_7c40;
+    let (control, armed) = (measure_word(CONTROL), measure_word(ARMED));
+    let least = control & !0xffff | 1;
+    for at in 0..60 {
+        put(at + 60, 0);
+    }
+    let phase = |at: usize| {
+        let (mut ever, mut always, mut changes) = (0, u32::MAX, 0);
+        let mut last = measure_word(STATUS);
+        let first = last;
+        for _ in 0..20_000 {
+            let word = measure_word(STATUS);
+            ever |= word;
+            always &= word;
+            changes += u32::from(word != last);
+            last = word;
+            let began = measure_cycles();
+            while measure_cycles().wrapping_sub(began) < 320 {}
+        }
+        for (offset, value) in [
+            first,
+            ever,
+            always,
+            changes,
+            last,
+            measure_word(CONTROL),
+            measure_word(ARMED),
+            measure_word(0x2010_7c00),
+            measure_word(0x2010_7018),
+            measure_word(0x2010_704c),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            put(60 + at * 10 + offset, value);
+        }
+    };
+    phase(0);
+    measure_write(ARMED, 0);
+    measure_write(CONTROL, least);
+    phase(1);
+    measure_write(CONTROL, control);
+    measure_write(ARMED, 0x2000_0000);
+    phase(2);
+    measure_write(CONTROL, least);
+    measure_write(ARMED, armed);
+    phase(3);
+    measure_write(CONTROL, control);
+    measure_write(ARMED, armed | 0x2000_0000);
+    phase(4);
+    measure_write(ARMED, armed);
+}
 
 fn measure_word(at: u32) -> u32 {
     #[expect(unsafe_code, reason = "measure")]

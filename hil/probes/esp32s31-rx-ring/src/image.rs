@@ -2522,6 +2522,7 @@ struct RingDown {
 /// ended while the MAC's block is clocked, and the MAC home.
 async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let RingUp { running, mut run } = up;
+    oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::measure_watchdog();
     // MEASURE: every entry holds a key as the run ends.
     for at in 0..25_u8 {
         use oer_soc_espressif_esp32s31_hal::types::{MacCcmpKeyIdentity, MacSppMode};
