@@ -56,9 +56,16 @@ impl<T> RxEvidence<T> {
 pub enum RxCryptoStatus {
     /// The received frame did not use link-layer encryption.
     Unprotected,
-    /// The payload is plaintext and its integrity check has succeeded. Key
+    /// The payload is plaintext and its integrity check has succeeded, under the
+    /// key that is in its place as the unit is staged. Key
     /// identity and cipher negotiation remain upper-MAC security state.
     DecryptedAndIntegrityVerified,
+    /// The same under a key that has left its place since, removed or replaced: the
+    /// frame ran, or lay in the ring, as the key was written. The packet number it
+    /// carries is that key's. A port that cannot tell of a frame, which began about
+    /// the write, says this: an earlier key's frame is never told as the present
+    /// one's.
+    VerifiedUnderAnEarlierKey,
 }
 
 /// The metadata a backend gives a received MPDU: the portable fields

@@ -1,11 +1,13 @@
 //! Every order of a station's links and keys against the ring: a link made
 //! and ended, its pairwise and its group key installed and removed, frames
-//! landing with or without a round after them, a chain on the air that a
+//! landing with or without a round after them, or running while the keys are
+//! written, a chain on the air that a
 //! key's removal waits for.
 //!
 //! The model port knows under which installation it decrypts a frame and
-//! stamps it so ([`ModelPort::land_protected`]); the engine is told nothing
-//! of the stamp. The world reads it, and the properties are of the stamps:
+//! stamps it so ([`ModelPort::begin_protected`]); the engine is told of the stamp
+//! only whether that installation is still there. The world reads it, and the
+//! properties are of the stamps:
 //!
 //! - `K1`: nothing reaches the network whose stamp is not an installation of
 //!   the current link;
@@ -43,9 +45,11 @@ enum Move {
     Remove,
     InstallGroup,
     RemoveGroup,
-    /// A frame of the pairwise key lands in the ring; no round follows.
+    /// A frame of the pairwise key begins on the air, and runs.
+    Begins,
+    BeginsGroup,
+    /// The frame that runs lands in the ring; no round follows.
     Lands,
-    LandsGroup,
     /// One receive round.
     Round,
     /// An MSDU goes on the air and stays there.
@@ -75,6 +79,8 @@ struct World<'w, 'id> {
     around: Around<'id, StationModel>,
     left: Bounds,
     landed: Vec<Landed>,
+    /// The frame that runs: it is the next to land.
+    running: Option<Landed>,
     delivered: Vec<u8>,
     read: usize,
     /// The last installation before the current link.
@@ -102,6 +108,7 @@ impl<'w, 'id> World<'w, 'id> {
             around,
             left,
             landed: Vec::new(),
+            running: None,
             delivered: Vec::new(),
             read: 0,
             link: None,
@@ -141,8 +148,13 @@ impl<'w, 'id> World<'w, 'id> {
                 }
             }
         }
-        if self.left.frames > 0 {
-            moves.extend([Move::Lands, Move::LandsGroup]);
+        // One frame is on the air at a time.
+        match self.running {
+            Some(_) => moves.push(Move::Lands),
+            None if self.left.frames > 0 => {
+                moves.extend([Move::Begins, Move::BeginsGroup]);
+            }
+            None => {}
         }
         if self.around.port.ring_len() > 0 {
             moves.push(Move::Round);
@@ -153,9 +165,9 @@ impl<'w, 'id> World<'w, 'id> {
         moves
     }
 
-    /// Land a frame of the pairwise key or of the group's, if the hardware
+    /// Begin a frame of the pairwise key or of the group's, if the hardware
     /// has it; the number falls with each installation of its kind.
-    fn land(&mut self, under: Under) {
+    fn begin(&mut self, under: Under) {
         self.left.frames -= 1;
         let id = u8::try_from(self.landed.len() + 1).unwrap();
         let plain = receive::data(u16::from(id), receive::IPV4, id);
@@ -169,16 +181,23 @@ impl<'w, 'id> World<'w, 'id> {
                 receive::to_all(&plain, 200 - 40 * made + id, GROUP)
             }
         };
-        let stamp = self.around.port.land_protected(&frame, receive::meta());
-        self.landed.push(Landed {
+        let stamp = self.around.port.begin_protected(&frame, receive::meta());
+        self.running = Some(Landed {
             stamp,
             revoked: stamp.is_some() && stamp == self.asked,
         });
     }
 
-    /// The frames that landed under an installation `of` names are revoked.
+    /// The frame that runs lands.
+    fn land(&mut self) {
+        self.around.port.end_protected();
+        self.landed.extend(self.running.take());
+    }
+
+    /// The frames that came under an installation `of` names are revoked, the one that
+    /// runs among them.
     fn revoke(&mut self, of: impl Fn(Stamp) -> bool) {
-        for landed in &mut self.landed {
+        for landed in self.landed.iter_mut().chain(&mut self.running) {
             landed.revoked |= landed.stamp.is_some_and(&of);
         }
     }
@@ -237,8 +256,9 @@ impl<'w, 'id> World<'w, 'id> {
                     receive::GroupAsk::Remove,
                 );
             }
-            Move::Lands => self.land(Under::Pairwise),
-            Move::LandsGroup => self.land(Under::Group),
+            Move::Begins => self.begin(Under::Pairwise),
+            Move::BeginsGroup => self.begin(Under::Group),
+            Move::Lands => self.land(),
             Move::Round => {
                 let _ = self.engine.received(&mut self.around.turn());
             }
@@ -303,6 +323,7 @@ impl<'w, 'id> World<'w, 'id> {
         let out = self.landed.len() - self.around.port.ring_len();
         let ring: Vec<(bool, bool, bool)> = self.landed[out..]
             .iter()
+            .chain(&self.running)
             .map(|landed| {
                 (
                     landed.stamp.is_some(),
@@ -353,9 +374,9 @@ fn replay(path: &[Move]) -> (Vec<&'static str>, Vec<Move>, String) {
     })
 }
 
-/// About three times what the bounds take today (14 195): a ceiling against
+/// About three times what the bounds take today (41 475): a ceiling against
 /// an explosion, never a pinned figure.
-const CEILING: usize = 45_000;
+const CEILING: usize = 125_000;
 
 /// Whatever the order of links, keys and rounds, the network gets a frame of
 /// the current link's installations alone, and every one the engine read

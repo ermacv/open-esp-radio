@@ -591,7 +591,7 @@ pub struct ReceivePolicy {
     /// all the peers'.
     pub agreements: BankShare,
     /// The most units the port's ring holds, which the composition builds
-    /// it of: what a key's removal reads at most.
+    /// it of: what a key's renewal reads at most.
     pub ring: RingUnits,
     /// How long an MSDU in fragments may take from its first to its last
     /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2020, 10.5).
@@ -775,14 +775,6 @@ impl<
     pub(crate) fn queued(&self) -> usize {
         self.queues.count()
     }
-}
-
-/// The group keys a link's end removed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GroupKeys {
-    /// None was installed.
-    None,
-    Removed,
 }
 
 impl<
@@ -1122,21 +1114,18 @@ where
         &mut self,
         peer: Peer<PEERS>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> GroupKeys {
+    ) {
         match peer.slot(&mut self.places.keys).next(None) {
             Asked::Dropped => turn.told.key_ended(peer, KeyWritten::Removed),
             Asked::Nothing | Asked::Waits => {}
         }
-        let mut ended = GroupKeys::None;
         if I::ROLE == VifRole::Station {
             for group in &mut self.places.groups {
                 if let GroupNow::Installed(live) = group.now() {
                     live.remove(turn.port, |_key| {});
-                    ended = GroupKeys::Removed;
                 }
             }
         }
-        ended
     }
 
     /// What `peer` began in fragments goes on with nothing: its link ends, or
@@ -1161,14 +1150,14 @@ where
         }
     }
 
-    /// A key was removed: read what the ring held then, so that no frame
-    /// decrypted under it is left to be counted under the next one of its
-    /// name. Such a frame finds no key and is refused.
+    /// A pairwise key is to be replaced: read what the ring holds now, so that what
+    /// came under it is still judged by its numbers. Afterwards such a frame is
+    /// refused ([`RxRefusal::EarlierKey`]), which keeps the two keys apart and loses
+    /// the frame.
     ///
     /// What lands meanwhile is not waited for ([`Backlog`]).
     ///
-    /// Longest run: `ring` units and one round's staging places more. A
-    /// role removes a key at a leave, and a group key at its renewal.
+    /// Longest run: `ring` units and one round's staging places more.
     fn read_out<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
@@ -1207,10 +1196,10 @@ where
     }
 
     /// Each key's write that waits, once its peer's air is quiet, and its end
-    /// told; `None` when nothing was written. A removal is told once nothing
-    /// received under the key is left, in the reorder or in the ring
-    /// ([`Self::read_out`]): what that leaves is answered. A key that leaves
-    /// for another is told once, as the other is installed.
+    /// told; `None` when nothing was written. A key that leaves
+    /// for another is told once, as the other is installed. A frame of a key that is
+    /// gone may land later: the port says so of it. A removal is followed by a round,
+    /// whose rest is the answer.
     fn write_waiting<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1247,14 +1236,14 @@ where
                     }
                     _ => self.keyed(peer, turn.port, turn.events),
                 }
-                let after = match written {
-                    KeyWritten::Removed => self.read_out(turn),
-                    KeyWritten::Installed => Rest::Wake(None),
-                };
-                rest = Some(rest.map_or(after, |before| earliest(before, after)));
                 last = Some(written);
             }
             if let Some(written) = last {
+                let after = match written {
+                    KeyWritten::Removed => self.receive_flowing(turn),
+                    KeyWritten::Installed => Rest::Wake(None),
+                };
+                rest = Some(rest.map_or(after, |before| earliest(before, after)));
                 turn.told.key_ended(peer, written);
                 self.queues.unblock();
             }
@@ -1859,8 +1848,8 @@ where
     /// End the link: its queued data goes home, and its keys end with it.
     /// The group's are removed at once; the pairwise key is, once nothing
     /// written under it is on the air ([`Told::key_ended`] with
-    /// [`KeyWritten::Removed`]), its frames refused from now on. What the ring
-    /// held of them is read, once after them all. A link made anew finds no
+    /// [`KeyWritten::Removed`]), its frames refused from now on, also those still in
+    /// the ring. A link made anew finds no
     /// key of this one: whoever has the last network's group key, which is
     /// each of its clients, is not heard on the next.
     pub fn unlink<
@@ -1876,13 +1865,11 @@ where
         let Self { engine, peer } = self;
         engine.end_agreements(peer, turn);
         engine.unlink(peer, turn);
-        let groups = engine.end_keys(peer, turn);
+        engine.end_keys(peer, turn);
         // Each of these opens a receive round.
-        let received = match (engine.write_waiting(turn), groups) {
-            // The pairwise key is removed too, and the ring read after both.
-            (Some(rest), _) => rest,
-            (None, GroupKeys::Removed) => engine.read_out(turn),
-            (None, GroupKeys::None) => engine.receive_flowing(turn),
+        let received = match engine.write_waiting(turn) {
+            Some(rest) => rest,
+            None => engine.receive_flowing(turn),
         };
         let places = engine.advance_places(turn);
         earliest(earliest(received, places), engine.intake(turn))
@@ -2474,9 +2461,8 @@ where
     /// unpublished of the peer goes home and the key is the link's
     /// ([`Told::key_ended`]).
     ///
-    /// Its frames are counted from the first. The place was empty, and what
-    /// a removed key left in the ring was read at its removal: no frame of
-    /// another installation is counted under this one.
+    /// Its frames are counted from the first: the port says of a frame of another
+    /// installation that it is of an earlier key.
     pub fn install<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2520,9 +2506,9 @@ where
     /// undelivered, and once no chain of the peer is on the air the key is
     /// removed; then what the port holds unpublished of it goes home, and the
     /// place is empty
-    /// ([`Told::key_ended`] with [`KeyWritten::Removed`]). What the ring held of
-    /// the key is read before that, and refused: protected data finds
-    /// no key from then on and is refused, sent or received.
+    /// ([`Told::key_ended`] with [`KeyWritten::Removed`]). Protected data finds
+    /// no key from then on and is refused, sent or received, also a frame that came
+    /// under this one and is read later.
     pub fn remove<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2547,11 +2533,12 @@ where
     /// behind them goes to the network in its order. From then on the old key's
     /// frames are refused, the peer's data waits, and once no chain of the peer
     /// is on the air the old key is removed and `key` installed right after it,
-    /// told as one ([`Told::key_ended`] with [`KeyWritten::Installed`]). What
-    /// the ring held of the old key is read between the two and refused: counted
-    /// under the new one its high packet numbers would bar the new key's frames.
+    /// told as one ([`Told::key_ended`] with [`KeyWritten::Installed`]). A frame of
+    /// the old key that is read after that, one that ran at the write among them, is
+    /// refused as an earlier key's: counted
+    /// under the new one its high packet number would bar the new key's frames.
     ///
-    /// Longest run: that of the ring's reading twice.
+    /// Longest run: that of the ring's reading.
     pub fn renew<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2626,8 +2613,8 @@ impl<'id> EmptyGroupKey<'_, 'id> {
     /// the access point says it used (the Key RSC of the message that
     /// carried the key: IEEE Std 802.11-2020, 12.7.2).
     ///
-    /// The slot was empty and no key of the ID was installed: what a
-    /// removed one left in the ring was read at its removal.
+    /// The slot was empty and no key of the ID was installed. A frame of a removed
+    /// one that is read later is told by the port as an earlier key's.
     pub fn install<P: ControlCommands<'id>>(
         self,
         key: &Ccmp128Key,
@@ -2660,9 +2647,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Remove the key at once, and read what the ring held under it: when
-    /// this returns no frame of it is left, and another key of its ID may be
-    /// installed. Its group frames still in the ring are lost.
+    /// Remove the key at once: another key of its ID may be installed. Its group
+    /// frames still in the ring, or on the air, are refused as they are read.
     pub fn remove<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2681,7 +2667,7 @@ where
                 live.remove(turn.port, |_key| {});
             }
         }
-        engine.read_out(turn)
+        engine.receive_flowing(turn)
     }
 }
 

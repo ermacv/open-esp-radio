@@ -13,7 +13,7 @@ use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
     MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelLink,
-    ModelPort, ModelSingle, Programmed, Served, StationAccessPointModel, StationModel,
+    ModelPort, ModelSingle, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
@@ -180,6 +180,13 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         self.port
             .land(bytes, RxMeta::unavailable(channel(6).channel()));
     }
+    fn begin_frame(&mut self, bytes: &[u8]) {
+        let meta = RxMeta::unavailable(channel(6).channel());
+        let _: Option<Stamp> = self.port.begin_protected(bytes, meta);
+    }
+    fn end_frame(&mut self) {
+        self.port.end_protected();
+    }
     fn anomalies(&self) -> usize {
         ANOMALIES.len()
     }
@@ -294,6 +301,23 @@ fn the_indication_holds_until_the_stop() {
 #[test]
 fn a_unit_is_in_one_place() {
     installed(|mut model, rights| suite::a_unit_is_in_one_place(&mut model, rights));
+}
+
+#[test]
+fn a_unit_says_whether_its_key_is_still_there() {
+    installed(|mut model, rights| {
+        suite::a_unit_says_whether_its_key_is_still_there(&mut model, rights);
+    });
+}
+
+/// The case fails on a port that says of every unit that its key is there.
+#[test]
+#[should_panic(expected = "it began before the write")]
+fn a_unit_says_whether_its_key_is_still_there_fails_when_every_key_is_present() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::EveryKeyPresent);
+        suite::a_unit_says_whether_its_key_is_still_there(&mut model, rights);
+    });
 }
 
 #[test]

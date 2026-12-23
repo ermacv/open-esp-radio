@@ -183,7 +183,7 @@ fn lent_frame(around: &Around<'_, StationModel>, index: usize) -> Vec<u8> {
     bytes[start..start + usize::from(span.length)].to_vec()
 }
 
-fn refusals<const POOL: usize>(engine: &mut StationEngine<'_, POOL>) -> RxRefusals {
+pub(super) fn refusals<const POOL: usize>(engine: &mut StationEngine<'_, POOL>) -> RxRefusals {
     station_flowing(engine).refusals()
 }
 
@@ -2226,81 +2226,73 @@ fn a_group_key_has_one_slot_of_the_interfaces() {
 /// The units a ring of the model holds and a round of two takes at a time.
 const OLD: u8 = oer_protocols_ieee80211_testing_model::MODEL_RING as u8;
 
-/// A key renewed under its own ID takes nothing of the old one's frames:
-/// they are read from the ring at the removal and refused, and the first
-/// number of the new key is fresh. Nothing in such a frame tells it from
-/// the new key's.
+/// A group key renewed under its own ID takes nothing of the old one's frames, those
+/// that lay in the ring and the one that ran at the write: each is refused as an earlier
+/// key's when it is read, and the first number of the new key is fresh.
 #[test]
 fn a_group_key_renewed_under_its_id_counts_none_of_the_old_ones_frames() {
     on_protected(|engine, mut around| {
         group_key(engine, &mut around, 1, GroupAsk::Install(0));
         around.port.set_frontier(2);
-        for number in 0..OLD {
-            let old = to_all(&data(u16::from(number), IPV4, 1), 200 + number, 1);
-            around.port.land(&old, verified());
+        let old = |number: u8| to_all(&data(u16::from(number), IPV4, 1), 200 + number, 1);
+        for number in 1..OLD {
+            around.port.land(&old(number), verified());
         }
+        let _ = around.port.begin_protected(&old(0), meta());
         group_key(engine, &mut around, 1, GroupAsk::Remove);
-        assert_eq!(around.port.ring_len(), 0);
         group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        around.port.end_protected();
+        while around.port.ring_len() > 0 {
+            let _ = engine.received(&mut around.turn());
+        }
         around
             .port
             .land(&to_all(&data(100, IPV4, 7), 1, 1), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [7]);
-        assert_eq!(refusals(&mut *engine).no_key, u16::from(OLD));
+        assert_eq!(refusals(&mut *engine).earlier_key, u16::from(OLD));
     });
 }
 
-/// The same of a ring that does not empty: for each unit taken another
-/// lands. The removal reads what the ring held as it began and waits for no
-/// silence, for a pairwise key as for a group's.
+/// A renewal reads what came under the old key while its numbers hold, also from a ring
+/// that does not empty: for each unit taken another lands. It reads what the ring held
+/// as it was asked and waits for no silence.
 #[test]
-fn a_removal_ends_under_a_ring_that_does_not_empty() {
+fn a_renewals_reading_ends_under_a_ring_that_does_not_empty() {
     const TRAFFIC: usize = 1000;
-    for pairwise in [false, true] {
-        for frontier in [1, 3, usize::MAX] {
-            on_protected(|engine, mut around| {
-                group_key(engine, &mut around, 1, GroupAsk::Install(0));
-                around.port.set_frontier(frontier);
-                let old = |number: u8| {
-                    let plain = data(u16::from(number), IPV4, 1);
-                    if pairwise {
-                        ciphered(&plain, 200 + number)
-                    } else {
-                        to_all(&plain, 200 + number, 1)
-                    }
-                };
-                for number in 0..OLD {
-                    around.port.land(&old(number), verified());
-                }
-                // Another BSS's frames.
-                let mut foreign = data(1, IPV4, 9);
-                foreign[10..16].copy_from_slice(&SOURCE);
-                around.port.set_traffic(&foreign, TRAFFIC);
-                if pairwise {
-                    let _ = remove_key(&mut *engine, &mut around);
-                    assert_eq!(around.told.keys.last(), Some(&KeyWritten::Removed));
-                } else {
-                    group_key(engine, &mut around, 1, GroupAsk::Remove);
-                }
-                assert_eq!(refusals(&mut *engine).no_key, u16::from(OLD));
-                assert_eq!(
-                    around.port.ring_len(),
-                    usize::from(OLD),
-                    "the ring is as full as it was"
-                );
-                let read = TRAFFIC - around.port.traffic_left();
-                assert!(
-                    read < usize::from(OLD) + MODEL_PLACES,
-                    "{read} units were read for a ring of {OLD}"
-                );
-            });
-        }
+    for frontier in [1, 3, usize::MAX] {
+        on_protected(|engine, mut around| {
+            around.net.lend_limit = 0;
+            around.net.copy_room = OLD;
+            around.port.set_frontier(frontier);
+            for number in 0..OLD {
+                let old = ciphered(&data(u16::from(number), IPV4, number), 200 + number);
+                around.port.land(&old, verified());
+            }
+            // Another BSS's frames.
+            let mut foreign = data(1, IPV4, 9);
+            foreign[10..16].copy_from_slice(&SOURCE);
+            around.port.set_traffic(&foreign, TRAFFIC);
+            super::renewal::renew(engine, &mut around);
+            assert_eq!(around.told.keys.last(), Some(&KeyWritten::Installed));
+            assert_eq!(key_writes(&around), [true, false, true]);
+            assert_eq!(tags(&around), (0..OLD).collect::<Vec<_>>());
+            assert_eq!(
+                around.port.ring_len(),
+                usize::from(OLD),
+                "the ring is as full as it was"
+            );
+            let read = TRAFFIC - around.port.traffic_left();
+            assert!(
+                read < usize::from(OLD) + MODEL_PLACES,
+                "{read} units were read for a ring of {OLD}"
+            );
+        });
     }
 }
 
 /// A round takes a unit of the ring at least, whether it staged one or the
-/// port dropped it: a removal ends after as many rounds as the ring holds
+/// port dropped it: a renewal's reading ends after as many rounds as the ring holds
 /// units, or as many units, or at an empty ring.
 #[test]
 fn a_backlog_ends_in_as_many_rounds_as_the_ring_holds_units() {
