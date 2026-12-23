@@ -96,10 +96,14 @@ fn hold<'n, B: 'n, R: Future>(
     // One at a time: a look-ahead of one asks only when it finds none.
     socket.reserve_ahead(1);
     let mut held = Vec::new();
+    let mut awaited = Awaited::new("block");
     while held.len() < count {
         match socket.try_reserve().unwrap() {
             Some(block) => held.push(block),
-            None => pass(run),
+            None => {
+                awaited.turn();
+                pass(run);
+            }
         }
     }
     held

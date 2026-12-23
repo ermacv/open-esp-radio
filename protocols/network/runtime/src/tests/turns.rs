@@ -299,10 +299,14 @@ fn hold<'n, B: 'n, R: Future>(
     // One at a time: a look-ahead of one asks only when it finds none.
     socket.reserve_ahead(1);
     let mut held = Vec::new();
+    let mut awaited = Awaited::new("block");
     while held.len() < count {
         match socket.try_reserve().unwrap() {
             Some(block) => held.push(block),
-            None => pass(run),
+            None => {
+                awaited.turn();
+                pass(run);
+            }
         }
     }
     held
@@ -374,10 +378,14 @@ fn a_turn_says_which_resource_was_out_when_it_ended() {
             // The application takes every block of the pool.
             socket.reserve_ahead(RESERVE_AHEAD);
             let mut blocks = Vec::new();
+            let mut awaited = Awaited::new("block");
             while blocks.len() < FLOW_BLOCKS {
                 match socket.try_reserve().unwrap() {
                     Some(block) => blocks.push(block),
-                    None => pass(&mut run),
+                    None => {
+                        awaited.turn();
+                        pass(&mut run);
+                    }
                 }
             }
             // A full port, and a datagram under every credit: each stays queued.
@@ -557,10 +565,12 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
         {
             let mut run = core::pin::pin!(service.run(clock, &mut seen));
             // The block comes in the turns a reservation takes.
+            let mut awaited = Awaited::new("block");
             let block = loop {
                 if let Some(block) = socket.try_reserve().unwrap() {
                     break block;
                 }
+                awaited.turn();
                 assert!(run.as_mut().poll(cx).is_pending());
             };
             let _observer = socket.send(peer(), block).ok().unwrap();
@@ -614,10 +624,12 @@ fn a_block_ack_s_ends_settle_in_one_turn_which_publishes_again() {
         {
             let mut run = core::pin::pin!(service.run(clock, &mut seen));
             let mut send = |run: &mut core::pin::Pin<&mut _>| {
+                let mut awaited = Awaited::new("block");
                 let block = loop {
                     if let Some(block) = socket.try_reserve().unwrap() {
                         break block;
                     }
+                    awaited.turn();
                     pass(run);
                 };
                 drop(socket.send(peer(), block).ok().unwrap());
