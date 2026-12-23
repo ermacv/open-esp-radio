@@ -1,4 +1,4 @@
-//! The keyed check of `tasks/712` (Q4 and K): the receiver's pairwise key
+//! The keyed check: the receiver's pairwise key
 //! in the sender's key entry zero, then open and protected singles
 //! alternately, every second protected frame kept once and sent again with
 //! Retry, the sender comparing every byte of its transmit buffers after

@@ -8,7 +8,7 @@
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![expect(clippy::arithmetic_side_effects, reason = "the radio's probes")]
 
-//! Case C's sender (`tasks/154`, `159`, cell E of `161`): frames to the
+//! Case C's sender (cell E's too): frames to the
 //! peer it learns, on the receive ring's atoms over the radio domain the
 //! probe holds itself. See the README.
 
@@ -44,7 +44,7 @@ mod usb;
 use image::{ConsoleUsb, InterruptTable, WakeToken};
 #[cfg(target_arch = "riscv32")]
 /// The targets the sender transmits at, before the regulatory ceiling
-/// (`radio.rs`): the product's per-rate targets (`tasks/624`).
+/// (`radio.rs`): the product's per-rate targets.
 pub(crate) fn transmit_targets()
 -> oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile {
     oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile::PRODUCTION

@@ -546,7 +546,7 @@ undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 unnecessary_safety_comment = "deny"
 unnecessary_safety_doc = "deny"
-# A function is `async` only where it waits (tasks/691): an `async fn`
+# A function is `async` only where it waits: an `async fn`
 # with no `.await` is a plain function. The lint sees the leaves; a chain
 # that awaits only functions that do not wait is held by review.
 unused_async = "deny"
@@ -629,7 +629,7 @@ host_endian_bytes = "deny"
 exit = "deny"
 # A cast that drops bits, a sign or wraps loses a value in silence:
 # `try_from` with the refusal handled, or a type whose range makes the
-# conversion lossless (tasks/312).
+# conversion lossless.
 cast_possible_truncation = "deny"
 cast_sign_loss = "deny"
 cast_possible_wrap = "deny"

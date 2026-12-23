@@ -2172,7 +2172,7 @@ value = 0x00000002
 consumed-event = "The caller consumes the local BTLC first-word overflow indication itself; no handler or continuous-time reconstruction may require this indication. This is a discard, not a sampled runtime acknowledgement."
 sources = ["HW9_S31_MAC_CAUSES_20261027", "HW9_S31_MAC_MASK_ACK_20261027", "HW32_S31_BT_MASKED_FIXED_W1C_20261027"]
 
-# The flash reset probe (tasks/711, Q-C3) asks what the flash controller's
+# The flash reset probe asks what the flash controller's
 # reset clears: it keeps each word whole, undeclared bits among them.
 [[record-words]]
 register = "SPI0.SPI_MEM_CMD"

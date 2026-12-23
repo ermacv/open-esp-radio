@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-//! What the flash controller's reset clears (tasks/711, Q-C3) and the
-//! flash driver's take after it (B2), over the probe
+//! What the flash controller's reset clears and the
+//! flash driver's take after it, over the probe
 //! `esp32s31-flash-reset`. Three cases, each ending with the board's reset.
 //! `flash-reset`, in its order: the words, the flash MMU and one word of
 //! the flash's window before; the pulse; the words, the MMU and a word of

@@ -434,8 +434,8 @@ fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_,
 }
 
 /// `phy_cal_param_track`'s two branches written out, step by step
-/// (SOURCE: libphy `phy_cal_param_track`; tasks/622, the Blobray read of
-/// its order): the common branch's grant, force, PBUS clear, D-code,
+/// (SOURCE: libphy `phy_cal_param_track`, read with Blobray): the common
+/// branch's grant, force, PBUS clear, D-code,
 /// baseband off, RX gain, channel, MAC's baseband on, force released,
 /// compensation restored, grant released; the transmit branch's grant,
 /// hardware frequency off and its 2 µs, force, digital gain on, PBUS
@@ -453,8 +453,8 @@ fn vendor_order<A: Answers>(
     branches: Branches,
 ) -> Result<CalibrationProgress, crate::fault::PhyFault> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, frequency};
-    // Each branch's reference is the temperature that decided it (tasks/682;
-    // the vendor commits the reading its channel's restore made, which the
+    // Each branch's reference is the temperature that decided it (the
+    // vendor commits the reading its channel's restore made, which the
     // pass's pair states).
     let decided_at = temperature_of(state);
     let mut progress = CalibrationProgress::default();
@@ -561,7 +561,7 @@ fn both_branches_trace_the_vendor_s_order() {
 
 /// The transmit branch's reference is the temperature that decided it,
 /// not the reading the common branch's channel made after it (the
-/// vendor's `phy_cal_param_track` commits that reading; tasks/682): both
+/// vendor's `phy_cal_param_track` commits that reading): both
 /// branches decided at 0, the channel reading [`WARM`].
 #[test]
 fn the_transmit_branch_s_reference_is_the_temperature_that_decided_it() {

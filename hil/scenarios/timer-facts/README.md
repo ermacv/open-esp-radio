@@ -1,8 +1,7 @@
 # timer-facts
 
-The host program of `tasks/380` and `tasks/381` over the probe
-`esp32s31-timer-facts`: one case a row of the tasks' tables, and the
-enables read at the end. Every trial writes its target's words before its
+The host program over the probe `esp32s31-timer-facts`: one case a
+question, and the enables read at the end. Every trial writes its target's words before its
 act and strobes the load at the act; offsets are counted from the strobe.
 
 | Case | What it runs | Passes when |

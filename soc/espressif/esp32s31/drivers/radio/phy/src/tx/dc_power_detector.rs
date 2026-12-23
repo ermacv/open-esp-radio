@@ -242,7 +242,7 @@ fn force_dco<
 /// the code of its least reading, and `record` keeps the fact
 /// ([`crate::record::MissedVertex`]).
 ///
-/// DEPARTURE (same result, tasks/657): the vendor scans each component code
+/// DEPARTURE (same result): the vendor scans each component code
 /// by code from two prechecks, up then down until its samples leave the
 /// least's band, and takes the band's middle, 103 to 122 measurements a
 /// pass; this search fits a parabola through three points twelve codes
@@ -290,7 +290,7 @@ pub(crate) fn tx_dc_pwdet_search<
 
 /// [`tx_dc_pwdet_search`] between its span's edges.
 // INLINE: the span adds no code where its tally marks nothing; one body,
-// as before the span, keeps the image's text unchanged (tasks/657).
+// as before the span, keeps the image's text unchanged.
 #[inline(always)]
 fn search_within<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

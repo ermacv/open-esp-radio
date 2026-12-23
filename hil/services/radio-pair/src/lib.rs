@@ -1061,7 +1061,7 @@ pub struct Unheard {
     pub end: FrameEnd,
 }
 
-/// The keyed check (`tasks/712`): the receiver's pairwise key in the
+/// The keyed check: the receiver's pairwise key in the
 /// sender's key entry zero, then `frames` open non-QoS Data frames of
 /// `length` octets (without their FCS) to the receiver and `frames`
 /// protected ones, sealed by the sender's MAC, alternately; every second
@@ -1639,8 +1639,8 @@ pub enum HandedOver {
     Refused(Refusal),
 }
 
-/// The words of the MAC's transmit queue `queue`, 0 to 7, as they lie
-/// (`tasks/714`): the sender's answer reads and writes nothing else.
+/// The words of the MAC's transmit queue `queue`, 0 to 7, as they lie:
+/// the sender's answer reads and writes nothing else.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct QueueWords {
     pub queue: u8,
@@ -1688,7 +1688,7 @@ pub struct SharedWords {
 }
 
 /// One frame a repeat on `lane`'s queue, or, against another lane, one on
-/// each at once (`tasks/714`). The frames are the sender's Probe Requests
+/// each at once. The frames are the sender's Probe Requests
 /// ([`To::ProbeRequest`]), which nobody acknowledges, each with its
 /// [`mark`].
 ///

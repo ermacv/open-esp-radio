@@ -21,9 +21,9 @@
 
 use core::num::NonZeroU32;
 
-/// The distance between a fit's points, in codes. SOURCE: tasks/657's
-/// replay of the 653 record: at 12, no triple of 12 000 was without a
-/// vertex and the vertex lay within 0.8 codes of the least in nine of ten
+/// The distance between a fit's points, in codes. SOURCE: a
+/// replay of HW_S31_TX_DC_DENSE_SCAN_20261212: at 12, no triple of 12 000
+/// was without a vertex and the vertex lay within 0.8 codes of the least in nine of ten
 /// fits; 12 is also the reach of the measured scan.
 pub(crate) const SPACING: u16 = 12;
 

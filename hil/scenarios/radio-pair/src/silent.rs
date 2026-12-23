@@ -1,5 +1,5 @@
-//! How many times the MAC sends a single that no station acknowledges
-//! (`tasks/712`): a burst of the sender's singles to an address no board
+//! How many times the MAC sends a single that no station acknowledges:
+//! a burst of the sender's singles to an address no board
 //! holds, the receiver's MAC counting the unicast frames of other stations
 //! meanwhile. Two parts of the same length stand beside it: the sender
 //! quiet, which gives the air's own count, and the same burst to the

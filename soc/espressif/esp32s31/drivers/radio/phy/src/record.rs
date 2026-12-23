@@ -296,7 +296,7 @@ pub enum Vertices {
 /// The RX DC calibrations of the record: every search of every one
 /// converged, or the last calibration with a search that reached its
 /// iteration limit and how many calibrations had one, the count
-/// saturating (tasks/661: the vendor's guard, a search that does not
+/// saturating (the vendor's guard, a search that does not
 /// converge, kept where it is seen).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxDcSearches {

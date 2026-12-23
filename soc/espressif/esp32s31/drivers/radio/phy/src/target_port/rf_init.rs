@@ -83,7 +83,7 @@ where
     crate::hardware::configure_phy_front_end_registers(registers);
     // The vendor's `phy_tsens_read_init` and its override's power-on of
     // the temperature sensor stand here; the sensor's owner powered it
-    // before the registration (the owner's word, 2026-12-14, tasks/681).
+    // before the registration (the owner's word, 2026-12-14).
     power_detector::configure_background(registers);
     i2c_configuration(
         timer,

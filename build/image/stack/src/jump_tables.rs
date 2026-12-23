@@ -1,4 +1,4 @@
-//! A compiler's jump tables, placed by their structure (`tasks/625`).
+//! A compiler's jump tables, placed by their structure.
 //!
 //! **Trusted:** a table the compiler labels (`.LJTI`) is read by the
 //! dispatch of its own function and by nothing else, and the address its

@@ -435,7 +435,7 @@ impl Family {
     /// and the `tuned` channel it answered, its waits on `counter`.
     /// What our side does before its compared part: for the pass, the
     /// measurement, an operation of its own that the pass's owner makes
-    /// before the pass (tasks/682), so that only `pass` is compared with
+    /// before the pass, so that only `pass` is compared with
     /// `phy_param_track_tot`. The vendor's read at that function's end lies
     /// inside its call of `phy_tsens_temp_read`, held by that pair.
     fn before(
@@ -578,10 +578,10 @@ impl Family {
                 )
             }
             // Ours measures first, then decides by the vendor's numbers,
-            // then runs the pass (tasks/682): the vendor's last child, the
+            // then runs the pass: the vendor's last child, the
             // temperature, is ours's first step.
             // Ours decides by the vendor's numbers on the measurement made
-            // before the compared part, then runs the pass (tasks/682).
+            // before the compared part, then runs the pass.
             Self::Pass | Self::PassForced => Some(
                 measured
                     .ok_or_else(|| "no measurement before the pass".to_owned())

@@ -1,4 +1,4 @@
-//! The sender's streams through the data plane (tasks/712): singles and
+//! The sender's streams through the data plane: singles and
 //! aggregates of HT and HE under a Block Ack agreement the receiver's MAC
 //! holds, each stream's ends counted by the sender, its frames by the
 //! receiver, the starts of the BlockAcks' windows held against the

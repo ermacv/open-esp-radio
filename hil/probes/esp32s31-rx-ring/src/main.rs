@@ -8,7 +8,7 @@
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![expect(clippy::arithmetic_side_effects, reason = "the radio's probes")]
 
-//! The receive ring's atoms on the stand (`tasks/277`, `281`): over the
+//! The receive ring's atoms on the stand: over the
 //! radio domain the probe holds, case C's frames from the sender served by
 //! the product's ring. See the README.
 

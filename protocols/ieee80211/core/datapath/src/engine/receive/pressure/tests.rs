@@ -11,7 +11,7 @@
 //! (`design/engine-model-rx.py`), by its numbers, as far as they are the
 //! rule's; the round's (P2, P4, P5, P10–P12) stay with the engine's search.
 //! The world's count of what the network holds is checked against the
-//! core's after every step (`tasks/213`). States merge by their whole key;
+//! core's after every step. States merge by their whole key;
 //! the waiting units' moments enter it as their age at the world's clock,
 //! which is what the rule reads.
 
@@ -577,7 +577,7 @@ impl World {
         {
             problems.push("P1 the core's waiting units are not the world's");
         }
-        // `tasks/213`: the lent count is the core's, and the world's own.
+        // The lent count is the core's, and the world's own.
         if usize::from(self.core.lent()) != self.lent.len() + self.returned {
             problems.push("P1 the core's count of lent units is not the world's");
         }

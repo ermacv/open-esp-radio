@@ -1,4 +1,4 @@
-//! The MAC's transmit queues 4 to 7 (`tasks/714`): whether an engine with
+//! The MAC's transmit queues 4 to 7: whether an engine with
 //! its own contention stands behind each.
 //!
 //! `queue-words`: every queue's words after the bring-up, before anything is

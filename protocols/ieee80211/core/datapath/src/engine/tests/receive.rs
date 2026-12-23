@@ -517,7 +517,7 @@ fn refusals_are_counted_by_reason() {
 /// A frame that does not decapsulate is refused for its own reason in the
 /// round that offers it, behind data that waits: it never waits, its place
 /// is free at the round's close, and the good frame after it waits in its
-/// order (`tasks/215`).
+/// order.
 #[test]
 fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
     running::<StationModel, _>(|run| {
@@ -997,7 +997,7 @@ fn on_last_place(
     });
 }
 
-/// P10 of the model (`tasks/205`, P2): the frame that closes the hole
+/// P10 of the model: the frame that closes the hole
 /// arrives at the last free place with a full network. It closes the hole
 /// in the reorder and is itself refused for no place to wait; what it lets
 /// go waits in the places it holds, and goes in order at the network's
@@ -1147,7 +1147,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
     });
 }
 
-// The architect's cases of the review of #1324 (tasks/145).
+// An agreement's window beside the control plane's frames.
 
 /// EAPOL sent as QoS data of the agreement's TID takes a number of its
 /// window: the frame after it must not wait for the gap.
@@ -1518,7 +1518,7 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
     }
 }
 
-// The receive checks (tasks/725, point 1).
+// The receive checks.
 
 /// The station's engine, its link protected and its key installed.
 pub(super) fn on_protected(
@@ -2318,8 +2318,7 @@ fn a_backlog_ends_in_as_many_rounds_as_the_ring_holds_units() {
     assert_eq!(rounds(0, Ring::Empty), 1);
 }
 
-/// The architect's case of the review of #2137 (tasks/725): a link's end
-/// takes its keys down. Whoever has the last network's group key, each of its
+/// A link's end takes its keys down. Whoever has the last network's group key, each of its
 /// clients, is not heard on the next link.
 #[test]
 fn a_link_made_anew_takes_nothing_under_the_last_links_keys() {
@@ -2510,7 +2509,7 @@ fn an_access_points_clients_are_checked_each_by_itself() {
     });
 }
 
-// MSDUs in fragments (tasks/725, point 2). What the engine adds to the
+// MSDUs in fragments. What the engine adds to the
 // contexts' own rules (`upper-mac`'s `fragmentation`): the checks before
 // them, whose contexts they are, and the way of a whole MSDU to the network.
 
@@ -2931,7 +2930,7 @@ fn a_clients_msdu_in_fragments_is_its_own() {
     });
 }
 
-// What an access point is told of its clients (tasks/725, point 3).
+// What an access point is told of its clients.
 
 const ASLEEP: StaPowerManagement = StaPowerManagement::PowerSave;
 const AWAKE: StaPowerManagement = StaPowerManagement::Active;
@@ -3205,7 +3204,7 @@ fn a_station_is_told_of_no_client() {
     });
 }
 
-// The receive agreements of an access point's clients (tasks/725, point 4).
+// The receive agreements of an access point's clients.
 
 /// `frame` of the tests' station, from `client` to the access point.
 pub(super) fn from_client(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {

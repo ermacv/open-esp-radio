@@ -1,7 +1,7 @@
 # Case C's sender
 
-`oer-hil-probes-esp32s31-case-c-sender` sends case C's frames (`tasks/154`,
-`159`): in rounds, one frame of each case a round, each awaited:
+`oer-hil-probes-esp32s31-case-c-sender` sends case C's frames in
+rounds, one frame of each case a round, each awaited:
 
 1. QoS Data, A-MSDU Present, two short subframes;
 2. the same with one subframe;
@@ -11,7 +11,7 @@
    counter every 64 octets.
 
 The layout is `src/case_c.rs`, which the receiver (`esp32s31-rx-ring`)
-includes. `--features ccmp` sends cell E's (`tasks/161`) QoS cases sealed
+includes. `--features ccmp` sends cell E's QoS cases sealed
 under CCMP in software instead.
 
 The radio is two tasks, as the product's:
@@ -34,8 +34,7 @@ the installation's cap, which the probe sets to 10 dBm. Every target is
 above the cap, so every rate's pair is the cap's power code, 10. The
 receiver (`esp32s31-rx-ring`, which shares `src/radio.rs`) transmits its
 acknowledgements at every target 0, the code 0; each probe gives its
-targets by its own `transmit_targets`. The pair's figures in the notes up
-to `tasks/622`'s session are of a sender at the code 0.
+targets by its own `transmit_targets`.
 
 It sends through the port's transmit device (`TxDevice`) and the book
 (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): a frame is laid in one

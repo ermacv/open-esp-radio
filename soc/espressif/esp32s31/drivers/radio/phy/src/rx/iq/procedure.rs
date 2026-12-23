@@ -57,8 +57,7 @@ const POWER_CONTROL: u16 = 0x3ff;
 /// table. SOURCE: libphy `phy_rxiq_cal_init`'s
 /// `phy_set_channel_rfpll_freq_new(0x985, …, 0)`, which for a frequency of
 /// 2 400 to 2 484 MHz starts the table's switch
-/// (`phy_set_chan_freq_sw_start`) and makes no capacitor search
-/// (tasks/648 row 5).
+/// (`phy_set_chan_freq_sw_start`) and makes no capacitor search.
 const FREQUENCY: crate::analog::rfpll::TableFrequency =
     crate::analog::rfpll::table_frequency!(0x985);
 

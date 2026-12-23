@@ -29,8 +29,8 @@ const DIO: SetUp = SetUp {
 /// SOURCE(esp32s31): HW_S31_FLASH_RESET_WORDS_20261221: `CTRL` 0x802c200c,
 /// `USER` 0, `USER1` 0x5c000047, `USER2` 0x70000000, `RD_STATUS` 0, `CLOCK`
 /// 0x00030103, `CTRL2`'s chip-select times 1 and 1 beside the fields the
-/// loader's 0x2c00 holds; and the record of tasks/711, Q-E1 (the same board
-/// and reset): `CACHE_FCTRL` 0xc0000000, `MMU_POWER_CTRL` 0x13200000,
+/// loader's 0x2c00 holds; and HW_S31_FLASH_RECORD_WORDS_20261221 (the same
+/// board and reset): `CACHE_FCTRL` 0xc0000000, `MMU_POWER_CTRL` 0x13200000,
 /// `TIMING_CALI`'s clock on alone.
 fn reset() -> Vec<u32> {
     let mut words = memory();
@@ -94,8 +94,8 @@ fn the_set_up_after_the_reset_gives_the_words_the_vendor_s_loader_leaves() {
     assert_eq!(words, before, "a compare writes nothing");
     set_up(&mut words, &DIO);
     // The words at our bootstrap's entry, as the loader left them
-    // (tasks/709, PR 6: three boards alike; the MMU's page by the record
-    // of tasks/711, Q-E1).
+    // (HW_S31_FLASH_WORDS_AT_BOOT_20261220; the MMU's page by
+    // HW_S31_FLASH_RECORD_WORDS_20261221).
     for (offset, word) in [
         (spi_mem_ctrl::OFFSET, 0x00ac_200c),
         (spi_mem_user::OFFSET, 0x2000_00c0),

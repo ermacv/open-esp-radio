@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! The HIL flash reset service (tasks/711, Q-C3 and B2): what the flash
+//! The HIL flash reset service: what the flash
 //! controller's reset (`HP_SYS_CLKRST.FLASH_CTRL0`'s AXI and APB pair)
 //! clears, and the flash driver's take after it.
 //!
@@ -11,7 +11,7 @@
 //! the order and the verdict; an answer that does not come is its own named
 //! verdict.
 //!
-//! And (tasks/711, Q3) whether a load reads the flash while core 0's
+//! And whether a load reads the flash while core 0's
 //! instruction bus to the cache is shut, as the bootstrap's timing sweep
 //! would with one suspension for all its pages: [`ReadShut`] runs the
 //! reads into a record that outlives a reset, [`ReadShutRecord`] and

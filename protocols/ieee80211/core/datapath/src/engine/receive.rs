@@ -43,7 +43,7 @@
 //! holds), then lent to the network while it has room to borrow, else
 //! copied into the network's storage while it has room for a copy, else it
 //! waits, taken, behind what already waits, in the order of the moment each
-//! began to wait (`design/engine-model-rx.py`, `tasks/205`):
+//! began to wait:
 //!
 //! - a unit keeps a place (lent or waiting) only while a place stays free
 //!   beside all that are taken, the place the control plane passes through;

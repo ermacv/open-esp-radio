@@ -1,4 +1,4 @@
-//! A run of the transmit queues ([`service::QueueRun`], `tasks/714`) apart
+//! A run of the transmit queues ([`service::QueueRun`]) apart
 //! from its hardware: the lanes the request names, and the counts of how
 //! their frames ended.
 use oer_hil_services_radio_pair as service;

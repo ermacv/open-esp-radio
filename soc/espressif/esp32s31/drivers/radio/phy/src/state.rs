@@ -535,7 +535,7 @@ impl PhyState {
 
     /// The calibration tracking's transmit branch ended in success: its
     /// reference is the temperature that decided it, not the reading the
-    /// common branch's channel made after it (the vendor's; tasks/682).
+    /// common branch's channel made after it (the vendor's).
     pub(crate) const fn commit_transmit_reference(
         &mut self,
         decided_at: crate::tracking::temperature::Temperature,
