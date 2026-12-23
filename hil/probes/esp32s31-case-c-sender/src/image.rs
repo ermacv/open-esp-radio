@@ -296,8 +296,7 @@ fn main(
             runtime_radio.observe_sensor_power_word(),
             agc_disable,
             platform,
-            pads.received(),
-            pair::debugger_attached(),
+            (pads.received(), pair::debugger_attached()),
         );
     }
     let observing = Observing { cold };

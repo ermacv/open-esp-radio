@@ -64,8 +64,7 @@ pub(crate) fn cold(
     sar: u32,
     agc_disable: Value,
     platform: ChipClockWords,
-    console: UsbReceived,
-    debugger: Attached,
+    (console, debugger): (UsbReceived, Attached),
 ) {
     cause_and_power(readings, reset_cause, observed, sar, platform);
     // Before the first registration: the AGC's disable gate as the boot
