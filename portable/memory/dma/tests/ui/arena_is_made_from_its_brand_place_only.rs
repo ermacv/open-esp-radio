@@ -1,7 +1,6 @@
 #![no_std]
 use oer_portable_memory_dma::arena::*;
-use oer_portable_memory_dma::{DmaLayout, DmaRef, DmaWindow};
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_memory_dma::{DmaWindow, placed::DmaStatic};
 
 pub struct Window;
 
@@ -9,41 +8,33 @@ impl DmaWindow for Window {
     const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
 }
 
-/// A placement that never hands its value out: the cases build no arena.
-pub struct Placed<T>(pub ZeroedStatic<T>);
-
-// SAFETY: `claim` gives nothing.
-unsafe impl<T: DmaLayout> PlacedStatic<T> for Placed<T> {
-    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
-        None
-    }
-}
-
 macro_rules! place {
     (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: Placed<$ty> = Placed(ZeroedStatic::new());
+        // SAFETY: the cases publish no address to any hardware.
+        static $name: DmaStatic<$ty> = unsafe { DmaStatic::placed() };
     };
 }
 
 oer_portable_memory_dma::arena! {
     pub Rx: window Window, count 4, size 64, floor 8,
-        placed by place as Placed in ".dma.bss.ui_rx";
+        placed by place in ".dma.bss.ui_rx";
 }
 
 oer_portable_memory_dma::arena! {
     pub Tx: window Window, count 4, size 64, floor 0,
-        placed by place as Placed in ".dma.bss.ui_tx";
+        placed by place in ".dma.bss.ui_tx";
 }
 
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
 /// A second static of the place's type, placed by hand.
-static OTHER: Placed<ArenaPlace<Rx, 256>> = Placed(ZeroedStatic::new());
+// SAFETY: the case publishes no address to any hardware.
+static OTHER: DmaStatic<ArenaPlace<Rx, 256>> = unsafe { DmaStatic::placed() };
 
 pub fn second() -> Option<(RxArena, Fresh<Rx>)> {
     #[cfg(ui_reject)]
-    let _ = OTHER.claim().map(|(place, at)| RxArena::new(place, at)); // ui-error: E0599
+    let _ = OTHER.take().map(RxArena::new); // ui-error: E0599
     let _ = &OTHER;
     RxArena::claim()
 }

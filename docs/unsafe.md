@@ -279,20 +279,19 @@ with it.
 
 - A buffer has one `Handle`. Held, it gives slices; lent, it gives nothing, not
   even the bytes the hardware shares below the slices. The brand of an arena names
-  its one place, and only `arena!` writes the implementation of `Brand`, which
-  builds in a crate that forbids `unsafe`.
+  its one place, whose type names the brand, and the place gives its value once.
 - A lent buffer comes back by `Released::assume`, and is read while it is lent by
   `Quiet::assume`. Both are claims about the hardware, made only by the HAL's atom
   that observed it, with the record of its stand run: a unit exchanged after its
   completion, a chain copied where it lies, a ring after its walker's stop and the
   block's reset. What the atom may take is decided by the ring's order, a crate
   without `unsafe` whose values nobody else makes.
-- An address the hardware is given is a `DmaRef` or a `DmaWindowAddress`. Their
-  constructors are called only by the HAL's `memory::dma_address`, which checks
-  the extent and the alignment first.
+- An address the hardware is given is a `DmaRef` or a `DmaWindowAddress`. Only a
+  placed value gives one: its own, or that of a part, made of the value's type.
 - A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
-  macro names the section, the runtime's script places it in the window and
-  asserts it, and the claim gives the value once. A value the hardware writes is
+  macro names the section, whose output the render gives only a region with the
+  DMA property, and asks that the value's type names that window; the claim gives
+  the value once. A value the hardware writes is
   shared from the claim on (`SharedPlaced`, an arena's place): an exclusive
   reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read

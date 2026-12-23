@@ -14,6 +14,7 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 test-support = [
     "oer-portable-machine-riscv/test-support",
     "oer-portable-machine-mmio/test-support",
+    "oer-portable-memory-dma/test-support",
     "dep:oer-portable-machine-model",
     "dep:oer-portable-values-address-space",
     "dep:oer-soc-espressif-esp32s31-testing-models",
@@ -82,6 +83,7 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 # alone, not through a feature another package unifies into the workspace.
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models" }

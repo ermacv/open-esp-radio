@@ -8,6 +8,7 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -24,7 +25,6 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPlace;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacStopReset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
@@ -33,7 +33,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx::model::{
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_soc_espressif_esp32s31_hal::system::memory::dma_static::Placed;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
 type Journal<'l> = JournalPlacement<'l, MacTransmitQueues<AsWritten>, Unmarked>;
@@ -393,11 +392,7 @@ fn bench_over<'id, R>(
         let into: &'static mut MaybeUninit<TxInstallation<COUNT, BYTES>> =
             Box::leak(Box::new(MaybeUninit::uninit()));
         let mut rooms = std::vec::Vec::new();
-        let claimed =
-            TxInstallation::claim::<HostDma>(into, place, |_, room| rooms.push(room));
-        let Ok(mut installation) = claimed else {
-            panic!("placed")
-        };
+        let mut installation = TxInstallation::claim(into, place, |_, room| rooms.push(room));
         let mut place = MaybeUninit::uninit();
         let mut air = TxAir::build(&mut place, rights);
         let powers = MacTxPowerTable::new(
