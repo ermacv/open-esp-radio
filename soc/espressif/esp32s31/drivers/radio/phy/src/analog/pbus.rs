@@ -162,7 +162,7 @@ pub fn measure_start<K: SettleCounter + WaitTally + ?Sized>(
         at += 1;
     };
     let mut record = PhyRecord::CLEAN;
-    let mut wait = || {
+    let wait = || {
         for _ in 0..10 {
             crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
         }
