@@ -4275,7 +4275,7 @@ fn duplicate_m3_waits_for_the_connected_frame_out_and_coalesces_across_group_key
         };
         assert_eq!(
             transmit.tag.purpose,
-            TxPurpose::Connected(Sending::DuplicateMessage4)
+            TxPurpose::Connected(Sending::PairwiseResponse)
         );
         transmitted(record!(world), transmit);
         // The same authenticated request while its response is in flight
@@ -4392,7 +4392,7 @@ fn duplicate_m3_survives_an_in_flight_group_response() {
         };
         assert_eq!(
             transmit.tag.purpose,
-            TxPurpose::Connected(Sending::DuplicateMessage4)
+            TxPurpose::Connected(Sending::PairwiseResponse)
         );
         transmitted(record!(world), transmit);
         world.run(at(52));
@@ -5296,6 +5296,7 @@ mod key_unwrap;
 mod link;
 mod management;
 mod profile;
+mod renewal;
 mod repeated_message3;
 mod restart;
 mod sae;

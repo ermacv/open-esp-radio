@@ -64,6 +64,11 @@ fn wire(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+/// The access point's Deauthentication under the first handshake's key.
+pub(super) fn protected_deauthentication() -> Vec<u8> {
+    wire(DEAUTH)
+}
+
 fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
     let mut frame = std::vec![0; 26];
     frame[0] = subtype;
@@ -74,7 +79,7 @@ fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
     frame
 }
 
-fn key_data(rsn: Option<&[u8]>, gtk: u8, igtk: u8) -> Vec<u8> {
+pub(super) fn key_data(rsn: Option<&[u8]>, gtk: u8, igtk: u8) -> Vec<u8> {
     let mut plain = Vec::from(rsn.unwrap_or(&[]));
     plain.extend_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
     plain.extend_from_slice(&[gtk; 16]);
@@ -111,7 +116,7 @@ fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
     (world, ptk, eapol_frame(m3.as_bytes()))
 }
 
-fn connected<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
+pub(super) fn connected<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, Vec<u8>) {
     let (mut world, ptk, m3) = associated(mint);
     world.receive(at(33), &m3);
     assert!(world.station.is_connected());

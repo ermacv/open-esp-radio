@@ -217,6 +217,10 @@ impl<'id, K: SettleCounter>
     fn withdraw(&mut self, queue: QueueId<1>) -> Option<Record> {
         self.port.withdraw(queue)
     }
+
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Record, &mut [u8])) {
+        self.port.rewrite(queue, write)
+    }
 }
 
 /// What a stream's MSDUs are laid with: the plane that takes them, the

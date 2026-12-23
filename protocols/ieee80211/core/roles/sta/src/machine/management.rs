@@ -71,6 +71,13 @@ impl ManagementProtection {
         }
     }
 
+    /// The pairwise key is replaced by `temporal_key`, for which the frames of
+    /// the old one are refused from now on. The group's key and the queries
+    /// under way stay.
+    pub(super) fn renew(&mut self, temporal_key: Ccmp128Key) {
+        self.individual = ManagementCcmpReceiver::new(temporal_key);
+    }
+
     pub(super) fn install_igtk(&mut self, igtk: &RsnIgtk) {
         match &mut self.group {
             Some(group) => group.rekey(igtk),

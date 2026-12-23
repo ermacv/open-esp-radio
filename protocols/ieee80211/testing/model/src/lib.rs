@@ -1795,6 +1795,19 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .remove(out)
             .map(|frame| frame.record)
     }
+
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) {
+        self.call();
+        let out = self
+            .chains
+            .iter()
+            .find(|chain| chain.from == queue)
+            .map_or(0, |chain| chain.count.get());
+        let list = self.lists.list(queue).into_iter().flatten();
+        for frame in list.skip(out) {
+            write(&frame.record, &mut frame.mpdu);
+        }
+    }
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
