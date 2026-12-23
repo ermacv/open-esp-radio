@@ -195,7 +195,7 @@ enum Landed {
 impl Links {
     /// The descriptors, as the walker reaches them beside the ring's table.
     fn descriptors(&self) -> &RxDescriptors<RING> {
-        #[allow(unsafe_code, reason = "the test is the hardware")]
+        #[expect(unsafe_code, reason = "the test is the hardware")]
         // SAFETY: the table's descriptors lie in a static for the test's
         // length; the walker's model reads and writes them only through
         // their volatile words, as the hardware does beside the ring.
@@ -318,7 +318,7 @@ impl<T> HostPlace<T> {
 /// The arena's model address, apart from the table's.
 const ARENA_BASE: u32 = HOST_ARENA_BASE + 0x1_0000;
 
-#[allow(unsafe_code, reason = "the tests' placement")]
+#[expect(unsafe_code, reason = "the tests' placement")]
 // SAFETY: the value is the static's own, claimed once by `try_take`; the
 // model address is followed by no hardware.
 unsafe impl<T: crate::layouts::DmaLayout> PlacedStatic<T> for HostPlace<T> {
@@ -348,7 +348,6 @@ const BYTES: usize = COUNT * SIZE;
 /// One test a brand: a brand's place is claimed once.
 macro_rules! brand {
     ($name:ident) => {
-        #[allow(unsafe_code, reason = "this crate's own expansion of `arena!`")]
         mod $name {
             use super::{AtomicPtr, HostPlace, ZeroedStatic};
             oer_portable_memory_dma::arena! {
@@ -423,10 +422,10 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
     /// The walker writes `bytes` from the first byte of arena buffer `buffer`.
     fn write_buffer(&self, buffer: usize, bytes: &[u8]) {
         for (offset, byte) in bytes.iter().enumerate() {
-            #[allow(unsafe_code, reason = "the test is the hardware")]
+            #[expect(unsafe_code, reason = "the test is the hardware")]
             // SAFETY: inside the place; no slice of these bytes is live.
             unsafe {
-                self.place.add(buffer * SIZE + offset).write(*byte);
+                self.place.wrapping_add(buffer * SIZE + offset).write(*byte);
             }
         }
     }
@@ -672,7 +671,7 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     let expected: Vec<u8> = [first, second, third].concat();
     // The hardware's view of the descriptors beside the ring's service.
     let table = core::ptr::NonNull::from(&*bench.ring.table.descriptors);
-    #[allow(unsafe_code, reason = "the test is the hardware")]
+    #[expect(unsafe_code, reason = "the test is the hardware")]
     // SAFETY: the descriptors lie in a static for the test's length and are
     // read only through their volatile words.
     let table: &RxDescriptors<RING> = unsafe { table.as_ref() };

@@ -4,6 +4,9 @@ blobray = "run --quiet --profile tools -p oer-tools-vendor-blobray --"
 # The register tool: validate the register model, print what the builds render
 # and run the register checks (build/registers/generate/README.md).
 registers = "run --quiet --profile tools -p oer-build-registers-cli --"
+# Clippy over the three lists of lints: all code and all tests, all code
+# without its tests, an image's code alone (tools/lint).
+lint = "run --quiet --profile tools -p oer-tools-lint --"
 # The firmware tool: build, flash and run staged images on the stand's
 # boards (tools/fw/README.md).
 fw = "run --quiet --profile tools -p oer-tools-fw --"

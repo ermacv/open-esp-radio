@@ -2116,9 +2116,9 @@ fn a_rejected_arp_request_leaves_another_neighbor_waiting() {
         let waiting = running(stack.take_result(waiting));
         stack.tick(at(4000), &mut ());
         stack.tick(at(5000), &mut ());
-        send_next(stack, at(5000)).ok();
+        assert!(send_next(stack, at(5000)).is_ok(), "asked once more");
         stack.tick(at(6000), &mut ());
-        send_next(stack, at(6000)).ok();
+        assert!(send_next(stack, at(6000)).is_ok(), "asked once more");
         stack.tick(at(7000), &mut ());
         assert_eq!(finished(stack.take_result(waiting)), Outcome::Unreachable);
     });

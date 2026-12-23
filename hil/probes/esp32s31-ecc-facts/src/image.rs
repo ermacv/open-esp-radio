@@ -1,13 +1,16 @@
 //! The image: a staged boot, the boot hart's thread executor with the
 //! console and the HIL agent. Every calculation runs in the console's
-//! command on the boot hart's thread context.
+//! command on the boot hart's thread context, and the sampler, above all
+//! levels, says where the time goes when a run asks for a profile.
 
 use oer_hil_services_ecc_facts::{self as service, Request};
+use oer_hil_services_profile::sampler as profile;
 use oer_portable_records_diagnostics::{Name, name};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::sampler::{Opened, Storage, Timer0};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -15,6 +18,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::aes::AesInterrupt;
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement};
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
+use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrupt;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
@@ -27,11 +31,12 @@ use crate::usb;
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
-    contexts { app: 1; }
+    contexts { app: 1; sampler: 6; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
     ecc: EccDone = Done<'static, EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
+    sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
 }
 
 oer_soc_espressif_family_platform_executor::tasks! {
@@ -40,6 +45,18 @@ oer_soc_espressif_family_platform_executor::tasks! {
         host: Host = host_task;
     }
 }
+/// The samples that wait for the host: 85 ms at one in 250 us.
+const SAMPLES: usize = 341;
+
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static SAMPLER: Storage<SampleToken, SAMPLES, Timer0> = Storage::new(), in critical_data "sampler";
+}
+
+/// The sampler's handler.
+fn sample(part: &mut Timg1AlarmInterrupt) {
+    SAMPLER.interrupt(part);
+}
+
 oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
 oer_soc_espressif_family_platform_runtime::entry!(main, Port);
 
@@ -53,6 +70,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             ecc,
             crypto_clocks,
             reference_240,
+            sampled,
             timer,
             software,
             watchdogs,
@@ -75,6 +93,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                 hardware.ecc,
                 hardware.crypto_clocks,
                 hardware.reference_240,
+                hardware.timg1_alarm,
                 hardware.system_timer,
                 hardware.software_interrupts,
                 hardware.watchdogs,
@@ -125,6 +144,9 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         .unwrap_or_else(|error| {
             oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<Port, _>(error)
         });
+    let Some(sampler) = SAMPLER.init(sampled, adopted.router(), interrupts.sample) else {
+        fail(name!("sampler"; 32));
+    };
     let mut rng =
         oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
     let boot = match (rng.random(), rng.random()) {
@@ -151,6 +173,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         records,
         writer,
         owner: Owner(bench),
+        sampler,
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
         Ok(value) => value,
@@ -190,8 +213,8 @@ async fn feed_watchdog(
 }
 
 oer_protocols_hil_agent::image_keys! {
-    /// The probe: the base module and the ECC facts' requests.
-    KEYS = [Request]
+    /// The probe: the base module, the ECC facts' requests and the sampler's.
+    KEYS = [profile::Request, Request]
 }
 
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
@@ -200,7 +223,16 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
     static_cell::ConstStaticCell::new(oer_hil_agent::Writer::new());
 
-/// What the console answers at once: nothing; every request is a command.
+/// The image's requests: the profile's, answered at once, and the facts'.
+type Requests = oer_protocols_hil_agent::base::Either<profile::Request, Request>;
+
+/// What commands of the profile: nothing.
+struct NoCommand;
+
+impl profile::Commander for NoCommand {}
+
+/// What the console answers at once of the facts: nothing; every request is
+/// a command.
 struct Observing;
 
 impl service::Observer for Observing {}
@@ -246,6 +278,7 @@ struct Host {
     records: oer_hil_agent::Records,
     writer: &'static mut oer_hil_agent::Writer,
     owner: Owner,
+    sampler: Opened<SampleToken, Timer0, SAMPLES>,
 }
 
 /// How the console's serving ends: its transport broke.
@@ -256,11 +289,13 @@ enum Ended {
 /// The application level's task: the HIL console, which runs each command
 /// on the accelerators' owner.
 async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
-    // Kept whole where it lies between the waits: taken apart here, it would
-    // cross this poll's frame.
-    let mut host = start.take();
-    let mut observing = Observing;
-    match oer_hil_agent::serve::<_, Request, _, _, _>(
+    // Taken apart into the places the console serves from: the two values the
+    // requests are answered by live as long as it does.
+    let host = start.take();
+    let mut observing = (oer_hil_agent::profile::served(host.sampler), Observing);
+    let mut commanding = (NoCommand, host.owner);
+    // Pinned where it is made: awaited by value it would cross this poll's frame.
+    match core::pin::pin!(oer_hil_agent::serve::<_, Requests, _, _, _>(
         host.console,
         host.boot,
         host.records,
@@ -268,10 +303,10 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
         oer_hil_agent::Mount {
             writer: host.writer,
             observer: &mut observing,
-            commander: &mut host.owner,
+            commander: &mut commanding,
         },
         Ended::Console,
-    )
+    ))
     .await
     {
         Err(Ended::Console) => fail(name!("console"; 32)),

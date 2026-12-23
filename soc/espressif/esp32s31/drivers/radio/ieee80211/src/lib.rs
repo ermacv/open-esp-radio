@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by
 //! its keeper, a level's task above the port's, and the port's start and

@@ -13,6 +13,7 @@ with the `aes` crate. The operands are random, the same each run.
 | `software` | the `p256` crate on the hart | every result the host's |
 | `root-by-multiplications` | a root by 260 modular multiplications, an inverse by one division | every result the host's |
 | `driver` | 64 each of the contract's five operations by the driver, from both sources | every result the host's; a map by the crate's own map of RFC 9380 |
+| `driver-roots` | 300 decompressions from the reference, one after another: with `--profile`, where a multiplication's time goes | every result the host's |
 | `driver-borders` | a point added to itself and to its opposite, coordinates off the curve, an x from p on | each the contract's answer |
 | `driver-let-go` | a product and a map let go at seven places, a known product after each | the known one right |
 | `aes` | 256 AES-128 blocks from both sources | the last block the host's |

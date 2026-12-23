@@ -1,16 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The brownout detector of `LP_ANA`: one device, [`BrownoutDetector`],
 //! over the PAC's `LpAnaBrownout` partition. Its atoms write: mode 0's

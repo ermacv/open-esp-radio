@@ -45,7 +45,7 @@ The toolchain is pinned in `rust-toolchain.toml`.
 
 ```console
 cargo test
-cargo clippy --all-targets
+cargo lint
 cargo check -p oer-soc-espressif-esp32s31-hal --target riscv32imafc-unknown-none-elf
 ```
 

@@ -1,9 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! The staged runtime's own trap entries and exit (`vectors.s`), with the
 //! entries and tables its build generates from each chip's facts, assembled
 //! by the pinned `rustc` as images assemble them: every entry passes the

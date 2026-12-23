@@ -8,16 +8,6 @@
 //! deadline comes on a clock whose time the host does not move. A
 //! [`Mailbox`] is such a wait for the messages of one sender.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::task::Waker;
 

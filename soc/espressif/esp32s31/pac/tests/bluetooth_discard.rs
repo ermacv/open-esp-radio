@@ -1,13 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! A fixed timer discard must leave delivery configuration and sibling words
 //! alone. Host storage observes bus writes, not silicon W1C behavior.
 use oer_soc_espressif_esp32s31_pac::{

@@ -34,5 +34,5 @@ fn a_service_lists_every_place_once() {
     staged.push(Index::FIRST);
     staged.push(order.remove(7));
     let places = Index::<PLACES>::every().into_iter().rev();
-    assert!(staged.places().iter().copied().eq(places.map(Index::to_u8)));
+    assert!(staged.places().iter().copied().eq(places));
 }

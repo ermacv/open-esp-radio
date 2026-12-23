@@ -1,14 +1,4 @@
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! An image's record: everything the image pipeline's checks and reports
 //! know about one image build, one typed value, written beside the image as
 //! [`FILE`]. What it holds:

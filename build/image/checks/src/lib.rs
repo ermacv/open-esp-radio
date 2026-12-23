@@ -14,71 +14,12 @@
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a
 //! missing table never proves that a property does not apply.
 #![expect(
-    clippy::allow_attributes_without_reason,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::panic_in_result_fn,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::unwrap_in_result,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
 )]
 #![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_wrap,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_sign_loss,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![expect(
-    clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
 )]
 #![expect(
     clippy::arithmetic_side_effects,
@@ -86,6 +27,15 @@
     clippy::indexing_slicing,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![forbid(unsafe_code)]
 
 pub mod codegen;
 pub mod copies;

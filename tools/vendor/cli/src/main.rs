@@ -2,31 +2,16 @@
 //! checks provenance, compares the ROM's and the libraries' copies of a
 //! function, carries symbol lineage and audits the PHY archive.
 #![expect(
-    clippy::allow_attributes_without_reason,
+    clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::allow_attributes,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -34,21 +19,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 use std::path::PathBuf;
 use std::process::ExitCode;
 

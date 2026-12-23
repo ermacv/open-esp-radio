@@ -427,7 +427,10 @@ fn record(
 /// materializations. Pair identity and base-register provenance are separate:
 /// each instruction on the straight-line path must preserve the upper value,
 /// and no other incoming path may bypass it or enter its subsequent lifetime.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one image's facts and the use they are asked about"
+)]
 fn code_use(
     image: &ImageFacts<'_>,
     analysis: &Analysis,

@@ -1,15 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::multiple_unsafe_ops_per_block,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The generated memory layouts as values and cells: the builders and
 //! getters agree, a field takes a number of its width, cells keep what
 //! they were given, and typed addresses round-trip. Field positions are the
@@ -64,14 +52,11 @@ fn a_field_takes_a_number_of_its_width_and_a_wider_one_is_refused_where_it_is_ma
 fn descriptor_cells_hold_what_was_written() {
     // SAFETY: host descriptors no hardware reads; the addresses only
     // round-trip through the cells.
-    #[allow(unsafe_code, reason = "host-only typed addresses")]
-    let (buffer, next) = unsafe {
-        let next = DmaWindowAddress::new_unchecked(0x2f00_2000);
-        (
-            DmaWindowAddress::new_unchecked(0x2f00_1000),
-            DmaRef::<WifiRxDmaDescriptor>::new_unchecked(next),
-        )
-    };
+    #[expect(unsafe_code, reason = "host-only typed addresses")]
+    let buffer = unsafe { DmaWindowAddress::new_unchecked(0x2f00_1000) };
+    // SAFETY: as above.
+    #[expect(unsafe_code, reason = "host-only typed addresses")]
+    let next = unsafe { DmaRef::<WifiRxDmaDescriptor>::new_unchecked(0x2f00_2000) };
     let rx = WifiRxDmaDescriptor::zeroed();
     assert_eq!(rx.control().read(), WifiRxDmaDescriptorControl::ZERO);
     let value = WifiRxDmaDescriptorControl::ZERO.with_owner();
@@ -99,10 +84,8 @@ fn descriptor_cells_hold_what_was_written() {
 #[test]
 fn a_reference_keeps_its_address() {
     // SAFETY: as above.
-    #[allow(unsafe_code, reason = "host-only typed addresses")]
-    let reference = unsafe {
-        DmaRef::<WifiTxDmaDescriptor>::new_unchecked(DmaWindowAddress::new_unchecked(0x2f00_4000))
-    };
+    #[expect(unsafe_code, reason = "host-only typed addresses")]
+    let reference = unsafe { DmaRef::<WifiTxDmaDescriptor>::new_unchecked(0x2f00_4000) };
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference, reference);

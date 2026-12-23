@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The HIL timer facts service: targets loaded into a SYSTIMER comparator
 //! whose enable (`CONF.TARGETn_WORK_EN`) and interrupt enable
 //! (`INT_ENA.TARGETn_INT_ENA`) were written once at boot and never after.

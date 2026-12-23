@@ -2051,6 +2051,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-ecc-facts",
+ "oer-hil-services-profile",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-machine-riscv",
  "oer-portable-records-diagnostics",
@@ -3240,6 +3241,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "heapless",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
@@ -4021,7 +4023,6 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-soc-espressif-family-interrupt-table",
  "oer-tools-test-ui-cases",
- "static_cell",
  "tempfile",
 ]
 
@@ -4196,6 +4197,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-lint"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-build-repository-toolchain",
+ "oer-os-command-line",
+ "oer-os-process",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
@@ -4206,6 +4218,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-build-registers-shape",
  "oer-os-files",
+ "oer-tools-lint",
  "proc-macro2",
  "syn 2.0.119",
  "toml",

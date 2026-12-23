@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_macros, reason = "test code: a test may panic")]
 //! Inline const geometry must reject ordinary constructor calls at codegen,
 //! including constructors that are not used in a const initializer.
 use oer_tools_test_ui_cases::BuildIn;

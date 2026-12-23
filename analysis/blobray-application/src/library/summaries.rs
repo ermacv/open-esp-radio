@@ -274,7 +274,6 @@ struct Object<'a> {
     safe: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn analyze(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
@@ -860,7 +859,6 @@ pub(super) fn analyze(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn discover<'a>(
     table: &mut Summaries,
     objects: &mut Vec<Object<'a>>,
@@ -934,7 +932,6 @@ type Researched<'a> = (
     CodeStart,
 );
 
-#[allow(clippy::too_many_arguments)]
 fn research<'a>(
     objects: &mut Vec<Object<'a>>,
     object: usize,
@@ -1040,7 +1037,10 @@ fn eligible(
     }
     Ok(explained)
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function's facts and the summaries it is read against"
+)]
 fn produce<S>(
     facts: &Facts<'_, S>,
     records: &[FunctionRecord],
@@ -1094,7 +1094,10 @@ fn produce<S>(
 
 /// Audit uses the summary interpreter's fixed-point events. It never promotes
 /// May to Exact, and stack spill/reload keeps its normal non-sink semantics.
-#[allow(clippy::too_many_arguments)] // One audit of the shared summary interpreter.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one audit of the shared summary interpreter"
+)]
 fn argument_summary<S>(
     facts: &Facts<'_, S>,
     summaries: &dyn CallSummaries,
@@ -1147,7 +1150,10 @@ fn argument_summary<S>(
     *audit_complete = Some(result.status());
     Ok(result)
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one audit of the shared summary interpreter"
+)]
 fn audit<S>(
     facts: &Facts<'_, S>,
     summaries: &dyn CallSummaries,

@@ -5,7 +5,7 @@ ownership. An `unsafe` contract states only memory safety: memory the
 hardware reaches, a raw descriptor's ownership, a symbol's ABI or placement.
 Lifecycle order, power and membership are correctness, which typestate
 holds without `unsafe`. The policy lives in standard Rust and Cargo lint
-settings, so every `cargo check`, `cargo build` and `cargo clippy` enforces
+settings, so every `cargo check`, `cargo build` and `cargo lint` enforces
 it:
 
 - Every sans-IO crate and every crate above the boundary starts with
@@ -23,52 +23,47 @@ it:
   refuses that attribute even from a foreign macro (E0453), while the lint
   does not fire on the macro's own unsafe code. A crate that expands its own
   macro allows the unsafe code at the call site.
-- `[workspace.lints.clippy]` denies `disallowed_methods`; the root
-  `clippy.toml` lists them for every product crate, including direct
-  `core::mem::{zeroed, transmute}` and their `std` counterparts. Its
-  entries with a reason are the common bans; its plain entries are the
-  catalogue of methods that panic. A crate that cannot yet pass it keeps a
-  local `clippy.toml`: the root's without the entries it still calls,
-  naming in its first line the step that removes it; the tools read
-  `tools/clippy.toml`. Every `clippy.toml` in the tree retains all common
-  method bans; `every_clippy_config_retains_all_common_method_bans` checks
-  this. A field's value is `oer_portable_values_bounded::bits::U32<WIDTH>`, which
+- Clippy's lints lie in three lists of the root `Cargo.toml`, and a lint is in
+  one of them (`each_lint_is_in_one_of_the_three_lists`).
+  `[workspace.lints.clippy]` holds all code and all tests: the unsafe and
+  pointer lints, `let_underscore_must_use`, the lints that ask for a reason.
+  `[workspace.metadata.open-radio.code-lints.clippy]` holds all code without
+  its tests, the host's too: the panic lints (`unwrap_used`, `expect_used`,
+  `panic`, `unreachable`, `indexing_slicing`, `arithmetic_side_effects`) and
+  the casts that lose a value.
+  `[workspace.metadata.open-radio.image-lints.clippy]` holds an image's code
+  alone, without its tests: `disallowed_methods`, `disallowed_macros`,
+  `disallowed_types`, printing, floating point. `cargo lint` runs them
+  ([tools/lint](../tools/lint/README.md)), and CI's chip step runs all three
+  for the chip's target. No test says that the last two are not its own, and
+  no host package that the last is not.
+- The one `clippy.toml` (`one_clippy_configuration_serves_the_tree`) is the
+  catalogue the bans read: direct `core::mem::{zeroed, transmute}` and their
+  `std` counterparts and the methods only their home calls, each with its
+  reason; the methods that panic, plain; the assertion macros; the types. A
+  field's value is `oer_portable_values_bounded::bits::U32<WIDTH>`, which
   no constructor truncates, so no ban is needed for it (the `bits`
-  module's compile-fail examples show the refusal). The four lints
-  `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap` and
-  `let_underscore_must_use` are denied in the workspace. A crate root with
-  existing sites expects each lint once, naming the step that cleans it
-  (in a host tool, that the rule covers the code an image reaches; a
-  crate whose sites are only in its tests, under `cfg_attr(test, …)`).
-  Every attribute that silences a lint in built code outside tests is
-  listed in `SILENCED` (S8d) by file and lint, with its reason; the list
-  only shrinks. The PAC expects `fn_params_excessive_bools` at its root
+  module's compile-fail examples show the refusal).
+  It also sets `suppress-restriction-lint-in-const = false`: a
+  runtime-callable `const fn` is not a compile-time-only check.
+- A package with sites left expects a lint at its crate
+  root, naming the step that removes them, a host package that they are the
+  host line's (code built only for the
+  chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
+  is expected at a banned method's own home, with its reason, or at a site of
+  debt, naming its step; never at a crate root. Every attribute that silences
+  a lint in an image's code outside tests, and in the host's a lint of the
+  second list, is listed in `SILENCED` (S8d) by
+  file and lint, with its reason; the list only shrinks. For the host's other
+  lints and in tests the compiler holds an attribute's reason and that it
+  still fires; a crate root silences nothing for its tests
+  (`no_crate_root_silences_a_lint_in_silence_or_for_its_tests`). The PAC
+  expects `fn_params_excessive_bools` at its root
   for good: the value form of a one-bit field (`assign_`,
   `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value,
   one fact and not a choice of behaviour, and a literal has the pair
   without an argument.
-  The root also sets `suppress-restriction-lint-in-const = false`: a
-  runtime-callable `const fn` is not a compile-time-only check.
-- The panic lints (`unwrap_used`, `expect_used`, `panic`, `unreachable`,
-  `indexing_slicing`, `todo`, `unimplemented`, `arithmetic_side_effects`,
-  `disallowed_macros`) are denied in the workspace table for every package,
-  and no crate states them again. A package with sites left expects the
-  lint at its crate root, naming the step that removes them (a host tool:
-  that the ban covers the code an image reaches; code built only for the
-  chip, under `cfg_attr(target_arch = "riscv32", …)`); `SILENCED` counts
-  each. Tests may panic: Clippy's in-tests options cover `unwrap`,
-  `expect`, `panic!`, indexing and printing in a test, and a crate root with
-  unit tests carries the one line
-  `cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::unreachable, clippy::arithmetic_side_effects, reason = "…"))`;
-  an integration test file whose helpers need it, and a test-support
-  module, allow at their top. `disallowed_methods` is otherwise expected
-  only at a banned method's own home, with its reason, and never at a crate
-  root; `SILENCED` counts every such attribute.
-  The root `clippy.toml` is the catalogue: assertion macros, panicking core
-  methods and `core::task::Waker::noop`.
-  A sans-IO package (testing packages aside) has no local `clippy.toml`
-  (`a_local_clippy_configuration_is_the_exception_and_names_its_step`); the
-  layer tests do not replace Clippy or prove transitive absence of panics.
+- The layer tests do not replace Clippy or prove transitive absence of panics.
   A build-time check takes the form `if !cond { panic!("…") }` in a const
   item or block, never an assertion macro.
 
@@ -147,8 +142,7 @@ zero-sized value touches no memory. Take its address with `&raw const X` or
 Use `#[derive(Zeroable)]` when it expresses the zero-initialization contract;
 an `unsafe impl Zeroable` is reserved for types the derive cannot express.
 
-`cargo clippy --all-targets` (the default members) applies these lints on the
-host. Generated PAC code has no crate-root unsafe attribute.
+`cargo lint` applies these lints on the host. Generated PAC code has no crate-root unsafe attribute.
 
 ## The boundary
 
@@ -207,8 +201,7 @@ a new one fails, in a home of cells and in a probe too. `portable/memory/hot` ho
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the handle of a filled place, a static's section, the placed DMA
-address. Most unsafe attributes say nothing of why they are
+written twice: the handle of a filled place, a static's section. Most unsafe attributes say nothing of why they are
 sound. These are debt.
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
@@ -406,8 +399,8 @@ The receive ring is published into one and released out of it.
 - `unsafe trait PlacedStatic`. The HAL's placed static (`DmaStatic`, made
   only by `dma_static!`) implements it in its own home, the placement
   constructor (`system/memory/dma_static.rs`): the claim takes the static's
-  own value once and makes its address through `dma_address::placed_link`,
-  two sites; a second claim is refused. Its proof of the address is the
+  own value once, with its address from the HAL's placement projection (`link`);
+  a second claim is refused. Its proof of the address is the
   section `dma_static!` names and the runtime linker script's assertions
   over the DMA window.
 
@@ -492,11 +485,10 @@ Software lines use fallible static placement and one-time value publication,
 without a panicking initialization path or additional unsafe code.
 
 `Router::bind` refuses nothing of the table's and makes controller writes
-that cannot fail. Storage and handler installation failures return a named
-`BindFault`; the token and the uninstalled part stay in `Quarantined` and are
+that cannot fail. An entry's occupied cell returns a
+`BindFault`; the token and the part stay in `Quarantined` and are
 not released before the reset: its private `ManuallyDrop` fields have no
-recovery API. Placed parts retain their
-claimed static allocation. No failed binding issues `Bound` or enables a driver.
+recovery API. No failed binding issues `Bound` or enables a driver.
 The image keeps its router and all interrupted owners while the staged
 runtime's binding reporter records the binding's line and hart (which name its one entry) and the
 operation through `fatal::reset_recording`. The existing panic slot holds
@@ -613,8 +605,8 @@ elsewhere). Consuming constructors select the base exclusively through sealed
 Wi-Fi address spaces. Only a `cfg(test)` constructor
 accepts a synthetic base argument. A single HAL placement projection retains
 CPU and DMA geometry without borrowing the retained owner. Its safe `link`
-and `table` methods check full extents and alignment before calling
-`placed_link`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
+and `table` methods check full extents and alignment before they make a
+`DmaRef`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
 Its `memory::dma_static` module holds the placement constructor:

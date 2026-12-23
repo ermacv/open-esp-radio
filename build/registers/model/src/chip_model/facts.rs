@@ -90,10 +90,6 @@ fn check_carries(
     Ok(())
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one pointer fact and the facts it is checked against"
-)]
 fn check_pointer<'b>(
     context: Context<'_>,
     block: &'b BlockType,

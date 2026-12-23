@@ -149,6 +149,10 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
     }
 
     fn fill_words(&mut self, bytes: &mut [u8]) -> Result<(), EntropyError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "R2 (tasks/323) removes it: the chunk is the constant 4"
+        )]
         for chunk in bytes.chunks_mut(4) {
             let word = self.random()?.to_le_bytes();
             for (byte, random) in chunk.iter_mut().zip(word) {

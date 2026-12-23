@@ -191,6 +191,7 @@ members = [
     "soc/espressif/family/radio/modem-clock",
     "soc/espressif/family/radio/power",
     "tools/fw",
+    "tools/lint",
     "build/image/linker",
     "build/registers/cli",
     "build/repository/checkout",
@@ -397,6 +398,7 @@ default-members = [
     "soc/espressif/family/radio/modem-clock",
     "soc/espressif/family/radio/power",
     "tools/fw",
+    "tools/lint",
     "build/image/linker",
     "build/registers/cli",
     "build/repository/checkout",
@@ -521,56 +523,25 @@ macro_use_extern_crate = "deny"
 trivial_numeric_casts = "deny"
 
 [workspace.lints.clippy]
+# The rules of all code and of all tests: the host's, an image's and every
+# test's. What holds code without its tests, and an image's code alone, are
+# the two lists below; a lint is in one of the three. `cargo lint` runs them
+# (tools/lint).
 # A mutable call inside `debug_assert!` disappears from optimized firmware.
 # Driver protocol state must advance identically in debug and release builds.
 debug_assert_with_mut_call = "deny"
-# `clippy.toml` lists methods radio code must not call, such as busy waiting
-# instead of yielding; an intentional use carries a local `allow` with a reason.
-disallowed_methods = "deny"
-# `clippy.toml` lists the types product code does not name: `ManuallyDrop`
-# (a guard is never forgotten) and `RefCell` (one owner); a site the rules
-# allow expects the lint with its reason at its unsafe home.
-disallowed_types = "deny"
-# A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
-# that selects behaviour are errors. The root `clippy.toml` sets the
-# thresholds for every product crate (the tools' file sets none that fire);
-# a package with sites left expects the lint at its crate root, naming the
-# step that cleans it, and no source allows it (the layer tests).
-struct_excessive_bools = "deny"
-fn_params_excessive_bools = "deny"
 # A state is a sum: an `Option` has one meaning, so an `Option` of an
 # `Option` is an enum that names its cases.
 option_option = "deny"
-# A cast that drops bits, a sign or wraps loses a value in silence, as a
-# dropped `must_use` result loses an error: `try_from` with the refusal
-# handled, or a type whose range makes the conversion lossless. A package
-# with existing sites expects the lint at its crate root, naming the step
-# that cleans it (tasks/312).
-cast_possible_truncation = "deny"
-cast_sign_loss = "deny"
-cast_possible_wrap = "deny"
+# A dropped `must_use` result loses an error: the refusal is handled.
 let_underscore_must_use = "deny"
 # The same input, the same bytes: no result is made by walking a hashed
 # container, whose order is the hasher's and not the program's. An ordered
 # container, or one sorted before its walk; a hashed one is only asked.
 iter_over_hash_type = "deny"
-# Runtime code has no panic (CLAUDE.md, "Panic lints"): the panic lints are
-# stated here once, for every package, and no crate states them again. A
-# package with sites left expects a lint at its crate root, naming the step
-# that removes them; a host tool expects with the reason "host tool". Tests
-# may panic: Clippy's in-tests options (`clippy.toml`) cover `unwrap`,
-# `expect`, `panic!`, indexing and printing in a test, and a crate root carries one
-# `cfg_attr(test, allow(…))` line for the rest. `disallowed_macros` refuses
-# what the root `clippy.toml` lists, or a crate's local one.
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-unreachable = "deny"
-indexing_slicing = "deny"
+# No code is left to be written.
 todo = "deny"
 unimplemented = "deny"
-arithmetic_side_effects = "deny"
-disallowed_macros = "deny"
 # Unsafe (CLAUDE.md): every `unsafe` block carries its `// SAFETY:` proof,
 # of one operation, and `SAFETY:` names nothing that is not unsafe.
 undocumented_unsafe_blocks = "deny"
@@ -590,53 +561,32 @@ cast_ptr_alignment = "deny"
 transmute_ptr_to_ptr = "deny"
 fn_to_numeric_cast_any = "deny"
 # Hardware dictionaries and geometry: values are exact; a float is never
-# compared for equality nor written with digits it cannot hold, no product
-# code computes in floating point or turns an integer into a float that
-# cannot hold it, a lossless conversion is `From`, and a cast names its type.
+# compared for equality nor written with digits it cannot hold, a lossless
+# conversion is `From`, and a cast names its type.
 float_cmp = "deny"
 lossy_float_literal = "deny"
-float_arithmetic = "deny"
-cast_precision_loss = "deny"
 cast_lossless = "deny"
 as_underscore = "deny"
 # Air formats: a byte order is named; no value is read or written in the
 # host's.
 host_endian_bytes = "deny"
 # Panic lints: a lint is silenced by an expectation that names its reason and
-# fails when the lint no longer fires; a crate root's inner test line is the
-# one `allow`, which this lint does not read.
+# fails when the lint no longer fires.
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
-# Static call graph: no `core::fmt` call outside tests and host tools: no
-# `Debug` formatting, and no printing but a host program's own output.
+# Static call graph: nothing is left printing for a debugger.
 dbg_macro = "deny"
-use_debug = "deny"
-print_stdout = "deny"
-print_stderr = "deny"
 # Where code goes: an item is imported by its name, never by a glob.
 wildcard_imports = "deny"
 enum_glob_use = "deny"
-# Terminal decisions: no process end; a reset is the hardware level's.
-exit = "deny"
-# Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.
-get_unwrap = "deny"
-# State stays in its place: an argument of a `Copy` type larger than 256 bytes
-# crosses by reference, and a small one by value.
-large_types_passed_by_value = "deny"
+# State stays in its place: a small `Copy` argument crosses by value.
 trivially_copy_pass_by_ref = "deny"
 # Decisions are values: every case is named; an `else if` chain ends in its
 # `else`, and a wildcard never stands for one variant.
 else_if_without_else = "deny"
 match_wildcard_for_single_variants = "deny"
-# Errors stay errors: a function that returns `Result` returns its failures
-# and does not panic, and an error is not discarded by `.ok()`.
-unwrap_in_result = "deny"
-panic_in_result_fn = "deny"
+# Errors stay errors: an error is not discarded by `.ok()`.
 unused_result_ok = "deny"
-# Runtime panics: a string is not sliced by byte offsets.
-string_slice = "deny"
-# Terminal decisions: a loop that never ends says so at its function.
-infinite_loop = "deny"
 # Compile time first: no expression's value depends on the order in which
 # its parts are evaluated.
 mixed_read_write_in_expression = "deny"
@@ -647,6 +597,77 @@ await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 # Execution: no wait in a critical section (`clippy.toml` names its guards).
 await_holding_invalid_type = "deny"
+# The bans of `clippy.toml` are an image's (the third list): Clippy has
+# them on by itself, so this list switches them off for the host's code and
+# for tests.
+disallowed_macros = "allow"
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+# The rules of all code without its tests: the host's and an image's. Clippy
+# has no "but not in tests" for most of them, so `cargo lint` gives them to a
+# pass of their own that reads no test target
+# (`cargo clippy --no-deps -p <packages> -- -D clippy::<lint> …`), and no test
+# says that they are not its own. A package with sites left expects a lint at
+# its crate root, naming the step that removes them; a host tool, that they
+# are the host line's.
+[workspace.metadata.open-radio.code-lints.clippy]
+# Runtime code has no panic (CLAUDE.md, "Panic lints").
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+# Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`;
+# a string is not sliced by byte offsets.
+get_unwrap = "deny"
+string_slice = "deny"
+# Errors stay errors: a function that returns `Result` returns its failures
+# and does not panic.
+unwrap_in_result = "deny"
+panic_in_result_fn = "deny"
+# A cast that drops bits, a sign or wraps loses a value in silence:
+# `try_from` with the refusal handled, or a type whose range makes the
+# conversion lossless (tasks/312).
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+
+# The rules of an image's code alone, without its tests: `cargo lint` gives
+# them, with the list above, to the packages an image is built of, and CI's
+# chip step does for the chip's target. A package with sites left expects a
+# lint at its crate root, naming the step that removes them.
+[workspace.metadata.open-radio.image-lints.clippy]
+# `clippy.toml` lists the assertion macros, the methods that panic or read
+# past a bound and those only their home calls, and the types an image's
+# code does not name: `ManuallyDrop` (a guard is never forgotten) and
+# `RefCell` (one owner). A site the rules allow expects the
+# lint with its reason at the method's or the type's own home.
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# Static call graph: no `core::fmt` call: no `Debug` formatting and no
+# printing.
+use_debug = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+# Hardware dictionaries and geometry: no code computes in floating point or
+# turns an integer into a float that cannot hold it.
+float_arithmetic = "deny"
+cast_precision_loss = "deny"
+# State stays in its place: an argument of a `Copy` type larger than 256 bytes
+# crosses by reference.
+large_types_passed_by_value = "deny"
+# Terminal decisions: a loop that never ends says so at its function, and
+# no process ends; a reset is the hardware level's.
+infinite_loop = "deny"
+exit = "deny"
+# A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
+# that selects behaviour are errors, by the thresholds of `clippy.toml`. No
+# source allows either (the layer tests).
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
 
 [profile.release]
 opt-level = 3

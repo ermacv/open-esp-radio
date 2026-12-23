@@ -55,6 +55,10 @@ const RC_FAST_HZ: u64 = 17_500_000;
 const RC_SLOW_HZ: u64 = 136_000;
 
 /// Cycles of a `hz` clock covering `micros`, rounded up.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "R2 (tasks/323) removes it: the divisor is a constant"
+)]
 const fn cycles(micros: u64, hz: u64) -> u64 {
     (micros * hz).div_ceil(1_000_000)
 }

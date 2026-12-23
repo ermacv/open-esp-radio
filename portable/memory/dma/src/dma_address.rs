@@ -87,12 +87,16 @@ impl<L: DmaLayout> DmaRef<L> {
     ///
     /// # Safety
     ///
-    /// An `L`, aligned as `L` requires, lies at `address` for as long as the
-    /// hardware may follow the reference.
+    /// An `L`, aligned as `L` requires, lies at `address`, which is an
+    /// address as [`DmaWindowAddress::new_unchecked`] asks, for as long as
+    /// the hardware may follow the reference.
     #[expect(unsafe_code, reason = "the caller promises a placed layout")]
-    pub const unsafe fn new_unchecked(address: DmaWindowAddress<L::Window>) -> Self {
+    pub const unsafe fn new_unchecked(address: u32) -> Self {
         Self {
-            address,
+            address: DmaWindowAddress {
+                address,
+                window: PhantomData,
+            },
             layout: PhantomData,
         }
     }

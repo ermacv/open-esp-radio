@@ -205,9 +205,8 @@ is gone both fail, so every list only shrinks:
     an index of a slice of bytes named otherwise.
 
 - A state is a sum (`CLAUDE.md`). Clippy's `struct_excessive_bools` and
-  `fn_params_excessive_bools` are errors in the whole workspace, at the
-  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the host's
-  roots read `tools/clippy.toml`, whose thresholds never fire (255).
+  `fn_params_excessive_bools` are errors in an image's code, at
+  `max-struct-bools = 1` and `max-fn-params-bools = 0`.
   The packages outside the Wi-Fi path not yet clean, by the list
   `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
   cleans it, expect the lints at their crate root with that step as the
@@ -221,8 +220,8 @@ is gone both fail, so every list only shrinks:
   The Wi-Fi path (`protocols/ieee80211`, every path holding
   `radio/ieee80211`, `oer` and the entries) is never deferred
   (`every_deferred_package_is_a_package_outside_the_wifi_path_and_the_tools`).
-  `every_clippy_config_holds_the_rules_thresholds` holds the configuration
-  every package reads to its kind, and
+  `the_clippy_configuration_holds_the_rules_thresholds` holds the two
+  numbers, and
   `no_source_allows_or_expects_a_bool_lint` refuses any `allow` of the two,
   and any `expect` but those crate-root ones
   (`may_expect_a_bool_lint`), in production and in tests. Over the protocols, the

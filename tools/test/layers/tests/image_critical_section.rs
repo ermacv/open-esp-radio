@@ -5,7 +5,6 @@
 //! The set of the workspace's manifests is the subject: the test walks the
 //! members of the root manifest through `Host`; the synthetic case walks a
 //! `Memory` tree the same way.
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::{
     collections::{BTreeMap, BTreeSet},

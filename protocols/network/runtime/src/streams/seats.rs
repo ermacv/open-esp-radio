@@ -5,6 +5,7 @@ use core::mem::{MaybeUninit, replace};
 use core::pin::pin;
 use core::task::{Context, Poll};
 
+use heapless::Vec;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;
@@ -282,8 +283,9 @@ pub struct SeatStorage<
 > {
     /// Each made where it lies, when the service takes them.
     lanes: [MaybeUninit<StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>>; SEATS],
-    places: [SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
-    listeners: [Option<Listener<B>>; SEATS],
+    /// Full, each made where it lies.
+    places: Vec<SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>, SEATS>,
+    listeners: Vec<Option<Listener<B>>, SEATS>,
 }
 
 impl<
@@ -297,11 +299,15 @@ impl<
 {
     /// Made in `place`, where it stays: no service has it yet.
     pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
-        place.write(Self {
+        let storage = place.write(Self {
             lanes: [const { MaybeUninit::uninit() }; SEATS],
-            places: [const { SeatPlace::Empty }; SEATS],
-            listeners: [const { None }; SEATS],
-        })
+            places: Vec::new(),
+            listeners: Vec::new(),
+        });
+        // An array of them would be made on the stack and moved here.
+        while storage.places.push(SeatPlace::Empty).is_ok() {}
+        while storage.listeners.push(None).is_ok() {}
+        storage
     }
 }
 

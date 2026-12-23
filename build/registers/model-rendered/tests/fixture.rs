@@ -1,28 +1,11 @@
 //! The synthetic chip as it is: every owner on host memory.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::expect_used,
-        clippy::unwrap_used,
-        clippy::panic,
-        clippy::indexing_slicing,
-        clippy::erasing_op,
-        clippy::identity_op,
-        clippy::upper_case_acronyms,
-        clippy::cast_possible_truncation,
-        clippy::cast_lossless,
-        unused,
-        clippy::double_parens,
-        reason = "test code: what the in-tests options of clippy.toml do not cover, in the \
-                  programs outside the tests' functions and in the synthetic chip's \
-                  rendering, which each test uses in part"
-    )
-)]
 
+#[expect(
+    dead_code,
+    unused_imports,
+    clippy::upper_case_acronyms,
+    reason = "a synthetic chip's rendering, of which a test uses a part"
+)]
 mod pac {
     include!(concat!(env!("OUT_DIR"), "/fixture.rs"));
 }
@@ -38,7 +21,7 @@ fn hex(word: u32) -> String {
 fn behaviour() {
     // RADIO0: the task and the interrupt handler divide one block.
     let mut memory = [0_u32; 0x40];
-    memory[0x00 / 4] = 0xab08_0000 | 0x0001_0000 | 0x0002_0000 | 0x0000_0200;
+    memory[0] = 0xab08_0000 | 0x0001_0000 | 0x0002_0000 | 0x0000_0200;
     memory[0x08 / 4] = 0b11;
     memory[0x0c / 4] = 0b11;
     memory[0x14 / 4] = 0x0000_0103;

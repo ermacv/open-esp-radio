@@ -1,12 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "test code: a test may panic"
-)]
 //! An unsafe implementation of `Sync` or `Send` lies with its value, as every
 //! block does; each is listed here by its file, its trait and its value.
 use std::{
@@ -164,6 +155,8 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
+        } else {
+            // Not a source.
         }
     }
 }

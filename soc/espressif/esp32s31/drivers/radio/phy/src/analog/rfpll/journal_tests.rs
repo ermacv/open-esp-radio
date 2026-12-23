@@ -477,6 +477,8 @@ fn the_upward_search_runs_past_511_programming_nine_bits_and_keeps_the_neighbour
             }
             held = byte;
             after_low = false;
+        } else {
+            // Another register: not the capacitor's.
         }
     }
     assert_eq!(checked, run.programmed().len());

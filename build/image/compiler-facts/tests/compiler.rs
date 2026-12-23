@@ -1,8 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! The package's own driver runs the pinned compiler on each fixture. Its
 //! source is held in memory (a memfd the compiler reads by its
 //! `/proc/<pid>/fd` path). The compiler starts at the checkout's root and

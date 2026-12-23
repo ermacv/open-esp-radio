@@ -1,14 +1,5 @@
 //! `drive` over the model port: a release's memory step waits for the
 //! network's units.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::indexing_slicing,
-        reason = "a test: it polls with a no-op waker and fails by panicking"
-    )
-)]
 
 use core::mem::MaybeUninit;
 use core::task::{Context, Waker};
@@ -149,7 +140,7 @@ fn a_release_waits_for_the_units() {
         let handle = round.staged().expect("the ring holds the unit").take();
         let lendable = round
             .unit(&handle)
-            .and_then(|unit| unit.lendable())
+            .lendable()
             .expect("the unit can be lent");
         let unit = round.lend(handle, lendable);
         let _rest = round.close();

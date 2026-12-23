@@ -176,5 +176,5 @@ Compiler fixtures run the pinned toolchain in temporary directories:
 
 ```console
 cargo test -p oer-build-image-compiler-facts -p oer-build-image-build -p oer-tools-test-layers
-cargo clippy -p oer-build-image-compiler-facts -p oer-build-image-build --all-targets
+cargo lint -p oer-build-image-compiler-facts -p oer-build-image-build
 ```

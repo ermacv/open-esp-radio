@@ -2,19 +2,17 @@
     clippy::cast_possible_truncation,
     reason = "the port type and the conformance suite"
 )]
-#![no_std]
-#![forbid(unsafe_code)]
-#![deny(missing_docs)]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
     clippy::panic,
     clippy::expect_used,
     clippy::unwrap_used,
     clippy::indexing_slicing,
     reason = "the suite's checks are assertions over a test's port"
 )]
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
 //! The conformance suite of the IEEE 802.11 port's contract: the eight
 //! properties of `design/port-contract-2026-11-16.md`, section 6, as checks
@@ -1149,11 +1147,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
         panic!("the ring held two units");
     };
     assert!(round.staged().is_none());
-    let lendable = round
-        .unit(&handle)
-        .unwrap()
-        .lendable()
-        .expect("a unit can be lent");
+    let lendable = round.unit(&handle).lendable().expect("a unit can be lent");
     let unit = round.lend(handle, lendable);
     let _ = round.close();
     assert!(

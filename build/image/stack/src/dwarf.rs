@@ -319,7 +319,6 @@ impl<'d> Returns<'d> {
         self.typed_units.push(false);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn entry(
         &mut self,
         dwarf: &gimli::Dwarf<Reader<'d>>,
@@ -578,7 +577,6 @@ struct Copies {
 }
 
 impl Copies {
-    #[allow(clippy::too_many_arguments)]
     fn entry<'d>(
         &mut self,
         dwarf: &gimli::Dwarf<Reader<'d>>,

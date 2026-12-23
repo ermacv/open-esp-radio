@@ -1,0 +1,23 @@
+[package]
+name = "oer-tools-lint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo lint`: Clippy over the three lists of lints: all code and all tests, all code without its tests, an image's code alone"
+
+[[bin]]
+name = "lint"
+path = "src/main.rs"
+
+[dependencies]
+oer-build-repository-toolchain = { path = "../../build/repository/toolchain" }
+oer-os-command-line = { path = "../../os/command-line" }
+oer-os-process = { path = "../../os/process" }
+clap = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -11,16 +11,6 @@
 //!
 //! The ISA: <https://docs.riscv.org/reference/isa/unpriv/>.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::arithmetic_side_effects,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::cast_possible_wrap,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 mod base;
 mod memory;

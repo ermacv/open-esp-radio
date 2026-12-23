@@ -5,16 +5,6 @@
 //! value ([`FileSystem`]): [`Host`] in production, `Memory` (feature
 //! `test-support`) in a test.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::{
     path::Path,

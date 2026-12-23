@@ -123,6 +123,19 @@ pub struct Staged<M> {
     pub lendable: Option<Lendable>,
 }
 
+impl<M> Staged<M> {
+    /// What stands in a port's table for a place that no unit was staged into
+    /// yet, `meta` its evidence of nothing. No handle names it: a handle is of a
+    /// place the port staged.
+    pub const fn vacant(meta: M) -> Self {
+        Self {
+            head: RxHead::Control(FrameControlFields::from_bytes([0; 2])),
+            meta,
+            lendable: None,
+        }
+    }
+}
+
 /// A unit read in place: its header, the hardware's evidence, the bytes.
 #[derive(Debug)]
 pub struct Received<'a, M> {
@@ -164,13 +177,13 @@ pub struct OutsideTheUnit;
 #[must_use = "a taken unit is released or lent"]
 #[derive(Debug)]
 pub struct UnitHandle<'id> {
-    place: u8,
+    place: Index<PLACES>,
     brand: Brand<'id>,
 }
 
 impl UnitHandle<'_> {
     /// The unit's place.
-    pub const fn place(&self) -> u8 {
+    pub const fn place(&self) -> Index<PLACES> {
         self.place
     }
 }
@@ -187,13 +200,18 @@ pub enum Rest {
 }
 
 /// The port's primitives of a round, each taking the seal.
+///
+/// A place is named by the port, which makes it of an index of its own
+/// [`Self::STAGING`] places, widened: so each primitive is given a place the
+/// port has. A port's table has an entry for each of them always, the last
+/// unit's or a [`Staged::vacant`] one, and its read answers one.
 pub trait ReceivePort<'id>: PortBase<'id> {
     /// What the hardware observed of a unit.
     type Meta: RxMetadata;
     /// A unit lent to the network, in place.
     type Lent;
-    /// The port's staging places: every unit out of the ring is in one, at
-    /// most [`PLACES`].
+    /// The port's staging places: every unit out of the ring is in one. At
+    /// most [`PLACES`], which a round's opening checks when it is built.
     const STAGING: usize;
 
     /// Open a round: take what the network gave back; its count.
@@ -201,9 +219,9 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// Service the ring once: the places it staged into, in ring order.
     fn round_service(&mut self, seal: &Sealed) -> StagedPlaces;
     /// The unit staged at `place`.
-    fn round_unit(&self, seal: &Sealed, place: u8) -> Option<(&Staged<Self::Meta>, &[u8])>;
+    fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> (&Staged<Self::Meta>, &[u8]);
     /// Lend the unit at `place`, in place.
-    fn round_lend(&mut self, seal: &Sealed, place: u8) -> Self::Lent;
+    fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>) -> Self::Lent;
     /// Write `addresses` into the unit at `place`, a unit taken and not
     /// lent. The place is the port's, not the hardware's, from the unit's
     /// staging to its return: the write reaches no DMA in flight.
@@ -215,7 +233,7 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     fn round_write_addresses(
         &mut self,
         seal: &Sealed,
-        place: u8,
+        place: Index<PLACES>,
         addresses: EthernetAddresses,
     ) -> Result<(), OutsideTheUnit>;
     /// Close the round: the units of `back` go back to the ring.
@@ -225,14 +243,14 @@ pub trait ReceivePort<'id>: PortBase<'id> {
 /// The places one service of the ring staged into, in ring order, each once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StagedPlaces {
-    order: [u8; PLACES],
+    order: [Index<PLACES>; PLACES],
     len: u8,
 }
 
 impl StagedPlaces {
     /// No place.
     pub const EMPTY: Self = Self {
-        order: [0; PLACES],
+        order: [Index::FIRST; PLACES],
         len: 0,
     };
 
@@ -240,16 +258,16 @@ impl StagedPlaces {
     /// it is: a service stages one unit into a place. So there is room for
     /// every place, and none is refused.
     pub fn push(&mut self, place: Index<PLACES>) {
-        if self.places().contains(&place.to_u8()) {
+        if self.places().contains(&place) {
             return;
         }
         // Fewer places than there are came before this one.
-        *Index::residue(usize::from(self.len)).slot(&mut self.order) = place.to_u8();
+        *Index::residue(usize::from(self.len)).slot(&mut self.order) = place;
         self.len = self.len.saturating_add(1);
     }
 
     /// The places.
-    pub fn places(&self) -> &[u8] {
+    pub fn places(&self) -> &[Index<PLACES>] {
         self.order.get(..usize::from(self.len)).unwrap_or(&[])
     }
 }
@@ -284,6 +302,11 @@ impl<'id, P: ReceivePort<'id> + crate::LinkCommands<'id>> Round<'_, 'id, P> {
 impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// Open a round over `port`: the per-round work, once.
     pub fn open(port: &'p mut P, now: Instant) -> Self {
+        const {
+            if P::STAGING > PLACES {
+                panic!("a round's sets have a bit for each of a port's places");
+            }
+        }
         let seal = Sealed::new();
         let reclaimed = port.round_open(&seal, now);
         Self {
@@ -312,27 +335,28 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         }
         let place = *self.staged.places().get(usize::from(self.next))?;
         self.next = self.next.saturating_add(1);
-        let bit = 1_u64 << place;
+        let bit = bit(place);
         self.handed |= bit;
         // A unit not taken goes back at the close.
         self.back |= bit;
         Some(Unit { round: self, place })
     }
 
-    /// A taken unit, read in place.
-    ///
-    /// `None` does not happen: the port's places are a table read by a
-    /// handle's index, a handle is made only for a place the port staged,
-    /// and the place is given up only at the handle's release or loan. The
-    /// `Option` is the table's read, which safe Rust gives a failure path.
-    pub fn unit(&self, handle: &UnitHandle<'id>) -> Option<Received<'_, P::Meta>> {
-        let (staged, bytes) = self.port.round_unit(&self.seal, handle.place)?;
-        Some(Received {
+    /// A taken unit, read in place: its handle is made only for a place the
+    /// port staged, which is given up only at the handle's release or loan.
+    pub fn unit(&self, handle: &UnitHandle<'id>) -> Received<'_, P::Meta> {
+        self.read(handle.place)
+    }
+
+    /// The unit staged at `place`.
+    fn read(&self, place: Index<PLACES>) -> Received<'_, P::Meta> {
+        let (staged, bytes) = self.port.round_unit(&self.seal, place);
+        Received {
             head: &staged.head,
             meta: &staged.meta,
             bytes,
             lendable: staged.lendable,
-        })
+        }
     }
 
     /// Write the Ethernet addresses of a decapsulated MSDU into a taken
@@ -354,14 +378,14 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     pub fn lend(&mut self, handle: UnitHandle<'id>, lendable: Lendable) -> P::Lent {
         let Lendable(()) = lendable;
         let UnitHandle { place, brand: _ } = handle;
-        self.taken &= !(1 << place);
+        self.taken &= !bit(place);
         self.port.round_lend(&self.seal, place)
     }
 
     /// Release a taken unit: it goes back at the close.
     pub fn release(&mut self, handle: UnitHandle<'id>) {
         let UnitHandle { place, brand: _ } = handle;
-        let bit = 1_u64 << place;
+        let bit = bit(place);
         self.taken &= !bit;
         self.back |= bit;
     }
@@ -375,28 +399,26 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     }
 }
 
+/// The bit of `place` in a round's sets.
+const fn bit(place: Index<PLACES>) -> u64 {
+    1 << place.get()
+}
+
 /// A staged unit of a round, before the engine takes it.
 pub struct Unit<'r, 'p, 'id, P: ReceivePort<'id>> {
     round: &'r mut Round<'p, 'id, P>,
-    place: u8,
+    place: Index<PLACES>,
 }
 
 impl<'id, P: ReceivePort<'id>> Unit<'_, '_, 'id, P> {
-    /// The unit read in place; `None` does not happen, for the reason
-    /// [`Round::unit`] gives.
-    pub fn view(&self) -> Option<Received<'_, P::Meta>> {
-        let (staged, bytes) = self.round.port.round_unit(&self.round.seal, self.place)?;
-        Some(Received {
-            head: &staged.head,
-            meta: &staged.meta,
-            bytes,
-            lendable: staged.lendable,
-        })
+    /// The unit read in place.
+    pub fn view(&self) -> Received<'_, P::Meta> {
+        self.round.read(self.place)
     }
 
     /// Take the unit: it stays in its place, and the engine names it.
     pub fn take(self) -> UnitHandle<'id> {
-        let bit = 1_u64 << self.place;
+        let bit = bit(self.place);
         self.round.back &= !bit;
         self.round.taken |= bit;
         UnitHandle {

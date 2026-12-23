@@ -63,18 +63,11 @@ where
     T: crate::layouts::DmaLayout<Window = crate::layouts::DmaWindow>,
 {
     fn claim(&'static self) -> Option<(&'static mut T, crate::layouts::DmaRef<T>)> {
-        use crate::radio::ieee80211::dma::space::DmaSpace as _;
-        let value = self.take()?.into_inner();
-        let address = ClaimSpace::address(&*value, core::ptr::from_ref(&*value))?;
-        #[expect(
-            unsafe_code,
-            reason = "the placed source of the claimed value's address"
-        )]
-        // SAFETY: `address` is the claimed value's own, in the window by the
-        // placement above, aligned as its type; it stays reserved for the
-        // static's whole life.
-        let at = unsafe { crate::system::memory::dma_address::placed_link::<T>(address) }?;
-        Some((value, at))
+        crate::system::memory::dma_address::PlacementProjection::try_with::<ClaimSpace, _, _>(
+            self.take()?,
+            |value, geometry| geometry.link(value),
+        )
+        .ok()
     }
 }
 
@@ -153,7 +146,7 @@ mod tests {
 
     #[test]
     // As above: the macros' placement is unsafe code in this crate only.
-    #[allow(unsafe_code, reason = "an arena's place over a DMA static")]
+    #[expect(unsafe_code, reason = "an arena's place over a DMA static")]
     fn an_arena_over_a_dma_static_is_claimed_once() {
         oer_portable_memory_dma::arena! {
             PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
@@ -193,7 +186,7 @@ mod tests {
     #[test]
     // The macro's placement is unsafe code here, in its own crate; a foreign
     // crate's expansion of it is not linted.
-    #[allow(unsafe_code, reason = "a DMA static's section placement")]
+    #[expect(unsafe_code, reason = "a DMA static's section placement")]
     fn a_placed_static_is_claimed_once() {
         crate::dma_static! {
             static CELL: [u32; 4] = zeroed in block "test";

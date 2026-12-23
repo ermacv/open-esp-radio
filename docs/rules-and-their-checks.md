@@ -6,13 +6,17 @@ A rule may have several rows, one for each part that is held differently.
 The kind of a row:
 
 - **build**: a type, a const check, a denied lint or a test fails. The host
-  checks (`cargo fmt --check`, the dependency check, `cargo clippy
-  --workspace --all-targets`, `cargo test`) run in CI's `host` job on every
+  checks (`cargo fmt --check`, the dependency check, `cargo lint`,
+  `cargo test`) run in CI's `host` job on every
   pull request and on every push to `main`. Image
   checks (`cargo fw build`, the HIL image builds) and the chip target's
-  Clippy run in CI's `chip` job once a day on `main` and by hand. The
-  workspace's lint table denies every warning, so a lint at its default
-  level is denied too.
+  Clippy run in CI's `chip` job once a day on `main` and by hand. A lint is
+  in one of three lists of the root `Cargo.toml`: `[workspace.lints.clippy]`
+  holds all code and all tests,
+  `[workspace.metadata.open-radio.code-lints.clippy]` all code without its
+  tests, the host's too, and `image-lints` beside it an image's code alone;
+  `cargo lint` runs them ([tools/lint](../tools/lint/README.md)).
+  Every warning is denied, so a lint at its default level is denied too.
 - **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
 - **report**: a tool prints it and nothing fails.
 - **review**: a person reads it.
@@ -47,12 +51,12 @@ fails it, and so does a stale entry.
 | One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
-| | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`); tests take it by their test line, and the network testing model's local file leaves it out for good | build |
+| | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`) in an image's code; the host's code, the testing packages and tests are outside the ban | build |
 | | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
 | DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
-| A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `every_clippy_config_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
+| A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
@@ -65,11 +69,12 @@ fails it, and so does a stale entry.
 | A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
 | | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
-| Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
+| Runtime panics | The panic lints of the list of all code without its tests, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
+| | `clippy.toml` bans what panics in a library: the core methods of its catalogue, and `embassy_futures::join`, whose `take_output` does | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Mutation testing of a pull request's sans-IO diff: CI's `mutants` job (`tools/README.md`, "Mutation testing"); a missed mutant is answered in the next pull request of that code | report |
-| Panic lints | The workspace's lint table; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `every_clippy_config_retains_all_common_method_bans`, `every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt`, `a_local_clippy_configuration_is_the_exception_and_names_its_step`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
+| Panic lints | The three lists of the root `Cargo.toml` and `cargo lint`; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `each_lint_is_in_one_of_the_three_lists`, `one_clippy_configuration_serves_the_tree`, `no_crate_root_silences_a_lint_in_silence_or_for_its_tests`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
 | Panic lints: a table is read by its index | `layers.rs`: `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED` holds `portable/values/bounded/src/lib.rs`'s two `indexing_slicing` expectations, `Index::read` and `Index::slot`); that no crate writes a second index type | build; review |
 | | Every warning of the compiler and of Clippy, in every package, `tools/` included: `warnings` denied in the workspace's table. The chip target's step fails by its exit code; it forces `large_futures` alone to a warning, which the denial does not raise | build |
 | | `allow_attributes`, `allow_attributes_without_reason`: an outer `allow` is an `expect` with its reason | build |

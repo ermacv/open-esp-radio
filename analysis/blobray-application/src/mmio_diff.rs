@@ -339,7 +339,6 @@ fn found<'f>(
 /// What one build knows of every function, by place, how many it blocks
 /// and why code was not analyzed. A build with no analyzed function is an
 /// error: nothing of its behavior is known.
-#[allow(clippy::too_many_arguments)]
 fn collect(
     build: &str,
     inputs: &[Executable],
@@ -714,7 +713,6 @@ pub fn displayed(function: &MmioFunction) -> String {
 /// Each build is analyzed as `register-accesses` analyzes it; its functions
 /// are told apart by their places, and paired across builds by the
 /// correspondence of their names and fingerprints.
-#[allow(clippy::too_many_arguments)]
 pub fn mmio_diff(
     old: &[Executable],
     new: &[Executable],

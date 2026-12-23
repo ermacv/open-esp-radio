@@ -257,20 +257,19 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   overflow, invalid division and panicking core methods return typed errors
   instead. They never depend on fatal, reset or retained-record owners and
   never reset.
-- **Panic lints.** The workspace lint table denies the panic lints for every
-  package, and no crate states them again. A package with sites left expects
-  a lint at its crate root, naming the step that removes them; a host tool
-  expects with the reason "host tool"; a change adds no expectation to a
-  clean package. Tests may panic: a crate root carries one `cfg_attr(test,
-  allow(…))` line for what Clippy's in-tests options do not cover.
-  `disallowed_methods` and `disallowed_types` are never allowed or expected
-  at a crate root or for a module: tests take them by the one test line, a
-  production site allows one only at the method's or the type's own home,
-  with its reason, and a site of debt expects it at the site, naming the
-  step that removes it. The root `clippy.toml`
-  holds the bans for every product crate; a local file exists only where a
-  crate cannot yet pass it, names the step that removes it and retains
-  every common ban; a sans-IO crate has none. A table is read by its index
+- **Panic lints.** The root `Cargo.toml` holds three lists of lints, each lint
+  in one of them: for all code and all tests; for all code without its tests,
+  the host's too, with the panic lints; for an image's code alone. `cargo lint`
+  runs them, and no crate states a lint of them again, but for
+  `forbid(unsafe_code)`. A test says nothing of the last two lists, and the
+  host's code nothing of the last. A package with sites left expects a lint at
+  its crate root, naming the step that removes them; for a host tool the step
+  is the host line's. A change adds no expectation to a clean package.
+  `disallowed_methods` and `disallowed_types` are never allowed or
+  expected at a crate root or for a module: a site expects one only at the
+  method's or the type's own home, with its reason, and a site of debt
+  expects it at the site, naming the step that removes it. The root
+  `clippy.toml` holds the bans; there is no other. A table is read by its index
   through `oer_portable_values_bounded::Index`, whose read reduces the index below
   the table's length where it reads: it is the one site that expects
   `clippy::indexing_slicing`, with that proof as its reason, and no crate
@@ -629,7 +628,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   notes; nothing else is hashed or inventoried. `target/` holds only output
   that can be rebuilt.
 - **Checks on the host:** `cargo fmt --check`, `cargo test -p <pkg>` and
-  `cargo clippy -p <pkg> --all-targets -- -D warnings` for the packages
+  `cargo lint -p <pkg>` for the packages
   changed, and `cargo test -p oer-tools-test-layers`: nothing else. No
   workspace-wide run, no second configuration (a feature set, a `--cfg`,
   the chip target) and no long check runs on the host: CI's jobs hold

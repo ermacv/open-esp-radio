@@ -45,12 +45,12 @@ fn last(fragment: Fragment<'_>) -> Fragment<'_> {
 
 /// The payload of a whole MSDU, its Ethernet front checked, its context
 /// freed.
-fn read(fragments: &mut Fragments<'_>, joined: Joined) -> Vec<u8> {
+fn read<'m>(fragments: &mut Fragments<'m>, joined: Joined<'m>) -> Vec<u8> {
     let Joined::Whole(whole, ether_type) = joined else {
         panic!("the MSDU is whole");
     };
     assert_eq!(ether_type, EtherType::new(0x0800));
-    let (_, frame) = fragments.frame(&whole).unwrap();
+    let frame = whole.frame();
     assert_eq!(frame[..6], TO.octets());
     assert_eq!(frame[6..12], FROM.octets());
     assert_eq!(frame[12..14], [0x08, 0x00]);
@@ -322,6 +322,34 @@ fn what_is_whole_stays_its_readers() {
     assert_eq!(read(&mut fragments, joined), [5; 4]);
 }
 
+/// Two whole MSDUs are out at once, each its own context: each is read as it was
+/// sent, and given back in the other order they leave both contexts to the next.
+#[test]
+fn whole_msdus_given_back_in_any_order_leave_every_context() {
+    let mut memory = [const { FragmentContext::new() }; 2];
+    let mut fragments = Fragments::new(&mut memory, WITHIN);
+    for round in 0..2 {
+        let [first, second] = [(A, 5), (B, 6)].map(|(from, octet)| {
+            let bytes = msdu(&[octet; 4]);
+            let joined = fragments.join(&last(part(from, round, 0, &bytes)), at(1));
+            let Ok(Joined::Whole(whole, _)) = joined else {
+                panic!("a context is free");
+            };
+            whole
+        });
+        assert_ne!(first.number(), second.number());
+        assert_eq!((first.transmitter(), second.transmitter()), (A, B));
+        assert_eq!(
+            fragments.join(&part(A, 9, 0, &msdu(&[7])), at(1)),
+            Err(FragmentRefused::NoContext)
+        );
+        assert_eq!(first.frame()[14..], [5; 4]);
+        assert_eq!(second.frame()[14..], [6; 4]);
+        fragments.free(second);
+        fragments.free(first);
+    }
+}
+
 /// The longest MSDU is taken, one octet more is not, and neither is one that
 /// begins with no RFC 1042 header or ends inside it.
 #[test]
@@ -393,6 +421,8 @@ fn run(count: usize) {
                 sent.push((id, bytes.clone()));
             } else if let Some((_, so_far)) = sent.iter_mut().find(|(seen, _)| *seen == id) {
                 so_far.extend_from_slice(&bytes);
+            } else {
+                // A fragment whose first was not sent joins nothing.
             }
             if let Ok(joined @ Joined::Whole(..)) = fragments.join(&fragment, at(1)) {
                 let payload = read(&mut fragments, joined);
