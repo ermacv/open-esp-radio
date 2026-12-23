@@ -63,18 +63,11 @@ where
     T: crate::layouts::DmaLayout<Window = crate::layouts::DmaWindow>,
 {
     fn claim(&'static self) -> Option<(&'static mut T, crate::layouts::DmaRef<T>)> {
-        use crate::radio::ieee80211::dma::space::DmaSpace as _;
-        let value = self.take()?.into_inner();
-        let address = ClaimSpace::address(&*value, core::ptr::from_ref(&*value))?;
-        #[expect(
-            unsafe_code,
-            reason = "the placed source of the claimed value's address"
-        )]
-        // SAFETY: `address` is the claimed value's own, in the window by the
-        // placement above, aligned as its type; it stays reserved for the
-        // static's whole life.
-        let at = unsafe { crate::system::memory::dma_address::placed_link::<T>(address) }?;
-        Some((value, at))
+        crate::system::memory::dma_address::PlacementProjection::try_with::<ClaimSpace, _, _>(
+            self.take()?,
+            |value, geometry| geometry.link(value),
+        )
+        .ok()
     }
 }
 

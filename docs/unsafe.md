@@ -201,8 +201,7 @@ those two, review alone sees a new one. `portable/memory/hot` holds none: it for
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the handle of a filled place, a static's section, the placed DMA
-address. Most unsafe attributes say nothing of why they are
+written twice: the handle of a filled place, a static's section. Most unsafe attributes say nothing of why they are
 sound. These are debt.
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
@@ -400,8 +399,8 @@ The receive ring is published into one and released out of it.
 - `unsafe trait PlacedStatic`. The HAL's placed static (`DmaStatic`, made
   only by `dma_static!`) implements it in its own home, the placement
   constructor (`system/memory/dma_static.rs`): the claim takes the static's
-  own value once and makes its address through `dma_address::placed_link`,
-  two sites; a second claim is refused. Its proof of the address is the
+  own value once, with its address from the HAL's placement projection (`link`);
+  a second claim is refused. Its proof of the address is the
   section `dma_static!` names and the runtime linker script's assertions
   over the DMA window.
 
@@ -607,8 +606,8 @@ elsewhere). Consuming constructors select the base exclusively through sealed
 Wi-Fi address spaces. Only a `cfg(test)` constructor
 accepts a synthetic base argument. A single HAL placement projection retains
 CPU and DMA geometry without borrowing the retained owner. Its safe `link`
-and `table` methods check full extents and alignment before calling
-`placed_link`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
+and `table` methods check full extents and alignment before they make a
+`DmaRef`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
 Its `memory::dma_static` module holds the placement constructor:
