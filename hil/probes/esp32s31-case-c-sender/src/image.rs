@@ -952,7 +952,7 @@ struct Claims {
 
 impl Claims {
     fn claim(sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
-        let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
+        let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;

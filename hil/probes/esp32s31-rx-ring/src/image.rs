@@ -2048,7 +2048,7 @@ impl RingParts {
     /// The ring's parts, claimed once an image, with the reader's ends of
     /// what the MAC handler raises.
     fn claim(seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
-        let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
+        let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;

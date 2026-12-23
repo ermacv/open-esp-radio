@@ -98,7 +98,8 @@ why they are sound in a plain comment above them, since Clippy reserves
 CI's `miri` job runs the tests of these packages' libraries under Miri, by tree
 borrows, on every pull request: undefined behaviour that a test reaches fails
 it. `OUTSIDE_MIRI` of the layer tests names the packages it does not run, each
-with why; a new package below the boundary is run at once. Miri knows no
+with why, and `PARTLY_UNDER_MIRI` the one of which it runs the modules that hold
+`unsafe` alone; a new package below the boundary is run at once. Miri knows no
 hardware: a test that writes as the hardware does it through a pointer the
 place's owner gives.
 
@@ -244,7 +245,8 @@ the value now, and the private fields let nobody else write it.
 - `placement::Occupied`: a filled place. Its unique borrow of the place proves
   that the place holds the value, and only its end gives the place back empty.
 - `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
-  taken once.
+  claimed once: exclusively, or shared where something beside the program writes
+  the value too, by the one `Sole`.
 - `placement::retained`: a record a reset may leave behind. Its bytes may be any,
   so its type takes every bit pattern; its claim lies in memory every boot
   zeroes, so a reset never leaves it held.
@@ -278,7 +280,9 @@ with it.
   the extent and the alignment first.
 - A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
   macro names the section, the runtime's script places it in the window and
-  asserts it, and the claim gives the value once.
+  asserts it, and the claim gives the value once. A value the hardware writes is
+  shared from the claim on (`SharedPlaced`, an arena's place): an exclusive
+  reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read
   and written by its accessors and lies under no slice.
 

@@ -75,7 +75,7 @@ use crate::radio::ieee80211::dma::descriptor::rx_landed_word;
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
 use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
-use crate::system::memory::dma_static::Placed;
+use crate::system::memory::dma_static::SharedPlaced;
 
 /// The walker's registers as the ring uses them: what it was told, and the
 /// cursor each read reports (the last one again when none is queued); or,
@@ -319,13 +319,15 @@ impl<T> HostPlace<T> {
 const ARENA_BASE: u32 = HOST_ARENA_BASE + 0x1_0000;
 
 #[expect(unsafe_code, reason = "the tests' placement")]
-// SAFETY: the value is the static's own, claimed once by `try_take`; the
+// SAFETY: the value is the static's own, claimed once by `try_share`; the
 // model address is followed by no hardware.
 unsafe impl<T: crate::layouts::DmaLayout> PlacedStatic<T> for HostPlace<T> {
-    fn claim(&'static self) -> Option<(&'static mut T, DmaRef<T>)> {
-        let value = self.0.try_take()?;
-        self.1
-            .store(core::ptr::from_mut(value).cast(), Ordering::Release);
+    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
+        let value = self.0.try_share()?.into_ref();
+        self.1.store(
+            core::ptr::from_ref(value).cast_mut().cast(),
+            Ordering::Release,
+        );
         Some((
             value,
             crate::system::memory::dma_address::model_reference(ARENA_BASE),
@@ -380,8 +382,10 @@ fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>
     let mut fresh: Vec<_> = fresh.collect();
     let spares = fresh.split_off(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().unwrap();
-    let table: &'static mut RxDescriptors<RING> = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));
-    let table = RxTable::place::<HostDma>(Placed::host(table)).ok().unwrap();
+    let table: &'static ZeroedStatic<RxDescriptors<RING>> =
+        Box::leak(Box::new(ZeroedStatic::new()));
+    let table = SharedPlaced::host(table).unwrap();
+    let table = RxTable::place::<HostDma>(table).ok().unwrap();
     let place: &'static mut MaybeUninit<Ring<B>> = Box::leak(Box::new(MaybeUninit::uninit()));
     let parts = RxRingParts {
         table,
@@ -772,7 +776,10 @@ fn a_frame_is_copied_as_far_as_the_place_reaches_and_counted() {
             .skip(floor)
             .take(length)
             .collect();
-        for room in 0..=length + 1 {
+        // Miri follows every octet, at some thousand times the cost: it takes
+        // a few of the shorter rooms, and both sides of the frame's end.
+        let every = if cfg!(miri) { 61 } else { 1 };
+        for room in (0..length).step_by(every).chain([length, length + 1]) {
             let fits = room.min(length);
             let mut out = vec![0xff; room];
             assert_eq!(frame.copy_to(&mut out), fits, "{count} buffers, {room}");
@@ -1165,7 +1172,8 @@ fn after_every_service_the_walker_s_way_on_reaches_every_armed_descriptor() {
         (seed >> 16) % bound
     };
     let mut services = 0;
-    for step in 0..20_000 {
+    let steps = if cfg!(miri) { 500 } else { 20_000 };
+    for step in 0..steps {
         match draw(6) {
             0..=3 => {
                 let air = if draw(2) == 0 {
@@ -1189,7 +1197,7 @@ fn after_every_service_the_walker_s_way_on_reaches_every_armed_descriptor() {
             }
         }
     }
-    assert!(services > 5_000);
+    assert!(services > steps / 4);
 }
 
 /// A ring written whole, its tail too, by frames nobody acknowledges.
