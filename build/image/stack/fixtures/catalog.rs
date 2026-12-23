@@ -46,62 +46,6 @@ macro_rules! fixture {
 
 pub(crate) const FIXTURES: &[Fixture] = &[
     fixture!(
-        "audit-global",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-global-addend",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-global-marker-8",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-global-signature-cast",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-global-unknown-write",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-merged-symbols",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "audit-missing-parameter-type",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
         "audit-program",
         Build::Program {
             optimization: "s",
@@ -172,127 +116,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         ["shared.rs", "main.rs"]
     ),
     fixture!(
-        "hook",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "hook-exposed-callee",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "limited-library",
-        Build::Library {
-            debuginfo: "limited",
-            library: "shared",
-            program: "main"
-        },
-        ["shared.rs", "main.rs"]
-    ),
-    fixture!(
-        "merged",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-another-use",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-bypass-low",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-bypass-store",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-dead-value",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-label-identity",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-marker-8",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-moved-base",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-overwritten",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-program",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-store-low",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
-        "pcrel-unknown-store",
-        Build::Program {
-            optimization: "s",
-            link: &[]
-        },
-        ["main.rs"]
-    ),
-    fixture!(
         "realigned-frame",
         Build::Program {
             optimization: "s",
@@ -315,15 +138,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             link: &["--undefined=keep_other"]
         },
         ["main.rs"]
-    ),
-    fixture!(
-        "shared-library",
-        Build::Library {
-            debuginfo: "2",
-            library: "shared",
-            program: "main"
-        },
-        ["shared.rs", "main.rs"]
     ),
     fixture!(
         "typed-and-untyped-vtables",

@@ -139,12 +139,12 @@ fn resolved_edges_get_witnesses_but_supplemental_targets_of_direct_edges_do_not(
     let mut image = graph(false, true);
     image.resolutions.add(
         Address::new(TEXT + 12),
-        Fact::FieldType,
+        Fact::Classes,
         [FORMATTER].map(Address::new),
     );
     image.resolutions.add(
         Address::new(TEXT + 8),
-        Fact::FieldType,
+        Fact::Classes,
         [FORMATTER].map(Address::new),
     );
     let bound = bound(&image);

@@ -11,8 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Where a site's targets come from.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Fact {
-    /// The functions whose type can be a static field's function pointer.
-    FieldType,
     /// The compiler's classes: a site in a function with a
     /// body of ours reaches every function whose address the program takes
     /// in a class of the indirect calls of that function's MIR closure, the
@@ -62,12 +60,10 @@ impl std::fmt::Display for Assumption {
 
 impl Fact {
     /// What a resolution from this fact assumes: the stage-two entry is
-    /// checked and the classes hold their premises by their refusals; the
-    /// field types rest on the executor invariant.
+    /// checked and the classes hold their premises by their refusals.
     pub fn assumption(self) -> Option<Assumption> {
         match self {
             Self::StageTwoEntry | Self::Classes => None,
-            Self::FieldType => Some(Assumption::ExecutorInvariant),
         }
     }
 }
@@ -80,9 +76,8 @@ pub struct Resolution {
 }
 
 impl Resolution {
-    /// Whether the site reaches exactly `targets`: a nonempty set. Waker
-    /// vtables and field types are found, not listed, so their empty set is
-    /// a hole.
+    /// Whether the site reaches exactly `targets`: a nonempty set. A
+    /// waker vtable is found, not listed, so an empty set is a hole.
     pub fn resolves(&self) -> bool {
         !self.targets.is_empty()
     }

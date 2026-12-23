@@ -205,16 +205,13 @@ reaches, through the transfers of what it reads, it records:
 
 ## Analysis facts
 
-`taken_addresses`, task-spawn ownership and the shared callback audit
-read the common address-use index. Their projections preserve distinct
-rules: `taken_addresses` excludes direct section targets and clears the
-instruction low bit; spawn ownership recognizes source function symbols
-only of kind `Text`; typed provenance recognizes any source symbol at a
-function entry. Both the callback and task-spawn audits retain arithmetic, odd, interior and
-unknown-role uses, which cannot prove an exact typed materialization.
-They project onto the joint analysis's numerical function catalog without
-interpreting another ELF's section identities. Field-type, executor and
-instruction-pattern proofs remain in their consumers. The callback audit is the global resolver's.
+`taken_addresses` and task-spawn ownership read the common address-use
+index. Their projections preserve distinct rules: `taken_addresses` excludes
+direct section targets and clears the instruction low bit; spawn ownership
+recognizes source function symbols only of kind `Text`, and retains
+arithmetic, odd, interior and unknown-role uses, which cannot prove an exact
+materialization. They project onto the analysis's numerical function
+catalog. Executor and instruction-pattern proofs remain in their consumers.
 
 `analyze` charges the caller's `Work`, as Blobray's analyses do:
 running out of work fails it with
@@ -226,37 +223,17 @@ reports print the count when nonzero. The queries over an image's facts
 `vector_table`, `trap_entry`) charge the same control for each relocation,
 word, entry or step they read. The caller decides the limit; the image
 checks' budget is `oer_build_image_checks::stack::budget`. `read_debug` reads
-the DWARF once (and `read_locations` once more), from sections borrowed from
-the ELF's bytes; its inline chains are addr2line's over the same bytes
+the DWARF once, from sections borrowed from the ELF's bytes; its inline chains are addr2line's over the same bytes
 (`Symbolizer::shared`).
 
-`read_debug` collects global storage types but no local/parameter
-locations. The image pipeline builds the `location_queries` of the image and
-`read_locations` walks the DIEs again, keeping a location only when
-`LocationQueries` can ask for it: its half-open range contains a queried PC
-(a word store, and the instruction after it, in the lifetime of a register
-an address-use low materializes). Every other location is one the consumer
-skips on its own conditions, so its answers are those of the complete
-collection.
-`audit_function_addresses` prepares instruction aliases once and audits the
-existing `ImageFacts::address_uses` observations. The resolver accepts this
-`FunctionPointerAudit`; it loads no DWARF and rebuilds no ELF/symbol
-index. Callers that read no locations leave their code stores unknown to the
-audit. No global cache is used.
-
-Local locations preserve exact half-open PC ranges, location-list gaps and
-independent byte-aligned aggregate pieces. Missing or unsupported pieces
-advance the object offset; unsupported bit pieces stop subsequent offsets.
-A variable's own type takes precedence over its origin/specification chain;
-locations themselves are direct attributes. Globals retain their separate
-absolute-address/piece rules, signatures retain their own inheritance rule,
-and `noreturn` follows subprogram declaration/origin links only when the
-concrete entry omits the attribute, requiring agreement at each address.
-Present false or malformed flags, broken links and cycles do not prove noreturn.
-Sharing expression decoding and source-reference selection does not unify
-those interpretation policies. Retained facts and temporary
-range/piece storage use the caller's memory ledger; per-unit ranges and
-per-expression global pieces release their reservations when complete.
+`read_debug` collects the types of globals, by which the waker census finds
+each static that holds a vtable, and no locations of locals or parameters. A
+global's location is an absolute address, perhaps in pieces: a missing piece
+advances the object offset. A function's static is a global; an expression of
+its registers or stack is not. `noreturn` follows subprogram
+declaration/origin links only when the concrete entry omits the attribute,
+requiring agreement at each address. Present false or malformed flags, broken
+links and cycles do not prove noreturn.
 
 Facts of the build come first. An image linked with `--emit-relocs` keeps
 its relocations, each checked against the word it describes (a mismatch is an
@@ -437,9 +414,7 @@ Facts outside the machine code close indirect sites through
 `Analysis::bound_with` and its `Resolutions`, which apply only where the
 analysis left a target unresolved. Each site's targets carry the `Fact`s that
 gave them; the facts of one site unite, each being a superset of what the
-site reaches. An empty set resolves a site only where its fact is complete
-for it (`Fact::proves_empty`: the interrupt table, no tasks); an empty
-set of found facts (field types) is a hole,
+site reaches. An empty set never resolves a site: it is a hole,
 `Reason::NoCandidate`, never a site that reaches nothing:
 
 - `interrupt_table` reads an image's interrupt table (the slice an exported
@@ -511,45 +486,6 @@ another self-call is unreachable. The terminal invocation still includes
 the function's full frame and every nonrecursive callee. Unknown control
 flow, unsupported operations, loops and exhausted analysis budgets prevent
 the proof; indirect and mutual recursion remain unresolved.
-
-`function_pointer_resolutions` discovers fields through absolute globals:
-the sweep's load address, or the value analysis's base register plus the
-load displacement. Merged/split global pieces retain their own DWARF rules.
-The shared audit does not extend this discovery rule.
-
-It uses `audit_function_addresses` and exactly one candidate rule: a
-function leaves a call site's candidates only when every place that takes its
-address provably keeps its type. Each
-relocated use of a function address retains its original index and either
-all proven storage types or a specific `UnknownUse` reason. An absolute word
-can prove a unique global function-pointer field. Code materializations use a
-small straight-line proof: the absolute HI20/LO12 form or a PC-relative
-AUIPC/ADDI pair must reach typed word stores before the result register dies.
-PC-relative binding reuses `PreparedReferences::{normalized,pair}` and
-`RiscvDecoder::reference` through an adapter over the prepared address uses;
-LO12's label is kept for diagnostics while its effective target comes from HI20.
-The linked instructions and `LowerPcRelative` semantics must agree, every gap
-must preserve the upper register, and no incoming path may bypass the upper or
-enter the subsequent lifetime. Unsupported forms and unclosed graphs stay
-unknown. An unpaired/unresolved low cannot identify a callback owner and keeps
-the joint function catalog as candidates. Function merging unites all aliases'
-uses at their shared entry.
-Addends retain both their source function and numerical containing function
-when different. Facts remain bound to their source ELF; another ELF's DIE
-and section offsets cannot establish a storage proof.
-
-A candidate remains when any storage type can match any call-field type,
-when any use is unknown, or when its taken address has no storage evidence.
-Matching compares parameter/result sizes and, for two Rust-ABI storage
-types, the names rustc assigns; a missing signature fact excludes nothing.
-A cast before storage therefore participates through its stored type. A
-function declaration, a merged symbol's declaration and a trait method's
-arity alone prove no pointer provenance. Empty candidate sets still leave
-`Fact::FieldType` calls unresolved. Memory recovered through an erased
-pointer retains the existing executor-invariant assumption.
-
-The firmware gate uses this global field discovery. It does not model
-interprocedural pointer propagation or constructor summaries.
 
 `interrupt_stacks` bounds each hart's interrupt stack (`Stacks`): one
 interrupt per level the hart takes (its table entries' levels), each the worst hardware-vector entry's frame plus its

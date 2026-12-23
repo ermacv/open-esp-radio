@@ -21,7 +21,6 @@ fn of_code(fact: CodeFact) -> Kind {
 fn of_fact(fact: Fact) -> Kind {
     match fact {
         Fact::StageTwoEntry => Kind::StageTwoEntry,
-        Fact::FieldType => Kind::FieldType,
         Fact::Classes => Kind::Classes,
     }
 }

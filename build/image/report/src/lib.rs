@@ -46,7 +46,7 @@ pub use oer_build_image_bundle::{CheckResult, CheckedElf, Purpose};
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
 /// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 4;
+pub const SCHEMA: u32 = 5;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;

@@ -49,7 +49,7 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
     // The direct shared edge takes precedence over this supplemental target.
-    resolutions.add(at(TEXT + 4), Fact::FieldType, [TEXT + 20].map(at));
+    resolutions.add(at(TEXT + 4), Fact::Classes, [TEXT + 20].map(at));
     let partial = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(partial.witness(at(TEXT + 20)), None);
     assert_eq!(partial.witness(at(TEXT + 36)), None);
@@ -57,7 +57,7 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
         partial.reached,
         BTreeSet::from([TEXT, TEXT + 12, TEXT + 32].map(at))
     );
-    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
+    resolutions.add(at(TEXT + 12), Fact::Classes, [TEXT + 20].map(at));
     let complete = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(complete.witness(at(TEXT + 36)).unwrap().len(), 3);
     assert_eq!(complete.witness(at(TEXT + 32)).unwrap().len(), 3); // first discovery through task
@@ -96,9 +96,9 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
 fn task_poll_cut_keeps_the_dequeue_owner_and_independent_strict_paths() {
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
-    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
+    resolutions.add(at(TEXT + 12), Fact::Classes, [TEXT + 20].map(at));
     resolutions.add_task_poll(at(TEXT + 12));
-    resolutions.add(at(TEXT + 24), Fact::FieldType, [TEXT + 36].map(at));
+    resolutions.add(at(TEXT + 24), Fact::Classes, [TEXT + 36].map(at));
     let cut = task_poll_sites(&resolutions);
     assert_eq!(cut, BTreeSet::from([TEXT + 12].map(at)));
     let full = analysis.bound_with(at(TEXT), &resolutions).unwrap().reached;
@@ -132,8 +132,8 @@ fn task_poll_cut_keeps_the_dequeue_owner_and_independent_strict_paths() {
 fn unrelated_facts_are_not_cuts() {
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
-    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
-    resolutions.add(at(TEXT + 24), Fact::FieldType, [TEXT + 36].map(at));
+    resolutions.add(at(TEXT + 12), Fact::Classes, [TEXT + 20].map(at));
+    resolutions.add(at(TEXT + 24), Fact::Classes, [TEXT + 36].map(at));
     resolutions.add(at(TEXT + 32), Fact::Classes, [TEXT + 36].map(at));
     assert!(task_poll_sites(&resolutions).is_empty());
     assert_eq!(

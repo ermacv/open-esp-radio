@@ -61,7 +61,6 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
-mod cha;
 pub mod classes;
 mod contexts;
 mod dwarf;
@@ -80,6 +79,7 @@ pub mod taken;
 mod tasks;
 mod trap;
 mod trap_semantics;
+mod types;
 mod wakers;
 
 use oer_analysis_riscv_decode::Reg;
@@ -91,14 +91,8 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub use cha::{
-    AddressUseAudit, FunctionPointerAudit, FunctionPointerType, PcRelativeUse, StorageEvidence,
-    TypeFacts, TypedStore, UnknownUse, audit_function_addresses, function_pointer_resolutions,
-    location_queries,
-};
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
-pub use dwarf::locations::LocationQueries;
-pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug, read_locations};
+pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug};
 use image::ReadOnlyTables;
 pub use image::{Function, stack_sizes};
 pub use interrupts::{
@@ -112,6 +106,7 @@ pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfe
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
 pub use trap_semantics::{TrapFact, TrapFailure, prove_traps};
+pub use types::TypeFacts;
 pub use wakers::waker_vtable;
 
 /// The common image-derived resolutions and the executor's waker vtable.
@@ -135,14 +130,7 @@ pub fn image_resolutions(
     control: &mut Work,
 ) -> Result<ImageResolutions> {
     let waker_vtable = waker_vtable(image, dwarf, types, analysis, control)?;
-    let audit = audit_function_addresses(image, analysis, types, control)?;
-    let mut resolutions = function_pointer_resolutions(&audit, control)?;
-    resolutions.extend(task_poll_resolutions(
-        analysis,
-        dwarf,
-        waker_vtable.is_some(),
-        control,
-    )?);
+    let resolutions = task_poll_resolutions(analysis, dwarf, waker_vtable.is_some(), control)?;
     Ok(ImageResolutions {
         resolutions,
         waker_vtable,
@@ -384,8 +372,7 @@ impl Reason {
             }
             Reason::LoadedCall => {
                 "a read-only table with a constant base and an exact length, known values of \
-                 the loaded word on every path, the waker vtable census, or a static field's \
-                 function type"
+                 the loaded word on every path, or the waker vtable census"
             }
             Reason::RegisterCall => "known values in the target register on every path",
             Reason::NoClassMember => {

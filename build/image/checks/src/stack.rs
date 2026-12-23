@@ -45,8 +45,8 @@ pub struct Link<'a> {
     pub installed: &'a [crate::roots::InstalledTrap],
 }
 use oer_build_image_stack::{
-    Analysis, Bound, Dwarf, Function, Reason, Resolutions, analyze, image_resolutions,
-    location_queries, read_debug, read_locations, stack_sizes,
+    Analysis, Bound, Dwarf, Function, Reason, Resolutions, analyze, image_resolutions, read_debug,
+    stack_sizes,
 };
 use oer_os_process::Parent;
 
@@ -449,7 +449,7 @@ impl Image {
             .map(|companion| ImageFacts::new(companion, &[], &mut control))
             .collect::<oer_analysis_riscv_model::Result<Vec<_>>>()?;
         let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
-        let (dwarf, mut types) = read_debug(&elf, &mut control)?;
+        let (dwarf, types) = read_debug(&elf, &mut control)?;
         let mut preliminary = BTreeMap::new();
         // The declared roots, checked against the image before any bound
         // rests on them.
@@ -529,12 +529,6 @@ impl Image {
             for name in &function.names {
                 names.add(function.address, oer_analysis_elf::demangle(name));
             }
-        }
-        // The typed locations the resolutions can ask for, which only the
-        // instruction pass names.
-        {
-            let queries = location_queries(&facts, &mut control)?;
-            read_locations(&mut types, &queries, &mut control)?;
         }
         let oer_build_image_stack::ImageResolutions {
             mut resolutions,

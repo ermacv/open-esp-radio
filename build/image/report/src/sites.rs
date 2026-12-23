@@ -11,7 +11,6 @@ pub enum Kind {
     JumpTable,
     ValueAnalysis,
     StageTwoEntry,
-    FieldType,
     Classes,
 }
 
@@ -22,7 +21,6 @@ impl Kind {
             Self::JumpTable => "JumpTable",
             Self::ValueAnalysis => "ValueAnalysis",
             Self::StageTwoEntry => "StageTwoEntry",
-            Self::FieldType => "FieldType",
             Self::Classes => "Classes",
         }
     }
