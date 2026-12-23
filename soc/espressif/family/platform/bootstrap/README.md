@@ -27,7 +27,8 @@ the image supplies its layout, payload and tuning reference.
 The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
-takes over watchdogs with RTC still armed, applies brownout policy, takes
+puts the radio's power at its power-on value (`BootProfile::rest_radio_power`:
+a reset may keep it of the program before), takes over watchdogs with RTC still armed, applies brownout policy, takes
 the L1 caches (`BootProfile::take_caches`: the chip's driver compares their
 autoload with off, its known state, and turns it off where one is on;
 `OER_BOOT cache-autoload=<kept|autoload-stopped>` says which), takes

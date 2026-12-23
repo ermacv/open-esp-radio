@@ -22,6 +22,8 @@ pub trait BootProfile: Sized {
     type Timer;
     type Monotonic: Clock;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
+    /// The words of the radio's power, which a reset may keep.
+    type RadioPower;
     type Brownout;
     /// The analog bus with its master's clock, off; the composition switches
     /// it on for each of its users and lends it to them.
@@ -84,6 +86,9 @@ pub trait BootProfile: Sized {
         clock: &mut Self::LpFast,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
+    /// Put the radio's power at its power-on value, whatever a reset kept of the
+    /// program before. A few writes, with no wait and no failure.
+    fn rest_radio_power(power: &mut Self::RadioPower);
     /// Switch the analog bus on until the result ends.
     fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
@@ -212,6 +217,7 @@ pub struct Owners<B: BootProfile> {
     pub console: B::Console,
     pub timer: B::Timer,
     pub soc: B::Soc,
+    pub radio_power: B::RadioPower,
     pub brownout: B::Brownout,
     pub analog: B::AnalogBus,
     pub lp_fast: B::LpFast,
@@ -304,6 +310,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         console,
         timer,
         mut soc,
+        mut radio_power,
         mut brownout,
         mut analog,
         mut lp_fast,
@@ -327,6 +334,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     checked::<B, _>(B::select_lp_fast(&mut lp_fast, &deadline));
     oer_soc_espressif_family_boot::drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
+    B::rest_radio_power(&mut radio_power);
     let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, &deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
