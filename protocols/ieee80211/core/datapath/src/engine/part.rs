@@ -14,7 +14,8 @@ use super::{
     Peer, PlanRates, QueueId, RX_BLOCK_ACK_WINDOW, ReceiveOff, Receives, RulePlace, Starting, Told,
     Turn, TxTypes, WmmUserPriority, withdraw_queue,
 };
-use crate::plane::IntakeRefusal;
+use crate::plane::{IntakeRefusal, PeerLink};
+use crate::queues::{PeerSet, QueueSet};
 use crate::record::{Attempt, Ended};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{OpenGate, PortBase};
@@ -103,6 +104,14 @@ impl<
     }
 }
 
+/// What the data is, as the radio's sections ask.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DataIs {
+    Flowing,
+    /// It is stopped, or its places rest.
+    Stopped,
+}
+
 /// What a receive round is asked for.
 pub struct RoundAsked<const PEERS: usize> {
     pub(super) flow: Flow,
@@ -120,15 +129,15 @@ pub trait Parts<
     const FRAMES: usize,
 >
 {
-    /// Whether the data flows.
-    fn flows(&self) -> bool;
+    /// What the data is.
+    fn data(&self) -> DataIs;
 
-    /// Whether `peer`'s data goes: it is linked, not held, and no write of its key waits for
-    /// the air.
-    fn goes(&self, peer: Peer<PEERS>) -> bool;
+    /// The peers whose data goes: linked, not held, no write of their key
+    /// waiting for the air.
+    fn going(&self) -> PeerSet<PEERS>;
 
-    /// Whether `peer` has a link.
-    fn linked(&self, peer: Peer<PEERS>) -> bool;
+    /// `peer`'s link, when it has one.
+    fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
 
     /// Since when `peer`'s link is held; `None` for one that carries, or none.
     fn held_since(&self, peer: Peer<PEERS>) -> Option<Instant>;
@@ -137,9 +146,9 @@ pub trait Parts<
     /// ([`DataPlane::tid`]).
     fn tid(&self, peer: Peer<PEERS>, asked: WmmUserPriority) -> Option<WmmUserPriority>;
 
-    /// Whether `queue` is one that buffers are granted for: its TID is not named, and a
-    /// protected link has its key.
-    fn takes_grants(&self, queue: QueueId<PEERS>) -> bool;
+    /// The queues of `among` that buffers are granted for: whose TID is not named, and whose
+    /// link has its key when it is protected.
+    fn grantees(&self, among: QueueSet<PEERS>) -> QueueSet<PEERS>;
 
     /// How long the front of `queue`'s next frame is, when a buffer may be lent for it
     /// ([`DataPlane::may_lend`]).
@@ -231,19 +240,19 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    fn flows(&self) -> bool {
-        matches!(self.0.data, Data::Flowing(_))
+    fn data(&self) -> DataIs {
+        match self.0.data {
+            Data::Flowing(_) => DataIs::Flowing,
+            Data::Stopped | Data::Rested => DataIs::Stopped,
+        }
     }
 
-    fn goes(&self, peer: Peer<PEERS>) -> bool {
-        let Part { plane, keys, .. } = &self.0;
-        plane.linked(peer).is_some_and(|linked| {
-            linked.kept.carriage == Carriage::Carrying && peer.entry(keys).is() != KeyIs::Writing
-        })
+    fn going(&self) -> PeerSet<PEERS> {
+        self.0.going()
     }
 
-    fn linked(&self, peer: Peer<PEERS>) -> bool {
-        self.0.plane.linked(peer).is_some()
+    fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink> {
+        self.0.plane.link_of(peer)
     }
 
     fn held_since(&self, peer: Peer<PEERS>) -> Option<Instant> {
@@ -257,8 +266,11 @@ where
         self.0.plane.tid(peer, asked)
     }
 
-    fn takes_grants(&self, queue: QueueId<PEERS>) -> bool {
-        self.0.takes_grants(queue)
+    fn grantees(&self, mut among: QueueSet<PEERS>) -> QueueSet<PEERS> {
+        for queue in among.each().filter(|queue| !self.0.takes_grants(*queue)) {
+            among.remove(queue);
+        }
+        among
     }
 
     fn may_lend(
@@ -370,6 +382,21 @@ impl<
     const WINDOW: usize,
 > Part<'id, P, I, PEERS, GROUPS, AGREEMENTS, WINDOW>
 {
+    /// The peers whose data goes: linked, not held, no write of their key
+    /// waiting for the air.
+    fn going(&self) -> PeerSet<PEERS> {
+        let mut going = PeerSet::EMPTY;
+        for peer in Peer::every() {
+            if let Some(linked) = self.plane.linked(peer)
+                && linked.kept.carriage == Carriage::Carrying
+                && peer.entry(&self.keys).is() != KeyIs::Writing
+            {
+                going.insert(peer);
+            }
+        }
+        going
+    }
+
     /// Whether `queue`'s intake waits for a number the controller names.
     fn named(&self, queue: QueueId<PEERS>) -> bool {
         let linked = self.plane.linked(queue.peer());

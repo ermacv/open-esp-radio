@@ -871,7 +871,7 @@ where
             }
             // Also of a buffer that is nobody's: its key was removed, and its link holds. A
             // link that began since finds a bit too many at most.
-            if more == More::Yes && self.parts.linked(peer) {
+            if more == More::Yes && self.parts.link_of(peer).is_some() {
                 for priority in priorities.each() {
                     self.queues.wait(peer, priority);
                 }
@@ -887,7 +887,7 @@ where
     ) {
         for raised in turn.network.raised().each() {
             let (peer, asked) = (raised.peer(), raised.tid());
-            if !self.parts.linked(peer) {
+            if self.parts.link_of(peer).is_none() {
                 continue;
             }
             self.queues.wait(peer, asked);
@@ -897,13 +897,8 @@ where
     /// The queues that ask for a turn: their data goes, and something waits for one that may
     /// be lent a buffer, or a frame of it is being written or waits in the port.
     fn asking(&self, port: &P) -> QueueSet<PEERS> {
-        let going = self.going();
-        let mut asking = QueueSet::EMPTY;
-        for queue in self.waiting(|peer| going.has(peer)).each() {
-            if self.parts.takes_grants(queue) {
-                asking.insert(queue);
-            }
-        }
+        let going = self.parts.going();
+        let mut asking = self.parts.grantees(self.waiting(|peer| going.has(peer)));
         for peer in Peer::every().filter(|peer| going.has(*peer)) {
             for tid in WmmUserPriority::ALL {
                 let queue = QueueId::new(peer, tid);
@@ -974,10 +969,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        if self.parts.flows() {
-            self.receive_round(Flow::Flowing, None, turn).rest
-        } else {
-            Rest::Wake(None)
+        match self.parts.data() {
+            DataIs::Flowing => self.receive_round(Flow::Flowing, None, turn).rest,
+            DataIs::Stopped => Rest::Wake(None),
         }
     }
 
@@ -1015,7 +1009,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        if self.parts.flows()
+        if self.parts.data() == DataIs::Flowing
             && let GateNow::Closing(closing) = self.gate.now()
             && closing
                 .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
@@ -1041,7 +1035,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
-        if !self.parts.flows() {
+        if self.parts.data() == DataIs::Stopped {
             return None;
         }
         let mut rest: Option<Rest> = None;
@@ -1101,17 +1095,8 @@ where
         }
     }
 
-    /// The peers whose data goes ([`Parts::goes`]).
-    fn going(&self) -> PeerSet<PEERS> {
-        let mut going = PeerSet::EMPTY;
-        for peer in Peer::every().filter(|peer| self.parts.goes(*peer)) {
-            going.insert(peer);
-        }
-        going
-    }
-
-    /// How long the front of `queue`'s next frame is, when a buffer may be granted for it:
-    /// it is one that takes grants, and the plane lends for it ([`DataPlane::may_lend`]).
+    /// How long the front of `queue`'s next frame is, when a buffer may be granted for it, one
+    /// of those that take grants: the plane lends for it ([`DataPlane::may_lend`]).
     ///
     /// **A buffer is lent past the frames of a queue that had more air.** A peer whose frames
     /// miss keeps them in the port through all their attempts, and would hold its category's
@@ -1125,10 +1110,6 @@ where
         going: PeerSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
-        // A peer whose data waits is lent nothing.
-        if !going.has(queue.peer()) || !self.parts.takes_grants(queue) {
-            return None;
-        }
         let bars = |other: QueueId<PEERS>| {
             let past = || self.queues.had_less(queue, other) && free(port) > LENT;
             going.has(other.peer()) && !past()
@@ -1154,12 +1135,12 @@ where
     ) -> Granting {
         // Stopped data grants nothing, and the gate's closing stops the
         // intake.
-        if !self.parts.flows() || self.gate.is() == GateIs::Closing {
+        if self.parts.data() == DataIs::Stopped || self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
-        let going = self.going();
+        let going = self.parts.going();
         let mut done = Granting::Nothing;
-        let mut among = self.waiting(|peer| going.has(peer));
+        let mut among = self.parts.grantees(self.waiting(|peer| going.has(peer)));
         while let Some(queue) = self.queues.least_air(among) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
@@ -1198,10 +1179,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
-        if !self.parts.flows() {
+        if self.parts.data() == DataIs::Stopped {
             return Publishing::Nothing;
         }
-        let going = self.going();
+        let going = self.parts.going();
         let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
         };
@@ -1236,7 +1217,7 @@ where
     ) {
         // Stopped data reads no end: what was on the air at its stop is the
         // port's, settled at the radio's stop.
-        if !self.parts.flows() {
+        if self.parts.data() == DataIs::Stopped {
             return;
         }
         // A chain a hardware queue at most.
@@ -2715,7 +2696,7 @@ mod senders;
 pub use keys::NewKey;
 use keys::{Asked, KeyIs};
 pub use part::Part;
-use part::{Parts, RoundAsked, disown};
+use part::{DataIs, Parts, RoundAsked, disown};
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
 use receive::{Flow, Receive, Ring, Rounded};
 use senders::Senders;
