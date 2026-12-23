@@ -3,6 +3,9 @@
 //! the code.
 
 const _: () = {
+    // The export is sound: the vector table's script names this symbol for a
+    // line no entry binds, with the C ABI and no argument, and it never
+    // returns.
     #[unsafe(no_mangle)]
     #[expect(
         clippy::panic,

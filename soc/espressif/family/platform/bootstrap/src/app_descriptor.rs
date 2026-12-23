@@ -102,7 +102,7 @@ const _: () = {
 #[macro_export]
 macro_rules! app_descriptor {
     ($version:expr, $project:expr, $page_bytes:expr) => {
-        // SAFETY: the bootstrap linker owns this immutable metadata section;
+        // The export and the section are sound: the bootstrap linker owns this immutable metadata section;
         // exactly one invocation per image exports the loader ABI symbol.
         #[expect(
             unsafe_code,

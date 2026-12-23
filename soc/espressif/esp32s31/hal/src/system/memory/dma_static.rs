@@ -130,6 +130,8 @@ macro_rules! dma_static {
         $($rest:tt)*
     ) => {
         $(#[$meta])*
+        // The section is sound: the caller names its tail alone, and the
+        // static's one initializer is zero bytes, as the boot leaves them.
         #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
         $vis static $name: $crate::system::memory::dma_static::DmaStatic<$ty> =
             // SAFETY: the static is in a `.dma.bss.<block>` section, which

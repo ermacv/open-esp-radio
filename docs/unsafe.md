@@ -14,8 +14,9 @@ it:
   boundary below. Sans-IO membership is defined in [architecture](architecture.md).
 - A crate below the boundary starts with
   `#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]` (a probe
-  that holds no `unsafe` forbids it; at its root the S31's PSRAM driver denies
-  neither yet, its bootstrap the second alone), permits unsafe
+  that holds no `unsafe` forbids it;
+  `every_crate_below_the_unsafe_boundary_denies_unsafe_code_at_its_root`),
+  permits unsafe
   code only through documented item- or module-level allowances and retains
   `unsafe_op_in_unsafe_fn = "deny"` from `[workspace.lints]`. Being below is
   not blanket permission to add unsafe operations.
@@ -94,10 +95,6 @@ operation's prerequisites. An unsafe trait states its contract in its
 why they are sound in a plain comment above them, since Clippy reserves
 `// SAFETY:` for blocks and impls (`unnecessary_safety_comment`).
 
-`oer-portable-memory-waker` holds one task's waker in an `UnsafeCell`. Its state word
-gives the cell to one context at a time; a `SAFETY:` comment at each access names
-the state that holds it.
-
 CI's `miri` job runs the tests of these packages' libraries under Miri, by tree
 borrows, on every pull request: undefined behaviour that a test reaches fails
 it. `OUTSIDE_MIRI` of the layer tests names the packages it does not run, each
@@ -112,25 +109,6 @@ panics remains the code goal.
 Compiler `panic_const_async_fn_resumed` sites have a separate row outside
 the budgets and target of 0, based on the executor's runtime `DONE` check
 (not a type guarantee) and `.await` never polling a completed child again.
-
-The stack analyzer's compiler classes also require the image pipeline's
-[code-generation preconditions](../build/image/stack/README.md#code-generation-preconditions):
-MergeFunctions is disabled and linker ICF is off, so that each instance
-keeps a body of its own. The build validates the effective compiler flags
-and expanded linker arguments; a merged body is not repaired by a trusted
-frame size.
-
-Compiler-runtime coverage reviews explain missing frame metadata only; they
-supply no trusted frame size or callee bound. A frame without metadata needs
-complete local control flow and a known entry-relative stack pointer.
-Fall-through and call continuations outside the function, conflicting
-boundaries and stop edges leave its local graph open. Unresolved callees
-still leave the stack bound unresolved. Captured indexed
-addresses require the same complete read-only table and target proofs as
-straight-line dispatches; relocation labels alone do not prove immutability.
-Conditional branches out of a function count as tail transfers, like direct
-jumps: their destination's bound counts below the source's retained stack
-depth. Missing entries, interior targets and unknown frames remain unresolved.
 
 An extern declaration without a memory-safety precondition is declared
 `safe fn` or `safe static`. A `safe static` requires the bytes at its address
@@ -197,686 +175,224 @@ to it; `/` ends a folder of packages.
 
 An `unsafe impl` of `Sync` or `Send` lies with its value, as every block does.
 Each is listed by its file, its trait and its type (`SHARED` of `sync_impls.rs`):
-a new one fails, in a home of cells and in a probe too. `portable/memory/hot` holds none: it forbids `unsafe`, and its one
-attribute is written into its caller ([below](#the-hot-attribute)).
+a new one fails, in a home of cells and in a probe too.
 
-What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the handle of a filled place, a static's section. Most unsafe attributes say nothing of why they are
-sound. These are debt.
+## What each home argues
 
-`oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
-operation on it, each naming who may call it. The place's type is its
-host's (`LevelPlace<H>`), so no other host has it. It holds its stage (`Empty`, `Started`,
-`Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
-and its owner's handle (`LevelOwner`), strictly below it on its hart, while
-it is disabled; its future's storage, made, polled and dropped in place by the
-entry's turn (`given::turn`, the executor's task slots' too), the start read out
-of its slot once by the future's handle to it
-(`given::Given`, whose lifetime is the future's); the line's pend in a slot that the bind writes once, before any other
-use, and nothing writes again; and the end's one-slot hand-over, which
-carries the output. The owner's handle stays in its owner's place; its
-transitions take it by `&mut`, the order kept by two zero-sized proofs
-(`Resting<H>`, made by the bind and by the return to rest, taken by a start;
-`Ended<H>`, made by the end, taken by the return to rest). Its `unsafe`
-operations are the bind (once, before any other use: the entry's token), the
-entry (only the line's entry: the vector's witness), the return to rest (the
-line disabled now) and the read of a pend slot from a waker's word; the
-start and the end are safe. The executor's `level` module makes one call
-of each, and two sites of its own: the level waker's
-`Waker::from_raw` and its wake's read of the slot. The binding's one waker
-vtable (`WakerVtable<W>`, whose only functions are its binding's) tells the level kind by the word's tag bit: a task's word is odd (its
-encoding checked at build), a slot's address even (its alignment checked at
-build). No PHY code wakes itself through it: the PHY's procedures are plain
-functions.
+Each block proves its own case at its site. Here is what the blocks of one home
+have in common: the promise they make to safe code, and what safe code cannot do
+for that reason.
 
-`oer-soc-espressif-family-interrupt-table` owns the Espressif interrupt matrix contract,
-vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
-chip's controller binds, disables and checks a line. Its narrow unsafe
-contracts cover the existing vector/table slot names and ABI
-types, and the proofs of an executor's context (below). Every safe `Entry` implementation carries
-`EntryProof<Self>`. The control of a level task's line and the controller that
-gives it are `unsafe trait`s (`TaskLineControl`, `TaskController`): the task's
-place rests on `disable`. What the table's macro needs in public (`vector`, `task_vector`,
-`EntryProof::new`, `Unique::new`) is `unsafe fn`, each with its contract. A vector has
-no name, and its address in the table (`Vector`) no operation: the line enters it, no
-code calls it.
-An entry's membership of its router's table, its class and its vector/cell
-identity are the table's by type; its source, line, level and hart are
-checked at compile time. A binding refused after its storage is claimed keeps its owners, which are not released before the reset. Memory cells enforce
-exclusive access independently of entry metadata. The table's `link_fn!` owns the
-symbol-export attributes. Chip crates and firmware consume the bindings directly.
-An entry's vector reaches its part and the witness of the call (`Here<'_, E>`,
-neither `Send` nor `Sync`, bounded by the call) through a hidden entry point,
-`__private::vector`, a level's task through `__private::task_vector`: their
-caller promises to be that vector. An entry's handler cell is the crate's own. The
-crate's one call of the hart's promise, `OnHart::assume` in
-`Here::on_hart`, gives the proof of the entry's hart, checked at build to be
-the asked hart. Its `// SAFETY:` names three facts: only the entry's vector
-calls its entry point (that contract), that vector is exported as
-`__oer_interrupt_h<HART>_l<LINE>`, which only that hart's vector table names
-(generated from the facts), and the router binds the entry only on its hart.
+### Registers: `portable/machine/mmio` and the PAC
+
+Generated register code holds no `unsafe`: every access under a typed block is
+the private volatile load or store of `portable/machine/mmio`. An access is sound
+because its address is a word, or a byte, that the block or the part lists; the
+lists, the strides and the counts are constants the build checks, and an array's
+index is an `Index<N>`.
+
+`assume_owned` is the one way to such a block, and `unsafe`: its caller promises
+that no one else reaches the words listed. The chip's PAC calls it once
+(`take`); everything after is a move or a split of what it gave.
+
+- The parts of a split own disjoint words, checked at build; a word of write
+  triggers they share is stored with a part's own bits and zeros in the others.
+  A device word is not Rust memory, so stores from several contexts are no data
+  race.
+- A `Reader` only reads: its block gave its writes up.
+- A shared block (`SharedRegisters`) is `Sync`: its writes are whole-word stores
+  that read nothing back. Every other block and part is `!Sync`, and what a host
+  test lends is `!Send` too.
+- A block each hart has its own copy of at one address is claimed once a hart,
+  and used on that hart alone.
+
+`read_volatile` and `write_volatile` of the same package read and write a
+borrowed value; the borrow proves the place.
+
+A probe may claim words that another owner holds. Its block says at its site
+which context writes which word, so that no word has two writers in two contexts,
+and what it claims does not leave the module.
+
+### Instructions and the hart: `portable/machine/riscv`
+
+It alone holds `asm!`. A function is safe where its instruction touches no memory
+Rust relies on: a CSR's read, a mask, a fence, a wait. It is `unsafe` where the
+instruction changes what other code stands on:
+
+- interrupts let in again (`enable_interrupts`, `restore_interrupt_threshold`):
+  the mask may be all that keeps an interrupt from memory in use, while masking is
+  safe;
+- the trap's registers (`install_trap_stack`): the entries, the table and the
+  stack must be a live trap ABI;
+- the jump into another image (`jump_to_entry`): the bytes are that image, whose
+  entry installs its own stack.
+
+`OnHart<H>` proves that the code runs on hart `H`. `OnHart::check` reads
+`mhartid`; `OnHart::assume` is the promise of code that runs there by
+construction. The proof is neither `Send` nor `Sync`, so it stays on its hart.
+
+### Places and hand-overs: `portable/memory`
+
+These blocks argue from their own fields alone. A state word says who may reach
+the value now, and the private fields let nobody else write it.
+
+- `placement::ClaimCell`: one value, installed once, lent to one holder at a
+  time. The one that wins the exchange from `FREE` has the only `&mut`; another
+  is refused and never waits.
+- `placement::OnceValue`: written by the one that claims it, read after its
+  release by all; until then a reader finds nothing.
+- `placement::Occupied`: a filled place. Its unique borrow of the place proves
+  that the place holds the value, and only its end gives the place back empty.
+- `placement::ZeroedStatic`: a value of zero bytes in memory the boot zeroes,
+  taken once.
+- `placement::retained`: a record a reset may leave behind. Its bytes may be any,
+  so its type takes every bit pattern; its claim lies in memory every boot
+  zeroes, so a reset never leaves it held.
+- `waker::AtomicWaker`: the state word gives the waker's cell to one context at a
+  time.
+- `hand-over::queue`: a cell is written by its sender and read by its receiver,
+  never both. The sender's proof is the receiver's cursor, loaded by `Acquire`,
+  or, in a circulation, its ticket: there are as many as cells, so the cell a
+  ticket sends into has been read. Where both ends are in one context the cursors
+  are cells, and the queue is not `Sync`.
+- `hand-over::RequestSlot`: four states, each of which admits one side to the
+  exchange. A side let go keeps its seat, so nobody takes it by mistake.
+
+### Memory shared with the hardware: `portable/memory/dma` and the HAL
+
+The package says how such memory is read; the HAL says what the hardware does
+with it.
+
+- A buffer has one `Handle`. Held, it gives slices; lent, it gives nothing, not
+  even the bytes the hardware shares below the slices. The brand of an arena names
+  its one place, and only `arena!` writes the implementation of `Brand`, which
+  builds in a crate that forbids `unsafe`.
+- A lent buffer comes back by `Released::assume`, and is read while it is lent by
+  `Quiet::assume`. Both are claims about the hardware, made only by the HAL's atom
+  that observed it, with the record of its stand run: a unit exchanged after its
+  completion, a chain copied where it lies, a ring after its walker's stop and the
+  block's reset. What the atom may take is decided by the ring's order, a crate
+  without `unsafe` whose values nobody else makes.
+- An address the hardware is given is a `DmaRef` or a `DmaWindowAddress`. Their
+  constructors are called only by the HAL's `memory::dma_address`, which checks
+  the extent and the alignment first.
+- A static the hardware reaches is a `DmaStatic`, made only by `dma_static!`: the
+  macro names the section, the runtime's script places it in the window and
+  asserts it, and the claim gives the value once.
+- `VolatileCell` is a word of a layout the hardware shares for good: it is read
+  and written by its accessors and lies under no slice.
+
+The HAL also promises, of a task's line, that its disable stops the line's
+entries before it returns (`TaskLineControl`, `TaskController`): the place of a
+level's task rests on it.
+
+### Entries: the interrupt table
+
+A vector runs only when its line enters it. It has no name, and its address in
+the table has no operation, so no code can call it; what the table's macro must
+call in public (`vector`, `task_vector`, the entry's proof, its one token) is
+`unsafe fn`.
+
+- A vector reaches its entry's part and the witness of the call,
+  `Here<'_, E>`, which lives as long as the call. The witness proves the hart:
+  only that hart's table, made from the facts, names the vector.
+- A `ContextCell` is entered in one execution context, by a proof that is
+  checked again at each access; a nested access finds its flag set and is
+  refused. `ExecutionContext` is the promise of a context's type: while it answers
+  that it runs, nothing else in it does. An executor's signals and timer slots lie
+  in such cells. A host test's context stays on its thread.
+- An exported name is a `LinkSlot`: its `unsafe` owner says that whoever reads the
+  symbol expects this kind and this type, and the export checks both. A second
+  definition fails the link.
+
+### Futures in their place: the executor
+
+- A task's slot and a level's place are entered by one side at a time: a task's
+  by its state word, a level's by its entry while the line is enabled and by its
+  owner while it is disabled. Two proofs of zero size, taken and given, keep the
+  owner's order.
+- One turn (`given::turn`) serves both: at the first the start is read out of its
+  slot and the future made in the storage; the future never moves until it is
+  dropped there, and its end is told after its drop. The handle to the start ends
+  with the future.
+- A waker's word is a task's (odd) or a level's slot (even), told apart by
+  constants the build checks. The binding's one table of functions keeps the
+  contract of `RawWaker`: a clone copies the word, a drop does nothing.
+- The thread's and the interrupt's contexts implement `ExecutionContext`, and the
+  time driver a `ContextProof`: each executor polls on one hart and never within
+  itself.
+
+### The image: the runtime, the staged layout and the first image
+
+The runtime owns the image's entry, its traps and its stacks.
+
+- `entry!` and `secondary_entry!` write the functions the assembly calls, each
+  inside a constant's block: the symbol is exported, and no code can name or call
+  it. A macro is the only way to them, and to their section or their symbol.
+- Two proofs of the staged layout are made by the runtime alone.
+  `StageTwoHandoff` is the boot's entry's first statement: the bootstrap handed
+  its image over, once. `SecondaryEntry` is the address of a hart's generated
+  entry, and what that entry does before it touches anything. A board promises by
+  `AdoptsBootstrapMapping` that its adoption leaves the bootstrap's mapping as it
+  is.
+- `Hart<H>` is made only by a start on hart `H`, and stays there: it proves
+  `OnHart<H>`.
+- An interrupt stack is painted and measured while no entry can run on it. The
+  trap's record reads the installed table's words and calls none.
+- Interrupts are let in by a hart's start alone: nothing on the chip enters a
+  critical section.
+- The addresses the link gives are zero-sized statics of one extern block: to
+  read one touches no memory.
+
+The first image's own code is two promises: `startup::run`, that the payload is
+this chip's runtime and its entry the payload's, made where the pipeline's bytes
+are included; and `hand_off`, that this image, published and checked, is what the
+jump enters. The PSRAM's driver makes the memory of the mapped window once, after
+it read the density and mapped the range, from its own constants; the range is no
+argument of anyone's. `Zeroable` of the executor's flag rests on the documented
+form of its atomic byte.
 
 ### The hot attribute
 
-`oer-portable-memory-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
-writes `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`
-and `#[inline(never)]` on a bare-metal target, and nothing on the host. Its
-contract: it takes functions only, and writes section names of the one
-family `.hot.<N>.text.*`, which the platform's runtime script maps to
-executable memory whether the image takes the level (SRAM) or not (`.text`).
-A wrong level costs SRAM, never soundness. The attribute is the expansion's,
-so a crate that uses it keeps `#![forbid(unsafe_code)]`; the crate itself
-forbids unsafe code and has no unsafe site of its own.
+`portable/memory/hot` holds no `unsafe` and is above the boundary: its one attribute,
+`#[hot(N)]`, writes `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`
+and `#[inline(never)]` into its caller for a bare-metal target, and nothing on the
+host. It takes functions only and names one family of sections, which the runtime's
+script maps to executable memory at every level: a wrong level costs SRAM, never
+soundness. The attribute is the expansion's, so its caller still forbids `unsafe`.
 
-## Generated access and trusted handwritten code
+### This computer: `os/process` and `os/serial`
 
-Typed register blocks are generated without `unsafe`: the chip PAC's recipe
-renders every MMIO block type of the chip's register model, with the owners
-of its policy's parts. The unsafe code under a typed block is `oer-portable-machine-mmio`
-(`portable/machine/mmio`) alone, and the PAC root's one claim. A policy
-`record-words` entry gives a register's read value `R` the method
-`record_word`, its complete `u32` for a diagnostic record, including
-undeclared and reserved bits, without decoding or another access; only a
-side-effect-free word whose every declared field has a defined
-observational class is admitted. Splitting fields grants no additional register
-authority or unsafe access. `oer-portable-machine-mmio` holds
-only volatile register words and their access authority (DMA addresses and
-volatile DMA-memory cells live in `oer-portable-memory-dma`):
+A descriptor has one owner. `socket_activation` takes the one a launcher passed
+across `exec`, for the process it names, and only where this process did not open
+it; `linux_socket` reads a link-layer address; `os/serial` takes an open port's
+descriptor, and is a package of its own so that what needs `os/process` does not
+link `serialport`.
 
-- `oer_portable_machine_mmio::assume_owned` promises exclusive ownership of the declared
-  words, rather than every word of an overlapping address range. The chip's
-  PAC takes those words once; the HAL root splits them into domain owners.
-  A hart-local instance (the S31 CLIC: each hart reaches its own at one
-  address) is claimed once per hart; the generated disjoint checks run per
-  hart context, and the HAL's per-hart `InterruptGrant` lets element `h` be
-  used only on hart `h` (a runtime hart check when it becomes a controller,
-  which is `!Send`).
-  Only the root's owned partitions authorize register access.
-  A probe may reclaim a block only after dropping its previous owner, but for
-  three, each of which claims words another owner holds and says at its site
-  why no two contexts write one: the receive ring's probe (`src/phy.rs`, the
-  modem's bus clock while no registration lives), the case C sender
-  (`src/image/queues.rs`, the queues' words between its own handle's
-  operations) and the timer facts probe (`hil/probes/esp32s31-timer-facts`,
-  `src/comparators.rs`), which makes one second claim of the system timer's
-  `Systimer` part and counter latch beside the executor's time driver, which
-  holds the root's. It does not keep the letter of this contract; its
-  `// SAFETY:` holds the table of which context writes which word, so that
-  no word has two writers in two contexts, and the claim's blocks do not
-  leave that module.
-  Generated const assertions exclude overlapping claims. The HAL's safe
-  `cores::fatal` masks its hart before lending `Fatal` and halts if the path
-  returns. Masking is safe; admitting interrupts again
-  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since the
-  mask may be all that keeps an interrupt from memory in use. Fatal paths
-  use `StopTheWorld` to prepare reset; they do not revoke or take over
-  another owner's peripheral.
-- The private `DeviceWord::{load, store}` pair implements volatile reads
-  and writes for `Block`, `Part` and `Reader`. Every word
-  offset, stride and element count is a const generic, checked against the
-  block's word list at compile time; an array index is an `Index<N>` from a
-  checked constructor; the two parts of a split own disjoint word lists,
-  checked at compile time, and a part writes only the words it owns. A
-  block the policy divides into its interrupt-handler and task sides
-  (`[[register-sides]]`, owners `<Block>Irq` and `<Block>Task`) is checked
-  at compile time to give every word to exactly one side. Two joined parts
-  own every word of their block, checked at compile time.
-- A division of a block into up to four parts (`Block::divide`), whose
-  owned words are disjoint and whose shared write-trigger words no part
-  owns, each part holding its own bits of them, checked at compile time;
-  `Part::write_trigger` stores only the part's bits, zero in the others.
-  A device word is not Rust memory, so the parts' stores from several
-  contexts are no data race; a host part is `!Send`.
-- `oer_portable_machine_mmio::Reader`, the `Copy` read-only authority a block or part
-  becomes when it gives up its writes: no owner writes the words it took
-  over, and every copy only reads.
-- The marker-derived `Sync` of a shared block at a fixed address
-  (`oer_portable_machine_mmio::SharedRegisters`, a policy's `[[shared-blocks]]`) and its
-  `write_shared`: a device word is not Rust memory, and the block's writes
-  are whole-word stores that read nothing back, so every execution context
-  reaches its one owner through `&self`. `Registers::Sharing` is
-  `sharing::Shared` for those blocks and `sharing::Owned` otherwise;
-  owned blocks and parts remain `!Sync`, and host placements also stay
-  `!Send`. No unsafe sharing implementation is needed.
+## Assembly
 
-`oer-portable-memory-dma::VolatileCell` is the volatile word of generated DMA-memory
-layouts; both the cell and the layouts derive `Zeroable`. `DmaWindow`,
-`DmaLayout`, `DmaWindowAddress` and `DmaRef` live beside it. Their two
-unsafe constructors preserve the placed-storage and retention contracts.
+Outside `portable/machine/riscv` an image's assembly is `global_asm!` or
+`naked_asm!` of an entry or a trap: the bootstrap's and the runtime's entries, the
+trap's frame and stack, a probe's cases.
+`architectural_instructions_stay_in_oer_riscv` lists these places and refuses an
+inline instruction even there. What `global_asm!` reaches it names by a `sym`
+operand, where it can, so the function needs no exported name. An entry's assembly
+installs what Rust stands on (the stack, `gp`, the zeroed sections, the masked
+interrupts, the memory's attributes) before the first Rust function runs.
 
-`oer-portable-memory-dma::arena` is the custody of DMA buffers. It has six kinds of
-`unsafe`:
+## Who may name the PAC
 
-- the slice over a held buffer's CPU bytes (shared and unique, one site each),
-  reached only through the buffer's one `Handle`;
-- the copy of a held buffer's floor (`Arena::floor`, `Floor::copy`), the bytes
-  the hardware shares below its slices, read out by volatile reads into an
-  array with no reference to them (one site); a lent buffer has no `Handle`,
-  so the floor of memory the hardware owns cannot be asked for. The HAL reads
-  the header's fields from the copy through the PAC's generated layouts;
-- `Sync` of the place;
-- `Released::assume`, the release proof's one constructor. Each kind of release
-  is a HAL atom that calls it, citing its stand record;
-- `Quiet::assume`, the borrowed release's one constructor (`unsafe fn`): the
-  claim that the hardware does not touch one lent buffer while the borrow
-  lives, read through the safe `Arena::inspect`, which lends `f` the buffer's
-  `Handle` by shared reference for the call (bytes and floor read; nothing
-  written or moved; the buffer stays lent). The HAL atom that makes one is the
-  receive ring's chain copy, citing `HW_RX_CHAIN_LAPS_20261117`;
-- `unsafe trait Brand`. Its one `unsafe impl` is the one that `arena!` writes:
-  the brand names its own place; that expansion is counted as
-  `portable/memory/dma`'s and builds in a crate that forbids `unsafe`, where a
-  hand-written `unsafe impl Brand` does not (`tests/ui/arena_under_forbid.rs`);
-The HAL's receive ring (`radio::ieee80211::dma::receive`) makes three
-release proofs. The limits of the first two are decided by the ring's
-order, `oer-soc-espressif-family-radio-ieee80211-receive-list`, a crate that forbids
-`unsafe`: only it makes the values the atoms take (`Completed`, the unit's
-place from a cursor read of the service; `Exchangeable`, the rebind's
-limits; `Rearmable`, the re-arm's), their constructors private to it, and
-`Exchangeable` and `Rearmable` are spent by the one call that takes them.
+The consumers of the PAC are listed apart from `unsafe` (`pac_authority` of the
+layer tests): the chip's HAL, its blocks and models, the probes that claim words a
+second time, and some drivers for their tests alone. Every other package reaches a
+register through a HAL owner, and gets no raw pointer, no lifetime it could
+stretch and no callback over PAC types.
 
-- `Released::assume` when a completed single unit is exchanged for a spare
-  (`HW_RX_REBIND_BEFORE_LAST_20261118`, `HW_RX_REBIND_AT_LAST_20261118`);
-- `Quiet::assume` while a completed chain is copied in place, before its
-  buffers are re-armed (`HW_RX_CHAIN_LAPS_20261117`). This one and the first
-  lie at or before the `LAST` the walker reported at the service's start;
-- `Released::assume` for every buffer at the ring's release, which takes the
-  receive part of the MAC block's reset after a stop (`RxStopReset`, of
-  `MacStopReset`). Only the radio
-  domain's reset after a stop makes it, from the MAC's stop request, which
-  takes the walker's edge, which takes the walker's one start of a
-  publication (`HW_RST_WIFIMAC_AFTER_STOP_PORT_ORDER_20261119`,
-  `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
-  `HW_RST_WIFIMAC_RUNNING_RX_20261119`).
+## An owner that is let go
 
-`oer-portable-memory-placement::Occupied` is a place that holds a value, the handle a
-filling of `&mut MaybeUninit<T>` gives: three sites, its two dereferences
-and the read of `vacate`, which gives the value and the empty place back.
-The handle's unique borrow of its place is the proof that the place holds
-the value; it has no `Drop`, so a handle let go leaves its value in place.
-The receive ring is published into one and released out of it.
-
-- `unsafe trait PlacedStatic`. The HAL's placed static (`DmaStatic`, made
-  only by `dma_static!`) implements it in its own home, the placement
-  constructor (`system/memory/dma_static.rs`): the claim takes the static's
-  own value once, with its address from the HAL's placement projection (`link`);
-  a second claim is refused. Its proof of the address is the
-  section `dma_static!` names and the runtime linker script's assertions
-  over the DMA window.
-
-An arena is made only by `Arena::claim`, from its brand's place; a second
-static of the place's type is inert, and the arena makes no address from a
-place.
-
-`oer-portable-machine-riscv` (`portable/machine/riscv`) is the only crate with `asm!` for architectural
-operations: CSR access, hart and cycle reads, interrupt masking, CLIC threshold,
-debug triggers, waits and barriers, and `illegal_instruction`, the
-illegal-instruction trap a HIL test image raises on request to check its
-exception path. Its safe functions touch no memory. It owns the
-proof that code runs on a hart, `OnHart<H>` (zero-sized, neither `Send` nor
-`Sync`): `OnHart::check` makes it safely, by reading `mhartid`: the interrupt
-controller once, as it is made, and the executor at each wake of a level's task
-that holds no proof (`Wakes::level_hart`); `OnHart::assume` is the
-`unsafe` promise of code that runs on its hart by construction, which the
-interrupt table's entry witness and the runtime's `Hart<H>::on_hart` give; a host test makes one with the test-only
-`test-support` feature (`OnHart::host`), never on the target. The proof
-guards stores that would reach another hart's copy of a hart-local block
-(the CLIC's pending bytes); a read needs none. Installing trap vectors and `mscratch` is unsafe because the
-entries, table and exclusive interrupt stack must implement a live trap ABI.
-Entering stage two is unsafe: `jump_to_entry` requires the checked entry of a
-published image that installs its own stack. Its inlined assembly disables
-interrupts, executes both instruction-publication barriers and jumps to the
-constant entry in one block.
-Every instruction site has one narrow `// SAFETY:` proof.
-Device ordering is `oer_portable_machine_riscv::fence` (`fence iorw, iorw`), `fence_w_o`
-(memory writes before device outputs: a producer's facts before its
-software-interrupt raise) and `fence_o_rw` (device outputs before memory
-accesses: a handler's lowering before it takes the facts), each with the
-host compiler fence; `oer-portable-machine-mmio` contains no architectural instruction or
-barrier API.
-
-The instruction module and its exports exist only on RISC-V. Staged firmware
-binaries gate their entry composition and hardware dependencies on the same target;
-their build scripts emit image linker arguments only for that target.
-Host tests compile pure modules with explicit fixture inputs rather than
-providing synthetic CSR reads. Their host entry is empty.
-
-Interrupt stack install takes a local `&mut PreAdmission<H>` and is safe.
-The boot handoff wraps its unique entry proof with that token, retains it
-through adoption, and consumes it when enabling interrupts, returning the
-router and its existing `Hart<H>` together; a secondary hart's
-`SecondaryHandoff` does the same with its own token. `Adopted::parts` lends the hart
-and mutable router together before enable. Executor startup const-checks the
-entry's hart against this token; task wakers stay local to that hart, and a
-wake on another hart records and resets. `Hart<H>` and
-`PreAdmission<H>` are neither Send nor Sync and have no public constructor.
-Installation checks the executing hart and masks local interrupts before
-painting the inactive allocation and installing its trap registers. Its
-memory operations remain in the private `stacks::watermark` module; the
-trap-register writes remain in `oer-portable-machine-riscv::install_trap_stack`, each with
-its narrow safety contract.
-
-The HAL publishes every hart's side-effect-free pending bank at root split.
-Its bank owners and exhaustive selection are generated from the same hart
-geometry as the vectors. Pending and debug reads take the PAC's checked `Hart`;
-they do not claim registers or grant execution authority. The executor validates
-the architectural ID before selecting its running-context slot or these reads.
-An invalid ID follows the retained `InvalidHart` reset path, releasing
-no owner. The signal context checks name no binding and so no fatal path: they
-treat an invalid ID as no executor's context and refuse with `ForeignContext`;
-every executor round enters its context through the reset path first. These
-selections use no unsafe code.
-
-Executor and time-driver setup return route or counter-latch refusals through
-`Result`. Each `Failure<P, T>` holds its inputs in `ManuallyDrop`; dropping a
-refusal cannot release those owners or authorize retry. Internal invariant
-failures carry a named `Fault` with the original observations. The terminal
-path masks execution through `fatal::reset_recording` and keeps all static,
-handler and interrupted task owners until reset. A numeric reason code and four
-exact 32-bit observation words use the common versioned fault envelope's
-runtime domain, with their registry class and integrity check. Capture
-reads no reason text, including from an interrupt. Adoption decodes the code
-in thread context, prints it through the early console and clears it only after
-successful output. The cell's claim lives in boot-zeroed SRAM and stays held
-through a fatal reset, preserving the current boot's first record. A fresh
-boot's first fatal claim replaces stale retained bytes even without previous
-record consumption or successful console output.
-Software lines use fallible static placement and one-time value publication,
-without a panicking initialization path or additional unsafe code.
-
-`Router::bind` refuses nothing of the table's and makes controller writes
-that cannot fail. An entry's occupied cell returns a
-`BindFault`; the token and the part stay in `Quarantined` and are
-not released before the reset: its private `ManuallyDrop` fields have no
-recovery API. No failed binding issues `Bound` or enables a driver.
-The image keeps its router and all interrupted owners while the staged
-runtime's binding reporter records the binding's line and hart (which name its one entry) and the
-operation through `fatal::reset_recording`. The existing panic slot holds
-four diagnostic words; no retained allocation is added. Successful binding
-installs the part, writes the line, then routes the part's sources in the
-order of their numbers. No unsafe code is added to placement or ownership transfer.
-
-The generated Rust MTVT is one immutable array of aligned per-hart rows.
-Its one unsafe attribute owns the SRAM section. The table and trap assembly
-share a module/codegen unit; the existing `global_asm!` exports `_runtime_mtvt`
-through a `sym` operand without a Rust export attribute.
-Entries are optional references to opaque zero-sized address markers
-declared inside `layout`'s existing extern block: reading a marker touches
-no instruction memory and Rust cannot call it as a function. Compile-time
-checks enforce the RV32 slot width and row size. Machine entry/exit code
-remains in `global_asm!`, with frame operands derived from `TrapFrame`.
-
-Outside `oer-portable-machine-riscv`, firmware assembly is only `global_asm!`/`naked_asm!` for
-entry/trap ABI work: platform-bootstrap's `entry.rs`, platform-runtime's `entry.rs`
-and trap-frame/stack entries in `stacks.rs`, and bootstrap/probe images. The
-layer test
-`architectural_instructions_stay_in_oer_riscv` lists these owners and locations
-and rejects inline operations even there. Host compiler fixtures are test
-inputs, not firmware instruction owners.
-
-A generated register writer takes typed field values only: `bool`, a value
-enum, an exact-width integer or `oer_portable_values_bounded::bits::U32<WIDTH>`; a reader returns
-the same type, so a value read back is written again without a
-conversion. A read-modify-write keeps every other bit, reserved and
-undeclared ones included; a write-one-to-clear register, or the clear
-register of a status-to-clear snapshot, is acknowledged with exactly one
-affine sample. A policy fixed image on a snapshot's clear register
-acknowledges events no sample captured, so it names its proof: `masks`,
-its enable register, whose bits of the image the same transaction clears
-before the store, so no enabled event is acknowledged unsampled; or
-`consumed-event`, the reviewed reason its one caller consumes that event
-itself. A DMA address field is written only from a typed DMA
-reference: its policy transaction or the field's image of a `DmaRef`. Each rendered
-transaction asserts its masks against the register's declared fields in a
-`const` item beside it. The one exception is a policy fixed image marked
-`whole-word`: the vendor's store of a whole word, with its evidence
-sources, which also writes the bits the model leaves undeclared.
-
-`read-observed` fields expose observations without asserting hardware
-read-only behavior or writable-storage semantics. A word containing one has
-no generic writer, RMW, command or mixed trigger that could replay it.
-Its only publication is a separately sourced `zero-register-writes`
-operation: one complete zero store with no preceding load. This capability
-establishes neither a reset image nor a pending-clear effect. Wi-Fi MAC RAW
-uses it; sampled acknowledgement continues through CLEAR.
-
-Generated SRAM-layout builders check a narrow constant field value through
-`with_<field>_constant::<VALUE>()` at monomorphization, including calls from
-runtime code. The setter preserves every other bit. A dynamic field value
-uses the checked `with_<field>(value)` returning `Option`; declaring its
-caller `const fn` does not turn that admission into a compile-time proof.
-
-`esp32s31/pac/` is the generated PAC (its recipe, `build.rs`) and its root
-(`src/lib.rs`, the one claim); it has no handwritten module
-([PAC](../soc/espressif/esp32s31/pac/README.md)).
-
-The HAL's core-control partition owns `LP_SYS.SYS_CTRL` and
-`BOOT_ADDR_HP_CORE%s` for the sourced secondary harts alongside indexed
-stall, clock and reset words. Bootstrap
-containment, secondary launch and fatal reset use those owned typed
-accessors. The HAL calls no ROM function: stage two owns the whole internal
-SRAM, the ROM's data included; the facts' export test holds the declarations
-to the empty `[rom] functions`.
-
-A secondary hart's entry is the staged runtime's generated assembly
-(`entry.rs`, `SECONDARY_ENTRY`): before any stack exists it masks interrupts,
-installs its fault stub, stores to the SRAM handshake (a `sym` operand) and
-programs the PMA chain from the facts, then installs its own `gp` and task
-stack. The same module mints the hart's `SecondaryEntry` once
-(`SecondaryEntry::new::<H>`, which refuses the boot hart at monomorphization;
-its contract is that address and that entry behaviour). The entry tail-calls
-`runtime_secondary_main_h<N>`, which the image's `secondary_entry!` exports
-(`export_name`, a second definition fails the link) beside its SRAM
-`Mailbox` (`link_section`). That root's `__root` checks the running hart
-against `H` and takes the mailbox, which only the launch of the root's one
-permit fills, once; only then does it mint the hart's `PreAdmission<H>`, so
-each hart's authority exists once per boot. The handshake is a `placed_static!` in SRAM critical data. A mixed-word trigger preserves ordinary fields and unassigned bits,
-writes zero to every WTC lane and every other WT lane, and asserts only its
-selected WT field; it grants no generic modify of a WTC word. The reset
-path keeps the existing ClaimCell election through the trigger, then waits
-for interrupts forever if hardware has not reset it. A path refused by
-that election retains the existing watchdog outcome.
-
-The PAC's `Hart` is generated from the platform's HP-hart list, with checked
-raw conversion and fixed-index admission inside inline const. Its exhaustive
-selection of per-hart arrays adds no runtime bounds panic. `SecondaryHart`
-names only nonboot harts and their ROM boot-word indices. The core-control
-clock hold and release methods require this type, excluding the boot hart.
-Neither type grants execution or register ownership. The HAL's fatal proof
-carries a checked identity or `Fault::InvalidHart { raw }`; an invalid identity receives no
-hart's ClaimCell key. The staged fatal path retains its full raw ID in the
-existing record slot and requests reset through a sealed free control owner;
-a lent or held owner is never taken over. An unavailable reset owner retains
-the existing terminal watchdog outcome. Runtime adoption emits the previous boot's fault through
-the existing `FatalFail` note, including images without a previous-panic reader, clearing the slot only after successful output.
-No new unsafe boundary is involved.
-
-The crates below cover distinct obligations: singleton acquisition and MMIO
-serialization, stable addresses and CPU/DMA transfer, target ABI and placement,
-and one-time static resource or interrupt binding. Preserve the proof
-at the smallest operation; a safe state machine in a crate below the boundary
-remains safe.
-
-Each chip's HAL has one module that makes typed DMA addresses,
-`memory::dma_address`: the only caller of the `unsafe` `DmaWindowAddress` and
-`DmaRef` constructors of `oer-portable-memory-dma`, which the PAC's generated `layouts`
-bind to the chip's DMA window (clippy `disallowed-methods` refuses them
-elsewhere). Consuming constructors select the base exclusively through sealed
-Wi-Fi address spaces. Only a `cfg(test)` constructor
-accepts a synthetic base argument. A single HAL placement projection retains
-CPU and DMA geometry without borrowing the retained owner. Its safe `link`
-and `table` methods check full extents and alignment before they make a
-`DmaRef`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
-dynamic refusal is `ProjectionError`.
-
-Its `memory::dma_static` module holds the placement constructor:
-`DmaStatic::placed`, `unsafe` and called only by the `dma_static!` macro,
-whose section is the layout's `section!(".dma.bss", block)`; the rendered runtime
-script's placement of `.dma.bss` in the region with the DMA property and
-its ASSERTs over the low DMA address bits are the proof.
-
-The PHY's registers are lent from the radio domain by borrow and add no
-unsafe code: `RadioDomain::phy_hardware` and `phy_loan` give `PhyHardware`
-and `PhyLoan`, short borrows of the domain's own fields; letting one go
-gives nothing back, because nothing left the domain.
-The interrupt table holds the proofs of an executor's context and the storage
-they admit to. `ExecutionContext` is the unsafe execution-identity contract; its `Sharing`
-marker distinguishes a globally exclusive context from each constructing
-thread's local context. `Entered<X>` has a private constructor, checks
-`X::running()` at entry and rechecks it before every cell access. It is
-!Send/!Sync; retaining it never extends admission beyond its context.
-Its `signal::SignalCore` and `SignalList` own the signal's task cell, pending facts and
-intrusive list. Their service callback runs after
-releasing the cell borrow. `ContextCell<T, P: ContextProof>` holds that state
-and timer slots. A private unchecked owner proof or a checked
-`Entered<X>` confines each access, including across preemption and cores.
-Only a `Sync` sharing marker and a `Send` payload permit sharing the cell;
-its move restrictions also include the proof and sharing marker. Host
-contexts keep their cells and owners !Send/!Sync, including references to
-owners. The transferable host raiser contains only an atomic flag reference,
-never a signal, list, task handle or proof; it never services payload or
-invokes a waker. Host/deferred constructors return both halves.
-The cell's sole `Sync` implementation and mutable accessor live in its module,
-`context_cell`. Its non-atomic borrow flag refuses a nested `with` on the same
-cell with `None`, without invoking the closure or changing payload; borrowing
-another cell is permitted. A guard ends the borrow on return or unwind.
-Signal reads and registration report refusal through `ForeignContext`;
-service leaves unvisited facts pending. `SignalExecutor` is safe; each
-executor's context type (`ThreadContext<SWI>`, `InterruptContext<SWI>`, which
-name no binding, so each signal list stays one static) carries the existing
-unsafe implementation that proves `ExecutionContext` instead.
-Timer registration wakes the task to register after the enclosing access
-ends; timer service leaves its alarm state untouched when refused. No
-interrupt masking, waiting or lock is used.
-
-`oer-portable-memory-hand-over`'s `AffineSpscQueue` holds `unsafe`, as does its
-`RequestSlot` (next): its
-slots are entered by the side its cursors name. The latch, the question, the
-word, the ends in one context and the circulation's own module forbid
-`unsafe`. The cursors lie in words of one parameter (`Word`, which nobody else
-implements): an atomic word, and the queue is `Sync` for `T: Send`; or a cell,
-and it is never `Sync`, so both ends are of one context and nothing below about
-order is asked of it. A cell is written at one site,
-`publish`, by either of two proofs. A permit's proof is the consumer's
-cursor, loaded by `Acquire`, which shows the cell read. A circulation's
-proof has two halves. First, the brand is unique to the queue: a `Grant`
-is made only by `generation`'s scope, once, and the split consumes it.
-Second, the tickets are `DEPTH`: the split mints them, and a value is sent
-only with one. A sender that holds a ticket therefore finds, among the
-`DEPTH` sends before its own, one ticket sent twice, whose receive came
-before its second send. So the read of the cell being written happened
-before the write. The Release/Acquire transfer moves each complete owner
-once. The two cursors are plain words beside the slots, with no padding to a
-cache line ([why](../portable/memory/hand-over/README.md#one-layout-of-the-cursors)).
-
-`oer-portable-memory-hand-over`'s `RequestSlot` carries one request at a time from a client to a server and
-its answer back, in one place. Its state (`IDLE`, `POSTED`, `WORKING`,
-`ANSWERED`) admits exactly one accessor to the exchange, and the slot stores
-no wakers. Its unique server endpoint takes a posted request by an Acquire
-CAS, lends `&mut Req` only in `WORKING` and publishes `ANSWERED` after that
-borrow ends. Its unique client observes `ANSWERED`
-with Acquire and validates the reply by shared borrow before consuming the
-exchange and publishing `IDLE`; a refused validation leaves the payload
-untouched. A dropped endpoint retains the
-seat and payload, including after the server answers. Reclaiming the seat
-consumes both matching idle endpoints. State tests cover phase ownership,
-borrow address stability, refusal, abandonment, reunion and repeated requests,
-including client/server races on separate host threads.
-
-`OnceValue` retains one value. The winning atomic claim owns the write;
-an Acquire reader borrows a `Sync` payload only after Release publishes
-it. Other owners stay opaque until exclusive reset/destruction. A preempted
-writer is already observable as a request, but readers never wait for it.
-Reset requires exclusive access after the old endpoints ended. The executor
-keeps the line of each software interrupt, its time driver's pairs and the
-counter that interrupt handlers and the panic path read in it; the HAL keeps the
-harts' pending sources and debug status.
-
-`retained` holds records in memory selected for best-effort reset retention;
-the reset source determines whether bytes survive. `NOLOAD` only excludes
-startup initialization ([the terminal path's guarantees](../soc/espressif/family/platform/runtime/README.md#what-the-terminal-path-guarantees)). A
-`RetainedCell<T: bytemuck::AnyBitPattern>` reads what the previous boot left
-as a `T`, so every bit pattern must be a value; `try_lock` hands the record
-to one holder at a time without waiting, and its claim lives in a section
-every boot zeroes, so a reset never leaves the record claimed. The cell is
-defined only by the layout contract's `retained_static!`, whose two statics are its
-own and which names their sections; `zeroed_static!` beside it names the critical BSS.
-`oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
-with a volatile load; `write_volatile` stores a `Copy` value through an
-exclusive borrow. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
-The slot reserves its name (or indexed family), function/static kind and exact
-value type, including a function's calling convention and complete signature.
-Definitions check all three; the emission arms also
-check the name, so a direct call cannot select another symbol. Nothing declares
-one: a vector's reader is the linker's script, a table's the image's tools.
-The table owns its table and vector slot contracts and emits
-their attributes, preserving the image ABI.
-Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
-must keep its declared name/type consistent with every foreign reader; exports
-cannot establish that external contract on the owner's behalf.
-Calls remain direct for stack analysis.
-
-`ClaimCell` holds one value by value, installed once, and lends it to one
-holder at a time until one keeps it for good: the chip's root installs the
-USB Serial/JTAG console's parts there for the early writer, the fatal note
-and the console's driver, and an interrupt handler's part or state lies in one:
-the context that sets the handler up installs it, and each call of the handler
-borrows it. A call that finds it lent is refused without waiting, so the cell is
-no lock and a nested call cannot alias. Its state (`EMPTY`, `INSTALLING`, `FREE`, `LENT`,
-`TAKEN`, `SEALED`) admits one reference at a time: `install` writes the
-value before a Release store of `FREE`; `lend`, `take` and `seal` each win
-one Acquire exchange from `FREE` before they reach the value. `lend` creates
-the only `&mut T` and returns the state to `FREE` once that borrow ended;
-`take` reads the value out once and `seal` lends it once, and neither state
-is ever left. `hold(key)` keeps the value for one key for good (a hart's
-fatal path holds the core-control words): its exchange from `FREE`, or from
-that key's held state, to the key's lent state admits one call at a time,
-which returns the state to the key's held state; no other key or claim
-reaches the value again, and an enclosing call of the same key refuses a
-nested one. A caller that does not find its state is refused without
-waiting. It is `Sync` only for `T: Send`, and its drop drops a value it
-still holds (`FREE`, `SEALED` or held).
-
-`oer-soc-espressif-family-contracts-layout` declares the stage-two handoff contract: the unsafe
-trait `AdoptsBootstrapMapping`, a board's promise that its adoption of the
-bootstrap's PSRAM mapping neither resets nor remaps PSRAM, and two proofs the
-staged runtime alone mints: `StageTwoHandoff`, by its entry, and
-`SecondaryEntry`, by its generated entry of a secondary hart. Beside it lie the
-statics of the sections whose first content the boot decides
-(`zeroed_static!`, `retained_static!`). Its memory regions keep their geometry private: const
-admission rejects address overflow and out-of-bounds subregions. Generated
-maps and chip linker bindings check fixed geometry in const initializers;
-the bootstrap handles refusal of a dynamic runtime PSRAM window as an
-invalid header.
-
-## The host's operating-system bindings
-
-`oer-os-process` holds the host's raw system calls that rustix does not
-make safe: `socket_activation` for the descriptor passed across `exec` (the LAB
-service takes the socket systemd hands it: descriptor 3, for the process the
-launcher names, and only if this process did not open it), and, behind the `linux-socket`
-feature, `linux_socket` for the link-layer address. `oer-os-serial`
-takes an open serial port's descriptor; it is its own crate so that the
-fixture helpers, which link `oer-os-process`, do not link `serialport`.
-
-## Firmware and platform code below the boundary
-
-The platform crates (the board's and `soc/espressif/family/platform/{bootstrap,runtime}`), the bootstrap images
-(`soc/espressif/esp32s31/bootstrap`) and the probe images (`hil/probes/*`) own the
-target ABI and placement, so they hold unsafe code that no crate above them
-needs:
-
-- The staged runtime defines the image entry and its panic handler (`entry!`,
-  whose optional `hook` parameter exports the image's panic hook symbol, the
-  `Handoff` and `Adopted::enable_interrupts`), the sections the linker script
-  maps (`placed_static!`), the exception handler symbol
-  (the common binding in `entry!`, with an optional supplemental `exception`
-  hook), trap snapshots and vector-table reads (`trap`), and the linked sections (`layout`).
-  Images and HIL agents reach these through safe APIs and forbid unsafe code.
-  A secondary hart starts only through the image's declared hart set
-  and the root's one-shot launch permit.
-  The image linker places strict code in SRAM from interrupt, exception and
-  panic analysis.
-  `entry!` mints `StageTwoHandoff` directly and passes it to the safe
-  `Handoff::from_proof` wrapper. One extern block in `layout` declares the
-  linker and vector address markers. Generated per-hart declarations expand
-  inside this same block; indexed address expressions add no dereference or
-  additional unsafe site. Empty task and IRQ ranges remain explicit zero-byte
-  allocations. The panic handler raises its hart's CLIC
-  threshold to the maximum, clears MIE and executes a compiler fence before
-  claiming or writing its `retained_static!` slot. Its claim stays held
-  through the image's hook until reset. Nested panic
-  entry skips metadata, the record and the hook, then resets, preserving
-  the first record.
-- Each board implements `AdoptsBootstrapMapping` for its PSRAM.
-- The bootstrap places the packed stage two and the flash tuning reference in
-  its own read-only flash sections.
-- The PSRAM's driver (`oer-soc-espressif-esp32s31-drivers-psram`) takes the reset
-  root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
-  the cold bring-up over the devices it is lent. Its private `start` holds the
-  owner through the mapping and ends it before the loan;
-  a failure gives the owner back in `NotMapped`. The MMU's window is a
-  constant of the driver's private table (the chip facts' rendered base, the
-  PAC's entries and page field), so caller-supplied geometry cannot
-  authorize a slice at an arbitrary address. Its `bring_up` makes
-  the mapped memory once, at its single unsafe site, as whole lines of the data
-  cache (`&'static mut [Line]`). The memory goes to the cache's sync engine,
-  which drops its lines and gives it back with the command's end
-  (`Discarded`), and leaves as one `&'static mut [u8]`; no public function
-  makes memory of a range. Observed ranges and other owners
-  cannot authorize that loan. Chip UI twins
-  (`soc/espressif/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
-  boundaries. The safe `stage`
-  uses slice offsets, checked ranges and volatile borrowed probe/CRC accesses,
-  returning typed errors.
-  Its `Staged` result retains the exclusive payload loan through its own
-  publication, which alone makes the `Published` image the handoff enters.
-  The jump trusts bytes no type checks, so the cold start (`startup::run`) and
-  its `hand_off` are `unsafe fn`: their caller, the image's root function,
-  promises the payload is this chip's image and `ENTRY` its entry.
-  The bootstrap checks the physical PSRAM base before the probe
-  and its flash source immediately after the probe, before header/CRC reads.
-  Payload copying iterates over the checked equal-length source and destination.
-  The tuning's reference is its driver's own local. The sweep and its
-  verification propagate the typed boot failure through the driver's way
-  back, under the one suspended fetch they are lent. The terminal boot report emits bytes directly
-  and keeps all boot owners on the diverging caller's stack.
-- A probe image is entered by the Blobray verifier through the exported
-  symbols the vendor code calls (`_start`, `ets_delay_us`, the probe
-  entries), with that code's C signatures, and keeps its fixtures in statics
-  the verifier's serial calls reach one at a time.
-
-A root function an entry reaches by its symbol (`bootstrap_main`,
-`runtime_main`, the exception handler, `oer_unhandled_interrupt`, an interrupt's
-vector) is written inside a constant's block: the symbol is exported, and no
-code can name or call it.
-
-The workspace's table denies `clippy::undocumented_unsafe_blocks` in the bootstrap
-and the probes too.
-
-## PAC dependency authority
-
-Direct dependencies on the PAC are restricted independently of unsafe
-syntax. The consumers are those the layer tests
-admit (`pac_authority`): the chip's `hal`, its blocks and models, and the three
-probes above, each for the part types of its second claim; some drivers take it
-for their tests alone. Any other package requires an admission there. All other drivers and adapters reach registers through HAL owners. Check the executable
-list when changing this boundary.
-
-Upper layers use opaque, finite capabilities rather than raw pointers,
-unchecked lifetimes, generic PAC callbacks or independently reusable interrupt
-owners. MMIO outside the restricted PAC must use typed accessors. A missing
-register field is reviewed in `soc/<vendor>/<soc>/registers/`, a unit's in its
-`facts/`, and the next build renders it; it is never reconstructed with local
-masks in a HAL or adapter.
-
-The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
-to keep: it keeps the first RAW word in a queue of depth one and
-acknowledges the RAW sample (`soc/espressif/esp32s31/drivers/radio/ieee80211`). No
-retained record and no reset follow it.
-BB watchdog reset-enable remains an independent hardware action: initialization
-sets it as the ROM does, preserves interrupt-enable, and its reset extent is
-unmeasured. It supplies no software retained-fault contract.
-Each retained codec has its own claim and consumption rules ([runtime](../soc/espressif/family/platform/runtime/README.md)).
-
-## Active-owner lifetime
-
-A level's destructor is its stop: its writes and their bounded settles, with
-no wait. An end that must wait (the proof that the interrupt, receive,
-transmit and the queues are quiet) is an awaited call beside the destructor:
-the receive port has it (`port.rs`); the transmit path has none yet. A
-destructor that runs without it makes the last resort, and what its writes
-observed goes to the diagnostic record. It never panics and never reports a
-shutdown it did not see. Memory the hardware may still reach comes back only
-by its release proof. A forgotten owner (safe Rust permits `mem::forget`)
-leaks its memory and releases nothing.
-
-Radio port cancellation cleanup belongs to the backend's P2 registration
-guard. The guard survives portable driver loans and performs its mandatory
-cleanup on Drop, including before first poll. Sans-IO lifecycle and slot code
-only report typed failures; they do not invoke the hardware cleanup policy.
-
-Task boundaries, cancellation and rendezvous do not weaken the same ownership
-or quiescence obligations. The wider contracts of execution are in the
-[architecture](architecture.md#execution), those of placement in
-[memory and stacks](memory.md).
+`unsafe` never rests on a destructor that must run: safe code may leak a value
+(`mem::forget`). A leaked owner leaves its memory lent, its cell held or its line
+as it is, and gives nothing back; memory the hardware may still reach returns only
+by a release proof. When a level is taken down, and how, is the
+[architecture](architecture.md#execution)'s, and where memory lies is
+[memory](memory.md)'s.
