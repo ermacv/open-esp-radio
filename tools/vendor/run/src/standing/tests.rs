@@ -1,7 +1,7 @@
 use super::*;
 use crate::pairs;
-use oer_analysis_journal_run::planes::{self, Asked, Mark};
-use oer_portable_machine_model::{Access, Direction, Entry, Width};
+use oer_analysis_journal_run::planes::{self, Mark};
+use oer_portable_machine_model::{Access, Asked, Direction, Entry, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -19,7 +19,7 @@ fn write(value: u32) -> Entry<Mark> {
 }
 
 const fn hold(micros: u64) -> Entry<Mark> {
-    Entry::Mark(Mark::Hold(Asked::from_micros(micros)))
+    Entry::Asked(Asked::Hold(RunDuration::from_micros(micros)))
 }
 
 /// A call of `function` that makes `entries`.

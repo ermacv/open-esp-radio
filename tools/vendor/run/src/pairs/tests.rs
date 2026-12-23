@@ -1,6 +1,6 @@
 use super::*;
 use oer_analysis_journal_run::planes::Word;
-use oer_portable_machine_model::{Direction, Width};
+use oer_portable_machine_model::{Asked, Direction, RunDuration, Width};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 fn access(
@@ -30,7 +30,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
         Entry::Access(access(bus, 0x20, Direction::Read, 0)),
         Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669)),
         Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669)),
-        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
         Entry::Access(access(sensor, 0, Direction::Read, 7)),
     ];
     let steps = steps(&entries);
@@ -41,7 +41,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
     assert_eq!(
         steps.get(2),
-        Some(&Step::Time(Time::Hold(Asked::from_micros(2))))
+        Some(&Step::Time(Time::Hold(RunDuration::from_micros(2))))
     );
     assert!(matches!(steps.get(3), Some(Step::Access(read)) if read.region == sensor));
 }
@@ -61,16 +61,18 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
     };
     // A hold and a timer's wait of one length ask the same.
     assert!(
-        Step::Time(Time::Hold(Asked::from_micros(2)))
-            .same(&Step::Time(Time::Timer(Asked::from_micros(2))))
+        Step::Time(Time::Hold(RunDuration::from_micros(2)))
+            .same(&Step::Time(Time::Timer(RunDuration::from_micros(2))))
     );
     assert!(
-        !Step::Time(Time::Hold(Asked::from_micros(2)))
-            .same(&Step::Time(Time::Hold(Asked::from_micros(3))))
+        !Step::Time(Time::Hold(RunDuration::from_micros(2)))
+            .same(&Step::Time(Time::Hold(RunDuration::from_micros(3))))
     );
     // A wait's bound is compared only where both state one.
-    assert!(wait(Some(Asked::from_micros(20))).same(&wait(None)));
-    assert!(!wait(Some(Asked::from_micros(20))).same(&wait(Some(Asked::from_micros(10)))));
+    assert!(wait(Some(RunDuration::from_micros(20))).same(&wait(None)));
+    assert!(
+        !wait(Some(RunDuration::from_micros(20))).same(&wait(Some(RunDuration::from_micros(10))))
+    );
     let one = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 1));
     let two = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 2));
     assert!(one.same(&one) && !one.same(&two));
@@ -88,12 +90,12 @@ const SAME: Standing = Standing {
 fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     let function = Address::new(0x40);
     let entries = [
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         Entry::Mark(Mark::PairedBegan(function)),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         Entry::Mark(Mark::PairedEnded(function)),
         Entry::Mark(Mark::PairedBegan(function)),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
     ];
     let extents = extents(&entries, &[(function, SAME)]);
     // A call the record does not see return runs to its end.

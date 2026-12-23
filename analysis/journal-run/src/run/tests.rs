@@ -1,7 +1,9 @@
 //! The bus's rules, through `Bus`, without an image; the run's set-up.
 
 use super::*;
-use oer_portable_machine_model::{Access, AsWritten, Direction, Entry, EntryIndex, Region};
+use oer_portable_machine_model::{
+    Access, AsWritten, Asked, Direction, Entry, EntryIndex, Region, RunDuration,
+};
 use oer_portable_values_address_space::Offset;
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
@@ -210,7 +212,7 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     assert_eq!(log.time().now(), 7);
     assert_eq!(
         log.entries(),
-        [Entry::Mark(Mark::Hold(Asked::from_micros(7)))]
+        [Entry::Asked(Asked::Hold(RunDuration::from_micros(7)))]
     );
     assert_eq!(bus.labels, [(EntryIndex::new(0), at(CODE.wrapping_add(4)))]);
     // A store after it is the next entry, from another address.
@@ -280,9 +282,9 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
     assert_eq!(bus.call(at(HOLD), &mut registers), Called::Taken);
     assert_eq!(
         log.entries(),
-        [Entry::Mark(Mark::Hold(Asked::from_micros(u64::from(
-            ANSWERED.1
-        ))))]
+        [Entry::Asked(Asked::Hold(RunDuration::from_micros(
+            u64::from(ANSWERED.1)
+        )))]
     );
 }
 

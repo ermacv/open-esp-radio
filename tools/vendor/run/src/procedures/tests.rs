@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_machine_model::Width;
+use oer_portable_machine_model::{Asked, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -52,11 +52,11 @@ fn vendor() -> Vec<Entry<Mark>> {
         Entry::Mark(Mark::Called(CHILD)),
         read(0x4),
         write(0x4, 2),
-        Entry::Mark(Mark::Hold(Asked::from_micros(1))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
         read(0x8),
         write(0x8, 3),
         Entry::Mark(Mark::Called(OTHER)),
-        Entry::Mark(Mark::Hold(Asked::from_micros(2))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
         write(0xc, 4),
         read(0x8),
     ]
@@ -69,13 +69,12 @@ fn ours() -> Vec<Entry<Mark>> {
         write(0x0, 1),
         read(0x4),
         write(0x4, 2),
-        Entry::Mark(Mark::Settle(Asked::from_micros(1))),
-        Entry::Mark(Mark::PollBegan),
-        Entry::Mark(Mark::Settle(Asked::from_micros(20))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
+        Entry::Asked(Asked::Poll(RunDuration::from_micros(20))),
         read(0x8),
         ready(),
         write(0x8, 3),
-        Entry::Mark(Mark::Settle(Asked::from_micros(2))),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(2))),
         write(0xc, 4),
         read(0x8),
     ]
@@ -105,14 +104,14 @@ fn each_entry_is_the_procedure_of_the_write_after_it() {
     );
     assert_eq!(
         child.ours.holds,
-        BTreeMap::from([(Asked::from_micros(1), 1)])
+        BTreeMap::from([(RunDuration::from_micros(1), 1)])
     );
     assert_eq!(child.vendor.holds, child.ours.holds);
     // The other: the hold of 2 µs before its write, and the read after the
     // last write, which is the last procedure's.
     assert_eq!(
         other.ours.holds,
-        BTreeMap::from([(Asked::from_micros(2), 1)])
+        BTreeMap::from([(RunDuration::from_micros(2), 1)])
     );
     assert_eq!(other.vendor.holds, other.ours.holds);
     assert_eq!(
@@ -121,7 +120,7 @@ fn each_entry_is_the_procedure_of_the_write_after_it() {
     );
     assert_eq!(
         (other.ours.held(), other.vendor.held()),
-        (Asked::from_micros(2), Asked::from_micros(2))
+        (RunDuration::from_micros(2), RunDuration::from_micros(2))
     );
 }
 
@@ -142,7 +141,7 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
                 .map(|(entry, access)| (entry.get(), access.value))
                 .collect()
         };
-    assert_eq!(values(&parted.ours), [(0, 1), (2, 9), (8, 3), (10, 4)]);
+    assert_eq!(values(&parted.ours), [(0, 1), (2, 9), (7, 3), (9, 4)]);
     assert_eq!(values(&parted.vendor), [(0, 1), (3, 2), (6, 3), (9, 4)]);
     // Writes that part after the last start do not.
     let mut ours = self::ours();

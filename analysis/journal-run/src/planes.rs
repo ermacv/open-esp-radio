@@ -16,49 +16,30 @@
 //! yet" and is a sample of the wait. Which reads are samples comes from
 //! the code, never from the values:
 //!
-//! - a procedure run natively: a settle the code begins ([`Mark::Settle`])
-//!   whose poll then ends ([`Mark::Polled`]) bounds a wait, and the reads
-//!   between them of the word its first read reads are its samples; a
-//!   settle no poll ends is a hold;
+//! - a procedure run natively: a poll the code begins ([`Asked::Poll`]) whose
+//!   end its tally then tells ([`Mark::Polled`]) is a wait with a bound, and
+//!   the reads between them of the word its first read reads are its samples;
+//!   a hold ([`Asked::Hold`]) and a timer's wait ([`Asked::Wait`]) are
+//!   themselves;
 //! - a run on the machine: the reads the machine names repeats of a load
 //!   that changed nothing are counted, not recorded ([`Mark::Samples`]),
 //!   right after the read they repeat: the samples of the wait that read
-//!   began; a taken call is a hold ([`Mark::Hold`]).
+//!   began; a taken call is a hold, as a settle's.
 
 use std::collections::BTreeMap;
 
-use oer_portable_time_values::DomainDuration;
 use oer_portable_values_address_space::{Address, Image, Offset};
 
-use oer_portable_machine_model::{Access, Direction, Entry, EntryIndex, Region};
-
-/// The clock of a run: the one both sides ask their holds, settles and
-/// waits of.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RunClock {}
-
-/// A length of time a run's code asks for.
-pub type Asked = DomainDuration<RunClock>;
+use oer_portable_machine_model::{
+    Access, Asked, Direction, Entry, EntryIndex, Region, RunDuration,
+};
 
 /// A mark a run makes beside its accesses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mark {
-    /// A procedure run natively, through its counter: a settle begun, its
-    /// limit in microseconds: a hold, or the bound of the poll that ends
-    /// next.
-    Settle(Asked),
-    /// A procedure run natively, through its counter: the poll the last
-    /// settle bounds ended after `reads` reads, ready or not.
+    /// A procedure run natively, through its counter's tally: a poll ended
+    /// after `reads` reads, ready or not.
     Polled { reads: u32, ready: bool },
-    /// A procedure run natively, through its counter: a timer's wait asked
-    /// for these microseconds.
-    Timer(Asked),
-    /// A procedure run natively, through its counter: a poll begins, its
-    /// first read next. A settle the next mark of which this is was a hold
-    /// before the poll, never its bound.
-    PollBegan,
-    /// The machine: a taken call held for these microseconds.
-    Hold(Asked),
     /// The machine: the reads after the last one, each a repeat of a load
     /// that changed nothing, answered and counted, not recorded: the
     /// samples of a wait.
@@ -135,16 +116,18 @@ pub struct Word {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Time {
     /// A hold of these microseconds.
-    Hold(Asked),
+    Hold(RunDuration),
     /// A timer's wait of these microseconds.
-    Timer(Asked),
+    Timer(RunDuration),
     /// A wait for a device: the word, its bound in microseconds (none: no
     /// bound) and how it ended.
     Wait {
         word: Word,
-        bound: Option<Asked>,
+        bound: Option<RunDuration>,
         ended: Ended,
     },
+    /// A bounded poll whose end nothing told, by its bound.
+    Unended(RunDuration),
     /// A mark no rule of the view places: shown, and compared as itself.
     Unplaced(Mark),
 }
@@ -172,21 +155,18 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
     while let Some(entry) = entries.get(at) {
         at = match *entry {
             Entry::Access(access) => access_and_repeats(entries, at, access, &mut viewed),
-            Entry::Mark(Mark::Settle(micros)) => settle(entries, at, micros, &mut viewed),
-            Entry::Mark(Mark::Hold(micros)) => {
+            Entry::Asked(Asked::Poll(micros)) => poll(entries, at, micros, &mut viewed),
+            Entry::Asked(Asked::Hold(micros)) => {
                 viewed.push(time(at, Time::Hold(micros)));
                 at.saturating_add(1)
             }
-            Entry::Mark(Mark::Timer(micros)) => {
+            Entry::Asked(Asked::Wait(micros)) => {
                 viewed.push(time(at, Time::Timer(micros)));
                 at.saturating_add(1)
             }
             // A fence orders accesses and asks nothing of time; the machine's
             // own leaves none, so no plane compares one.
             Entry::Fence(_) => at.saturating_add(1),
-            // A poll's start places the settle before it; it asks nothing
-            // of time itself.
-            Entry::Mark(Mark::PollBegan) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
             Entry::Mark(
                 Mark::Called(_)
@@ -264,22 +244,27 @@ fn access_and_repeats(
     next.saturating_add(1)
 }
 
-/// A settle at `at` of `micros`: a wait when a poll ends before the next
-/// mark, else a hold. The index after it.
-fn settle(entries: &[Entry<Mark>], at: usize, micros: Asked, viewed: &mut Vec<Viewed>) -> usize {
+/// A poll begun at `at` within `micros`: the wait its end's mark closes, that
+/// mark the next entry that is no access and no fence. The index after it.
+fn poll(
+    entries: &[Entry<Mark>],
+    at: usize,
+    micros: RunDuration,
+    viewed: &mut Vec<Viewed>,
+) -> usize {
     let start = at.saturating_add(1);
     let end = entries
         .get(start..)
         .and_then(|rest| {
             rest.iter()
-                .position(|entry| matches!(entry, Entry::Mark(_)))
+                .position(|entry| matches!(entry, Entry::Mark(_) | Entry::Asked(_)))
         })
         .map(|offset| start.saturating_add(offset));
     let Some((end, reads, ready)) = end.and_then(|end| match entries.get(end) {
         Some(Entry::Mark(Mark::Polled { reads, ready })) => Some((end, *reads, *ready)),
         _ => None,
     }) else {
-        viewed.push(time(at, Time::Hold(micros)));
+        viewed.push(time(at, Time::Unended(micros)));
         return start;
     };
     let mut word = None;
@@ -310,7 +295,7 @@ fn settle(entries: &[Entry<Mark>], at: usize, micros: Asked, viewed: &mut Vec<Vi
         }
     }
     if word.is_none() {
-        viewed.push(time(at, Time::Unplaced(Mark::Settle(micros))));
+        viewed.push(time(at, Time::Unended(micros)));
         viewed.push(time(end, Time::Unplaced(Mark::Polled { reads, ready })));
     }
     end.saturating_add(1)

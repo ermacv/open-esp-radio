@@ -466,6 +466,21 @@ impl<A: Answers, M: Copy> JournalLog<A, M> {
         &self.time
     }
 
+    /// A hold of `length` by code that is executed and asks no counter of the
+    /// journal's, a machine's own delay: it stands in the record as any other,
+    /// and the time moves past it.
+    pub fn held(&self, length: RunDuration) {
+        self.stand(Between::Asked(Asked::Hold(length)));
+        self.pass(length.as_micros());
+    }
+
+    /// Move the time on by `micros`, no further than its range's end.
+    fn pass(&self, micros: u64) {
+        let left = u32::MAX.wrapping_sub(self.time.now());
+        self.time
+            .advance(u32::try_from(micros).map_or(left, |micros| micros.min(left)));
+    }
+
     /// The run's time for code that reads its clock until an instant has come
     /// and waits by nothing else, as a boot does: each reading moves it a
     /// microsecond. What such code asks leaves no entry, for a clock is not
@@ -732,9 +747,7 @@ impl<A: Answers, M: Copy> Timer for JournalLog<A, M> {
         ))));
         // A wait past the time's range is a test's error, seen in the record;
         // the time stops at the range's end.
-        let left = u32::MAX.wrapping_sub(self.time.now());
-        self.time
-            .advance(u32::try_from(length.as_micros()).map_or(left, |micros| micros.min(left)));
+        self.pass(length.as_micros());
     }
 }
 

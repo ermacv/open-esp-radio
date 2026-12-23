@@ -11,8 +11,8 @@
 
 use std::collections::BTreeMap;
 
-use oer_analysis_journal_run::planes::{self, Asked, Mark, Planed, Time};
-use oer_portable_machine_model::{Access, Direction, Entry, EntryIndex, Region};
+use oer_analysis_journal_run::planes::{self, Mark, Planed, Time};
+use oer_portable_machine_model::{Access, Direction, Entry, EntryIndex, Region, RunDuration};
 use oer_portable_values_address_space::{Address, Image, Offset};
 
 /// What one side asked in one procedure.
@@ -20,13 +20,13 @@ use oer_portable_values_address_space::{Address, Image, Offset};
 pub struct Tally {
     pub writes: u32,
     pub reads: u32,
-    /// Polls begun (ours, through its counter: each a measurement whose
+    /// Polls ended (ours, through its tally: each a measurement whose
     /// readiness it waits for).
     pub polls: u32,
     /// Reads of the words our side polls anywhere in the entry.
     pub polled_word_reads: u32,
     /// Holds by their length in microseconds: how many of each.
-    pub holds: BTreeMap<Asked, u32>,
+    pub holds: BTreeMap<RunDuration, u32>,
     /// Waits for a device the view places, and their samples.
     pub waits: u32,
     pub samples: u32,
@@ -34,8 +34,8 @@ pub struct Tally {
 
 impl Tally {
     /// The holds' sum.
-    pub fn held(&self) -> Asked {
-        Asked::from_micros(
+    pub fn held(&self) -> RunDuration {
+        RunDuration::from_micros(
             self.holds
                 .iter()
                 .map(|(&asked, &count)| asked.as_micros().saturating_mul(u64::from(count)))
@@ -149,20 +149,30 @@ fn next_write(entries: &[Entry<Mark>]) -> Vec<usize> {
         .collect()
 }
 
-/// The words `entries` polls: the first read after each poll's start.
+/// The words `entries` polls: of each poll that ended, the first of its reads,
+/// counted back from its end.
 fn polled_words(entries: &[Entry<Mark>]) -> Vec<(Region, Offset)> {
     let mut words = Vec::new();
-    let mut began = false;
-    for entry in entries {
-        match entry {
-            Entry::Mark(Mark::PollBegan) => began = true,
-            Entry::Access(access) if began && access.direction == Direction::Read => {
-                if !words.contains(&(access.region, access.offset)) {
-                    words.push((access.region, access.offset));
+    for (at, entry) in entries.iter().enumerate() {
+        let Entry::Mark(Mark::Polled { reads, .. }) = entry else {
+            continue;
+        };
+        let polled = entries
+            .iter()
+            .take(at)
+            .rev()
+            .filter_map(|entry| match entry {
+                Entry::Access(access) if access.direction == Direction::Read => {
+                    Some((access.region, access.offset))
                 }
-                began = false;
-            }
-            _ => {}
+                _ => None,
+            })
+            .take(usize::try_from(*reads).unwrap_or(usize::MAX))
+            .last();
+        if let Some(word) = polled
+            && !words.contains(&word)
+        {
+            words.push(word);
         }
     }
     words
@@ -193,8 +203,8 @@ fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, Offset)]) 
                     tally.polled_word_reads = tally.polled_word_reads.saturating_add(1);
                 }
             }
-            Entry::Mark(Mark::PollBegan) => tally.polls = tally.polls.saturating_add(1),
-            Entry::Mark(_) | Entry::Fence(_) => {}
+            Entry::Mark(Mark::Polled { .. }) => tally.polls = tally.polls.saturating_add(1),
+            Entry::Mark(_) | Entry::Fence(_) | Entry::Asked(_) => {}
         }
     }
     for viewed in planes::view(entries) {

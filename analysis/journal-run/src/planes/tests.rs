@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_machine_model::{EntryIndex, Width};
+use oer_portable_machine_model::{Asked, EntryIndex, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -11,8 +11,8 @@ const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
 }
 
 /// A length the run's code asks for.
-const fn us(micros: u64) -> Asked {
-    Asked::from_micros(micros)
+const fn us(micros: u64) -> RunDuration {
+    RunDuration::from_micros(micros)
 }
 
 const STATUS: Region = region("status", 0x1000, 0x100);
@@ -32,7 +32,7 @@ fn write(offset: u32, value: u32) -> Entry<Mark> {
         direction: Direction::Write,
         ..match read(offset, value) {
             Entry::Access(access) => access,
-            Entry::Mark(_) | Entry::Fence(_) => unreachable!(),
+            _ => unreachable!(),
         }
     })
 }
@@ -44,7 +44,7 @@ fn entries(view: &[Viewed]) -> Vec<Planed> {
 fn accessed(entry: Entry<Mark>) -> Planed {
     match entry {
         Entry::Access(access) => Planed::Access(access),
-        Entry::Mark(_) | Entry::Fence(_) => unreachable!(),
+        _ => unreachable!(),
     }
 }
 
@@ -57,7 +57,7 @@ const WORD: Word = Word {
 fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
     let record = [
         write(4, 1),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 0x8000_0000),
         read(8, 0x8000_0000),
         read(8, 0),
@@ -89,7 +89,7 @@ fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
 #[test]
 fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
     let record = [
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 1),
         read(12, 7),
         read(8, 1),
@@ -115,11 +115,11 @@ fn a_poll_that_runs_out_ends_so_and_another_word_read_in_it_stays_an_access() {
 #[test]
 fn a_settle_no_poll_ends_is_a_hold_and_so_is_a_taken_call() {
     let record = [
-        Entry::Mark(Mark::Settle(us(1))),
+        Entry::Asked(Asked::Hold(us(1))),
         write(0, 1),
-        Entry::Mark(Mark::Settle(us(2))),
-        Entry::Mark(Mark::Hold(us(2))),
-        Entry::Mark(Mark::Timer(us(50))),
+        Entry::Asked(Asked::Hold(us(2))),
+        Entry::Asked(Asked::Hold(us(2))),
+        Entry::Asked(Asked::Wait(us(50))),
     ];
     assert_eq!(
         entries(&view(&record)),
@@ -220,7 +220,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
         Entry::Mark(Mark::Samples(1)),
         write(0, 0),
         Entry::Mark(polled),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         write(0, 1),
         Entry::Mark(polled),
     ];
@@ -231,7 +231,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
             accessed(write(0, 0)),
             Planed::Time(Time::Unplaced(polled)),
             accessed(write(0, 1)),
-            Planed::Time(Time::Unplaced(Mark::Settle(us(20)))),
+            Planed::Time(Time::Unended(us(20))),
             Planed::Time(Time::Unplaced(polled)),
         ]
     );
@@ -241,7 +241,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
 fn the_access_plane_parts_at_its_first_difference_and_ignores_time() {
     let first = view(&[
         write(4, 1),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 0),
         Entry::Mark(Mark::Polled {
             reads: 1,
@@ -277,25 +277,25 @@ fn the_time_plane_is_compared_at_each_place_and_a_wait_one_side_lacks_shifts_not
     // The first: a bounded wait after the command, then a hold of 1 and 2 µs.
     let first = view(&[
         write(4, 1),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 1),
         read(8, 0),
         Entry::Mark(Mark::Polled {
             reads: 2,
             ready: true,
         }),
-        Entry::Mark(Mark::Settle(us(1))),
+        Entry::Asked(Asked::Hold(us(1))),
         write(0, 1),
-        Entry::Mark(Mark::Settle(us(2))),
+        Entry::Asked(Asked::Hold(us(2))),
     ]);
     // The second: its read found ready at once (no wait seen), and the
     // holds the other way round.
     let second = view(&[
         write(4, 1),
         read(8, 0),
-        Entry::Mark(Mark::Hold(us(2))),
+        Entry::Asked(Asked::Hold(us(2))),
         write(0, 1),
-        Entry::Mark(Mark::Hold(us(1))),
+        Entry::Asked(Asked::Hold(us(1))),
     ]);
     let places = time_places(&first, &second);
     let wait = Planed::Time(Time::Wait {
@@ -334,7 +334,7 @@ fn a_word_ready_at_its_first_read_shows_no_wait_on_either_side() {
     let polled = |reads| Mark::Polled { reads, ready: true };
     // Ours: a poll's settle, its one read, ready.
     let ours = view(&[
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 0),
         Entry::Mark(polled(1)),
     ]);
@@ -407,8 +407,7 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
     };
     // A hold of 10 µs, then a poll found ready at its first read.
     let record = [
-        Entry::Mark(Mark::Settle(us(10))),
-        Entry::Mark(Mark::PollBegan),
+        Entry::Asked(Asked::Hold(us(10))),
         read(8, 0),
         Entry::Mark(ready),
     ];
@@ -418,8 +417,7 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
     );
     // A poll's own bound follows its start: still a wait.
     let record = [
-        Entry::Mark(Mark::PollBegan),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 1),
         read(8, 0),
         Entry::Mark(Mark::Polled {
@@ -447,7 +445,7 @@ fn a_call_s_mark_asks_nothing_of_time_and_is_no_access() {
         Entry::Mark(Mark::Called(
             oer_portable_values_address_space::Address::new(0x4000_4000),
         )),
-        Entry::Mark(Mark::Hold(us(2))),
+        Entry::Asked(Asked::Hold(us(2))),
     ];
     assert_eq!(
         entries(&view(&record)),
@@ -466,7 +464,7 @@ fn a_fence_is_in_no_plane() {
     });
     let bare = [
         write(4, 1),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 1),
         read(8, 0),
         polled,
@@ -475,7 +473,7 @@ fn a_fence_is_in_no_plane() {
     let fenced = [
         write(4, 1),
         Entry::Fence(Fence::All),
-        Entry::Mark(Mark::Settle(us(20))),
+        Entry::Asked(Asked::Poll(us(20))),
         read(8, 1),
         Entry::Fence(Fence::All),
         read(8, 0),

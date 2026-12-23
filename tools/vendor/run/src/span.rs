@@ -291,7 +291,7 @@ fn sides(record: Record<'_>) -> Vec<Side> {
                     Planed::Time(Time::Hold(_) | Time::Timer(_)) => {
                         counts.holds = counts.holds.saturating_add(1);
                     }
-                    Planed::Time(Time::Unplaced(_)) => {}
+                    Planed::Time(Time::Unplaced(_) | Time::Unended(_)) => {}
                 }
             }
             let taken = found

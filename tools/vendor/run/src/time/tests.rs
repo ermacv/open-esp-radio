@@ -1,7 +1,7 @@
 use super::*;
 use crate::blocks::{Border, Kind};
-use oer_analysis_journal_run::planes::{Asked, Mark, view};
-use oer_portable_machine_model::{Access, Direction, Entry, Region, Width};
+use oer_analysis_journal_run::planes::{Mark, view};
+use oer_portable_machine_model::{Access, Asked, Direction, Entry, Region, RunDuration, Width};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -29,7 +29,7 @@ fn write(value: u32) -> Entry<Mark> {
 }
 
 fn hold(micros: u64) -> Entry<Mark> {
-    Entry::Mark(Mark::Hold(Asked::from_micros(micros)))
+    Entry::Asked(Asked::Hold(RunDuration::from_micros(micros)))
 }
 
 fn block(ours: std::ops::Range<usize>, vendor: std::ops::Range<usize>) -> Block {
