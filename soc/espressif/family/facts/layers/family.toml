@@ -102,10 +102,6 @@ level-bits = 3
 # highest level, then priority, then highest interrupt ID. With no priority
 # bits, equal-level lines arbitrate by descending ID, without peer preemption.
 tie-break = "highest-line"
-# Routes and line levels are written through the interrupt table's router
-# (soc/espressif/family/interrupt-table) by the chip's controller, whose writer
-# functions this list names with the contexts they may run in.
-level-writers = []
 
 # The layout's sections: the one place their names are written
 # (build/chip/facts/src/sections.rs). Each `[[sections]]` row is a span of

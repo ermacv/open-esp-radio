@@ -48,9 +48,6 @@ fn stack() -> InterruptStack {
                 loss: "hart 1 declines its guard".into(),
             },
         ],
-        level_writers: LevelWriters::NotChecked {
-            problems: vec!["a writer".into()],
-        },
         classes: Classes {
             entries: Vec::new(),
             misplaced: Vec::new(),
@@ -117,8 +114,6 @@ fn the_stacks_alone_print_every_section_in_order() {
          0\t64\t32 + ?\t0\t32 + ?\t32 (at most)\t—\n\
          \x20 unknown frame: helper\n\
          1\thart 1 declines its guard\n\
-         levels: not checked\n\
-         \x20 a writer\n\
          classes: 0 entries, 0 misplaced, 0 hardware-class breaches\n\
          strict code panics (reported only): 1 calls into the panic machinery\n\
          \x20 hart 0 P1 (Hardware): 1\n\

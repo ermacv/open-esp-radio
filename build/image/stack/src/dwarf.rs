@@ -1,10 +1,10 @@
 //! Facts an image's DWARF states: the chain of functions inlined at an
-//! address, what a function returns ([`Returned`]), where every
-//! copy of a function lies, inlined or not, which copies a parameter of
-//! the executor's task-poll mark type marks ([`Marked`]), and the types,
+//! address, what a function returns ([`Returned`]), which copies of a
+//! function a parameter of the executor's task-poll mark type marks
+//! ([`Marked`]), and the types,
 //! globals and signatures of [`TypeFacts`].
 //!
-//! [`read`] reads the return types, the copies and the type facts in one
+//! [`read`] reads the return types, the marks and the type facts in one
 //! pass over the debug sections borrowed from the ELF's bytes (a compressed
 //! one is an error: `oer-analysis-elf` reads none), and admits everything it
 //! keeps or builds on the way in the analysis's working memory; what only
@@ -35,10 +35,6 @@ pub struct Dwarf {
     /// DW_AT_noreturn=true, directly or through its declaration/origin.
     /// Missing or conflicting facts answer false.
     noreturn: BTreeMap<Address<Image>, bool>,
-    /// Each named subprogram's path, by its offset in `.debug_info`.
-    paths: BTreeMap<usize, String>,
-    /// Each copy's start and the offset of the subprogram it copies.
-    copies: Vec<(Address<Image>, usize)>,
     /// The copies of the subprograms a [`crate::TASK_POLL_MARK`] parameter
     /// marks.
     marked: Marked,
@@ -171,7 +167,6 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
         .dwarf()
         .map_err(|error| invalid(error.to_string()))?;
     let mut returns = Returns::default();
-    let mut copies = Copies::default();
     let mut types = TypeWalk::default();
     let mut units = dwarf.units();
     while let Some(header) = units.next().map_err(dwarf_error)? {
@@ -190,11 +185,9 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
             };
             let depth = entry.depth();
             returns.entry(&dwarf, &unit, entry, depth, offset)?;
-            copies.entry(&dwarf, &unit, entry, offset)?;
             types.entry(&dwarf, &unit, entry, depth, offset, control)?;
         }
     }
-    copies.resolve_origins(control)?;
     let mut marked = returns.marked(crate::TASK_POLL_MARK, control)?;
     // The inlined boundaries' chains, read now: the tables the image keeps
     // hold no reader of lines.
@@ -207,8 +200,6 @@ pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
     let mut out = Dwarf {
         returns: BTreeMap::new(),
         noreturn: BTreeMap::new(),
-        paths: copies.paths,
-        copies: copies.copies,
         marked,
     };
     returns.finish(&mut out, control)?;
@@ -566,75 +557,6 @@ impl CallBehavior for Dwarf {
     }
 }
 
-/// Every subprogram's and inlined subroutine's copy and the paths of named
-/// subprograms, for [`Dwarf::instances`].
-#[derive(Default)]
-struct Copies {
-    paths: BTreeMap<usize, String>,
-    copies: Vec<(Address<Image>, usize)>,
-    /// Abstract subprograms can name their declaration through specification.
-    origins: BTreeMap<usize, usize>,
-}
-
-impl Copies {
-    fn entry<'d>(
-        &mut self,
-        dwarf: &gimli::Dwarf<Reader<'d>>,
-        unit: &Unit<'d>,
-        entry: &Entry<'d>,
-        offset: usize,
-    ) -> Result<()> {
-        let tag = entry.tag();
-        if tag != gimli::DW_TAG_subprogram && tag != gimli::DW_TAG_inlined_subroutine {
-            return Ok(());
-        }
-        if let Some(value) = entry.attr_value(gimli::DW_AT_linkage_name)
-            && let Some(linkage) = text(dwarf, unit, value)
-        {
-            let path = plain(&oer_analysis_elf::demangle(&linkage));
-            self.paths.insert(offset, path);
-        }
-        // A copy names its subprogram by origin, or is one itself.
-        let origin = if let Some(origin) = origin_reference(unit, entry) {
-            self.origins.insert(offset, origin);
-            origin
-        } else {
-            offset
-        };
-        let start = match entry.attr_value(gimli::DW_AT_low_pc) {
-            Some(gimli::AttributeValue::Addr(low)) => Some(low),
-            _ => {
-                let mut ranges = dwarf.die_ranges(unit, entry).map_err(dwarf_error)?;
-                ranges.next().map_err(dwarf_error)?.map(|range| range.begin)
-            }
-        };
-        if let Some(start) = start
-            && start != 0
-            && let Ok(start) = Address::of_field("copy start", start)
-        {
-            self.copies.push((start, origin));
-        }
-        Ok(())
-    }
-
-    fn resolve_origins(&mut self, control: &mut Work) -> Result<()> {
-        for (_, origin) in &mut self.copies {
-            // Stop at a named subprogram, a missing reference or a cycle.
-            for _ in 0..=self.origins.len() {
-                control.checkpoint(1)?;
-                if self.paths.contains_key(origin) {
-                    break;
-                }
-                let Some(next) = self.origins.get(origin) else {
-                    break;
-                };
-                *origin = *next;
-            }
-        }
-        Ok(())
-    }
-}
-
 /// The source lines and inline chains of an image's code: a reader of its
 /// own over the image's shared bytes, whose lazily read units are its
 /// holder's alone. The image's [`Dwarf`] tables hold none, so that the
@@ -697,29 +619,6 @@ impl Dwarf {
             Some(Return::Nothing) => Returned::Nothing,
             Some(Return::Unknown) | None => Returned::Unknown,
         }
-    }
-
-    /// Where every copy of each function named in `functions` (by its
-    /// demangled path, as [`Dwarf::inline_chain`] names functions) lies: the
-    /// entry of each out-of-line copy and the first address of each inlined
-    /// one.
-    pub fn instances(&self, functions: &[&str]) -> BTreeMap<String, Vec<Address<Image>>> {
-        let mut found: BTreeMap<String, Vec<Address<Image>>> = functions
-            .iter()
-            .map(|function| ((*function).to_owned(), Vec::new()))
-            .collect();
-        for &(start, origin) in &self.copies {
-            if let Some(name) = self.paths.get(&origin)
-                && let Some(starts) = found.get_mut(name)
-            {
-                starts.push(start);
-            }
-        }
-        for starts in found.values_mut() {
-            starts.sort_unstable();
-            starts.dedup();
-        }
-        found
     }
 }
 
