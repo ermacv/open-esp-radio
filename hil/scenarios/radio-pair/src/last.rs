@@ -92,11 +92,24 @@ pub(crate) fn hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
     target(cx, station)?;
+    let turned = cx.device(RECEIVER)?.call(
+        service::Turn {
+            millis: 20,
+            kind: service::TurnKind::Restart,
+        },
+        Duration::from_secs(5),
+    )?;
+    let begun = cx.device(RECEIVER)?.call(service::ResetWords, STEP)?;
+    keep(cx, RECEIVER, "hour-begins", &(turned, begun));
     let mut minutes = Vec::new();
-    for _minute in 0..60 {
+    for minute in 0..60 {
         let began = std::time::Instant::now();
         let mut frames = 0_u32;
         while began.elapsed() < Duration::from_secs(60) {
+            if minute % 2 == 1 {
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             let posted = cx.device(SENDER)?.post(service::Burst {
                 to: service::To::Receiver { length: 1_000 },
                 frames: 250,
@@ -118,7 +131,16 @@ pub(crate) fn hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 .wait(posted, crate::ring_full::burst_bound(250))?;
         }
         let searches = cx.device(RECEIVER)?.call(service::PhySearches, STEP)?;
-        minutes.push(serde_json::json!({ "frames": frames, "searches": searches }));
+        let words = cx.device(RECEIVER)?.call(service::ResetWords, STEP)?;
+        let service::ResetWordsRead::Read { measured, .. } = words else {
+            return Err(Failure::Fail(format!("minute {minute}: {words:?}")));
+        };
+        minutes.push(serde_json::json!({
+            "frames": frames,
+            "searches": searches,
+            "enable": measured.f[1],
+            "control": measured.f[2],
+        }));
     }
     stop_receiver(cx)?;
     keep(cx, RECEIVER, "hour", &minutes);

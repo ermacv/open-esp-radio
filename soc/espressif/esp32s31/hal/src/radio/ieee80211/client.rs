@@ -313,6 +313,18 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 pub static MEASURE_740: [core::sync::atomic::AtomicU32; 120] =
     [const { core::sync::atomic::AtomicU32::new(0) }; 120];
 
+/// MEASURE: the watchdog's capture now; the first call switches its reset off,
+/// so that a timeout leaves its trace.
+pub fn measure_capture() {
+    use core::sync::atomic::Ordering::Relaxed;
+    if MEASURE_740[103].swap(1, Relaxed) == 0 {
+        measure_write(0x2010_7c40, 0xa000_0000);
+        measure_write(0x2010_7c40, 0);
+    }
+    MEASURE_740[101].store(measure_word(0x2010_7c40), Relaxed);
+    MEASURE_740[102].store(measure_word(0x2010_7c3c), Relaxed);
+}
+
 /// MEASURE: the watchdog's word while the radio runs.
 pub fn measure_watchdog() {
     use core::sync::atomic::Ordering::Relaxed;
