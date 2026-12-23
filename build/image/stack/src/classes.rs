@@ -23,6 +23,12 @@
 //! words all lie in it ([`crate::jump_tables::switches`]). It stays in the
 //! function, whose whole code the sweep reads.
 //!
+//! **A pointer of no known class.** Prebuilt code may make a function's
+//! address and hand it to ours. Where the image holds one that no class
+//! explains, a pointer class without a member is not known to be empty: a
+//! site of a function that calls through it is refused, whatever its other
+//! classes give.
+//!
 //! **The prebuilt part** (rules 2 and 3). The closure continues into the
 //! functions it has no body for, read in the toolchain's archives, and
 //! through their transfers, back into ours where they lead there. A function
@@ -44,8 +50,9 @@
 //! by any of its names), a method an archive's vtable holds, wherever its
 //! address lies, a declared root or bound, a word of a generated object whose
 //! every word the hardware enters (the vector table), or made by an archive
-//! function (the prebuilt part, whose own sites refuse where reached). An address inside a function is made by that function alone, or
-//! lies in a table of the compiler's, which [`crate::jump_tables`] places.
+//! function (the prebuilt part, whose own sites refuse where reached). An
+//! address inside a function is made by that function alone, or lies in a
+//! table of the compiler's, which [`crate::jump_tables`] places.
 //! Any other address ([`Reason::Unexplained`]), and one whose relocation
 //! cannot be read, named with the
 //! code or data that holds it, is a hole of every bound: the hardware may
@@ -594,12 +601,28 @@ pub fn resolutions(
             .copied()
             .filter(|class| !members_of(class).is_subset(waker))
             .collect();
-        let own_match = view.switches.contains(&site)
-            && !(unclassed
-                && classes
-                    .iter()
-                    .any(|class| !matches!(class, Class::Method { .. })));
-        if members.is_empty() && own_match {
+        // A class of the function's calls that a pointer of the prebuilt
+        // part may be of.
+        let open: BTreeSet<&Class> = classes
+            .iter()
+            .copied()
+            .filter(|class| {
+                unclassed && !matches!(class, Class::Method { .. }) && members_of(class).is_empty()
+            })
+            .collect();
+        if !open.is_empty() {
+            resolutions.refuse_site(
+                site,
+                Reason::NoClassMember,
+                format!(
+                    "{}+{:#x}: classes {} have no member the image holds, and prebuilt code \
+                     makes the address of a function of no known class",
+                    label(view.functions.get(&entry), entry),
+                    site.checked_sub(entry).map_or(0, |offset| offset.get()),
+                    describe(&open)
+                ),
+            );
+        } else if members.is_empty() && view.switches.contains(&site) {
             resolutions.stay_inside(site);
         } else if members.is_empty() {
             resolutions.refuse_site(

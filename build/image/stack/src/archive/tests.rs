@@ -368,8 +368,13 @@ fn a_relocation_is_a_call_a_transfer_or_an_address_by_its_role() {
 }
 
 /// An object with one function, `name`, whose address each of `data`'s
-/// constants holds at `offset` of its words.
+/// constants holds at `offset` of its words, by its name.
 fn holding(name: &str, data: &[(&[u32], u64)]) -> Vec<u8> {
+    holding_by(name, data, false)
+}
+
+/// As [`holding`]; `by_section`, through the section's symbol.
+fn holding_by(name: &str, data: &[(&[u32], u64)], by_section: bool) -> Vec<u8> {
     let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     declare(&mut writer, DECLARED);
     let text = writer.section_id(StandardSection::Text);
@@ -384,6 +389,11 @@ fn holding(name: &str, data: &[(&[u32], u64)]) -> Vec<u8> {
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    let symbol = if by_section {
+        writer.section_symbol(text)
+    } else {
+        symbol
+    };
     for (at, (words, offset)) in data.iter().enumerate() {
         let section = writer.add_section(
             Vec::new(),
@@ -422,6 +432,10 @@ fn a_vtable_names_the_method_it_holds() {
         method: "core::fmt::Write::write_str".to_owned(),
     };
     assert_eq!(methods_of(WRITE_STR, &[vtable]), [held]);
+    // A relocation that names the function's section holds it as well.
+    let archives = [("core".to_owned(), holding_by(WRITE_STR, &[vtable], true))];
+    let methods = read(&archives, &BTreeSet::new()).unwrap().methods;
+    assert_eq!(methods.len(), 1);
     // Its drop glue, a word of no vtable (no alignment there), and a function
     // a vtable and such a word both hold have no class the symbol tells.
     assert_eq!(methods_of(WRITE_STR, &[(&[0, 12, 4, 0], 0)]), []);

@@ -122,8 +122,10 @@ lists them under "compiler facts' refusals".
   whose words all lie in it (`jump_tables::switches`): it stays in the
   function (`Resolutions::stay_inside`), whose whole code the sweep reads.
   Where a held member exists the jump may be a call and takes the members.
-  Where a pointer class of the function has no member and prebuilt code makes
-  an address of no known class, the site stays refused: it may be that call.
+- **A pointer of no known class.** Where prebuilt code makes a function's
+  address that no class explains, a pointer class without a member is not
+  known to be empty: a site of a function that calls through it is refused
+  (`NoClassMember`), whatever its other classes give.
 - **Only the waker vtable.** "Static call graph" admits an indirect call
   through the executor's one waker vtable, the generated interrupt table
   and a compiler jump table, and none through a function pointer or a

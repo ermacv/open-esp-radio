@@ -938,6 +938,14 @@ fn a_pointer_an_archive_makes_leaves_a_call_without_members_open() {
     let resolutions = of(&view, &fact);
     assert!(!resolutions.stays_inside(at(SITE)));
     assert_eq!(reasons(&resolutions), [Reason::NoClassMember]);
+    // Nor does a wake beside that call answer for it.
+    fact.calls.push(Call {
+        instance: "poll".into(),
+        class: waker(),
+    });
+    let resolutions = of(&view, &fact);
+    assert!(resolutions.get(at(SITE)).is_none());
+    assert_eq!(reasons(&resolutions), [Reason::NoClassMember]);
 }
 
 #[test]

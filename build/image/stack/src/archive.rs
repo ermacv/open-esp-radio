@@ -183,7 +183,7 @@ enum Holder {
     Word,
 }
 
-/// The functions `section` holds, whose relocations are `relocations`. The
+/// The functions a section of data holds, whose contents are `bytes`. The
 /// compiler gives each constant a section of its own: one is a vtable where
 /// its words are a drop glue or none, a size and an alignment, which name
 /// nothing, and then its methods.
@@ -275,10 +275,22 @@ impl<'data> Object<'data> {
                 let Target::Symbol(index) = relocation.target else {
                     continue;
                 };
+                let symbol = contents.symbol_at(index)?;
+                let mut name = symbol.name;
+                // A section's symbol and an offset name what lies there.
+                if name.is_empty()
+                    && let Place::InSection { section, offset } = symbol.place
+                    && let Some(offset) = offset.checked_add_signed(relocation.addend)
+                    && let Some((function, _)) = functions.iter().find(|(_, function)| {
+                        function.section == section && function.start == offset
+                    })
+                {
+                    name = function;
+                }
                 list.push(Relocation {
                     at: relocation.offset,
                     r_type: relocation.r_type,
-                    symbol: contents.symbol_at(index)?.name.to_owned(),
+                    symbol: name.to_owned(),
                 });
             }
             list.sort_by_key(|relocation| relocation.at);

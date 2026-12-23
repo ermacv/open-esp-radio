@@ -341,7 +341,9 @@ and nonempty `classes` (the spellings in the architecture's
 A site that admits a class our own software causes says in `leaves` at which
 step it goes, a name of the file's `[steps]`; one that admits any other says in
 `stays` why it does not, a name of its `[stays]`; a site of both says both, and
-a name nobody uses fails.
+a name nobody uses fails. A panic an example itself writes (`panic-macro`,
+`panic-method` under `examples/`) is its application's choice, which no step
+takes away: it says `stays` alone.
 A shared dispatch mechanism can accept several classes. An entry containing
 `hardware-impossible` references a bounded `HW_PANIC_SOURCE:` statement in
 `[proofs]`; the checker validates the reference, not the hardware
