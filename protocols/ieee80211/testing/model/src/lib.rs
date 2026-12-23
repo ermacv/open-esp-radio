@@ -61,17 +61,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
-    Facts, FrameSet, GatePort, GroupSlot, HardwareIs, HardwareService, HeSu, Ieee80211Capabilities,
-    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
-    LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortPools,
-    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
-    RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
-    RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal,
-    SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged, StagedPlaces,
-    StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort,
-    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
+    Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupSlot, HardwareIs, HardwareService,
+    HeSu, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup,
+    InstalledPairwise, InterfaceLayout, InterfaceRole, Joins, Laying, Layout, LayoutRights,
+    Lendable, LinkCommands, LiveRunning, LowerMacCapabilities, NoBuffer, NotLaid, OutsideTheUnit,
+    PairwiseSlot, PortBase, PortKey, PortPools, PortSink, PortWake, Ppdu, Protection, Publish,
+    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
+    RegulatedChannel, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta,
+    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
+    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, TxFacts, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand,
+    VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -542,6 +543,53 @@ struct Laid<R> {
     /// The interface and the key place of the protected link it was laid for:
     /// it goes under the pairwise key there.
     under: Option<(VifRole, u8)>,
+    /// Where its buffer is.
+    buffer: BufferIs,
+}
+
+/// Where the buffer of a frame that a list holds is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BufferIs {
+    /// The port's.
+    Here,
+    /// Not the port's, which its book excludes: a test says so
+    /// ([`ModelPort::stray`]).
+    Astray,
+}
+
+/// One of the model's buffers, lent.
+#[derive(Debug)]
+pub struct ModelRoom {
+    /// Which lending it is of.
+    serial: u32,
+    octets: Vec<u8>,
+    front: FrontLength,
+}
+
+impl FrameRoom for ModelRoom {
+    fn front(&self) -> FrontLength {
+        self.front
+    }
+
+    fn octets(&mut self) -> &mut [u8] {
+        &mut self.octets
+    }
+}
+
+/// The buffers lent, each with its lending's serial and the queue it is for; for
+/// nobody once it was disowned.
+struct Lent<Q> {
+    out: Vec<(u32, Option<Q>)>,
+    next: u32,
+}
+
+impl<Q> Lent<Q> {
+    /// `room` came back: the queue it was for; `None` for nobody's, another port's
+    /// among them.
+    fn back(&mut self, room: &ModelRoom) -> Option<Q> {
+        let at = self.out.iter().position(|(of, _)| *of == room.serial);
+        self.out.remove(at?).1
+    }
 }
 
 /// The lists of the logical queues that ever had a frame.
@@ -612,6 +660,8 @@ pub enum Fault {
     /// A settlement puts a kept frame at its list's tail: the category's
     /// order breaks.
     KeptGoesLast,
+    /// A disowned buffer is still its queue's.
+    DisownForgotten,
     /// A settlement's rewrite of a kept frame is lost: the frame goes again
     /// as it was laid.
     RewriteLost,
@@ -718,6 +768,8 @@ pub struct ModelPort<
     /// The frames laid, a list a logical queue: a chain is its list's first
     /// frames.
     lists: Lists<Q, R>,
+    /// The buffers lent.
+    lent: Lent<Q>,
     /// The chains on the hardware queues, in the order they went.
     chains: Vec<Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>>,
     fault: Option<Fault>,
@@ -801,6 +853,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             values: Values::default(),
             anomaly: None,
             lists: Lists(Vec::new()),
+            lent: Lent {
+                out: Vec::new(),
+                next: 0,
+            },
             chains: Vec::new(),
             fault: None,
             airs: ByCategory::from_fn(|_| Air::Ack),
@@ -1062,7 +1118,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .collect();
         lists.sort_unstable();
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
             self.phase,
             self.parts,
@@ -1071,6 +1127,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             self.values,
             self.anomaly,
             lists,
+            // Which lending is history.
+            self.lent.out.iter().map(|(_, of)| of).collect::<Vec<_>>(),
             self.chains
                 .iter()
                 .map(|chain| (
@@ -1124,6 +1182,21 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .of_category(category)
             .map(|frame| frame.mpdu.clone())
             .collect()
+    }
+
+    /// The buffer of the frame at `position` of `queue`'s list is not the port's from
+    /// now on, if one is laid there: what the port's own book excludes, for a test of
+    /// what is told then.
+    pub fn stray(&mut self, queue: Q, position: usize) {
+        let list = self.lists.list(queue);
+        if let Some(frame) = list.and_then(|list| list.get_mut(position)) {
+            frame.buffer = BufferIs::Astray;
+        }
+    }
+
+    /// The buffers lent and not come back, disowned ones among them.
+    pub fn rooms_out(&self) -> usize {
+        self.lent.out.len()
     }
 
     /// The frames laid, on every list.
@@ -1256,6 +1329,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             | Some(
                 Fault::StopLeavesChains
                 | Fault::KeptGoesLast
+                | Fault::DisownForgotten
                 | Fault::RewriteLost
                 | Fault::RecordUnwritten
                 | Fault::RemovalClearsOtherKeys
@@ -1612,6 +1686,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
     for ModelPort<'id, L, PLACES, R, Q>
 {
     type Link<I: InterfaceRole> = ModelLink;
+    type Room = ModelRoom;
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
@@ -1621,35 +1696,69 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
     TxPort<Q, R, ModelSingle<'id>, ModelAggregate<'id>, MODEL_TX_BYTES, MODEL_TX_BUFFERS>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    fn lay<I: InterfaceRole>(
-        &mut self,
-        queue: Q,
-        link: &ModelLink,
-        record: R,
-        write: impl FnOnce(&mut [u8]) -> Length<MODEL_TX_BYTES>,
-    ) -> Result<(), NoBuffer> {
+    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
         self.call();
-        if self.laid() >= MODEL_TX_BUFFERS {
+        if self.laid().saturating_add(self.lent.out.len()) >= MODEL_TX_BUFFERS {
             return Err(NoBuffer);
         }
-        // The buffer as the last frame left it: the model's own octet.
-        let mut buffer = std::vec![LEFT_OCTET; MODEL_TX_BYTES];
-        let length = write(&mut buffer).get();
-        buffer.truncate(length);
+        let serial = self.lent.next;
+        self.lent.next = serial.wrapping_add(1);
+        self.lent.out.push((serial, Some(queue)));
+        Ok(ModelRoom {
+            serial,
+            // The buffer as the last frame left it: the model's own octet.
+            octets: std::vec![LEFT_OCTET; MODEL_TX_BYTES],
+            front,
+        })
+    }
+
+    fn lay<'l, I: InterfaceRole, T>(
+        &mut self,
+        mut room: ModelRoom,
+        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<'l, ModelLink, R, MODEL_TX_BYTES>, T>,
+    ) -> Result<(), NotLaid<T>> {
+        self.call();
+        let queue = self.lent.back(&room).ok_or(NotLaid::Disowned)?;
+        let front = room.front.get();
+        let Laying {
+            link,
+            record,
+            length,
+        } = write(queue, room.octets.get_mut(..front).unwrap_or_default())
+            .map_err(NotLaid::Refused)?;
+        room.octets.truncate(length.get());
         let frame = Laid {
             record,
-            mpdu: buffer,
+            mpdu: room.octets,
             under: link.key.map(|place| (I::ROLE, place)),
+            buffer: BufferIs::Here,
         };
         self.lists.push(queue, frame);
         Ok(())
+    }
+
+    fn unused(&mut self, room: ModelRoom) {
+        self.call();
+        let _: Option<Q> = self.lent.back(&room);
+    }
+
+    fn disown(&mut self, queue: Q) {
+        self.call();
+        if self.fault == Some(Fault::DisownForgotten) {
+            return;
+        }
+        for (_, of) in &mut self.lent.out {
+            if *of == Some(queue) {
+                *of = None;
+            }
+        }
     }
 
     fn publish<K: Ieee80211Capabilities>(
         &mut self,
         queue: Q,
         publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>, K>,
-    ) -> Published {
+    ) -> Published<R> {
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
@@ -1664,11 +1773,18 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         let Some(list) = self.lists.list(queue) else {
             return Published::Nothing;
         };
-        let mut frames = list.iter();
+        if let Some(head) = list.pop_front_if(|head| head.buffer == BufferIs::Astray) {
+            return Published::Lost(head.record);
+        }
+        // A frame without its buffer ends the chain before it.
+        let mut frames = list
+            .iter()
+            .take_while(|frame| frame.buffer == BufferIs::Here)
+            .peekable();
         let Some(head) = frames.next() else {
             return Published::Nothing;
         };
-        let next = list.get(1).map(|frame| &frame.record);
+        let next = frames.peek().map(|frame| &frame.record);
         let Some(ppdu) = publication.first(&head.record, next) else {
             return Published::Nothing;
         };
@@ -1754,6 +1870,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .drain(..chain.count.get().min(list.len()))
             .collect::<Vec<_>>()
         {
+            if frame.buffer == BufferIs::Astray {
+                settlement.lost(&mut frame.record);
+                continue;
+            }
             let mut written = frame.record;
             let delivery = settlement.frame(&mut written);
             if fault != Some(Fault::RecordUnwritten) {
@@ -1790,6 +1910,12 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         let chain = self.chains.iter().find(|chain| chain.from == queue);
         QueueNow {
             laid,
+            lent: self
+                .lent
+                .out
+                .iter()
+                .filter(|(_, of)| *of == Some(queue))
+                .fold(Length::ZERO, |lent, _| lent.increment()),
             out: chain.map_or(ChainLength::ZERO, |chain| chain.count),
         }
     }
@@ -1825,17 +1951,24 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .map(|frame| frame.record)
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, Waiting<'_>)) {
         self.call();
         let out = self
             .chains
             .iter()
             .find(|chain| chain.from == queue)
             .map_or(0, |chain| chain.count.get());
-        let list = self.lists.list(queue).into_iter().flatten();
-        for frame in list.skip(out) {
-            write(&frame.record, &mut frame.mpdu);
+        let Some(list) = self.lists.list(queue) else {
+            return;
+        };
+        for frame in list.iter_mut().skip(out) {
+            let found = match frame.buffer {
+                BufferIs::Here => Waiting::Mpdu(&mut frame.mpdu),
+                BufferIs::Astray => Waiting::Lost,
+            };
+            write(&frame.record, found);
         }
+        list.retain(|frame| frame.buffer == BufferIs::Here);
     }
 }
 

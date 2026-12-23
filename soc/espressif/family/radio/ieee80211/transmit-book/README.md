@@ -5,18 +5,24 @@ crate is the order kept over them, as `receive-list` is for the receive
 ring. Its state is plain data: the engine's record a buffer and the
 device's answer to its lay (both carried, never read), a link a buffer, a list for each logical queue
 of the engine (a type of its own that names its place, `TxQueuePlace`, and its
-access category) and the free list. An access category has one of the
+access category), how many buffers are lent for each, the free list, and where each
+buffer's memory is: `Here`, `Lent` for a queue, or `Disowned`. The memory is the device's type (`DeviceTypes::Memory`),
+which the device gives to the book once, as it is claimed (`Book::give`). An access category has one of the
 device's hardware queues, fixed where the book is placed; several
-categories may share one, and the queues of a category share its. A list costs
-three octets.
+categories may share one, and the queues of a category share its. A queue costs
+four octets.
 
 The book implements the engine's side of the port contract
 ([`TxPort`](../../../../../../protocols/ieee80211/contracts/lower-mac/README.md)):
 
-- **lay** takes the free list's head, lets the producer write the frame
-  through the device (with its interface's link) and links it at its
-  queue's tail; what the device answers of the lay stays with the
-  frame, which goes to the device with it at each link;
+- **lend** takes the free list's head and gives its memory out with its index and the
+  length of its frame's front (`Room`, two words over a reference), for a queue;
+- **lay** has the memory back: the engine is given the queue and the front's octets,
+  the device completes the buffer (with its interface's link), and it is linked at its
+  queue's tail, so a queue's order is that of its lays; what the device answers of the
+  lay stays with the frame, which goes to the device with it at each link;
+- **unused** and **disown**: a buffer that comes back unused, or that was disowned
+  while it was out, is free;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins; the device links the frames by index as they come and starts the
@@ -50,13 +56,19 @@ which keeps what the hardware holds: a hardware queue free, sending a
 chain or holding an ended one (`AirIs`), each chain the value the book
 gave its publication, which a read of the air answers. A frame is written
 by the device's `lay` and by its `rewrite`, each of a buffer that no chain holds,
-which the book knows: its lists say which frames a chain has. A `rewrite` lends the
+which the book knows: its lists say which frames a chain has. The device is lent the
+buffer's memory for both. A `rewrite` lends the
 MPDU as long as its lay's answer says, to the engine's settlement, which sets Retry
 in a kept frame once its chain is detached, and to the engine's own rewrite. A
 hardware queue's free view links a chain and does nothing else, and the device gives
 it only while that queue runs no chain. Nothing writes a frame while the hardware reads it. A hardware queue
 that holds an ended chain the device must let go gives nothing from then
 on: its device raised the port's indication, and the stop takes it down.
+
+One branch the book's own order excludes: a buffer that a list holds and that is not
+`Here` (`Buffer::here`). It is not silent, since a frame kept without its Retry bit, or
+one that goes on under a new key with an old packet number, would go on the air: the
+frame leaves its list and is told as lost, and its buffer is free once it comes back.
 
 The device's stop ends each chain on the air as aborted, its end not
 known, and leaves every list as it was: no frame is dropped. The engine
@@ -66,8 +78,9 @@ again before the next start.
 The tests run the book over a model of the device: every order of the
 operations to depth six over one hardware queue that two queues of one
 category share and over two hardware queues, each checking that every buffer is in
-exactly one list, that no frame is lost or doubled, that each queue's
-order holds and that no byte changes on the air. `tests/plane.rs` runs the data
+exactly one list or lent, that no frame is lost or doubled, that each queue's
+order holds and that no byte changes on the air; and to the same depth with buffers out between the
+lays, given back in any order, unused and disowned. `tests/plane.rs` runs the data
 plane (`oer-protocols-ieee80211-core-datapath`) over the book and a model of its
 device: what the plane lays goes out as it wrote it, and each frame's record
 comes back to it.

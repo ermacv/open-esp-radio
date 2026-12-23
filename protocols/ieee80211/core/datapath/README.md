@@ -185,6 +185,10 @@ key before:
   (`DataPlane::renumber`, `TxPort::rewrite`) and keeps its Sequence Number, its
   Retry bit and its attempts, whatever chain of another client is on the air.
 
+**A frame whose buffer is not the port's**, which the port's book excludes, never goes:
+met at a publication, a settlement or a renewal it is told as lost
+(`DataLoss::BufferLost`), and its TID's window moves past it.
+
 **What an access point is told of its clients** (`Told::client`,
 `ClientEvent`), read from the ring before a frame's own way:
 
@@ -346,11 +350,14 @@ BlockAckReq to it. The rate policy is asked with the queue
 (`PpduPlan::queue`).
 
 `DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
-frame, its priority and the instant): it copies the frame into the
-port's buffer behind the MPDU's front (the header from the template with
+frame, its priority and the instant): the port lends a buffer for its queue
+(`TxPort::lend`), the frame is copied into it with its payload where the MPDU's front
+ends, and as it is laid (`TxPort::lay`) the front is written over its Ethernet header
+(the header from the template with
 the next sequence number of its TID, the CCMP header of the key's next
-packet number, LLC/SNAP), written by `DataHeaderTemplate::write_before`,
-which cannot fail; the network's memory goes home at once. One publication
+packet number, LLC/SNAP), by `DataHeaderTemplate::write_before`,
+which cannot fail. Both numbers are drawn there, so a frame that no buffer was free for
+draws none; the network's memory goes home at once. One publication
 of an access category is laid behind the chain it has out, and no more: a
 TID is laid while no other queue of its category whose data goes has a frame
 that waits, and its own that wait, those not in the chain out, are fewer than

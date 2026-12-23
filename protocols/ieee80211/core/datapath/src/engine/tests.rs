@@ -45,6 +45,7 @@ mod renewal;
 mod search;
 mod search_keys;
 mod search_rx;
+mod stray;
 
 /// The pressure episode's bound the tests' engines take: the deleted
 /// actor's 10 ms.

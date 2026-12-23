@@ -15,7 +15,7 @@ const UP0: WmmUserPriority = WmmUserPriority::UP0;
 
 type Engine<'id> = StationEngine<'id, 8>;
 
-fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
+pub(super) fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
     linked(engine, |peer| {
         let KeyPlace::Installed(installed) = peer.key() else {
             panic!("a key is installed and no write waits");
@@ -25,7 +25,11 @@ fn renew<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) 
 }
 
 /// The chain on the air ends as `air` says, and the next one is held.
-fn ends<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>, air: Air) {
+pub(super) fn ends<'id>(
+    engine: &mut Engine<'id>,
+    around: &mut Around<'id, StationModel>,
+    air: Air,
+) {
     around.port.set_air(BEST_EFFORT, air);
     let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
     around.port.set_air(BEST_EFFORT, Air::Hold);
@@ -53,14 +57,16 @@ fn sent(frame: &[u8]) -> (u16, u8, bool, Option<u32>) {
     (sequence.get(), frame[26], control.retry(), named(frame))
 }
 
-fn last_sent(around: &Around<'_, StationModel>) -> Vec<(u16, u8, bool, Option<u32>)> {
+pub(super) fn last_sent(around: &Around<'_, StationModel>) -> Vec<(u16, u8, bool, Option<u32>)> {
     let last = around.port.published().last().unwrap();
     last.frames.iter().map(|frame| sent(frame)).collect()
 }
 
 /// An aggregate of the MSDUs 1 to 4 on the air under the first key, and 5 laid
 /// beside it, under an agreement of eight.
-fn on_an_aggregate(test: impl for<'e, 'id> FnOnce(&'e mut Engine<'id>, Around<'id, StationModel>)) {
+pub(super) fn on_an_aggregate(
+    test: impl for<'e, 'id> FnOnce(&'e mut Engine<'id>, Around<'id, StationModel>),
+) {
     on_protected(|engine, mut around| {
         linked(&mut *engine, |peer| {
             agree(peer, UP0, 8, &mut around);

@@ -47,7 +47,9 @@ model, with one hardware queue an access category and with one for all.
 | Case | What it checks |
 | --- | --- |
 | `a_frame_goes_as_it_was_laid` | A frame goes on the air with the bytes its writer wrote, a single of the head's record; its settlement asks it once and it leaves its queue |
-| `a_lay_refuses_without_a_buffer` | The port lays as many frames as it has buffers; the next lay is refused and its writer not called; a settlement frees the buffers |
+| `a_lending_refuses_without_a_buffer` | The port lays as many frames as it has buffers; the next lending is refused; a settlement frees the buffers |
+| `a_buffer_lent_comes_back_once` | A buffer lent counts for its queue until it is laid, given back unused or its frame refused; a queue's order is that of its lays; with every buffer out none is lent, and one that came back is |
+| `a_disowned_buffer_is_nobodys` | A queue's buffers are disowned and another's are not; the queue has nothing lent and is lent others; a disowned one is laid nowhere and is free as it comes back; a stop changes nothing of a buffer that is lent |
 | `a_publication_asks_the_head_then_each_next` | An aggregate asks the head's record, then each next in order while it joins; a declined head sends nothing; an empty queue asks nothing |
 | `a_busy_queue_gives_nothing` | While a category's chain is on the air its publication answers busy; another hardware queue publishes; a hardware queue carries one chain; a withdrawal takes the frames behind the chain, whose own stay |
 | `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category |
