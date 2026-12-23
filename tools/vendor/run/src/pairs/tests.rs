@@ -78,103 +78,98 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
     assert!(!holds(&[one], &[one, one]));
 }
 
+/// A pair that expects the vendor's own steps.
+const SAME: Standing = Standing {
+    name: "same",
+    expected: <[Step]>::to_vec,
+};
+
 #[test]
 fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
+    let function = Address::new(0x40);
     let entries = [
         Entry::Mark(Mark::Hold(Asked::from_micros(1))),
-        Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
+        Entry::Mark(Mark::PairedBegan(function)),
         Entry::Mark(Mark::Hold(Asked::from_micros(1))),
-        Entry::Mark(Mark::PairedEnded(Address::new(0x40))),
-        Entry::Mark(Mark::PairedBegan(Address::new(0x40))),
+        Entry::Mark(Mark::PairedEnded(function)),
+        Entry::Mark(Mark::PairedBegan(function)),
         Entry::Mark(Mark::Hold(Asked::from_micros(1))),
     ];
-    let extents = extents(&entries);
-    assert_eq!(
-        extents,
-        [
-            Extent {
-                begins: oer_portable_machine_model::EntryIndex::new(1),
-                ends: oer_portable_machine_model::EntryIndex::new(3),
-                function: Address::new(0x40)
-            },
-            // A call the record does not see return runs to its end.
-            Extent {
-                begins: oer_portable_machine_model::EntryIndex::new(4),
-                ends: oer_portable_machine_model::EntryIndex::new(6),
-                function: Address::new(0x40)
-            },
-        ]
-    );
-    // A call's own marks are not inside it: its begin's entry and its end's.
-    let mark = |at| {
-        held(
-            &extents,
-            &[oer_portable_machine_model::EntryIndex::new(at)],
-            (None, None),
-        )
-    };
-    assert_eq!((mark(1), mark(3)), (None, None));
+    let extents = extents(&entries, &[(function, SAME)]);
+    // A call the record does not see return runs to its end.
+    let bounds: Vec<_> = extents
+        .iter()
+        .map(|extent| (extent.begins.get(), extent.ends.get()))
+        .collect();
+    assert_eq!(bounds, [(1, 3), (4, 6)]);
     // Inside: strictly between the marks.
+    let first = extents.first().copied().unwrap();
+    let inside: Vec<bool> = (0..5)
+        .map(|at| first.holds(oer_portable_machine_model::EntryIndex::new(at)))
+        .collect();
+    assert_eq!(inside, [false, false, true, false, false]);
+    // A function no pair of the run holds is no call of theirs.
+    assert!(super::extents(&entries, &[]).is_empty());
+}
+
+/// Every pair of the PHY's stands in a whole run; one whose expectation
+/// needs its case does not.
+#[test]
+fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
+    for pair in Paired::ALL {
+        let of_case = matches!(pair, Paired::AmpduDelimiters | Paired::HeAmpduLength);
+        assert_eq!(pair.standing().is_none(), of_case, "{}", pair.name());
+    }
+}
+
+fn ran(ours_end: Result<(), String>, vendor_end: run::Ended, ours: u32) -> Ran {
+    let step = |value| {
+        Step::Access(access(
+            regions::lp_tsens::REGION,
+            0,
+            Direction::Write,
+            value,
+        ))
+    };
+    Ran {
+        ours_end,
+        ours: vec![step(ours)],
+        vendor: vec![step(1)],
+        expected: vec![step(1)],
+        vendor_end,
+        weak: Default::default(),
+    }
+}
+
+/// The same steps are no agreement where a side did not end well.
+#[test]
+fn a_case_holds_only_where_both_sides_ended_well() {
+    let returned = || run::Ended::Returned { steps: 3 };
+    assert_eq!(ran(Ok(()), returned(), 1).outcome(), Outcome::Holds);
+    assert_eq!(ran(Ok(()), returned(), 2).outcome(), Outcome::Parts);
+    let failed = ran(Err("busy".to_owned()), returned(), 1);
+    assert_eq!(failed.outcome(), Outcome::Stopped);
+    let stopped = run::Ended::Stopped {
+        pc: Address::new(0),
+        stop: oer_analysis_riscv_execute::Stop::Budget,
+        steps: 3,
+    };
+    let clobbered = run::Ended::Clobbered {
+        steps: 3,
+        registers: Vec::new(),
+    };
+    for end in [stopped, clobbered, run::Ended::Unmade] {
+        assert_eq!(ran(Ok(()), end, 1).outcome(), Outcome::Stopped);
+    }
+}
+
+#[test]
+fn a_name_the_pair_answers_and_the_image_lacks_refuses_the_pair() {
+    let function = |name: &str| (name == "kept").then_some(Address::new(0x40));
     assert_eq!(
-        held(
-            &extents,
-            &[oer_portable_machine_model::EntryIndex::new(2)],
-            (None, None)
-        ),
-        extents.first().copied()
+        answers(&[("kept", 7)], function),
+        Ok(vec![(Address::new(0x40), 7)])
     );
-    assert_eq!(
-        held(
-            &extents,
-            &[
-                oer_portable_machine_model::EntryIndex::new(2),
-                oer_portable_machine_model::EntryIndex::new(3)
-            ],
-            (None, None)
-        ),
-        None
-    );
-    assert_eq!(
-        held(
-            &extents,
-            &[
-                oer_portable_machine_model::EntryIndex::new(2),
-                oer_portable_machine_model::EntryIndex::new(5)
-            ],
-            (None, None)
-        ),
-        None,
-        "two calls hold no one parting"
-    );
-    // Ours alone: the vendor's accesses around it, both inside one call.
-    assert_eq!(
-        held(
-            &extents,
-            &[],
-            (
-                Some(oer_portable_machine_model::EntryIndex::new(2)),
-                Some(oer_portable_machine_model::EntryIndex::new(2))
-            )
-        ),
-        extents.first().copied()
-    );
-    assert_eq!(
-        held(
-            &extents,
-            &[],
-            (
-                Some(oer_portable_machine_model::EntryIndex::new(2)),
-                Some(oer_portable_machine_model::EntryIndex::new(4))
-            )
-        ),
-        None
-    );
-    assert_eq!(
-        held(
-            &extents,
-            &[],
-            (None, Some(oer_portable_machine_model::EntryIndex::new(2)))
-        ),
-        None
-    );
+    let error = answers(&[("kept", 7), ("gone", 0)], function).unwrap_err();
+    assert!(error.contains("`gone`"), "{error}");
 }

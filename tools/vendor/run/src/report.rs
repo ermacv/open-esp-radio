@@ -16,6 +16,7 @@ use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
     span,
+    standing::Standing,
 };
 use oer_portable_machine_model::{Access, EntryIndex};
 
@@ -95,6 +96,26 @@ fn vendor_end<'n>(
         }
         run::Ended::Unmade => ("not run: the sentinel lies in a segment".to_owned(), false),
     }
+}
+
+/// The line that names the library's `weak` functions a vendor's run called,
+/// nothing where it called none: the vendor's firmware may link another
+/// definition of each, which the run does not know.
+pub fn weak<'n>(
+    weak: &std::collections::BTreeSet<Address<Image>>,
+    names: &impl Fn(Address<Image>) -> Option<&'n str>,
+) -> String {
+    if weak.is_empty() {
+        return String::new();
+    }
+    let named: Vec<String> = weak
+        .iter()
+        .map(|&at| names(at).map_or_else(|| format!("{at:#010x}"), str::to_owned))
+        .collect();
+    format!(
+        "  weak     the library's own ran, which a firmware may replace: {}\n",
+        named.join(", ")
+    )
 }
 
 /// A side's counts: its accesses, its places of time, and its waits'
@@ -245,7 +266,6 @@ pub fn case<'n>(
         &[],
         names,
         &compared.vendor.labels,
-        &[],
     );
     let time_partings = time(
         out,
@@ -301,7 +321,6 @@ fn parts<'n>(
     calls: &[(EntryIndex, Address<Image>)],
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
     vendor_functions: &[(EntryIndex, Address<Image>)],
-    paired: &[crate::pairs::Extent],
 ) -> Parted {
     let mut parted = Parted::default();
     for plane in [Plane::Accesses, Plane::Writes] {
@@ -310,75 +329,31 @@ fn parts<'n>(
             blocks::items(vendor_view, plane),
         );
         let found = blocks::blocks(&ours, &vendor, calls);
-        // The one rule: a block whose vendor side lies wholly inside one
-        // call of a pair's vendor function is held by that pair
-        // ([`crate::pairs::held`]).
-        let held: Vec<Option<crate::pairs::Extent>> = found
-            .iter()
-            .map(|block| {
-                let inside: Vec<EntryIndex> = vendor
-                    .get(block.vendor.clone())
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|(at, _)| *at)
-                    .collect();
-                let around = (
-                    block
-                        .vendor
-                        .start
-                        .checked_sub(1)
-                        .and_then(|index| vendor.get(index))
-                        .map(|(at, _)| *at),
-                    vendor.get(block.vendor.end).map(|(at, _)| *at),
-                );
-                crate::pairs::held(paired, &inside, around)
-            })
-            .collect();
-        let parting = held.iter().filter(|pair| pair.is_none()).count();
-        let held_count = found.len().saturating_sub(parting);
         out.push_str(&format!(
-            "  {:<8} {}{} (ours {}, vendor {}; the vendor's procedures: {})\n",
+            "  {:<8} {} (ours {}, vendor {}; the vendor's procedures: {})\n",
             plane.name(),
-            match parting {
+            match found.len() {
                 0 => "the same".to_owned(),
                 1 => "part in 1 block".to_owned(),
                 count => format!("part in {count} blocks"),
-            },
-            match held_count {
-                0 => String::new(),
-                count => format!(", {count} held by their pairs"),
             },
             ours.len(),
             vendor.len(),
             calls.len().saturating_add(1)
         ));
-        for (number, (block, pair)) in found.iter().zip(&held).enumerate() {
-            match pair {
-                Some(extent) => out.push_str(&format!(
-                    "    block {}, in {} (#{} to #{}): held by its pair (`cargo vendor-run pair`); ours {}, vendor {}\n",
-                    number.saturating_add(1),
-                    names(extent.function).unwrap_or("?"),
-                    extent.begins.get(),
-                    extent.ends.get(),
-                    block.ours.len(),
-                    block.vendor.len()
-                )),
-                None => block_text(
-                    out,
-                    number.saturating_add(1),
-                    block,
-                    (&ours, &vendor),
-                    names,
-                    vendor_functions,
-                ),
-            }
+        for (number, block) in found.iter().enumerate() {
+            block_text(
+                out,
+                number.saturating_add(1),
+                block,
+                (&ours, &vendor),
+                names,
+                vendor_functions,
+            );
         }
         match plane {
-            Plane::Accesses => {
-                parted.accesses_held = held_count;
-                parted.of_accesses = found;
-            }
-            Plane::Writes => parted.write_blocks = parting,
+            Plane::Accesses => parted.of_accesses = found,
+            Plane::Writes => parted.write_blocks = found.len(),
         }
     }
     parted
@@ -388,29 +363,67 @@ fn parts<'n>(
 /// writes' plane has.
 #[derive(Default)]
 struct Parted {
-    /// Every block of the access plane, held or not: the time plane is
-    /// put by them all.
+    /// Every block of the access plane: the time plane is put by them.
     of_accesses: Vec<Block>,
-    /// Of those, the blocks a pair holds.
-    accesses_held: usize,
-    /// The write plane's blocks no pair holds.
+    /// The write plane's blocks.
     write_blocks: usize,
 }
 
 impl Parted {
     /// Whether a plane parts in a block.
     const fn any(&self) -> bool {
-        self.of_accesses.len() > self.accesses_held || self.write_blocks > 0
+        !self.of_accesses.is_empty() || self.write_blocks > 0
     }
 
     /// The comparison's counts, with its time's `time_partings` and the
     /// `state_parts`, the words and analog registers its state parts at.
     const fn counts(&self, time_partings: usize, state_parts: usize) -> Counts {
         Counts {
-            access_blocks: self.of_accesses.len().saturating_sub(self.accesses_held),
+            access_blocks: self.of_accesses.len(),
             write_blocks: self.write_blocks,
             state_parts,
             time_partings,
+        }
+    }
+}
+
+/// Write each call of a pair's function in the vendor's run to `out`: whether
+/// ours is what the pair expects there, and where not, the first step.
+fn stood(out: &mut String, standing: &Standing) {
+    for one in &standing.stood {
+        let calls: Vec<String> = one
+            .calls
+            .iter()
+            .map(|call| {
+                format!(
+                    "{} (#{} to #{})",
+                    call.pair.name,
+                    call.begins.get(),
+                    call.ends.get()
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "  pair     {}: ours {} (ours {} steps, vendor {})\n",
+            calls.join(", "),
+            if one.departs.is_none() {
+                "as expected"
+            } else {
+                "is NOT as expected, and stays in the planes"
+            },
+            one.ours,
+            one.vendor
+        ));
+        if let Some(departs) = &one.departs {
+            let step = |step: &Option<crate::pairs::Step>| {
+                step.map_or_else(|| "nothing more".to_owned(), |step| step.text())
+            };
+            out.push_str(&format!(
+                "           at step {}: ours {}; expected {}\n",
+                departs.at,
+                step(&departs.ours),
+                step(&departs.expected)
+            ));
         }
     }
 }
@@ -815,6 +828,7 @@ pub fn registration<'n>(
         counts(&compared.ours_view),
         counts(&compared.vendor_view),
     ));
+    out.push_str(&weak(&compared.vendor.weak, names));
     // Outside the spans, where the case names them, the planes are
     // compared as before; inside them, not at all.
     let outside = compared.spans.as_ref().map(|spans| {
@@ -843,9 +857,18 @@ pub fn registration<'n>(
         declared.view(vendor_view, false),
     );
     let (ours_view, vendor_view) = (ours_kept.as_slice(), vendor_kept.as_slice());
-    let held_by_declarations = declared.report(out);
-    // The first parting is printed; the verdict is the blocks', some of
-    // which a pair may hold.
+    let unused_declaration = declared.report(out);
+    // Each pair's call is compared with what the pair expects; where ours is
+    // that, it leaves the views.
+    let standing = Standing::of(
+        (ours_view, &compared.ours_bus),
+        (vendor_view, &compared.vendor_bus),
+        &compared.vendor_calls,
+        &compared.vendor_paired,
+    );
+    stood(out, &standing);
+    let (ours_view, vendor_view) = (standing.ours.as_slice(), standing.vendor.as_slice());
+    // The first parting is printed; the verdict is the blocks'.
     let _first_parting = planes_report::access_plane(
         out,
         Side {
@@ -871,7 +894,6 @@ pub fn registration<'n>(
         &compared.vendor_calls,
         names,
         &compared.vendor.labels,
-        &compared.vendor_paired,
     );
     let time_partings = time(
         out,
@@ -892,7 +914,8 @@ pub fn registration<'n>(
         && same_spans
         && !parted.any()
         && time_partings == 0
-        && !held_by_declarations
+        && !unused_declaration
+        && standing.departures() == 0
     {
         Verdict::Same
     } else {

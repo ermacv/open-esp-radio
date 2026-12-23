@@ -280,6 +280,8 @@ pub struct LinkedSymbol<'data> {
     /// and absolute linker symbols are defined.
     pub defined: bool,
     pub global: bool,
+    /// Its binding is weak: a link may give the name another definition.
+    pub weak: bool,
     /// Index of the section that defines it.
     pub section: Option<SectionIndex>,
 }
@@ -1556,6 +1558,7 @@ fn symbol<'data>(entry: object::Symbol<'data, '_>) -> Option<LinkedSymbol<'data>
         kind: symbol_kind(&entry),
         defined: !entry.is_undefined() && !entry.is_common(),
         global: entry.is_global(),
+        weak: entry.is_weak(),
         section: entry
             .section_index()
             .map(|index| SectionIndex::new(index.0)),

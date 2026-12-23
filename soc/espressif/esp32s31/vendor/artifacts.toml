@@ -1931,4 +1931,31 @@ source = "esp-idf"
 path = "components/esp_rom/esp32s31/ld/esp32s31.rom.ld"
 sha256 = "d1927ed76c039fe74df4eea192b534aa8eaa1f5c74e00aa26fa91eb903e872ff"
 
+# The names of the ROM's radio functions and data: with the nonradio ABI
+# above, what a link of the vendor's firmware binds to the ROM whatever its
+# libraries define (`cargo vendor-run`).
+[[artifact]]
+id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.phy.ld"
+source = "esp-idf"
+path = "components/esp_rom/esp32s31/ld/esp32s31.rom.phy.ld"
+sha256 = "e135d66fb4e676adb6408fbaf9794ba4981b4cc09a5d2cb20cc3e490db86c6c6"
+
+[[artifact]]
+id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.coexist.ld"
+source = "esp-idf"
+path = "components/esp_rom/esp32s31/ld/esp32s31.rom.coexist.ld"
+sha256 = "e9e42bd47704c2cefc1f137325ea12cfb6c73c2e0e847c36d344ce8afd7a6020"
+
+[[artifact]]
+id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.net80211.ld"
+source = "esp-idf"
+path = "components/esp_rom/esp32s31/ld/esp32s31.rom.net80211.ld"
+sha256 = "f2df3fc89f6adbf85392a55efb4f4a60a736a60348560aeaf0beac70cf5ff187"
+
+[[artifact]]
+id = "esp-idf/components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld"
+source = "esp-idf"
+path = "components/esp_rom/esp32s31/ld/esp32s31.rom.pp.ld"
+sha256 = "aff046dae6d13ad3c2a2300d7265c06c94a3c8785280ec824b8e17ce78a7ab6b"
+
 # Additional upstream artifacts; dated IDs leave all existing pins unchanged.

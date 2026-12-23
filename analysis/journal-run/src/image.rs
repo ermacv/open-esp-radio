@@ -143,6 +143,9 @@ pub struct Image {
     functions: BTreeMap<Address<Space>, Function>,
     /// Each data object's first address, by its name.
     objects: BTreeMap<String, Address<Space>>,
+    /// The first address of each function the linked archive defines weakly:
+    /// another link may give its name another definition.
+    weak: Vec<Address<Space>>,
     /// The sections not placed, by name.
     pub skipped: Vec<String>,
 }
@@ -180,6 +183,8 @@ fn place(name: &str, executable: bool, kind: SectionKind, ram_families: &[&str])
 /// One file's part of the image.
 struct Placed {
     segments: Vec<Segment>,
+    /// The first address of each function it defines weakly.
+    weak: Vec<Address<Space>>,
     /// Its RAM's base and end.
     ram: (Address<Space>, Address<Space>),
 }
@@ -247,6 +252,11 @@ fn lay_out(
         });
     }
     segments.push(Segment::new(ram_base, Contents::Data(ram_bytes)));
+    let weak = elf
+        .symbols()
+        .filter(|symbol| symbol.kind == SymbolKind::Text && symbol.defined && symbol.weak)
+        .filter_map(|symbol| Address::of_field("symbol address", symbol.address).ok())
+        .collect();
     functions.extend(
         elf.symbols()
             .filter(|symbol| symbol.kind == SymbolKind::Text && symbol.defined && symbol.size > 0)
@@ -275,6 +285,7 @@ fn lay_out(
     );
     Ok(Placed {
         segments,
+        weak,
         ram: (ram_base, ram_end),
     })
 }
@@ -315,19 +326,19 @@ impl Image {
             .filter(|&base| base >= ram.0)
             .ok_or(LoadError::NoRoomForStack)?;
         segments.push(Segment::stack(stack_base, STACK_BYTES));
+        let mut weak = Vec::new();
         if let Some(linked) = linked {
-            segments.extend(
-                lay_out(
-                    File::Linked,
-                    linked,
-                    ram,
-                    ram_families,
-                    &mut functions,
-                    &mut objects,
-                    &mut skipped,
-                )?
-                .segments,
-            );
+            let placed = lay_out(
+                File::Linked,
+                linked,
+                ram,
+                ram_families,
+                &mut functions,
+                &mut objects,
+                &mut skipped,
+            )?;
+            segments.extend(placed.segments);
+            weak = placed.weak;
         }
         let memory = Memory::new(segments).map_err(LoadError::Layout)?;
         Ok(Self {
@@ -335,6 +346,7 @@ impl Image {
             stack_top: ram_base,
             functions,
             objects,
+            weak,
             skipped,
         })
     }
@@ -362,8 +374,15 @@ impl Image {
             stack_top,
             functions: BTreeMap::new(),
             objects: BTreeMap::new(),
+            weak: Vec::new(),
             skipped: Vec::new(),
         }
+    }
+
+    /// The first address of each function the linked archive defines weakly:
+    /// another link may give its name another definition.
+    pub fn weak(&self) -> &[Address<Space>] {
+        &self.weak
     }
 
     /// The data object named `name`'s first address.

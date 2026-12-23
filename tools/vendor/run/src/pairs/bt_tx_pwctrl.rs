@@ -49,7 +49,10 @@ pub const PAIR: Pair<Cold> = Pair {
         "the control's two bytes are not read at the entry",
         "the exit writes the registration's byte in place of the read ones",
     ],
-    expected,
+    expected: super::Expected::Start {
+        pair: |vendor| expected(REGISTRATION, vendor),
+        in_run: |vendor| expected(found(vendor), vendor),
+    },
 };
 
 /// The procedure between the frame's edges that is answered: the TX power's
@@ -119,6 +122,20 @@ fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
         if command.direction == direction && command.address == register.address())
 }
 
+/// The byte the registration wrote, as the vendor's read of the low byte at
+/// the entry finds it; zero where the vendor reads none.
+fn found(vendor: &[Step]) -> u8 {
+    vendor
+        .iter()
+        .find_map(|step| match step {
+            Step::Command(command) if command_to(step, ReadWrite::Read, Register::Low0) => {
+                Some(command.byte)
+            }
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
 /// How ours differs from the vendor's `phy_bt_tx_pwctrl_init`, computed
 /// from the vendor's steps (its frame and the body's paths): the vendor's,
 /// but
@@ -133,12 +150,14 @@ fn command_to(step: &Step, direction: ReadWrite, register: Register) -> bool {
 ///    back what it read; ours writes `parameter_f0`, the byte the
 ///    registration's analog configuration wrote there: the low bytes
 ///    whole, the high bytes' field (`BLUETOOTH_TX_POWER_HIGH_0`) into the
-///    byte as the vendor writes it.
+///    byte as the vendor writes it. That byte, `registration`, is the
+///    pair's own in its runs, whose registers begin at zero; in a whole run
+///    it is what the vendor's read at the entry finds ([`found`]).
 ///
 /// SOURCE: the owner's word, 2026-12-14;
 /// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
 /// registers held `parameter_f0` whenever the level was made.
-fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
+fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
     let first_write = vendor
         .iter()
@@ -163,11 +182,11 @@ fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
         .filter(|(at, _)| !capture.contains(at))
         .map(|(at, step)| match step {
             Step::Command(command) if lows.contains(&Some(at)) => Step::Command(Command {
-                byte: REGISTRATION,
+                byte: registration,
                 ..*command
             }),
             Step::Command(command) if highs.contains(&Some(at)) => Step::Command(Command {
-                byte: HIGH.value_in(REGISTRATION).apply(command.byte),
+                byte: HIGH.value_in(registration).apply(command.byte),
                 ..*command
             }),
             _ => *step,
