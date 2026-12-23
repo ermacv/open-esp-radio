@@ -47,8 +47,6 @@ use core::{
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
-use oer_portable_values_bounded::lacks;
-
 /// The executor field of a level waker's crossed-wake fault: no executor's.
 #[cfg(feature = "chip")]
 const LEVEL_TASK: u8 = u8::MAX;
@@ -64,10 +62,6 @@ pub(crate) const EXECUTORS: u8 = 4;
 /// tasks start and run in the one context that runs the executor.
 pub struct Thread(PhantomData<*mut ()>);
 
-// A spawner of this mode starts a task whose start is not `Send`: it stays
-// with its executor.
-lacks!(Thread: Send, Sync);
-
 /// The mode of an executor polling in its software interrupt's handler
 /// ([`crate::InterruptExecutor`]): its tasks may start from another context,
 /// so their starts are `Send`.
@@ -80,10 +74,6 @@ pub struct Interrupt(());
 pub trait Admits<M> {}
 impl<M> Admits<M> for Thread {}
 impl<M: Send> Admits<M> for Interrupt {}
-
-// The start of an interrupt's task is written by one context and read by
-// another.
-lacks!(Interrupt: Admits<*mut ()>);
 
 /// A task as its slot knows it: its start, and its future, which its
 /// executor makes around the start's handle at the task's first poll.
@@ -159,10 +149,6 @@ pub trait Extends<Base: Tasks>: Tasks<Binding = Base::Binding, Mode = Base::Mode
 pub struct PollToken<T> {
     _executor: PhantomData<(*mut (), T)>,
 }
-
-// A task's future is polled under this right alone: a second one, or one that
-// left its executor, would poll it twice at once.
-lacks!(PollToken<()>: Clone, Copy, Default, Send, Sync);
 
 impl<T: Tasks> PollToken<T> {
     const fn new() -> Self {

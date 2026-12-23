@@ -12,6 +12,9 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 
+use static_assertions::assert_not_impl_any;
+
+use super::place::Ended;
 use super::{LevelAlarm, LevelLine, LevelTimer, Resting, bind, drive};
 use crate::task::tests::TestBinding;
 
@@ -570,3 +573,11 @@ fn the_driver_of_a_pinned_body_is_smaller_than_the_body() {
     timer.clock.0.set(100);
     assert_eq!(poll(driven.as_mut()), Poll::Ready(()));
 }
+
+// The owner writes the start of a place at rest without a look at its stage: a
+// second proof would write it under a running task.
+assert_not_impl_any!(Resting<()>: Clone, Copy, Default);
+
+// The place of an ended task is emptied under this proof: a second one would
+// empty it under the next.
+assert_not_impl_any!(Ended<()>: Clone, Copy, Default);

@@ -41,9 +41,6 @@ impl<T: AnyBitPattern> RetainedStorage<T> {
 // admits one holder at a time; the holder may be on any hart.
 unsafe impl<T: Send> Sync for RetainedStorage<T> {}
 
-// A record that stays on its thread is not lent to another hart.
-oer_portable_values_bounded::lacks!(RetainedStorage<*mut ()>: Sync);
-
 /// One record in reset-retained memory, handed to one holder at a time.
 pub struct RetainedCell<T: 'static> {
     storage: &'static RetainedStorage<T>,
@@ -115,6 +112,7 @@ impl<T> Drop for RetainedGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use static_assertions::assert_not_impl_any;
     #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
     #[repr(C)]
     struct Record {
@@ -157,4 +155,7 @@ mod tests {
         let mut fault = FAULT.try_lock().unwrap();
         fault.word = 1;
     }
+
+    // A record that stays on its thread is not lent to another hart.
+    assert_not_impl_any!(super::RetainedStorage<*mut ()>: Sync);
 }

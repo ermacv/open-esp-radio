@@ -22,8 +22,6 @@ use core::cell::UnsafeCell;
 use core::marker::PhantomData;
 
 use bytemuck::Zeroable;
-use oer_portable_values_bounded::lacks;
-
 /// Whose a right is: invariant, so no other's stands for it.
 type Of<N> = PhantomData<fn(N) -> N>;
 
@@ -86,10 +84,6 @@ impl<N: sealed::Sealed> Placed for N {}
 #[must_use = "what a dropped right opens stays shut"]
 pub struct Right<N>(Of<N>);
 
-// A place gives its memory for its right without a look at a flag: a second one
-// would give it twice.
-lacks!(Right<()>: Clone, Copy, Default);
-
 /// The rights from `N` on. A step uses the series up, so no right comes twice:
 ///
 /// ```compile_fail,E0382
@@ -102,9 +96,6 @@ lacks!(Right<()>: Clone, Copy, Default);
 #[derive(Debug)]
 #[must_use = "the rights after a dropped series are lost"]
 pub struct Rights<N>(Of<N>);
-
-// A second series would give each right twice.
-lacks!(Rights<()>: Clone, Copy, Default);
 
 impl Rights<Program> {
     /// The program's series, from its beginning.
@@ -220,6 +211,7 @@ mod tests {
     use super::*;
     use crate::{Claim, ClaimCell, OnceValue};
     use core::mem::MaybeUninit;
+    use static_assertions::assert_not_impl_any;
 
     /// The one series of this test program: no other test begins one.
     #[test]
@@ -265,4 +257,11 @@ mod tests {
         let place: Place<Program, [u8; 16]> = crate::zeroed::zeroed();
         assert_eq!(place.value.into_inner(), [0; 16]);
     }
+
+    // A place gives its memory for its right without a look at a flag: a second one
+    // would give it twice.
+    assert_not_impl_any!(Right<()>: Clone, Copy, Default);
+
+    // A second series would give each right twice.
+    assert_not_impl_any!(Rights<()>: Clone, Copy, Default);
 }

@@ -19,7 +19,6 @@ chip = [
 ]
 
 [dependencies]
-oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
@@ -42,6 +41,7 @@ tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
+static_assertions.workspace = true
 # The tests' own hart and signals: the same packages with their `test-support`.
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table", features = ["test-support"] }

@@ -40,8 +40,6 @@ use crate::given::{Slot, turn};
 use crate::task::Wakes;
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 use oer_portable_memory_placement::ClaimCell;
-use oer_portable_values_bounded::lacks;
-
 /// What a level task's place holds now. `Started`: the start's slot holds a
 /// start. `Running`: the storage holds the future, made around the handle of
 /// that start and dropped there. An ended task's output is in the end's
@@ -107,10 +105,6 @@ pub struct Resting<H> {
     _host: PhantomData<fn() -> H>,
 }
 
-// The owner writes the start of a place at rest without a look at its stage: a
-// second proof would write it under a running task.
-lacks!(Resting<()>: Clone, Copy, Default);
-
 /// The proof that level task `H`'s future returned and its output was
 /// taken: made only by [`LevelLine::ended`](super::LevelLine::ended).
 /// Zero-sized; neither `Copy` nor `Clone`.
@@ -118,10 +112,6 @@ lacks!(Resting<()>: Clone, Copy, Default);
 pub struct Ended<H> {
     _host: PhantomData<fn() -> H>,
 }
-
-// The place of an ended task is emptied under this proof: a second one would
-// empty it under the next.
-lacks!(Ended<()>: Clone, Copy, Default);
 
 impl<H: LevelHost> LevelPlace<H> {
     /// The empty place.

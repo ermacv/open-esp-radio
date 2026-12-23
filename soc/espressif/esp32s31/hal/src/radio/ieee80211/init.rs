@@ -154,10 +154,6 @@ pub struct RxStopReset {
     pub(crate) _private: (),
 }
 
-// The ring's release rests on it: one of an earlier stop would release a
-// ring the walker writes.
-oer_portable_values_bounded::lacks!(RxStopReset: Clone, Copy, Default);
-
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
 /// The vendor OS adapter obtains this from its `_random` callback. Keeping it
@@ -294,4 +290,15 @@ pub async fn initialize_wifi_mac<
     program_cold_receive_addresses(mmio, config.station_address, config.access_point_address);
 
     Ok((outcome, MacPrepared { _private: () }))
+}
+
+#[cfg(test)]
+mod tests {
+    use static_assertions::assert_not_impl_any;
+
+    use super::RxStopReset;
+
+    // The ring's release rests on it: one of an earlier stop would release a
+    // ring the walker writes.
+    assert_not_impl_any!(RxStopReset: Clone, Copy, Default);
 }

@@ -14,7 +14,7 @@ use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::{Index, Length, lacks};
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -180,8 +180,6 @@ macro_rules! interface_right {
             brand: Brand<'id>,
             interface: Of<I>,
         }
-
-        lacks!($name<'static, ()>: Clone, Copy, Default);
 
         impl<I> core::fmt::Debug for $name<'_, I> {
             fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -477,6 +475,7 @@ impl Sealed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use static_assertions::assert_not_impl_any;
     extern crate std;
 
     type StationOf = InterfaceLayout<crate::Station, 1, 2, 2>;
@@ -524,4 +523,25 @@ mod tests {
         assert_eq!(super::FrameSet::from_bits(0b1011).count(), 3);
         assert_eq!(super::FrameSet::from_bits(u64::MAX).count(), 64);
     }
+
+    // Each right the two macros make is a position held once: one more of it
+    // would give its call twice.
+    assert_not_impl_any!(crate::life::Stopped<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::StopRight<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::Starting<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::Running<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::LiveRunning<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::Retuning<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::RetuneFailed<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::Stopping<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::UnitsHome<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(crate::life::Retired<'static>: Clone, Copy, Default);
+    assert_not_impl_any!(PairwiseSlot<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(InstalledPairwise<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(GroupSlot<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(InstalledGroup<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(AgreementSlot<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(Agreement<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(ReceiveOff<'static, ()>: Clone, Copy, Default);
+    assert_not_impl_any!(Receiving<'static, ()>: Clone, Copy, Default);
 }

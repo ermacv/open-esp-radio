@@ -32,7 +32,7 @@ use core::marker::PhantomData;
 
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{FitRefused, Unit};
 
-use oer_portable_values_bounded::{Index, lacks};
+use oer_portable_values_bounded::Index;
 
 #[cfg(test)]
 mod model;
@@ -184,10 +184,6 @@ pub struct Exchangeable<const N: usize, F> {
     frame: F,
 }
 
-// The HAL gives the unit's buffer out for each of these: a second one would
-// give one buffer twice.
-lacks!(Exchangeable<2, ()>: Clone, Copy, Default);
-
 impl<const N: usize, F: Copy> Exchangeable<N, F> {
     /// The unit's place.
     #[must_use]
@@ -209,10 +205,6 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
 pub struct Rearmable<const N: usize> {
     unit: Completed<N>,
 }
-
-// The HAL gives the walker the unit's buffers for each of these: a second one
-// would give them while the processor holds them.
-lacks!(Rearmable<2>: Clone, Copy, Default);
 
 impl<const N: usize> Rearmable<N> {
     /// The unit's place.

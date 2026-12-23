@@ -436,6 +436,8 @@ publish = false
 
 [workspace.dependencies]
 # The firmware packages' shared dependencies.
+# That a type lacks a trait, in the tests beside it: under `[dev-dependencies]` alone.
+static_assertions = "1.1.0"
 static_cell = "2.1.1"
 oer-soc-espressif-family-contracts-layout = { path = "soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "soc/espressif/family/radio/ieee80211/receive-list" }

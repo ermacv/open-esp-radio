@@ -6,8 +6,7 @@
 //! its array indices from here, and the sans-IO layers their bounded
 //! values (a priority of sixteen, the last word of a chunk), so a bound
 //! proven once crosses every layer as a type. Beside them [`copy`], the
-//! block copy of the shorter of two lengths, and [`lacks`], a type without a
-//! trait.
+//! block copy of the shorter of two lengths.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -16,7 +15,6 @@ use core::num::NonZeroUsize;
 
 pub mod bits;
 mod copy;
-mod lacks;
 mod length;
 mod row;
 pub mod set;

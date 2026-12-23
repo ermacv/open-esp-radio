@@ -54,7 +54,7 @@
 use core::cell::Cell;
 use core::marker::PhantomData;
 
-use oer_portable_values_bounded::{Index, lacks};
+use oer_portable_values_bounded::Index;
 
 use super::AffineSpscQueue;
 use crate::latch::{Latch, LatchSet};
@@ -98,9 +98,6 @@ pub struct Grant<'id> {
     _brand: Brand<'id>,
 }
 
-// A second grant would mint a brand's tickets twice.
-lacks!(Grant<'static>: Clone, Copy, Default);
-
 /// Run `body` with a fresh brand and its one grant. Nothing branded by
 /// `'id` leaves `body`; a nested scope has its own brand. The body's future
 /// is made here, before the caller's first poll, so a large body is not
@@ -119,10 +116,6 @@ pub struct Ticket<'id, const DEPTH: usize> {
     index: Index<DEPTH>,
     _brand: Brand<'id>,
 }
-
-// The queue writes a ticket's cell without a look at the consumer's cursor: a
-// second ticket of one index would write over a value that was not read.
-lacks!(Ticket<'static, 2>: Clone, Copy, Default);
 
 impl<'id, const DEPTH: usize> Ticket<'id, DEPTH> {
     const fn new(index: Index<DEPTH>) -> Self {

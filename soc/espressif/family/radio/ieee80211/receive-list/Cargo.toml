@@ -14,6 +14,7 @@ oer-portable-values-bounded = { path = "../../../../../../portable/values/bounde
 oer-soc-espressif-family-radio-ieee80211-receive-keeper = { workspace = true }
 
 [dev-dependencies]
+static_assertions.workspace = true
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 
 [lints]

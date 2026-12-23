@@ -3,6 +3,7 @@ extern crate std;
 use super::*;
 use core::cell::Cell;
 use core::task::Poll;
+use static_assertions::assert_not_impl_any;
 use std::{boxed::Box, rc::Rc};
 
 std::thread_local! {
@@ -900,3 +901,15 @@ fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
         }
     }
 }
+
+// A spawner of this mode starts a task whose start is not `Send`: it stays
+// with its executor.
+assert_not_impl_any!(Thread: Send, Sync);
+
+// The start of an interrupt's task is written by one context and read by
+// another.
+assert_not_impl_any!(Interrupt: Admits<*mut ()>);
+
+// A task's future is polled under this right alone: a second one, or one that
+// left its executor, would poll it twice at once.
+assert_not_impl_any!(PollToken<()>: Clone, Copy, Default, Send, Sync);
