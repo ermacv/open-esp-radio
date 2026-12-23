@@ -1,7 +1,8 @@
 // The network's boot: the console and the wire's end in the application, the
 // network and its echoes in the group.
 
-use embassy_futures::join::join3;
+use core::pin::pin;
+
 use oer::network::core::ImageNetwork;
 use oer::{
     AppNotify, Boot, Channel, Console, Cycles, Error, GroupBoot, GroupNotify, GroupPeripherals,
@@ -82,10 +83,10 @@ fn group(p: GroupPeripherals, mut boot: GroupBoot) -> Result<impl GroupStarted, 
             Err(Error::Network)
         })
         .run(move || async move {
-            join3(
-                echo::datagrams(udp),
-                echo::streams(tcp),
-                echo::work(counted, counts),
+            echo::until_the_network_ends(
+                pin!(echo::datagrams(udp)),
+                pin!(echo::streams(tcp)),
+                pin!(echo::work(counted, counts)),
             )
             .await;
             Err(Error::Network)

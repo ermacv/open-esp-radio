@@ -1,6 +1,10 @@
 //! The network's users: an echo over UDP, one over TCP, and who answers what the
 //! network counted.
 
+use core::future::Future;
+use core::pin::Pin;
+
+use embassy_futures::select::select3;
 use oer::channel::End;
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::{CountsReader, Diagnosis, Said, Stage};
@@ -8,6 +12,17 @@ use oer_hil_services_ethernet::{Cycles, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
 use crate::place::{Tcp, Udp};
+
+/// Run the three beside one another until the network ends, which the first echo
+/// to end says. [`work`] never ends, so waiting for all three would never end
+/// either, and what is behind this would not be reached.
+pub async fn until_the_network_ends(
+    datagrams: Pin<&mut impl Future<Output = ()>>,
+    streams: Pin<&mut impl Future<Output = ()>>,
+    work: Pin<&mut impl Future>,
+) {
+    select3(datagrams, streams, work).await;
+}
 
 /// Send each datagram back to whom it came from, until the network ends.
 pub async fn datagrams<B: Brand>(mut udp: Udp<B>) {

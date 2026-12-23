@@ -137,10 +137,10 @@ fn in_memory_with<R>(
         let _cause = service.run(clock, &mut ()).await;
     });
     let echoes = pin!(async move {
-        embassy_futures::join::join3(
-            echo::datagrams(udp),
-            streams(tcp),
-            echo::work(asked, counts),
+        echo::until_the_network_ends(
+            pin!(echo::datagrams(udp)),
+            pin!(streams(tcp)),
+            pin!(echo::work(asked, counts)),
         )
         .await;
     });
@@ -158,6 +158,24 @@ fn passes<C: for<'a> Case<InMemory<'a>>>(case: &C) {
             panic!("{what}");
         }
     });
+}
+
+/// The group's part ends with the first echo, though the counts are answered for
+/// good.
+#[test]
+fn the_echoes_end_with_the_network() {
+    let cx = &mut Context::from_waker(Waker::noop());
+    for (one, other) in [(true, false), (false, true), (false, false)] {
+        let echo = async |ends: bool| {
+            if !ends {
+                core::future::pending().await
+            }
+        };
+        let (datagrams, streams) = (pin!(echo(one)), pin!(echo(other)));
+        let work = pin!(core::future::pending::<()>());
+        let group = pin!(echo::until_the_network_ends(datagrams, streams, work));
+        assert_eq!(group.poll(cx).is_ready(), one || other);
+    }
 }
 
 #[test]
