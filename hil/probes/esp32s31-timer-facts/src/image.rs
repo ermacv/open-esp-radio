@@ -3,6 +3,8 @@
 //! Every case runs in the console's command on the boot hart's thread
 //! context, its trials with the hart's interrupts masked.
 
+use core::{convert::Infallible, pin::pin};
+
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use oer_hil_services_timer_facts::{
@@ -12,14 +14,15 @@ use oer_hil_services_timer_facts::{
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Standing, Swept, TOLERANCE, Tally, Timed,
     WINDOW, WordsRead,
 };
-use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_time_contracts_clock::Timer as _;
+use oer_portable_memory_placement::Place;
+use oer_portable_records_diagnostics::name;
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_composition::Esp32s31;
-use oer_soc_espressif_esp32s31_drivers_watchdog::{
-    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
+use oer_soc_espressif_esp32s31_composition::{
+    Esp32s31, reset_causes,
+    secondary::launch_hart1,
+    start::{self, Chip, Hart0Tasks, StartFault, Timer},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
@@ -27,11 +30,10 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-use oer_soc_espressif_esp32s31_hal::system::root::Root;
+use oer_soc_espressif_esp32s31_hal::system::platform::{BOOT_HART, Port};
 use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_contracts_platform::AlarmPart as _;
-use oer_soc_espressif_family_platform_executor::Executor;
+use oer_soc_espressif_family_platform_executor::Root;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::comparators::{One, Ticks, Two};
@@ -44,18 +46,16 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<Hart0Tasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
 }
 
-oer_soc_espressif_family_platform_executor::tasks! {
-    AppTasks: Executor<Esp32s31, 0> {
-        watchdog: ArmedRtcWatchdog = feed_watchdog;
-        host: Host = host_task;
-    }
-}
-oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
-oer_soc_espressif_family_platform_runtime::entry!(main, Port);
+oer_soc_espressif_esp32s31_composition::entry!(main);
 oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
+
+fn main(chip: Chip) -> ! {
+    let Err(fault) = start(chip);
+    fault.record_and_reset()
+}
 
 /// The bound of one alarm's wait: 1 ms, far above every target's distance.
 const ALARM_BOUND_MICROS: u32 = 1_000;
@@ -87,142 +87,77 @@ struct Hart1Parts {
     per_micro: u32,
 }
 
-fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! {
-    let Some(root) = Root::take() else {
-        fail(name!("root"; 32));
-    };
-    let (
-        (table, cores, timer, software, watchdogs, reset_causes, hart1, cycles, entropy),
-        _psram,
-        mut adopted,
-    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
-        handoff,
-        root.into_runtime(),
-        InterruptTable,
-        board::BootstrapPsram,
-        |hardware| {
-            let reset_causes =
-                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
-            (
-                hardware.table,
-                hardware.cores,
-                hardware.system_timer,
-                hardware.software_interrupts,
-                hardware.watchdogs,
-                reset_causes,
-                hardware.hart1,
-                hardware.cycles,
-                hardware.entropy,
-            )
-        },
-    ) {
-        Ok(adopted) => adopted.into_parts(),
-        Err(error) => fail(error.name()),
-    };
-    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
-    let timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
-        oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
-            comparators: timer.comparators,
-            counter: timer.counter,
-        },
-        adopted.router(),
-        interrupts.alarm,
-        timer.alarm0,
-    )
-    .unwrap_or_else(|fault| {
-        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
-    });
+/// One microsecond, by which the hart's cycles are counted.
+const MICROSECOND: SettleLimit = match SettleLimit::new(Duration::from_micros(1)) {
+    Some(limit) => limit,
+    None => panic!("a microsecond is a settle's length"),
+};
+
+/// Bring the probe up and run it for good.
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
+    let previous = chip.previous();
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let causes = reset_causes::read(chip.reset_cause);
+    let timer = chip.system_timer;
+    let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
     // After the executor's bind of comparator 0 and before its first
     // program: the enables are written here, once.
     let (one, two, ticks) = crate::comparators::claim();
-    let Some(micro) = SettleLimit::new(Duration::from_micros(1)) else {
-        fail(name!("settle-limit"; 32));
-    };
-    let per_micro = cycles.cycles(micro);
+    let per_micro = chip.cycles.cycles(MICROSECOND);
     let mut bench = Bench {
         one,
         alarm: timer.alarm1,
         ticks,
-        cycles,
+        cycles: chip.cycles,
         per_micro,
     };
     let rate = bench.calibrate();
-    let mut rng =
-        oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
-    let boot = match (rng.random(), rng.random()) {
-        (Ok(high), Ok(low)) => (u64::from(high) << 32) | u64::from(low),
-        _ => fail(name!("entropy"; 32)),
-    };
-    let records = oer_hil_agent::Records {
-        reset_cause: reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
-        previous_panic: None,
-        previous_exception: None,
-    };
-    let mut cores = cores;
-    let _hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
+    let boot = start::identity(chip.entropy, chip.cycles)?;
+    // The pads stay held by this frame, which lives as long as the program.
+    let (console, _pads) =
+        usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
+    let (writer, _rights) = chip.rights.next();
+    let mut cores = chip.cores;
+    let _hart1 = launch_hart1(
         &mut cores,
-        hart1,
-        reset_causes,
-        &timers,
+        chip.hart1,
+        causes,
+        &time,
         &HART1,
         Hart1Parts {
             two,
             alarm: timer.alarm2,
-            cycles,
+            cycles: chip.cycles,
             per_micro,
         },
-    )
-    .unwrap_or_else(|failure| failure.reset());
-    let (console, pads) = match usb::open(adopted.router(), interrupts.console_usb) {
-        Ok(value) => value,
-        Err(error) => fail(error.reason()),
-    };
-    // The pads stay held by `main`, which never returns.
-    let _pads = pads;
-    let Some(writer) = WRITER.try_take() else {
-        fail(name!("writer"; 32));
-    };
-    let host = Host {
+    )?;
+    let mut host = Host {
         console,
         boot,
-        records,
-        writer,
-        owner: Owner {
+        records: oer_hil_agent::Records {
+            reset_cause: causes.of(BOOT_HART),
+            previous_panic: previous.panic,
+            previous_exception: previous.exception,
+        },
+        writer: WRITER.take(writer),
+        observing: Observing,
+        commanding: Owner {
             bench,
             rate,
             hart1: Hart1::Idle { last: 0 },
+            timer: time.timer(),
         },
     };
-    let (mut router, hart) = adopted.enable_interrupts();
-    Executor::<Esp32s31, 0>::new(software.line0).run(
-        &hart,
-        &mut router,
-        interrupts.wake,
-        software.irq0,
-        (),
-        move |spawner| {
-            if AppTasks::watchdog(spawner, watchdogs.rtc).is_err()
-                || AppTasks::host(spawner, host).is_err()
-            {
-                fail(name!("task"; 32));
-            }
-        },
+    let host = pin!(serve(&mut host));
+    let lines = chip.software_interrupts;
+    hart.run(
+        &time,
+        chip.watchdogs.rtc,
+        lines.line0,
+        irq.wake,
+        lines.irq0,
+        Root::new(host),
     )
-}
-
-fn fail<const B: usize>(reason: Name<B>) -> ! {
-    oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
-        let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
-        );
-    })
-}
-
-async fn feed_watchdog(
-    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
-) {
-    let watchdog = start.take();
-    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
 // ---------------------------------------------------------------- bench
@@ -609,8 +544,8 @@ oer_protocols_hil_agent::image_keys! {
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
 /// The console's state: only the console's task touches it.
-static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
-    static_cell::ConstStaticCell::new(oer_hil_agent::Writer::new());
+static WRITER: Place<start::First, oer_hil_agent::Writer> =
+    Place::new(oer_hil_agent::Writer::new());
 
 /// What the console answers at once: nothing; every request is a command.
 struct Observing;
@@ -619,14 +554,20 @@ impl service::Observer for Observing {}
 
 /// The comparators' owner on the boot hart: the bench, the boot's rate and
 /// hart 1's loop.
-struct Owner {
+struct Owner<'t> {
     bench: Bench,
     rate: Calibrated,
     hart1: Hart1,
+    timer: Timer<'t>,
 }
 
-impl Owner {
-    fn rate(&self) -> Option<Rate> {
+impl Owner<'_> {
+    /// The boot's rate, measured again when its measurement missed an alarm: with the
+    /// hart's interrupts masked, as at the boot, for at most its bound of 20 ms.
+    fn rate(&mut self) -> Option<Rate> {
+        if let Calibrated::Missed = self.rate {
+            self.rate = oer_portable_machine_riscv::interrupt_free(|| self.bench.calibrate());
+        }
         match self.rate {
             Calibrated::Rate { ticks, cycles } => Some(Rate { ticks, cycles }),
             Calibrated::Missed => None,
@@ -634,7 +575,7 @@ impl Owner {
     }
 }
 
-impl service::Commander for Owner {
+impl service::Commander for Owner<'_> {
     async fn calibrate(&mut self, _request: service::Calibrate) -> Calibrated {
         self.rate
     }
@@ -754,13 +695,8 @@ impl service::Commander for Owner {
                             missed,
                         };
                     }
-                    if EmbassyClock
-                        .wait_for(Duration::from_millis(1))
-                        .await
-                        .is_err()
-                    {
-                        break;
-                    }
+                    let next = self.timer.now().saturating_add(Duration::from_millis(1));
+                    self.timer.wait_until(next).await;
                 }
                 Looped::Refused(Refusal::Hart1Silent)
             }
@@ -774,41 +710,34 @@ impl service::Commander for Owner {
 }
 
 /// What the host's link takes at boot.
-struct Host {
+struct Host<'t> {
     console: usb::Console,
     boot: u64,
     records: oer_hil_agent::Records,
     writer: &'static mut oer_hil_agent::Writer,
-    owner: Owner,
-}
-
-/// How the console's serving ends: its transport broke.
-enum Ended {
-    Console,
+    observing: Observing,
+    commanding: Owner<'t>,
 }
 
 /// The application level's task: the HIL console, which runs each command
 /// on the comparators' owner.
-async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
-    // Kept whole where it lies between the waits: taken apart here, it would
-    // cross this poll's frame.
-    let mut host = start.take();
-    let mut observing = Observing;
-    match oer_hil_agent::serve::<_, Request, _, _, _>(
-        host.console,
+async fn serve(host: &mut Host<'_>) {
+    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+        &mut host.console,
         host.boot,
-        host.records,
+        &host.records,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,
-            observer: &mut observing,
-            commander: &mut host.owner,
+            observer: &mut host.observing,
+            commander: &mut host.commanding,
         },
-        Ended::Console,
+        Broken,
     )
-    .await
-    {
-        Err(Ended::Console) => fail(name!("console"; 32)),
-        Ok(never) => match never {},
-    }
+    .await;
+    // Without its console the probe serves nobody: the next boot says why.
+    StartFault::from(name!("console"; 32)).record_and_reset()
 }
+
+/// The console's transport broke its contract.
+struct Broken;

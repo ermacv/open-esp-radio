@@ -33,12 +33,12 @@ impl Waits for TestBinding {
     fn counted() -> Duration {
         Duration::from_micros(COUNTED.get())
     }
-    fn register(at: Duration, task: TaskId) -> bool {
+    fn register(at: Duration, task: TaskId) -> Registration {
         assert_eq!(task.executor(), SoftwareInterrupt::constant::<EXECUTOR>());
         QUEUE.with_borrow_mut(|queue| {
             queue.schedule_wake(at.as_micros(), task.index(), || COUNTED.get(), mark)
         });
-        true
+        Registration::Queued
     }
 }
 

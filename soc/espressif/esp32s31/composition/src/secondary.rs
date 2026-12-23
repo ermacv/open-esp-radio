@@ -84,7 +84,7 @@ impl Hart1Failure {
 }
 
 /// Launch hart 1 with the root's one-shot `permit`, under a deadline of its
-/// own on the time driver's clock, which `_timers` proves installed (the
+/// own on the time driver's clock, which `time` proves running (the
 /// counter latch checked and published), handing it its interrupt grant and
 /// `parts` through `mailbox`, and return the running hart.
 ///
@@ -96,11 +96,11 @@ pub fn launch_hart1<T: Send>(
     cores: &mut Cores,
     permit: LaunchPermit,
     causes: ResetCauses,
-    _timers: &oer_soc_espressif_family_platform_executor::Time<crate::Esp32s31>,
+    time: &oer_soc_espressif_family_platform_executor::Time<crate::Esp32s31>,
     mailbox: &'static Mailbox<oer_soc_espressif_esp32s31_hal::system::platform::Hart1Grant, T>,
     parts: T,
 ) -> Result<Running<Port, 1>, Hart1Failure> {
-    let clock = oer_portable_time_embassy::EmbassyClock;
+    let clock = time.clock();
     let deadline = oer_soc_espressif_family_boot::wait::BootDeadline::start(&clock, LAUNCH_BUDGET);
     oer_soc_espressif_family_platform_runtime::launch::<Port, _, 1, T>(
         cores,

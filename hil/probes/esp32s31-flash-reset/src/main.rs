@@ -1,5 +1,4 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
-#![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
 //! What the flash controller's reset clears. The host
 //! asks over HIL for the flash controllers' words, the flash MMU's

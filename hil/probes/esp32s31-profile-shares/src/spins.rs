@@ -5,8 +5,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_hil_services_profile_shares::{HANDLER_MICROS, Spin, Spun, THREAD_MICROS, TURN_MICROS};
 use oer_portable_machine_riscv::{cycle32, cycle64};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
-use oer_portable_time_embassy::EmbassyClock;
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,
 };
@@ -51,22 +51,25 @@ pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) {
 }
 
 /// The timer the task arms once a turn.
-pub(crate) struct Spins {
+pub(crate) struct Spins<'t> {
     program: Timg0AlarmProgram,
     bound: Bound<SpinToken>,
     per_micro: u32,
+    timer: Timer<'t>,
 }
 
-impl Spins {
+impl<'t> Spins<'t> {
     pub(crate) const fn new(
         program: Timg0AlarmProgram,
         bound: Bound<SpinToken>,
         per_micro: u32,
+        timer: Timer<'t>,
     ) -> Self {
         Self {
             program,
             bound,
             per_micro,
+            timer,
         }
     }
 
@@ -78,13 +81,13 @@ impl Spins {
             Ordering::Relaxed,
         );
         let start = cycle64();
-        let mut due = EmbassyClock.now();
+        let mut due = self.timer.now();
         let mut rounds = 0_u32;
         for _ in 0..request.turns {
             rounds = rounds.wrapping_add(thread_spins(self.per_micro.wrapping_mul(THREAD_MICROS)));
             self.program.arm_after(AT_ONCE, &self.bound);
             due = due.saturating_add(Duration::from_micros(u64::from(TURN_MICROS)));
-            EmbassyClock.wait_until(due).await;
+            self.timer.wait_until(due).await;
         }
         Spun {
             cycles: cycle64().wrapping_sub(start),

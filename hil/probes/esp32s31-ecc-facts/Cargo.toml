@@ -10,7 +10,6 @@ description = "The ECC accelerator's facts on the stand: each calculation's time
 build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-static_cell = { workspace = true }
 embassy-futures = "0.1.2"
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
@@ -20,11 +19,10 @@ oer-hil-services-profile = { path = "../../services/profile" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
-oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
-oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }

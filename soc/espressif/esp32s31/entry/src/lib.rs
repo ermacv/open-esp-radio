@@ -606,7 +606,7 @@ pub fn start<S: Started, H: GroupStarted>(
         root.into_runtime(),
         InterruptTable,
         oer_soc_espressif_esp32s31_platform_board::BootstrapPsram,
-        |hardware| {
+        |(hardware, table)| {
             let causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             oer_soc_espressif_esp32s31_composition::exception::report_previous();
@@ -619,7 +619,7 @@ pub fn start<S: Started, H: GroupStarted>(
                 );
             }
             Owned {
-                table: hardware.table,
+                table,
                 #[cfg(feature = "group")]
                 cores: hardware.cores,
                 #[cfg(feature = "network")]

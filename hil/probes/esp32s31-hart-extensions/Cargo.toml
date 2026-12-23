@@ -13,20 +13,18 @@ build = "build.rs"
 oer-hil-services-hart-extensions = { path = "../../services/hart-extensions" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-static_cell = { workspace = true }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
-oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }

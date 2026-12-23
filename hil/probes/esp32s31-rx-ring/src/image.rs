@@ -373,12 +373,12 @@ fn main(
         root.into_runtime(),
         InterruptTable,
         board::BootstrapPsram,
-        |hardware| {
+        |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             crate::diagnostic::report_previous();
             (
-                hardware.table,
+                table,
                 reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                 hardware.efuse,
                 hardware.radio,
@@ -1821,7 +1821,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     match oer_hil_agent::serve::<_, ReceiverRequest, _, _, _>(
         host.console,
         host.boot,
-        host.records,
+        &host.records,
         IMAGE,
         oer_hil_agent::Mount {
             writer: host.writer,

@@ -41,7 +41,7 @@ module.
 
 | Endpoint | Case |
 |---|---|
-| `timer-facts/calibrate` | the boot's rate: the cycles of 160 000 ticks between two alarms |
+| `timer-facts/calibrate` | the rate: the cycles of 160 000 ticks between two alarms, measured at the boot, and again at a trial where the boot's missed an alarm |
 | `timer-facts/run` | a (`Later`, `Earlier`), b (`AfterAlarm`), c′ (`Behind`), e′ (`Apart`): up to 250 trials, their tally |
 | `timer-facts/sweep` | d′: up to 8 trials at one asked strobe offset, each as it happened |
 | `timer-facts/short` | h: up to 8 trials at one distance at the strobe, each with its counter read |

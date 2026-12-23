@@ -14,7 +14,6 @@
 
 use core::{
     cell::UnsafeCell,
-    mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -28,7 +27,7 @@ pub const fn zeroed<T: Zeroable>() -> T {
 
 /// A static, in a region the boot zeroes, that one owner claims once.
 ///
-/// It starts as [`zeroed`]; [`Self::take`] hands out the value the first
+/// It starts as [`zeroed`]; [`Self::try_take`] hands out the value the first
 /// time. A value set at runtime is a `ZeroedStatic<MaybeUninit<T>>` that the
 /// claimant writes.
 #[derive(Zeroable)]
@@ -60,15 +59,6 @@ impl<T: Zeroable> Default for ZeroedStatic<T> {
 }
 
 impl<T> ZeroedStatic<T> {
-    /// The value, the first time; panics on a second claim.
-    #[expect(
-        clippy::expect_used,
-        reason = "documented panic: a second claim of a once-claimed static is a defect of the caller"
-    )]
-    pub fn take(&'static self) -> &'static mut T {
-        self.try_take().expect("a zeroed static is claimed once")
-    }
-
     /// The value, the first time; `None` once claimed.
     #[expect(unsafe_code, reason = "the first claimant receives the only reference")]
     #[expect(
@@ -140,16 +130,9 @@ impl<T> core::ops::Deref for Sole<T> {
     }
 }
 
-impl<T> ZeroedStatic<MaybeUninit<T>> {
-    /// Claim the storage once and move `value` into it; panics on a second
-    /// claim.
-    pub fn init(&'static self, value: T) -> &'static mut T {
-        self.take().write(value)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use core::mem::MaybeUninit;
     use core::sync::atomic::AtomicU32;
     use static_assertions::assert_not_impl_any;
 
@@ -158,7 +141,7 @@ mod tests {
     #[test]
     fn a_zeroed_static_starts_unclaimed_and_hands_its_zero_value_once() {
         static CELL: ZeroedStatic<[AtomicU32; 4]> = ZeroedStatic::new();
-        let value = CELL.take();
+        let value = CELL.try_take().expect("the first claim");
         assert!(value.iter().all(|word| word.load(Ordering::Relaxed) == 0));
         assert!(CELL.try_take().is_none());
     }
@@ -206,7 +189,7 @@ mod tests {
     #[test]
     fn a_runtime_value_is_written_into_uninitialized_zeroed_storage() {
         static CELL: ZeroedStatic<MaybeUninit<[u8; 3]>> = ZeroedStatic::new();
-        let value = CELL.take().write([1, 2, 3]);
+        let value = CELL.try_take().expect("the first claim").write([1, 2, 3]);
         assert_eq!(*value, [1, 2, 3]);
     }
 

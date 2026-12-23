@@ -98,6 +98,12 @@ impl<Req> RequestSlot<Req> {
         }
     }
 
+    /// The slot's two sides, of the slot in its place: who holds the place's one
+    /// `&'static mut` splits it once, so nothing refuses.
+    pub fn split(&'static mut self) -> (InPlaceClient<Req>, InPlaceServer<Req>) {
+        (InPlaceClient { slot: self }, InPlaceServer { slot: self })
+    }
+
     /// Claim both unique endpoints. An abandoned seat cannot be reclaimed.
     pub fn claim_in_place(&'static self) -> Option<(InPlaceClient<Req>, InPlaceServer<Req>)> {
         // ORDERING: AcqRel: `Acquire` pairs with the `Release` store of `false`

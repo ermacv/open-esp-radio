@@ -1,5 +1,4 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
-#![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![forbid(unsafe_code)]
 
 //! The ECC accelerator's facts on the stand: the host asks for

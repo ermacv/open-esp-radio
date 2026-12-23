@@ -8355,7 +8355,12 @@ const NO_STEP: &str = "no step: name it in the plan";
 /// refusal, a cell filled once), by file with their count. The list only
 /// shrinks.
 const CLAIMS: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_STARTS),
+    (
+        "soc/espressif/esp32s31/composition/src/start.rs",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_IMAGES),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
         6,
@@ -8381,20 +8386,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         1,
         BY_RADIO_PROBES,
     ),
-    ("hil/probes/esp32s31-ecc-facts/src/bench.rs", 1, BY_STARTS),
     ("hil/probes/esp32s31-ecc-facts/src/clocks.rs", 1, BY_STARTS),
-    ("hil/probes/esp32s31-ecc-facts/src/image.rs", 2, BY_STARTS),
-    ("hil/probes/esp32s31-flash-reset/src/image.rs", 2, BY_STARTS),
-    (
-        "hil/probes/esp32s31-hart-extensions/src/image.rs",
-        2,
-        BY_STARTS,
-    ),
-    (
-        "hil/probes/esp32s31-profile-shares/src/image.rs",
-        2,
-        BY_STARTS,
-    ),
     (
         "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
         1,
@@ -8410,7 +8402,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         7,
         BY_RADIO_PROBES,
     ),
-    ("hil/probes/esp32s31-timer-facts/src/image.rs", 2, BY_STARTS),
     (
         "soc/espressif/esp32s31/composition/src/sampler.rs",
         1,
@@ -8421,11 +8412,11 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         1,
         BY_RADIO_PROBES,
     ),
-    ("soc/espressif/family/entry/src/channel.rs", 2, BY_STARTS),
+    ("soc/espressif/family/entry/src/channel.rs", 2, BY_IMAGES),
     (
         "soc/espressif/family/platform/executor/src/chip.rs",
         3,
-        BY_STARTS,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/executor/src/time_driver.rs",
@@ -8444,7 +8435,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_STARTS),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_IMAGES),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs",
         2,
@@ -8594,6 +8585,16 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/composition/src/reset_causes.rs::_reported",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/esp32s31/composition/src/start.rs::_note",
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/esp32s31/composition/src/start.rs::_unwritten",
         1,
         BY_EXCEPTION_PATH,
     ),
@@ -11795,12 +11796,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "the volatile accesses of a cell's own value",
-    ),
-    (
-        "portable/memory/placement/src/zeroed.rs",
-        "clippy::expect_used",
-        1,
-        "documented panic: a second claim of a once-claimed static is a defect of the caller",
     ),
     (
         "portable/memory/placement/src/zeroed.rs",

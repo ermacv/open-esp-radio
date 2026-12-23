@@ -57,7 +57,7 @@ comparators and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once
 with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storage` of the
 port's published lines, counter latch and comparator writer, the one
-`static` waker vtable. The image declares its time driver with `time_driver!`,
+`static` waker vtable. An image whose tasks still wait through `embassy-time` declares its time driver with `time_driver!`,
 which exports the Embassy time driver's `_embassy_time_now` and
 `_embassy_time_schedule_wake` symbols. The signal lists and memory contexts
 (`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an

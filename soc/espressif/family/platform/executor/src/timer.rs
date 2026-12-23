@@ -28,16 +28,26 @@ use crate::task::{TaskId, Wakes};
 pub trait Waits: Wakes {
     /// What the counter has counted.
     fn counted() -> Duration;
-    /// Wake `task` at `at`, or at its earlier deadline. `false`: the caller is not in
-    /// the context of the task's executor, and nothing is registered.
-    fn register(at: Duration, task: TaskId) -> bool;
+    /// Wake `task` at `at`, or at its earlier deadline.
+    fn register(at: Duration, task: TaskId) -> Registration;
+}
+
+/// What became of a wake's registration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Registration {
+    /// It lies in the queue of the task's executor.
+    Queued,
+    /// The caller is not in the context of the task's executor: nothing is registered,
+    /// and the task asks again from its own.
+    Elsewhere,
 }
 
 /// Wake `waker` at `at`: through its executor's queue where it is a task's of binding
 /// `B` that polls now, else at once, so that it asks again.
-pub(crate) fn schedule<B: Wakes>(waker: &Waker, register: impl FnOnce(TaskId) -> bool) {
-    if !TaskId::of::<B>(waker).is_some_and(register) {
-        waker.wake_by_ref();
+pub(crate) fn schedule<B: Wakes>(waker: &Waker, register: impl FnOnce(TaskId) -> Registration) {
+    match TaskId::of::<B>(waker).map(register) {
+        Some(Registration::Queued) => {}
+        Some(Registration::Elsewhere) | None => waker.wake_by_ref(),
     }
 }
 

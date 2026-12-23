@@ -212,10 +212,10 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             root.into_runtime(),
             InterruptTable,
             board::BootstrapPsram,
-            |hardware| {
+            |(hardware, table)| {
                 let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
                 (
-hardware.table, hardware.cores,                     hardware.system_timer,
+table, hardware.cores,                     hardware.system_timer,
                     hardware.software_interrupts,
                     hardware.watchdogs,
                     reset_causes,

@@ -1,13 +1,17 @@
 //! The accelerators' one owner: each command's calculation, timed.
 
+use core::mem::MaybeUninit;
+
 use oer_hil_services_ecc_facts::{
     Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, MOST_MICROS,
     Number, Operands, Operate, Operated, Work,
 };
 use oer_portable_machine_riscv::interrupt_free;
+use oer_portable_memory_placement::{Next, Place, Right};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccWaits, ecc_interrupt};
+use oer_soc_espressif_esp32s31_composition::start::{self, Timer};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
 };
@@ -22,6 +26,7 @@ use oer_soc_espressif_family_platform_executor::Executor;
 
 use crate::clocks::{self, Group};
 use crate::image::{EccDone, WakeToken};
+use crate::operate::Pace;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The end of a calculation, from the accelerator's handler to the task
@@ -38,7 +43,7 @@ pub(crate) fn interrupt(done: &mut Done<'static, EccPlacement>) {
 const BLOCK_MICROS: u32 = 100;
 
 /// Both accelerators, their clocks and the time.
-pub(crate) struct Bench {
+pub(crate) struct Bench<'t> {
     ecc: Accelerator<'static, EccPlacement>,
     memories: EccMemories,
     aes: AesPolled,
@@ -47,6 +52,7 @@ pub(crate) struct Bench {
     cycles: CycleCounter,
     per_micro: u32,
     before: Clocks,
+    timer: Timer<'t>,
 }
 
 /// What the eFuse says of the accelerator, read once.
@@ -65,16 +71,21 @@ pub(crate) struct Crypto {
 }
 
 /// The status of a calculation, which the handler and the task reach.
-static STATUS: static_cell::StaticCell<Status<EccPlacement>> = static_cell::StaticCell::new();
+static STATUS: Place<StatusRight, MaybeUninit<Status<EccPlacement>>> =
+    Place::new(MaybeUninit::uninit());
+/// The right that opens it: the one after the console's.
+pub(crate) type StatusRight = Next<start::First>;
 
-impl Bench {
+impl<'t> Bench<'t> {
     /// Read the words before anything of the image wrote them, then set the
     /// clocks up.
     pub(crate) fn new(
         crypto: Crypto,
         cycles: CycleCounter,
         per_micro: u32,
-    ) -> Option<(Self, Done<'static, EccPlacement>)> {
+        timer: Timer<'t>,
+        right: Right<StatusRight>,
+    ) -> (Self, Done<'static, EccPlacement>) {
         let EccParts {
             engine,
             status,
@@ -83,9 +94,9 @@ impl Bench {
         } = crypto.ecc;
         let before = clocks::read(&crypto.clocks, &crypto.reference, &surroundings, &memories);
         let fuses = surroundings.fuses.read_rd_repeat_data2();
-        let status: &'static _ = STATUS.try_init(status)?;
+        let status: &'static _ = STATUS.take(right).write(status);
         let (ecc, done) = split(engine, status);
-        Some((
+        (
             Self {
                 ecc,
                 memories,
@@ -98,9 +109,10 @@ impl Bench {
                 cycles,
                 per_micro,
                 before,
+                timer,
             },
             done,
-        ))
+        )
     }
 
     pub(crate) const fn found(&self) -> Found {
@@ -195,10 +207,13 @@ impl Bench {
                 &mut self.ecc,
                 views.ecc,
                 &mut self.memories,
-                EccWaits::new(&ENDED),
+                EccWaits::new(&ENDED, self.timer),
                 self.cycles,
             ),
-            self.cycles,
+            Pace {
+                cycles: self.cycles,
+                timer: self.timer,
+            },
             request,
         )
         .await

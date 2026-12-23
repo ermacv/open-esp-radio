@@ -206,3 +206,12 @@ fn in_place_post_service_and_take_race_without_loss_or_duplication() {
 
 // A request that stays on its thread does not cross.
 assert_not_impl_any!(RequestSlot<*mut ()>: Sync);
+
+#[test]
+fn a_slot_in_its_place_is_split_into_its_two_sides() {
+    let slot: &'static mut RequestSlot<u32> = Box::leak(Box::new(RequestSlot::new_in_place()));
+    let (mut client, mut server) = slot.split();
+    client.post(6).unwrap();
+    assert!(server.service(|value| *value *= 7));
+    assert_eq!(client.try_take_if(|_| Ok::<(), ()>(())), Some(Ok(42)));
+}

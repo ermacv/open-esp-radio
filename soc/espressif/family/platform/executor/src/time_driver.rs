@@ -70,7 +70,7 @@ use crate::{
     executor::{NO_EXECUTOR, pend, ready, running},
     systimer::{AlarmPart, Comparator, ComparatorWriter, SystemTimer},
     task::TaskId,
-    timer::{SystemClock, Timer, Waits, schedule},
+    timer::{Registration, SystemClock, Timer, Waits, schedule},
     timer_queue::WakeQueue,
 };
 use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
@@ -231,18 +231,18 @@ impl<B: Binding> Waits for B {
     fn counted() -> Duration {
         Duration::from_micros(now::<B>())
     }
-    fn register(at: Duration, task: TaskId) -> bool {
+    fn register(at: Duration, task: TaskId) -> Registration {
         register::<B, _>(at.as_micros(), task, &oer_portable_records_trace::Noop)
     }
 }
 
 /// Register `task`'s deadline `at` in its executor's queue, in that executor's
-/// context alone: `false` elsewhere, where the task is to ask again from its own.
+/// context alone.
 fn register<B: Binding, O: oer_portable_records_trace::Observer>(
     at: u64,
     task: TaskId,
     observer: &O,
-) -> bool {
+) -> Registration {
     let _ = observer;
     let swi = task.executor();
     let Some(assignment) = swi.at(&COMPARATOR_OF).get().copied() else {
@@ -261,7 +261,7 @@ fn register<B: Binding, O: oer_portable_records_trace::Observer>(
             rearm::<B, _>(swi, assignment, slot, now, false, observer);
         }
     })
-    .is_some()
+    .map_or(Registration::Elsewhere, |()| Registration::Queued)
 }
 
 /// Install the time driver over the SoC's system timer: `systimer` is

@@ -18,6 +18,7 @@ use oer_hil_services_flash_reset::{
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
+use oer_portable_memory_placement::retained::RetainedGuard;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
@@ -57,16 +58,23 @@ const SHUT: u32 = 2;
 const NONE_DIFFERS: u32 = u32::MAX;
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
-    /// The last request's record. One task runs the requests, so the claim
-    /// is always free; a boot frees it.
+    /// The last request's record, which the program's start takes for good.
     static RECORD: Record;
+}
+
+/// The record in the memory a reset keeps, held by the one task that runs the requests.
+pub type Kept = RetainedGuard<'static, Record>;
+
+/// The record, for the program's start: nothing else holds it.
+pub fn kept() -> Option<Kept> {
+    RECORD.try_lock()
 }
 
 /// What the reads wrote as they went. Every field is a word, since the memory
 /// holds whatever an earlier boot, or none, left.
 #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
 #[repr(C)]
-struct Record {
+pub struct Record {
     run: u32,
     step: u32,
     while_loading: u32,
@@ -170,8 +178,8 @@ const fn bus(word: u32) -> Result<Option<Bus>, NoReading> {
 }
 
 /// The record as the service carries it.
-pub fn record() -> ShutRecordRead {
-    match RECORD.try_lock().and_then(|record| carried(&record)) {
+pub fn record(record: &Record) -> ShutRecordRead {
+    match carried(record) {
         Some(record) => ShutRecordRead::Read(record),
         None => ShutRecordRead::None,
     }
@@ -210,12 +218,8 @@ fn carried(record: &Record) -> Option<ShutRecord> {
     })
 }
 
-/// The recorded words of `read`; zeros if the record is held, which no
-/// request finds.
-pub fn page(read: Read) -> FlashPage {
-    let Some(record) = RECORD.try_lock() else {
-        return FlashPage::default();
-    };
+/// The recorded words of `read`.
+pub const fn page(record: &Record, read: Read) -> FlashPage {
     match read {
         Read::FirstByCommand => record.first_by_command,
         Read::SecondByCommand => record.second_by_command,
@@ -396,22 +400,22 @@ fn free_entry(controller: &mut FlashController) -> Option<EntryIndex> {
 
 /// A request's reads, in the order of [`Read`], into the record: the command
 /// port's, then the loads with the hart's interrupts masked, through the
-/// first free entry, which stays mapped: the next request finds another.
+/// first free entry, whose mapping is taken down on every way out.
 pub fn read(
     blocks: &mut Blocks,
     caches: &mut L1Cache,
+    record: &mut Record,
     place: &Place,
     request: ReadShut,
 ) -> ShutRead {
-    let Some(mut record) = RECORD.try_lock() else {
-        return ShutRead::RecordHeld;
-    };
     *record = Record::cleared(request.run);
     record.reached(ShutStep::Begun);
     let Some(entry) = free_entry(&mut blocks.controller) else {
         return ShutRead::NoFreeEntry;
     };
-    match reads(blocks, caches, entry, place, request.opening, &mut record) {
+    let read = reads(blocks, caches, entry, place, request.opening, record);
+    blocks.controller.clear_entry(entry);
+    match read {
         Ok(()) => ShutRead::Done,
         Err(failure) => ShutRead::Failed(failure),
     }
