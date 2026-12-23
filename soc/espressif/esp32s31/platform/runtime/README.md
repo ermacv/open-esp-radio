@@ -3,9 +3,8 @@
 `Esp32s31` binds the family executor and staged adoption to the S31 HAL port.
 Images choose their interrupt table, task set, credentials and terminal policy.
 
-`platform` owns chip-specific runtime preparation, the factory identity and
-entropy owner, paired P2/P1 timer installation, the trace clock and the unanswered-request reset binding. Its methods consume the actual
-owned partitions; they do not claim replacement hardware or hide a fallback.
+`platform::Entropy` is the entropy owner an application's entry draws its
+seeds from.
 
 `exception::capture` is the exception hook every S31 image passes to
 `entry!`. The runtime has already retained the trap frame before it stopped
