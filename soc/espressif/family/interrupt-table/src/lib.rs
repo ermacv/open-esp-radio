@@ -131,7 +131,6 @@ pub enum Class {
     /// part never lists a source. The image exports it in its own table
     /// ([`TaskBinding`]), never in the source table: no element of
     /// `__OER_INTERRUPT_TABLE` carries this byte.
-    /// 1 was an executor polled in its interrupt.
     LevelTask = 4,
 }
 
@@ -394,8 +393,8 @@ pub struct Lines {
 /// `#[cfg(...)]` attributes, before its doc comment, leave all of it out:
 /// token, handler symbol and table entry. A `LevelTask` entry's
 /// part lists no source and every other entry's lists at least one; one
-/// `LevelTask` a level and hart; and no entry of another class (an
-/// `Executor` or one with a source) sits on the level of its hart's task.
+/// `LevelTask` a level and hart; and no entry of another class sits on the
+/// level of its hart's task.
 ///
 /// ```compile_fail,E0080
 /// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
