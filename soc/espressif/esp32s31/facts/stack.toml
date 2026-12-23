@@ -48,8 +48,8 @@ analysis_stack_bytes = 0x4000
 # function without a frame record and without its coverage review, has no
 # proven bound: the image declares that stack's size, the part the bound
 # proves must fit it, and the unresolved sites are listed in the report.
-# The runtime's stack painting is the stand's independent check: what a
-# workload used against the proven bound, a report, not a gate.
+# The runtime paints the interrupt stacks, and an image may report the depth a
+# workload reached: no run compares it with the bound.
 
 # `_runtime_start` switches to the top of this stack (`_runtime_stack_bootstrap`)
 # and tail-calls `runtime_main`, which runs the boot hart's executor.

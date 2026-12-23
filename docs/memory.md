@@ -127,9 +127,9 @@ contracts: [Hardware memory](hardware-memory.md).
   second places the sized stacks. A task stack's guard (the policy's
   `stack_guard_bytes`, placed unless the image declines it with
   `stack-guard = "declined"`) lies below its bottom, aligned to its
-  size, and trigger 0 watches it. The runtime's stack painting is the
-  stand's report of what a workload used against the proven bound, not a
-  gate. The stage-two header's used-hart word names every hart with a task
+  size, and trigger 0 watches it. The runtime paints the interrupt stacks, and an image
+  may report the depth a workload reached; nothing compares it with the
+  bound. The stage-two header's used-hart word names every hart with a task
   stack, and the image gate holds it to the policy. See the
   [image linker](../build/image/linker/README.md).
 - The staged runtime exports `_runtime_exception_frames` from its trap policy.

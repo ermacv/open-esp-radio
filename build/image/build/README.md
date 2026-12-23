@@ -345,9 +345,8 @@ coverage review is not proven either: its image declares the stack's size.
 A task bound of a stack the image declares may be `partial + ?`: an
 executor's task polls and trait objects leave sites no fact resolves. It
 passes with a warning when the part it proves fits the declared size, and the
-report lists every unresolved site with its reason and function; runtime
-stack painting is the stand's report of the exercised call chains against
-the bound. Unused harts link zero bytes for both stack kinds.
+report lists every unresolved site with its reason and function. No run
+compares the depth of a stack with its bound. Unused harts link zero bytes for both stack kinds.
 The gate also fails an ELF without `.stack_sizes`
 records and every function of `oer-build-image-stack`'s inventory without a record
 that the chip's coverage reviews do not review exactly once (assembly, vector data,
@@ -377,12 +376,11 @@ with the contract's margin, and every table entry's slot symbol and the
 handler it calls must lie in SRAM (the slot's own direct calls: a call site no
 inlined function owns, by the DWARF). A hart with a bound is `proven`, or
 `conditional` on the assumptions it names; the gate admits only the executor
-invariant (`ADMITTED`), each assumption until a change proves it. Every copy
-of a CLIC level or route writer must run where the contract's
-`LEVEL_WRITERS` allows, and no handler may lower the running level. The copies
-are read from the DWARF by the writer's name: the check rests on no two
-functions being one body, which `-Zmerge-functions=disabled` and the refusal of
-LLD's `--icf` hold; the build refuses an image without the first
+invariant (`ADMITTED`), each assumption until a change proves it. No handler
+may lower the running level. That a line has the level of its table entry is the
+controller's: it owns the CLIC's words, and its one writer of a level takes the
+entry's. No two functions are one body, which `-Zmerge-functions=disabled` and
+the refusal of LLD's `--icf` hold; the build refuses an image without the first
 (`oer_build_image_checks::codegen::rustflags`), the image linker one with the
 second (`codegen::linker_arguments`). Over the
 code every interrupt level reaches, a floating-point instruction fails (the

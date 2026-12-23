@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use oer_build_image_stack::{
-    Analysis, Class, Dwarf, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
+    Analysis, Class, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
     interrupt_entry, interrupt_table, level_task_table, trap_entry, vector_table,
 };
 
@@ -60,11 +60,6 @@ pub struct InterruptStacks {
     /// Own function frames, read from the analysis rather than a bound's
     /// critical path: a shorter path can still contain the largest frame.
     pub frames: BTreeMap<Address<Space>, Option<Offset>>,
-    /// Copies of a CLIC level or route writer outside the functions it may
-    /// run inside (the contract's `level-writers`), or a writer of which the
-    /// DWARF shows no copy: where a source may take a level other than its
-    /// table entry's. Empty when the table levels are checked.
-    pub level_writers: Vec<String>,
     /// What the interrupt handlers' code does that interrupt context should
     /// not, over what is resolved.
     pub handler_code: HandlerCode,
@@ -201,14 +196,6 @@ impl InterruptStacks {
             return Err(format!(
                 "interrupt context runs floating point at {site:#010x} in {}, with the FPU off",
                 self.name(*function)
-            )
-            .into());
-        }
-        // The sum over levels needs each source at its table level.
-        if !self.level_writers.is_empty() {
-            return Err(format!(
-                "the table levels are not checked: {}",
-                self.level_writers.join("; ")
             )
             .into());
         }
@@ -588,13 +575,6 @@ impl InterruptStacks {
             expression_limited_functions: self.expression_limited_functions,
             allocations: self.allocations(),
             guards: self.guards(),
-            level_writers: if self.level_writers.is_empty() {
-                recorded::LevelWriters::Checked
-            } else {
-                recorded::LevelWriters::NotChecked {
-                    problems: self.level_writers.clone(),
-                }
-            },
             classes: self.classes(),
             handler_code: recorded::HandlerCode {
                 float: self
@@ -753,7 +733,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         analysis,
         functions,
         names,
-        dwarf,
         resolutions,
         waker_functions,
         contract,
@@ -853,7 +832,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             (slot, calls)
         })
         .collect();
-    let level_writers = level_writers(dwarf, &lines, interrupts)?;
 
     let inputs = Stacks {
         table: &table,
@@ -950,7 +928,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             .iter()
             .map(|(&address, facts)| (address, facts.frame))
             .collect(),
-        level_writers,
         handler_code: interrupt_code,
         code_placement,
         panic_code,
@@ -1288,40 +1265,6 @@ fn handler_code(
     code
 }
 
-/// Where a CLIC level or route writer runs outside the functions it may run
-/// inside, or a writer of which the DWARF shows no copy. Each copy's inline
-/// chain must hold one of the writer's contexts.
-fn level_writers(
-    dwarf: &Dwarf,
-    lines: &oer_build_image_stack::Lines,
-    interrupts: &oer_build_chip_facts::InterruptContract,
-) -> Result<Vec<String>> {
-    let writers: Vec<&str> = interrupts
-        .level_writers
-        .iter()
-        .map(|writer| writer.writer.as_str())
-        .collect();
-    let copies = dwarf.instances(&writers);
-    let mut problems = Vec::new();
-    for level_writer in &interrupts.level_writers {
-        let (writer, contexts) = (&level_writer.writer, &level_writer.contexts);
-        let starts = &copies[writer.as_str()];
-        if starts.is_empty() {
-            problems.push(format!("the DWARF shows no copy of `{writer}`"));
-        }
-        for &start in starts {
-            let chain = lines.inline_chain(start)?;
-            if !chain.iter().any(|function| contexts.contains(function)) {
-                problems.push(format!(
-                    "`{writer}` at {start:#010x} runs inside {}",
-                    chain.last().map_or("no function", String::as_str)
-                ));
-            }
-        }
-    }
-    Ok(problems)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use oer_portable_values_address_space::Address;
@@ -1395,7 +1338,6 @@ pub(crate) mod tests {
             names: BTreeMap::from([(Address::new(timer()), "TIMER".to_owned())]),
             image_refusals: Vec::new(),
             frames: BTreeMap::new(),
-            level_writers: Vec::new(),
             handler_code: HandlerCode::default(),
             code_placement: CodePlacement::default(),
             panic_code: HandlerCode::default(),
@@ -1963,20 +1905,6 @@ pub(crate) mod tests {
         let warnings = stacks.check(Required::Diagnostic).unwrap();
         assert!(warnings[0].contains("nesting rule"), "{warnings:?}");
         assert!(stacks.render().contains("a trap return at 0x2f001000"));
-    }
-
-    #[test]
-    fn a_level_writer_outside_its_contexts_fails_every_policy() {
-        let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(Offset::new(1000));
-        assert!(stacks.render().contains("levels: checked"));
-        stacks.level_writers =
-            vec!["`esp_hal::interrupt::map_raw` at 0x2f001000 runs inside main".into()];
-        for required in [Required::Product, Required::Diagnostic] {
-            let error = stacks.check(required).unwrap_err().to_string();
-            assert!(error.contains("table levels are not checked"), "{error}");
-        }
-        assert!(stacks.render().contains("levels: not checked"));
     }
 
     #[test]

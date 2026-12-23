@@ -58,7 +58,6 @@ pub struct InterruptStack {
     pub expression_limited_functions: usize,
     pub allocations: Vec<Allocation>,
     pub guards: Vec<Guard>,
-    pub level_writers: LevelWriters,
     pub classes: Classes,
     pub handler_code: HandlerCode,
     pub code: CodeSummary,
@@ -113,17 +112,6 @@ pub enum Guard {
         largest: Option<(u64, String)>,
         /// The functions whose frame is unknown.
         unknown: Vec<String>,
-    },
-}
-
-/// Whether every CLIC level and route writer runs where it may.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case", tag = "levels", deny_unknown_fields)]
-pub enum LevelWriters {
-    Checked,
-    /// Not checked, and why.
-    NotChecked {
-        problems: Vec<String>,
     },
 }
 
@@ -634,18 +622,6 @@ impl InterruptStack {
             }
         }
         out.push_str(&render_guards(&self.guards));
-        match &self.level_writers {
-            LevelWriters::Checked => push_line!(
-                out,
-                "levels: checked, every CLIC level and route writer runs in start-up or the table"
-            ),
-            LevelWriters::NotChecked { problems } => {
-                push_line!(out, "levels: not checked");
-                for problem in problems {
-                    push_line!(out, "  {problem}");
-                }
-            }
-        }
         self.classes.render(&mut out);
         let code = &self.handler_code;
         push_line!(

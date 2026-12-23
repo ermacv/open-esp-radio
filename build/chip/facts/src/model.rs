@@ -632,14 +632,6 @@ impl Memory {
     }
 }
 
-/// A writer of interrupt levels or routes and the functions it may run in.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct LevelWriter {
-    pub writer: String,
-    pub contexts: Vec<String>,
-}
-
 /// The `[interrupts]` table: where an image's interrupt table, vectors and
 /// dispatcher are, the levels every hart takes and the stack they run on.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -695,7 +687,6 @@ pub struct InterruptContract {
     /// The debug triggers each hart has (breakpoints and watchpoints share
     /// them); the platform's runtime names the ones it arms.
     pub debug_triggers: u32,
-    pub level_writers: Vec<LevelWriter>,
     /// The interrupt stacks' guard bytes keyed by hart: not a fact of the
     /// chip but the stack policy's, which writes them into an image's
     /// profile (`StackPolicy::runtime_profile`), zero for each hart of an
