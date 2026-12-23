@@ -80,7 +80,7 @@ agreement names its peer and TID (`RxLane`). `banks` reads no frame: its
 caller says whose a frame is and which number it has, beside its owner, a type
 parameter the agreements know nothing of. It writes through the port's link
 writes lent to a call (`LinkCommands`). Every agreement is granted the whole
-window, a frame retained in the caller's last place (`RetainRoom::Full`) makes
+window, a frame that its caller retains in the last place (`RxDisposition::Retained`) makes
 the oldest hole give way, one peer has at most a share of the banks
 (`BankShare`), and a reply has a place for each peer and TID, so none is
 dropped. `ccmp` owns transmit PN allocation and receive replay frontiers for every
@@ -107,9 +107,7 @@ category together. A changed ACM applies to the next MSDU; a numbered one keeps 
 record of its frame class (probe, control, data), only for a current link's
 completion that carries one. `monitor` selects the frames a monitor keeps
 and revalidates a retained injection request; the channels it visits
-(`monitor/channels.rs`) are outside the build. `vif`
-routes a received MPDU of a same-channel station and SoftAP pair to its
-interface from its public header fields. These owners accept decoded wire
+(`monitor/channels.rs`) are outside the build. These owners accept decoded wire
 values and retain no executor, HAL or chip dependency.
 
 Each TX Block Ack session tracks delivery and expiry in two 64-bit masks,

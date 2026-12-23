@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ACCESS_POINT, DataPlace, EngineOfOne, NewKey, KeyPlace, PeerPlace,
+    DataPlace, EngineOfOne, NewKey, KeyPlace, PeerPlace,
 };
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelPort, StationModel};
 
@@ -14,7 +14,7 @@ pub type StationEngine<'id> =
 // a place whose write waits for the air offers neither.
 pub fn writes(engine: &mut StationEngine<'_>, new: NewKey) {
     if let DataPlace::Flowing(mut data) = engine.data()
-        && let PeerPlace::Linked(mut peer) = data.peer(ACCESS_POINT)
+        && let PeerPlace::Linked(mut peer) = data.access_point()
     {
         match peer.key() {
             KeyPlace::Empty(key) => {

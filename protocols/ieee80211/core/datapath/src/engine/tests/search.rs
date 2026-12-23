@@ -263,7 +263,7 @@ impl<'w, 'id> World<'w, 'id> {
                 slot,
                 BUDGET,
                 POLICY,
-                BssData::unknown(),
+                (station_address(), interface(BssData::unknown())),
                 rights,
                 gate,
                 &mut [],
@@ -312,7 +312,7 @@ impl<'w, 'id> World<'w, 'id> {
     fn linked(&mut self) -> bool {
         match self.engine.data() {
             DataPlace::Flowing(mut flowing) => {
-                matches!(flowing.peer(ACCESS_POINT), PeerPlace::Linked(_))
+                matches!(flowing.access_point(), PeerPlace::Linked(_))
             }
             DataPlace::Stopped(_) | DataPlace::Rested(_) => false,
         }
@@ -320,7 +320,7 @@ impl<'w, 'id> World<'w, 'id> {
 
     fn held(&mut self) -> bool {
         match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.peer(ACCESS_POINT) {
+            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => linked.is_held(),
                 PeerPlace::Free(_) => false,
             },
@@ -332,7 +332,7 @@ impl<'w, 'id> World<'w, 'id> {
     /// or told.
     fn naming(&mut self) -> Option<Naming> {
         match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.peer(ACCESS_POINT) {
+            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => Some(match linked.naming() {
                     NamePlace::Unnamed(_) => Naming::Unnamed,
                     NamePlace::Draining(draining) => Naming::Draining(tid_index(draining.tid())),
@@ -356,7 +356,7 @@ impl<'w, 'id> World<'w, 'id> {
     /// What the key's place offers: an installation, a removal, or nothing.
     fn key_ask(&mut self) -> Option<Ask> {
         match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => match flowing.peer(ACCESS_POINT) {
+            DataPlace::Flowing(mut flowing) => match flowing.access_point() {
                 PeerPlace::Linked(mut linked) => match linked.key() {
                     KeyPlace::Empty(_) => Some(Ask::InstallKey),
                     KeyPlace::Installed(_) => Some(Ask::RemoveKey),
@@ -506,13 +506,7 @@ impl<'w, 'id> World<'w, 'id> {
             }
         };
         self.owed = rest.unwrap_or(Rest::Wake(None));
-        if self.around.told.gates != self.gates_told {
-            self.gates_told = self.around.told.gates;
-            if self.closing == Awaited::No || !self.gate_shut() {
-                self.problems.push("a closing's end told but at its end");
-            }
-            self.closing = Awaited::No;
-        }
+        self.read_the_gate();
         for end in &self.around.told.keys[self.keys_told..] {
             self.keying = Awaited::No;
             self.key = match end {
@@ -541,6 +535,17 @@ impl<'w, 'id> World<'w, 'id> {
         self.reach(&before, step);
         self.check_step(&before, step);
         self.check(rest);
+    }
+
+    /// A closing's end told since the last look: it is asked, and the gate is shut.
+    fn read_the_gate(&mut self) {
+        if self.around.told.gates != self.gates_told {
+            self.gates_told = self.around.told.gates;
+            if self.closing == Awaited::No || !self.gate_shut() {
+                self.problems.push("a closing's end told but at its end");
+            }
+            self.closing = Awaited::No;
+        }
     }
 
     /// What this step reached.
@@ -846,7 +851,7 @@ impl<'w, 'id> World<'w, 'id> {
                     return None;
                 };
                 self.stop = Stop::NotAsked;
-                let _ = data.flows(station_address());
+                let _ = data.flows();
                 None
             }
             Ask::Link => {
@@ -854,7 +859,7 @@ impl<'w, 'id> World<'w, 'id> {
                     self.problems.push(refused);
                     return None;
                 };
-                let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+                let PeerPlace::Free(free) = flowing.access_point() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -876,7 +881,7 @@ impl<'w, 'id> World<'w, 'id> {
                     self.problems.push(refused);
                     return None;
                 };
-                let PeerPlace::Linked(mut linked) = flowing.peer(ACCESS_POINT) else {
+                let PeerPlace::Linked(mut linked) = flowing.access_point() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -978,7 +983,9 @@ impl<'w, 'id> World<'w, 'id> {
             self.problems.push("a stop of stopped data was asked");
             return;
         };
-        flowing.stop(&mut self.around.turn());
+        let _ = flowing.stop(&mut self.around.turn());
+        // A closing whose air is quiet ends here, as at any turn of the radio.
+        self.read_the_gate();
         if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
             self.problems.push("the data's stop did not answer at once");
         }

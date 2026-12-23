@@ -34,21 +34,25 @@ use crate::engine::{CopyPermit, EthernetSpan, LendPermit, Peer, Room};
 use crate::queues::QueueSet;
 
 /// The network's receive half: what it takes of received frames, `L` a received unit
-/// the port lends.
-pub trait Receives<L> {
-    /// What the network takes of received frames now. The value is read
-    /// once a round and spent a delivery at a time; while the network holds
-    /// a lent unit, the binding counts it against its lend limit, which
+/// the port lends, for the engine of `PEERS` peers.
+///
+/// Each frame is given with the peer it is from, as [`Sends::linked`] named it: a radio of
+/// two interfaces has a network each, and the header of a frame to a group does not say
+/// which one it came to.
+pub trait Receives<L, const PEERS: usize> {
+    /// What the network of `peer` takes of received frames now, what it was given
+    /// before this counted. It is asked for each unit that may go to it; while the network
+    /// holds a lent unit, the binding counts it against its lend limit, which
     /// leaves the ring its reserve.
-    fn room(&self) -> Room;
+    fn room(&self, peer: Peer<PEERS>) -> Room;
 
-    /// A received unit lent in place: its one Ethernet frame is `frame`.
+    /// A received unit of `peer`, lent in place: its one Ethernet frame is `frame`.
     /// It comes home when the network drops it.
-    fn lent(&mut self, permit: LendPermit, unit: L, frame: EthernetSpan);
+    fn lent(&mut self, peer: Peer<PEERS>, permit: LendPermit, unit: L, frame: EthernetSpan);
 
-    /// A received MSDU's Ethernet frame, to copy into the network's
+    /// A received MSDU's Ethernet frame, of `peer`, to copy into its network's
     /// storage now: its unit goes back to the ring after the call.
-    fn copied(&mut self, permit: CopyPermit, frame: &[u8]);
+    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, frame: &[u8]);
 }
 
 /// The network's transmit half, `B` a buffer the port lends, for the engine of `PEERS`
@@ -77,12 +81,12 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
 
 /// The network's end of the data path: both halves.
 pub trait Network<B, L, const PEERS: usize, const MSDU: usize>:
-    Receives<L> + Sends<B, PEERS, MSDU>
+    Receives<L, PEERS> + Sends<B, PEERS, MSDU>
 {
 }
 
 impl<N, B, L, const PEERS: usize, const MSDU: usize> Network<B, L, PEERS, MSDU> for N where
-    N: Receives<L> + Sends<B, PEERS, MSDU>
+    N: Receives<L, PEERS> + Sends<B, PEERS, MSDU>
 {
 }
 

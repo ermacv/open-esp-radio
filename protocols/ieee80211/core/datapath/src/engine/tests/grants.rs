@@ -37,7 +37,7 @@ fn answered<'id, const LENT: usize>(
 
 fn unlink<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
     let mut data = station_flowing(engine);
-    let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(peer) = data.access_point() else {
         panic!("the access point is linked");
     };
     let _ = peer.unlink(&mut around.turn());
@@ -45,7 +45,7 @@ fn unlink<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>)
 
 fn link<'id>(engine: &mut Engine<'id>, around: &mut Around<'id, StationModel>) {
     let mut data = station_flowing(engine);
-    let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Free(free) = data.access_point() else {
         panic!("the access point is free");
     };
     let _ = free.link(
@@ -248,7 +248,7 @@ fn a_stop_waits_for_no_buffer_and_the_memory_for_each() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(out(&around), 2);
         around.net.answer_oldest();
-        station_flowing(&mut *engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         let home = |around: &mut Around<'_, StationModel>| {
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -287,13 +287,13 @@ fn a_grant_names_every_priority_that_goes_its_way() {
         to.bss.edca = SupportedEdca::new(EdcaParameterSet::from_wmm(set)).unwrap();
         {
             let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+            let PeerPlace::Free(free) = data.access_point() else {
                 panic!("the access point is free");
             };
             let _ = free.link(to, Carrying::Carrying, &mut around.turn());
         }
         let lowered = [WmmUserPriority::UP4, WmmUserPriority::UP5];
-        let tids = lowered.map(|asked| engine.parts.0.plane.tid(ACCESS_POINT, asked));
+        let tids = lowered.map(|asked| engine.parts.0.plane.tid(PeerOf::ACCESS_POINT, asked));
         assert_eq!(tids[0], tids[1], "both are lowered to one");
         for (id, asked) in (1..).zip(lowered) {
             around.net.offer(id, asked, DESTINATION);

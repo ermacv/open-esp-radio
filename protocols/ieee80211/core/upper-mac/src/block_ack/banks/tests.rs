@@ -242,7 +242,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
     }
 
     /// A frame without a packet number, in an A-MPDU.
-    fn receive(&mut self, of: u8, tid: u8, number: u16, room: RetainRoom) -> Went {
+    fn receive(&mut self, of: u8, tid: u8, number: u16, room: Room) -> Went {
         self.arrive(of, tid, number, room, (Age::Unknown, Carried::Aggregate))
     }
 
@@ -251,7 +251,7 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
         of: u8,
         tid: u8,
         number: u16,
-        room: RetainRoom,
+        room: Room,
         (age, carried): (Age, Carried),
     ) -> Went {
         let frame = Frame { of, number };
@@ -268,7 +268,6 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 arrival,
             },
             frame,
-            room,
             &mut self.events,
         );
         match went {
@@ -276,7 +275,13 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
                 assert_eq!(given, frame);
                 Went::Delivered
             }
-            RxDisposition::Retained => Went::Retained,
+            RxDisposition::Retained => {
+                if room == Full {
+                    self.store.hole_gives_way(now(self.at), &mut self.events);
+                }
+                Went::Retained
+            }
+            RxDisposition::Released => Went::Retained,
             RxDisposition::Recycle(given) => {
                 assert_eq!(given, frame);
                 Went::Back
@@ -364,6 +369,13 @@ enum Said {
     Delba,
 }
 
+/// Whether the bench has a place free beside a frame that is retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Room {
+    Free,
+    Full,
+}
+
 /// What became of a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Went {
@@ -373,7 +385,7 @@ enum Went {
 }
 
 use DelbaInitiator::{Originator, Recipient};
-use RetainRoom::{Free, Full};
+use Room::{Free, Full};
 
 fn accepted(window: u16) -> AddbaOutcome {
     AddbaOutcome::Accepted {
@@ -419,7 +431,7 @@ fn a_whole_window_reorders_across_its_hole() {
     assert_eq!(bench.receive(0, 0, 100, Free), Went::Retained);
     let whole: Vec<_> = (100..116).map(|number| (0, number)).collect();
     assert_eq!(bench.ready(), whole);
-    assert_eq!(bench.store.retained(), 0);
+    assert_eq!(bench.store.retained().get(), 0);
 }
 
 /// Each agreement orders the frames of its own peer and TID: two clients
@@ -507,7 +519,7 @@ fn a_peers_holes_given_up_leave_its_agreements_running() {
     assert_eq!(bench.ready(), [(0, 101), (0, 104), (0, 106)]);
     assert_eq!(bench.port.0.len(), written, "the port is told nothing");
     assert_eq!(bench.replies(0), []);
-    assert_eq!(bench.store.retained(), 1, "the other peer's");
+    assert_eq!(bench.store.retained().get(), 1, "the other peer's");
     // The windows begin after what was released.
     assert_eq!(bench.receive(0, 0, 105, Free), Went::Delivered);
     assert_eq!(bench.receive(0, 0, 103, Free), Went::Back);
@@ -599,9 +611,9 @@ fn an_in_order_mpdu_goes_out_at_once_unless_released_frames_wait() {
     for number in [104, 103, 105] {
         assert_eq!(bench.receive(0, 0, number, Free), Went::Retained);
     }
-    assert_eq!(bench.store.retained(), 3, "held until each is taken");
+    assert_eq!(bench.store.retained().get(), 3, "held until each is taken");
     assert_eq!(bench.ready(), [(0, 103), (0, 104), (0, 105)]);
-    assert_eq!(bench.store.retained(), 0);
+    assert_eq!(bench.store.retained().get(), 0);
 }
 
 /// Every agreement is granted the whole window or what it asked, whoever has
@@ -835,7 +847,7 @@ fn only_what_waits_makes_a_hole_give_way() {
     assert_eq!(bench.receive(0, 0, 104, Free), Went::Retained);
     assert_eq!(bench.receive(0, 0, 120, Full), Went::Retained);
     assert_eq!(bench.ready(), [(0, 104)]);
-    assert_eq!(bench.store.retained(), 2, "client 1's 105 and 120");
+    assert_eq!(bench.store.retained().get(), 2, "client 1's 105 and 120");
 }
 
 /// More is released at once than any window holds, and all of it leaves in
@@ -1003,7 +1015,7 @@ fn every_order_of_two_clients_frames_follows_the_rule() {
             }
             assert_eq!(bench.ready(), goes, "{path:?} at {step:?}");
             let held: usize = said.iter().flatten().map(|lane| lane.held.len()).sum();
-            assert_eq!(bench.store.retained(), held, "{path:?}");
+            assert_eq!(bench.store.retained().get(), held, "{path:?}");
             assert!(held < PLACES, "{path:?}: no place is free");
         }
     }
@@ -1025,7 +1037,7 @@ fn a_frame_without_a_cell_goes_back() {
     }
     assert_eq!(bench.receive(0, 0, 103, Free), Went::Back);
     assert_eq!(bench.ready(), []);
-    assert_eq!(bench.store.retained(), 4);
+    assert_eq!(bench.store.retained().get(), 4);
 }
 
 /// The storage's reunion takes every slot back: a running agreement is

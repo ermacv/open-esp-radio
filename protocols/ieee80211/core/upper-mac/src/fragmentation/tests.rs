@@ -24,6 +24,7 @@ fn msdu(payload: &[u8]) -> Vec<u8> {
 fn part(transmitter: Eui48, msdu: u16, fragment: u8, part: &[u8]) -> Fragment<'_> {
     Fragment {
         lane: Lane {
+            receiver: TO,
             transmitter,
             tid: Some(Tid::constant::<0>()),
         },
@@ -296,12 +297,45 @@ fn what_is_forgotten_goes_on_with_nothing() {
             Ok(Joined::Begun)
         );
     }
-    fragments.forget(A);
+    fragments.forget(TO, A);
     assert_eq!(
         fragments.join(&last(part(A, 7, 1, tail)), at(1)),
         Err(FragmentRefused::Orphan)
     );
     let joined = fragments.join(&last(part(B, 7, 1, tail)), at(1)).unwrap();
+    assert_eq!(read(&mut fragments, joined), [5; 4]);
+}
+
+/// One device may be our access point and our client: what it sends to one of our two
+/// addresses is put together beside what it sends to the other, and forgotten without it.
+#[test]
+fn what_one_device_sends_to_two_of_our_addresses_are_two_lanes() {
+    let whole = msdu(&[5; 4]);
+    let (head, tail) = whole.split_at(4);
+    let mut memory = [const { FragmentContext::new() }; 2];
+    let mut fragments = Fragments::new(&mut memory, WITHIN);
+    let to = |receiver, fragment: Fragment<'static>| Fragment {
+        lane: Lane {
+            receiver,
+            ..fragment.lane
+        },
+        ..fragment
+    };
+    let head: &'static [u8] = std::boxed::Box::leak(head.to_vec().into_boxed_slice());
+    let tail: &'static [u8] = std::boxed::Box::leak(tail.to_vec().into_boxed_slice());
+    for receiver in [TO, FROM] {
+        assert_eq!(
+            fragments.join(&to(receiver, part(A, 7, 0, head)), at(1)),
+            Ok(Joined::Begun)
+        );
+    }
+    fragments.forget(TO, A);
+    let last = |receiver| last(to(receiver, part(A, 7, 1, tail)));
+    assert_eq!(
+        fragments.join(&last(TO), at(1)),
+        Err(FragmentRefused::Orphan)
+    );
+    let joined = fragments.join(&last(FROM), at(1)).unwrap();
     assert_eq!(read(&mut fragments, joined), [5; 4]);
 }
 
@@ -314,7 +348,7 @@ fn what_is_whole_stays_its_readers() {
     let joined = fragments
         .join(&last(part(A, 7, 0, &msdu(&[5; 4]))), at(1))
         .unwrap();
-    fragments.forget(A);
+    fragments.forget(TO, A);
     assert_eq!(
         fragments.join(&part(B, 1, 0, &msdu(&[6; 4])), at(1)),
         Err(FragmentRefused::NoContext)
@@ -338,7 +372,10 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
             whole
         });
         assert_ne!(first.number(), second.number());
-        assert_eq!((first.transmitter(), second.transmitter()), (A, B));
+        assert_eq!(
+            (first.lane().transmitter, second.lane().transmitter),
+            (A, B)
+        );
         assert_eq!(
             fragments.join(&part(A, 9, 0, &msdu(&[7])), at(1)),
             Err(FragmentRefused::NoContext)

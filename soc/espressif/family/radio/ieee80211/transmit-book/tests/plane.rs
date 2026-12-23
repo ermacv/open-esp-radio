@@ -24,8 +24,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedChannel, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
-use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
+use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::TxNumbers;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlane, HtLimits, NewLink, PeerLink, PlanRates, PpduPlan,
@@ -62,7 +62,8 @@ const BE: WmmUserPriority = WmmUserPriority::UP0;
 const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 /// The queue of every frame here.
 const QUEUE: QueueId<1> = QueueId::of_tid(BE);
-const PEER: Peer<1> = QUEUE.peer();
+/// The same, as the plane names it.
+const OF_PEER: QueueOf<Station, 1> = QueueOf::of_tid(BE);
 /// A QoS data front without CCMP: the QoS header and LLC/SNAP.
 const OPEN_FRONT: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
@@ -512,7 +513,7 @@ impl EventSink<DataEvent> for Told {
 
 /// The plane linked under an agreement of eight, over the book.
 struct Bench<'b, 'g, 'id> {
-    plane: DataPlane<ModelCaps, (), (), 1>,
+    plane: DataPlane<ModelCaps, (), (), Station, 1>,
     tx: Transmit<'b, 'id>,
     rates: Rates<'id>,
     gate: OpenGate<'g, 'id>,
@@ -521,7 +522,7 @@ struct Bench<'b, 'g, 'id> {
 impl Bench<'_, '_, '_> {
     /// The book lends a buffer, MSDU `tag` is written there and the plane lays it at `now`.
     fn lay(&mut self, tag: u8, now: Instant) {
-        let front = self.plane.may_lend(&self.tx, |_| true, QUEUE).unwrap();
+        let front = self.plane.may_lend(&self.tx, |_| true, OF_PEER).unwrap();
         let mut room = self.tx.lend(QUEUE, front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);
         let frame = ethernet(tag);
@@ -529,7 +530,7 @@ impl Bench<'_, '_, '_> {
         let payload = Length::<PAYLOAD>::new(PAYLOAD).unwrap();
         let laid = self
             .plane
-            .lay::<Station, _, _, _, _>(&mut self.tx, room, payload, now, |_| None);
+            .lay(&mut self.tx, OF_PEER.peer(), room, payload, now, || None);
         assert_eq!(laid, Ok(()));
         assert_eq!(self.tx.rooms_out().get(), 0);
     }
@@ -669,8 +670,8 @@ fn over_the_book(body: impl for<'b, 'g, 'id> FnOnce(Bench<'b, 'g, 'id>)) {
             };
             let (bss, link) = link();
             let mut plane = DataPlane::new(bss);
-            plane.link(PEER, link, EIGHT, ());
-            plane.agreement(QUEUE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            plane.link(OF_PEER.peer(), link, EIGHT, ());
+            plane.agreement(OF_PEER, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
             body(Bench {
                 plane,
                 tx,

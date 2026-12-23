@@ -14,7 +14,7 @@ const UP5: WmmUserPriority = WmmUserPriority::UP5;
 /// The linked client of `engine` at `$peer`.
 macro_rules! linked {
     ($engine:expr, $peer:expr) => {
-        match ap_flowing(&mut *$engine).peer(Peer::new($peer).unwrap()) {
+        match ap_flowing(&mut *$engine).client(Client::new($peer).unwrap()) {
             PeerPlace::Linked(linked) => linked,
             PeerPlace::Free(_) => panic!("the client is linked"),
         }
@@ -62,7 +62,7 @@ fn on_protected_clients(
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(Peer::new(peer).unwrap()) else {
+            let PeerPlace::Free(free) = data.client(Client::new(peer).unwrap()) else {
                 panic!("the client left");
             };
             let link = protected_link(peer, client);
@@ -314,7 +314,13 @@ fn a_clients_frame_to_somebody_else_is_not_the_access_points() {
             .land(&ciphered(&to_ds(CLIENT_A, data(1, IPV4, 1)), 1), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [1]);
-        assert_eq!(refusals_ap(&mut *engine), RxRefusals::default());
+        assert_eq!(
+            refusals_ap(&mut *engine),
+            RxRefusals {
+                foreign: 3,
+                ..RxRefusals::default()
+            }
+        );
     });
 }
 

@@ -20,8 +20,7 @@
 //!
 //! Receive owners retain duplicate history, fragment reassembly, CCMP replay
 //! and Block Ack reordering. [`monitor`] selects the frames a monitor keeps and
-//! the channels it visits; [`vif`] routes a received MPDU of a same-channel
-//! station and SoftAP pair to its interface. Transmit owners retain PN allocation,
+//! the channels it visits. Transmit owners retain PN allocation,
 //! the [`sequence`] number spaces and Block Ack negotiation/originator windows. Wire formats remain in
 //! `oer-protocols-ieee80211-wire`.
 //!
@@ -61,8 +60,6 @@ pub mod fragmentation;
 pub mod receive;
 
 pub mod monitor;
-
-pub mod vif;
 
 /// A literal test sequence number; panics outside twelve bits.
 #[cfg(test)]

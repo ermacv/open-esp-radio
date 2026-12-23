@@ -643,7 +643,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             Move::Stop => {
                 self.left.stops -= 1;
                 self.stopped = true;
-                station_flowing(&mut *self.engine).stop(&mut self.around.turn());
+                let _ = station_flowing(&mut *self.engine).stop(&mut self.around.turn());
                 None
             }
             Move::Round => Some(self.engine.received(&mut self.around.turn())),

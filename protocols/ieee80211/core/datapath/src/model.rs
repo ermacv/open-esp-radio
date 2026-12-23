@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, ModelRoom, Served,
-    StationModel,
+    StationAccessPointModel, StationModel,
 };
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
@@ -41,6 +41,13 @@ impl Queues for StationModel {
 impl<const PEERS: usize> Queues for AccessPointModel<PEERS> {
     type Queue = QueueId<PEERS>;
     type Grant = Grant<ModelRoom, PEERS, MSDU>;
+}
+
+/// Both interfaces, the access point of two clients: a number of peers is not computed of
+/// the clients' in a type.
+impl Queues for StationAccessPointModel<2> {
+    type Queue = QueueId<3>;
+    type Grant = Grant<ModelRoom, 3, MSDU>;
 }
 
 /// A model installation, its radio running and its gate open.

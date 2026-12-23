@@ -14,7 +14,7 @@ const MUCH: TxEstimate = TxEstimate::Estimated(Duration::from_millis(50));
 /// The linked client of `$engine` at `$peer`.
 macro_rules! linked {
     ($engine:expr, $peer:expr) => {
-        match ap_flowing(&mut *$engine).peer(Peer::new($peer).unwrap()) {
+        match ap_flowing(&mut *$engine).client(Client::new($peer).unwrap()) {
             PeerPlace::Linked(linked) => linked,
             PeerPlace::Free(_) => panic!("the client is linked"),
         }
@@ -124,7 +124,7 @@ fn a_new_client_in_a_left_ones_place_pays_what_is_left_of_its_debt_once() {
         let newcomer = [2, 0, 0, 0, 0, 0x77];
         {
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(Peer::new(0).unwrap()) else {
+            let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
                 panic!("the place is free");
             };
             let link = client_link(newcomer);
@@ -176,10 +176,10 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
         let (engine, mut around) = access_point(run, &mut slot, 64);
         for index in 0..PEERS as u8 {
             let mut data = ap_flowing(&mut *engine);
-            let mut place = data.peer(Peer::new(index).unwrap());
+            let mut place = data.client(Client::new(index).unwrap());
             if let PeerPlace::Linked(linked) = place {
                 let _ = linked.unlink(&mut around.turn());
-                place = data.peer(Peer::new(index).unwrap());
+                place = data.client(Client::new(index).unwrap());
             }
             let PeerPlace::Free(free) = place else {
                 panic!("the peer is free");
@@ -188,7 +188,7 @@ fn frames_that_miss_leave_a_higher_category_a_whole_loan() {
             let _ = free.link(link, Carrying::Carrying, &mut around.turn());
             let tid = if index == VOICE { UP6 } else { UP0 };
             let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(mut linked) = data.peer(Peer::new(index).unwrap()) else {
+            let PeerPlace::Linked(mut linked) = data.client(Client::new(index).unwrap()) else {
                 panic!("the client is linked");
             };
             let NamePlace::Unnamed(unnamed) = linked.naming() else {

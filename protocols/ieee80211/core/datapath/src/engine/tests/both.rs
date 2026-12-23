@@ -1,0 +1,1097 @@
+//! An engine of both interfaces: a station and an access point of two clients over one
+//! port. Whose a received frame is, the air and the buffers that both share, and what the
+//! stop of one leaves of the other.
+
+use super::receive::{addba, beacon, data, meta, qos_data, tags};
+use super::*;
+use oer_protocols_ieee80211_contracts_lower_mac::TxEstimate;
+use oer_protocols_ieee80211_testing_model::StationAccessPointModel;
+
+/// The radio's peers: the station's access point, then the clients.
+pub(super) const PEERS: usize = 3;
+/// Our own access point's address, which is not the station's.
+pub(super) const OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
+/// The network's names of the peers.
+const UP: u8 = 0;
+const A: u8 = 1;
+
+const UP0: WmmUserPriority = WmmUserPriority::UP0;
+const MUCH: TxEstimate = TxEstimate::Estimated(Duration::from_millis(50));
+
+pub(super) type Layout = StationAccessPointModel<2>;
+
+pub(super) type BothEngine<
+    'id,
+    const LENT: usize = 8,
+    const P: usize = MODEL_PLACES,
+    const W: usize = MODEL_WINDOW,
+> = EngineOfBoth<
+    'id,
+    ModelPort<'id, Layout, P, Frame, QueueId<PEERS>>,
+    PEERS,
+    2,
+    LENT,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MSDU,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    W,
+>;
+
+/// The flowing data of one interface of `$engine`.
+macro_rules! flowing {
+    ($engine:expr, $part:ident) => {
+        match $engine.$part() {
+            DataPlace::Flowing(flowing) => flowing,
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
+        }
+    };
+}
+
+/// `$linked` of the station's access point (`up`), or of a client, acted on.
+macro_rules! linked {
+    ($engine:expr, up, |$linked:pat_param| $act:expr) => {{
+        let mut data = flowing!($engine, station);
+        let PeerPlace::Linked($linked) = data.access_point() else {
+            panic!("the access point is linked");
+        };
+        $act
+    }};
+    ($engine:expr, $client:expr, |$linked:pat_param| $act:expr) => {{
+        let mut data = flowing!($engine, access_point);
+        let PeerPlace::Linked($linked) = data.client(Client::new($client).unwrap()) else {
+            panic!("the client is linked");
+        };
+        $act
+    }};
+}
+
+pub(super) use {flowing, linked};
+
+/// Our access point's open link to `client`.
+fn own_client(client: [u8; 6]) -> NewLink<ModelLink> {
+    let mut link = client_link(client);
+    link.data.header = DataHeaderTemplate::to_client(
+        IndividualAddress::new(Eui48::new(client)).unwrap(),
+        IndividualAddress::new(Eui48::new(OWN)).unwrap(),
+        PeerQos::Qos,
+        LinkProtection::Open,
+    );
+    link
+}
+
+pub(super) fn addresses() -> BothAddresses {
+    pair(STATION, OWN)
+}
+
+fn pair(station: [u8; 6], access_point: [u8; 6]) -> BothAddresses {
+    let [station, access_point] =
+        [station, access_point].map(|own| IndividualAddress::new(Eui48::new(own)).unwrap());
+    BothAddresses::new(station, access_point).expect("two addresses")
+}
+
+/// Both flowing, the gate open, the access point and both clients linked.
+pub(super) fn both<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
+    run: Running<'id, Layout, P>,
+    slot: &'e mut MaybeUninit<BothEngine<'id, LENT, P, W>>,
+) -> Bench<'e, 'id, LENT, P, W> {
+    let bss = BssData {
+        edca: lives(HOUR),
+        ..BssData::unknown()
+    };
+    both_of(run, slot, bss)
+}
+
+/// The engine, what is around it, the running radio and the right to stop it.
+type Bench<'e, 'id, const LENT: usize, const P: usize, const W: usize> = (
+    &'e mut BothEngine<'id, LENT, P, W>,
+    Around<'id, Layout, P>,
+    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
+);
+
+/// The same, our access point's BSS `bss`.
+fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
+    run: Running<'id, Layout, P>,
+    slot: &'e mut MaybeUninit<BothEngine<'id, LENT, P, W>>,
+    bss: BssData<ModelCaps>,
+) -> Bench<'e, 'id, LENT, P, W> {
+    let Running {
+        port,
+        data: rights,
+        gate,
+        running,
+        live,
+        right,
+    } = run;
+    let mut around = Around::new(port, live, Net::new());
+    let own = (addresses(), interface(BssData::unknown()), interface(bss));
+    let engine = BothEngine::place(slot, 4, POLICY, own, rights, gate, &mut []);
+    start_station(engine, &mut around);
+    start_access_point(engine, &mut around);
+    let mut data = flowing!(engine, station);
+    let _ = open_gate!(data, around);
+    (engine, around, running, right)
+}
+
+/// The station's data flows from rest, its access point linked.
+fn start_station<'id, const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut BothEngine<'id, LENT, P, W>,
+    around: &mut Around<'id, Layout, P>,
+) {
+    let DataPlace::Rested(station) = engine.station() else {
+        panic!("its data rests");
+    };
+    let mut station = station.flows();
+    let PeerPlace::Free(free) = station.access_point() else {
+        panic!("the access point is free");
+    };
+    let link = station_link(2, HOUR);
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+}
+
+/// Our access point's data flows from rest, both clients linked.
+fn start_access_point<'id, const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut BothEngine<'id, LENT, P, W>,
+    around: &mut Around<'id, Layout, P>,
+) {
+    let DataPlace::Rested(ap) = engine.access_point() else {
+        panic!("its data rests");
+    };
+    let mut ap = ap.flows();
+    for (client, address) in [(0, CLIENT_A), (1, CLIENT_B)] {
+        let PeerPlace::Free(free) = ap.client(Client::new(client).unwrap()) else {
+            panic!("the client is free");
+        };
+        let _ = free.link(own_client(address), Carrying::Carrying, &mut around.turn());
+    }
+}
+
+/// Run `act` over both interfaces.
+fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'id>, Around<'id, Layout>)) {
+    running::<Layout, _>(|run| {
+        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let (engine, around, _, _) = both(run, &mut slot);
+        act(engine, around);
+    });
+}
+
+/// `frame` of the tests' station, from `client` to our own access point.
+pub(super) fn to_own(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
+    if frame[0] & 0x0c == 0x08 {
+        // To DS: Address 3 is the destination.
+        frame[1] = 0x01;
+        frame[16..22].copy_from_slice(&DESTINATION);
+    }
+    frame[4..10].copy_from_slice(&OWN);
+    frame[10..16].copy_from_slice(&client);
+    frame
+}
+
+/// Best effort's chain ends as `air` says, and what goes after it is held on the air.
+pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut BothEngine<'id, LENT, P, W>,
+    around: &mut Around<'id, Layout, P>,
+    air: Air,
+) {
+    around.port.set_air(BEST_EFFORT, air);
+    let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+    around.port.set_air(BEST_EFFORT, Air::Hold);
+}
+
+/// The network offers the MSDUs `ids` of best effort to `destination`.
+fn offer<'id>(
+    engine: &mut BothEngine<'id>,
+    around: &mut Around<'id, Layout>,
+    destination: [u8; 6],
+    ids: core::ops::Range<u32>,
+) {
+    for id in ids {
+        around.net.offer(id, UP0, destination);
+    }
+    let _ = engine.offered(&mut around.turn());
+}
+
+/// The MSDU at the head of each publication, by name.
+pub(super) fn went<const P: usize>(around: &Around<'_, Layout, P>) -> Vec<u32> {
+    let published = around.port.published().iter();
+    published
+        .filter_map(|went| named(&went.frames[0]))
+        .collect()
+}
+
+/// The two own addresses are two.
+#[test]
+fn one_address_is_not_two_interfaces() {
+    assert_eq!(
+        BothAddresses::new(station_address(), station_address()),
+        None
+    );
+}
+
+/// Whose a frame is, by its direction, its address and its kind; and whose controller hears
+/// of it.
+#[test]
+fn a_received_frame_is_its_own_interfaces() {
+    let to = |receiver: [u8; 6], mut frame: Vec<u8>| {
+        frame[4..10].copy_from_slice(&receiver);
+        frame
+    };
+    // A frame of `kind` from `transmitter`, of the BSS `bssid`.
+    let of = |kind: u8, transmitter: [u8; 6], bssid: [u8; 6]| {
+        let mut frame = beacon(1);
+        frame[0] = kind;
+        frame[10..16].copy_from_slice(&transmitter);
+        frame[16..22].copy_from_slice(&bssid);
+        frame
+    };
+    const PROBE_REQUEST: u8 = 0x40;
+    const PROBE_RESPONSE: u8 = 0x50;
+    const BEACON: u8 = 0x80;
+    const ACTION: u8 = 0xd0;
+    const GROUP: [u8; 6] = [0xff; 6];
+    const SOMEBODY: [u8; 6] = [2, 0, 0, 0, 0, 0x55];
+    const OTHER_BSS: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let probe = || of(PROBE_REQUEST, SOMEBODY, GROUP);
+    let station = |peer| (peer, VifRole::Station);
+    let ap = |peer| (peer, VifRole::AccessPoint);
+    // Each frame, and whose it is: delivered as its tag, or told.
+    let table: [(Vec<u8>, Whither); 28] = [
+        (data(1, receive::IPV4, 1), Whither::Network),
+        (to([0xff; 6], data(2, receive::IPV4, 2)), Whither::Network),
+        (
+            to_own(CLIENT_A, data(1, receive::IPV4, 3)),
+            Whither::Network,
+        ),
+        // To our access point's address, but from the DS; to the station's, but to the DS; to
+        // a group, but to the DS; and between two access points.
+        (to(OWN, data(3, receive::IPV4, 4)), Whither::Nobody),
+        (
+            to(STATION, to_own(CLIENT_A, data(2, receive::IPV4, 5))),
+            Whither::Nobody,
+        ),
+        (
+            to([0xff; 6], to_own(CLIENT_A, data(3, receive::IPV4, 6))),
+            Whither::Nobody,
+        ),
+        (
+            {
+                let mut frame = data(4, receive::IPV4, 7);
+                frame[1] = 0x03;
+                frame
+            },
+            Whither::Nobody,
+        ),
+        // Management: by its address, and to a group by what it asks.
+        (to([0xff; 6], beacon(1)), Whither::Told(station(Some(UP)))),
+        (to([0xff; 6], probe()), Whither::Told(ap(None))),
+        (to(STATION, beacon(2)), Whither::Told(station(Some(UP)))),
+        (to(OWN, probe()), Whither::Told(ap(None))),
+        (to_own(CLIENT_A, beacon(3)), Whither::Told(ap(Some(A)))),
+        // A Probe Request to a group asks the BSS it names, or every one.
+        (of(PROBE_REQUEST, SOMEBODY, OWN), Whither::Told(ap(None))),
+        (
+            of(PROBE_REQUEST, SOMEBODY, ACCESS_POINT_ADDRESS),
+            Whither::Nobody,
+        ),
+        // Any other one to a group is of the BSS it names; a Beacon speaks to stations.
+        (of(ACTION, CLIENT_A, OWN), Whither::Told(ap(None))),
+        (
+            of(ACTION, ACCESS_POINT_ADDRESS, ACCESS_POINT_ADDRESS),
+            Whither::Told(station(Some(UP))),
+        ),
+        (
+            of(BEACON, OTHER_BSS, OTHER_BSS),
+            Whither::Told(station(None)),
+        ),
+        // What a station overhears: who scans takes the answers to others too.
+        (
+            to(SOMEBODY, of(PROBE_RESPONSE, OTHER_BSS, OTHER_BSS)),
+            Whither::Told(station(None)),
+        ),
+        (
+            of(PROBE_RESPONSE, OTHER_BSS, OTHER_BSS),
+            Whither::Told(station(None)),
+        ),
+        // What says that we sent it, whatever it is.
+        (of(BEACON, OWN, OWN), Whither::Nobody),
+        (of(PROBE_REQUEST, STATION, GROUP), Whither::Nobody),
+        (to_own(STATION, data(5, receive::IPV4, 8)), Whither::Nobody),
+        (
+            {
+                let mut frame = data(6, receive::IPV4, 9);
+                frame[10..16].copy_from_slice(&OWN);
+                frame
+            },
+            Whither::Nobody,
+        ),
+        // Control: by the receiver's address. A poll of no client's is told as a stranger's.
+        (receive::ps_poll(1, STATION, CLIENT_A), Whither::Back),
+        (receive::ps_poll(1, SOMEBODY, CLIENT_A), Whither::Nobody),
+        (receive::ps_poll(1, OWN, STATION), Whither::Nobody),
+        (receive::ps_poll(1, OWN, CLIENT_A), Whither::Polls),
+        (to(SOMEBODY, receive::bar(3)), Whither::Nobody),
+    ];
+    for (index, (frame, whither)) in table.into_iter().enumerate() {
+        on_both(|engine, mut around| {
+            let tag = *frame.last().unwrap();
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+            let refusals = flowing!(engine, station).refusals();
+            let got = (tags(&around), around.told.of.clone(), refusals.foreign);
+            let polls = usize::from(matches!(whither, Whither::Polls));
+            let polled = around.told.clients.iter();
+            let polled = polled.filter(|heard| matches!(heard, Heard::Polled(A, _)));
+            assert_eq!(polled.count(), polls, "row {index}");
+            let expected = match whither {
+                Whither::Back | Whither::Polls => (std::vec![], std::vec![], 0),
+                Whither::Network => (std::vec![tag], std::vec![], 0),
+                Whither::Told(of) => (std::vec![], std::vec![of], 0),
+                Whither::Nobody => (std::vec![], std::vec![], 1),
+            };
+            assert_eq!(got, expected, "row {index}");
+        });
+    }
+}
+
+/// Where a received frame goes.
+#[derive(Clone, Copy, Debug)]
+enum Whither {
+    Network,
+    Told((Option<u8>, VifRole)),
+    /// It is the interface's, which has no use for it.
+    Back,
+    /// Told as a client's poll.
+    Polls,
+    Nobody,
+}
+
+/// One device is our access point and our client: it is two peers, by the direction of its
+/// frames, each with its own agreement and its own last frame.
+#[test]
+fn one_device_may_be_our_access_point_and_our_client() {
+    on_both(|engine, mut around| {
+        linked!(engine, 0, |client| {
+            let _ = client.unlink(&mut around.turn());
+        });
+        {
+            let mut data = flowing!(engine, access_point);
+            let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
+                panic!("the place is free");
+            };
+            let link = own_client(ACCESS_POINT_ADDRESS);
+            let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+        }
+        around.port.land(&addba(0), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.replies, [UP], "the station's agreement");
+        // The same number twice, a hole before the station's: the client's goes at once.
+        around.port.land(&qos_data(1, 1), meta());
+        around
+            .port
+            .land(&to_own(ACCESS_POINT_ADDRESS, qos_data(1, 2)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2]);
+        around.port.land(&qos_data(0, 3), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3, 1]);
+    });
+}
+
+/// The station had the air alone and is empty for a moment, and a client begins in it. The
+/// station comes back and has every other chain; and so the other way.
+#[test]
+fn an_interface_that_was_empty_for_a_moment_shares_the_air_with_the_other() {
+    for (first, second, peer) in [
+        (ACCESS_POINT_ADDRESS, CLIENT_A, UP),
+        (CLIENT_A, ACCESS_POINT_ADDRESS, A),
+    ] {
+        on_both(|engine, mut around| {
+            offer(engine, &mut around, first, 1..2);
+            engine
+                .queues
+                .charge(QueueId::new(Peer::new(peer).unwrap(), UP0), MUCH);
+            ends(engine, &mut around, Air::Ack);
+            offer(engine, &mut around, second, 100..140);
+            offer(engine, &mut around, first, 2..42);
+            for _ in 0..20 {
+                ends(engine, &mut around, Air::Ack);
+            }
+            let went = &went(&around)[1..];
+            let of_first = went.iter().filter(|id| **id < 100).count();
+            assert!((9..=11).contains(&of_first), "{went:?}");
+        });
+    }
+}
+
+/// A client sleeps with data waiting while the station goes on. Woken, it does not silence
+/// the station for all the air that had meanwhile.
+#[test]
+fn a_client_that_slept_does_not_silence_the_station() {
+    on_both(|engine, mut around| {
+        linked!(engine, 0, |mut client| {
+            let _ = client.hold(&mut around.turn());
+        });
+        offer(engine, &mut around, CLIENT_A, 100..140);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..41);
+        engine
+            .queues
+            .charge(QueueId::new(Peer::new(UP).unwrap(), UP0), MUCH);
+        ends(engine, &mut around, Air::Ack);
+        let before = around.port.published().len();
+        linked!(engine, 0, |mut client| {
+            let _ = client.release(&mut around.turn());
+        });
+        for _ in 0..20 {
+            ends(engine, &mut around, Air::Ack);
+        }
+        let went = &went(&around)[before..];
+        let of_up = went.iter().filter(|id| **id < 100).count();
+        assert!((9..=12).contains(&of_up), "{went:?}");
+    });
+}
+
+/// The buffers are the radio's: a sleeping client's frames fill the port, and give way to
+/// the station's, the oldest first.
+#[test]
+fn a_sleeping_clients_frames_give_their_buffers_to_the_station() {
+    on_both(|engine, mut around| {
+        // Its frames stay in the port, each laid while it was awake: an aggregate a turn.
+        linked!(engine, 0, |mut client| {
+            let NamePlace::Unnamed(unnamed) = client.naming() else {
+                panic!("no TID is named");
+            };
+            let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+            let NamePlace::Named(named) = client.naming() else {
+                panic!("nothing of the TID is laid");
+            };
+            let _ = named.tx_agreement(64, &mut around.turn());
+        });
+        // A chain of another client holds the queue, so that its frames are laid and stay.
+        offer(engine, &mut around, CLIENT_B, 90..91);
+        offer(
+            engine,
+            &mut around,
+            CLIENT_A,
+            100..100 + MODEL_TX_BUFFERS as u32,
+        );
+        while engine.round(&mut around.turn()) == Rest::Round {}
+        let free = |around: &Around<'_, Layout>| {
+            crate::record::free::<_, PEERS, MODEL_TX_BYTES, MODEL_TX_BUFFERS>(&around.port)
+        };
+        assert_eq!(
+            laid(&around).len(),
+            MODEL_TX_BUFFERS,
+            "every buffer is laid"
+        );
+        assert_eq!(free(&around), 0, "both interfaces' frames are counted");
+        linked!(engine, 0, |mut client| {
+            let _ = client.hold(&mut around.turn());
+        });
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::HeldTooLong)]);
+        assert!(!laid(&around).contains(&100), "its oldest went");
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(went(&around), [90, 1]);
+    });
+}
+
+/// One interface's data stops with a chain on the air, a frame laid, an MSDU at the network
+/// and received units that wait: all of it goes, and nothing of the other's moves. The chain
+/// ends by itself, and the other's goes after it.
+#[test]
+fn the_stop_of_one_interfaces_data_leaves_the_others() {
+    for station_stops in [true, false] {
+        on_both(|engine, mut around| {
+            let (stopping, staying) = if station_stops {
+                (ACCESS_POINT_ADDRESS, CLIENT_A)
+            } else {
+                (CLIENT_A, ACCESS_POINT_ADDRESS)
+            };
+            offer(engine, &mut around, stopping, 1..4);
+            offer(engine, &mut around, staying, 100..103);
+            assert_eq!(went(&around), [1], "its chain is on the air");
+            // The network has no room: a unit of each waits, the stopping one's first and last.
+            (around.net.lend_limit, around.net.copy_room) = (0, 0);
+            let received = |of_station: bool, number, tag| {
+                let frame = data(number, receive::IPV4, tag);
+                if of_station {
+                    frame
+                } else {
+                    to_own(CLIENT_A, frame)
+                }
+            };
+            for (of_stopping, number, tag) in [(true, 1, 11), (false, 1, 12), (true, 2, 13)] {
+                let frame = received(of_stopping == station_stops, number, tag);
+                around.port.land(&frame, meta());
+            }
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(engine.rx_held(), (3, 0));
+
+            if station_stops {
+                let _ = flowing!(engine, station).stop(&mut around.turn());
+                assert!(matches!(engine.station(), DataPlace::Stopped(_)));
+            } else {
+                let _ = flowing!(engine, access_point).stop(&mut around.turn());
+                assert!(matches!(engine.access_point(), DataPlace::Stopped(_)));
+            }
+            assert_eq!(engine.rx_held(), (1, 0), "the other's unit waits on");
+            let laid_now = laid(&around);
+            assert!(
+                laid_now.iter().all(|id| *id == 1 || *id >= 100),
+                "{laid_now:?}"
+            );
+            assert_eq!(around.net.home(), [1, 2, 3, 100], "what waited ended");
+            let refused = |engine: &BothEngine<'_>| {
+                let refusals = engine.rx_refusals();
+                (refusals.link_held, refusals.foreign)
+            };
+            assert_eq!(refused(engine), (0, 0), "what went back is no refusal");
+
+            // The room comes, and the stopped one's frames find nobody.
+            around.net.copy_room = 4;
+            around.port.land(&received(station_stops, 3, 14), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), [12]);
+            assert_eq!(refused(engine), (0, 1));
+
+            let lessons = around.rates.lessons;
+            ends(engine, &mut around, Air::Ack);
+            assert_eq!(
+                around.rates.lessons, lessons,
+                "an ended link's teaches nothing"
+            );
+            for _ in 0..3 {
+                ends(engine, &mut around, Air::Ack);
+            }
+            assert_eq!(went(&around), [1, 100, 101, 102]);
+            assert!(laid(&around).is_empty());
+        });
+    }
+}
+
+/// The station's key is to be removed, which waits for its chain on the air, and its data
+/// stops. The chain ends while the access point's data flows: nothing is written and nothing
+/// told, since the end of a stopped interface's keys is the radio's stop.
+#[test]
+fn a_stopped_interface_writes_no_key_beside_the_others_data() {
+    on_both(|engine, mut around| {
+        linked!(engine, up, |peer| {
+            let _ = peer.unlink(&mut around.turn());
+        });
+        {
+            let mut data = flowing!(engine, station);
+            let PeerPlace::Free(free) = data.access_point() else {
+                panic!("the access point is free");
+            };
+            let mut link = station_link(2, HOUR);
+            link.link.data.header = DataHeaderTemplate::to_access_point(
+                OwnAddress::new(station_address()),
+                Bssid::new(access_point_address()).unwrap(),
+                PeerQos::Qos,
+                LinkProtection::Ccmp,
+            );
+            let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+        }
+        linked!(engine, up, |mut peer| {
+            let KeyPlace::Empty(empty) = peer.key() else {
+                panic!("no key is installed");
+            };
+            let _ = empty.install(new_key(1), &mut around.turn());
+        });
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        linked!(engine, up, |mut peer| {
+            let KeyPlace::Installed(installed) = peer.key() else {
+                panic!("the key is installed");
+            };
+            let _ = installed.remove(&mut around.turn());
+        });
+        assert_eq!(around.told.keys, [KeyWritten::Installed], "it waits");
+        let _ = flowing!(engine, station).stop(&mut around.turn());
+        ends(engine, &mut around, Air::Ack);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.told.keys, [KeyWritten::Installed]);
+        assert!(around.port.pairwise_installed().is_some());
+        offer(engine, &mut around, CLIENT_A, 100..101);
+        assert_eq!(went(&around), [1, 100]);
+    });
+}
+
+/// The access point's budget ran out with more to lay, and the station's data stops. The
+/// answer of the stop is the other's too: it goes on in that turn.
+#[test]
+fn the_stop_of_one_interface_answers_for_the_other() {
+    on_both(|engine, mut around| {
+        linked!(engine, 0, |mut client| {
+            let NamePlace::Unnamed(unnamed) = client.naming() else {
+                panic!("no TID is named");
+            };
+            let _ = unnamed.name(UP0, &mut around.turn()).unwrap();
+            let NamePlace::Named(named) = client.naming() else {
+                panic!("nothing of the TID is laid");
+            };
+            let _ = named.tx_agreement(64, &mut around.turn());
+        });
+        for id in 100..110 {
+            around.net.offer(id, UP0, CLIENT_A);
+        }
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Round);
+        let before = laid(&around).len();
+        let _ = flowing!(engine, station).stop(&mut around.turn());
+        assert!(laid(&around).len() > before, "it is asked for its next");
+    });
+}
+
+/// Each interface has a network of its own, which is told whose each frame is: two broadcasts
+/// do not say it. The station's network takes nothing, and its unit waits; a client's goes.
+#[test]
+fn a_frame_goes_to_the_network_of_its_interface() {
+    on_both(|engine, mut around| {
+        around.net.lend_limit = 0;
+        let all = |mut frame: Vec<u8>, at: usize| {
+            frame[at..at + 6].copy_from_slice(&[0xff; 6]);
+            frame
+        };
+        let down = |number, tag| all(data(number, receive::IPV4, tag), 4);
+        let up = |number, tag| all(to_own(CLIENT_A, data(number, receive::IPV4, tag)), 16);
+        around.port.land(&down(1, 1), meta());
+        around.port.land(&up(1, 2), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            (tags(&around), &*around.net.from),
+            (std::vec![1, 2], &[UP, A][..])
+        );
+
+        around.net.shut.push(UP);
+        around.port.land(&down(2, 3), meta());
+        around.port.land(&up(2, 4), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 4]);
+        assert_eq!(engine.rx_held(), (1, 0));
+        around.net.shut.clear();
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 4, 3]);
+        assert_eq!(around.net.from, [UP, A, A, UP]);
+    });
+}
+
+/// The station's data stops over a hole of its reorder. Its agreement orders nothing any more:
+/// the hole that gives way for the last place is the access point's, and the ring is read.
+#[test]
+fn a_stopped_interfaces_hole_gives_way_for_nobody() {
+    on_both(|engine, mut around| {
+        (around.net.lend_limit, around.net.copy_room) = (0, 16);
+        around.port.land(&addba(0), meta());
+        around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+        around.port.land(&to_own(CLIENT_B, addba(0)), meta());
+        let _ = engine.received(&mut around.turn());
+        around.port.land(&qos_data(1, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = flowing!(engine, station).stop(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 0));
+        for number in 1..=6 {
+            let frame = to_own(CLIENT_A, qos_data(number, 100 + number as u8));
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        for number in 1..=2 {
+            let frame = to_own(CLIENT_B, qos_data(number, 200 + number as u8));
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(
+            tags(&around),
+            [101, 102, 103, 104, 105, 106],
+            "A's gave way"
+        );
+        around.port.land(&to_own(CLIENT_A, beacon(9)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            around.told.of,
+            [(Some(A), VifRole::AccessPoint)],
+            "the ring is read"
+        );
+    });
+}
+
+/// The inactivity timeout of a stopped interface's agreement runs out while the other's data
+/// flows: nothing is written and nobody is told, and the pump is not woken for it.
+#[test]
+fn a_stopped_interfaces_agreement_does_not_run_out() {
+    for station_stops in [true, false] {
+        on_both(|engine, mut around| {
+            // One time unit.
+            let mut request = addba(0);
+            request[29..31].copy_from_slice(&1_u16.to_le_bytes());
+            let request = if station_stops {
+                request
+            } else {
+                to_own(CLIENT_A, request)
+            };
+            around.port.land(&request, meta());
+            let rest = engine.received(&mut around.turn());
+            assert!(matches!(rest, Rest::Wake(Some(_))), "it has a deadline");
+            let rest = if station_stops {
+                flowing!(engine, station).stop(&mut around.turn())
+            } else {
+                flowing!(engine, access_point).stop(&mut around.turn())
+            };
+            assert_eq!(rest, Rest::Wake(None));
+            let (writes, replies) = (around.port.record().len(), around.told.replies.len());
+            around.pass(1_100);
+            assert_eq!(engine.due(&mut around.turn()), Rest::Wake(None));
+            assert_eq!(around.port.record().len(), writes);
+            assert_eq!(around.told.replies.len(), replies);
+        });
+    }
+}
+
+/// A client's hole is open and nothing else waits: the pump is woken as its time is over, and
+/// what stood behind it goes.
+#[test]
+fn a_clients_hole_wakes_the_pump() {
+    on_both(|engine, mut around| {
+        around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+        let _ = engine.received(&mut around.turn());
+        around
+            .port
+            .land(&to_own(CLIENT_A, qos_data(1, 101)), meta());
+        let Rest::Wake(Some(at)) = engine.received(&mut around.turn()) else {
+            panic!("the hole has a time");
+        };
+        assert!(tags(&around).is_empty());
+        around.micros = at.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(tags(&around), [101]);
+    });
+}
+
+/// A BlockAckReq to our access point moves its client's window, and one to the station the
+/// station's.
+#[test]
+fn a_block_ack_request_is_its_receivers() {
+    on_both(|engine, mut around| {
+        around.port.land(&addba(0), meta());
+        around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+        around.port.land(&qos_data(1, 1), meta());
+        around
+            .port
+            .land(&to_own(CLIENT_A, qos_data(1, 101)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 2));
+        let mut request = receive::bar(1);
+        request[4..10].copy_from_slice(&OWN);
+        request[10..16].copy_from_slice(&CLIENT_A);
+        around.port.land(&request, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [101]);
+        around.port.land(&receive::bar(1), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [101, 1]);
+    });
+}
+
+/// Each interface's chains contend by its own set and settle by it: the AIFSN, the window,
+/// which a miss of the other's leaves, and the lifetime of its MSDUs.
+#[test]
+fn each_interface_contends_and_settles_by_its_own_set() {
+    running::<Layout, _>(|run| {
+        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let own_set = BssData {
+            edca: crate::plane::tests::best_effort_set(5, 5, 10),
+            ..BssData::unknown()
+        };
+        let (engine, mut around, ..) = both_of(run, &mut slot, own_set);
+        super::lists::transmissions(&mut around, 8);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        offer(engine, &mut around, CLIENT_A, 101..102);
+        // The station's misses, and goes again after the client's.
+        ends(engine, &mut around, Air::NoAck);
+        ends(engine, &mut around, Air::Ack);
+        ends(engine, &mut around, Air::Ack);
+        let published = around.port.published().iter();
+        let contended: Vec<_> = published.map(|went| (went.aifsn, went.backoff)).collect();
+        assert_eq!(went(&around), [1, 101, 1]);
+        assert_eq!(contended, [(3, 15), (5, 31), (3, 31)]);
+    });
+    // A chain that never reached the air keeps its frame until the lifetime of its own
+    // interface's set: the access point's is a millisecond, the station's an hour.
+    for (to, id, stays) in [(ACCESS_POINT_ADDRESS, 1, true), (CLIENT_A, 101, false)] {
+        running::<Layout, _>(|run| {
+            let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+            let brief = BssData {
+                edca: lives(Duration::from_millis(1)),
+                ..BssData::unknown()
+            };
+            let (engine, mut around, ..) = both_of(run, &mut slot, brief);
+            offer(engine, &mut around, to, id..id + 1);
+            around.pass(2_000);
+            ends(engine, &mut around, Air::NoCts);
+            assert_eq!(!laid(&around).is_empty(), stays, "{id}");
+        });
+    }
+}
+
+/// The share of the banks is an interface's: with one a client the station has as many as its
+/// own share says.
+#[test]
+fn an_interfaces_peers_share_its_own_banks() {
+    running::<Layout, _>(|run| {
+        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let Running {
+            port,
+            data: rights,
+            gate,
+            live,
+            ..
+        } = run;
+        let mut around = Around::new(port, live, Net::new());
+        let bss = BssData::unknown();
+        let own = (
+            addresses(),
+            interface(bss),
+            InterfacePolicy {
+                bss,
+                agreements: BankShare::new(1),
+            },
+        );
+        let engine = BothEngine::place(&mut slot, 4, POLICY, own, rights, gate, &mut []);
+        start_station(engine, &mut around);
+        start_access_point(engine, &mut around);
+        for tid in [0, 5] {
+            // The parameter set's TID.
+            let mut request = addba(0);
+            request[27] |= tid << 2;
+            around.port.land(&request, meta());
+            around.port.land(&to_own(CLIENT_A, request), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        let state = around.port.state();
+        assert_eq!(state.station.agreements, [true, true]);
+        assert_eq!(state.access_point.agreements, [true, false]);
+    });
+}
+
+/// The station stops with its chain on the air, and the access point's data has not begun.
+/// The port's facts are taken all the same: the chain settles, and what lands goes back.
+#[test]
+fn the_ports_facts_are_taken_while_no_data_flows() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PortWake;
+    running::<Layout, _>(|run| {
+        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let Running {
+            port,
+            data: rights,
+            gate,
+            live,
+            ..
+        } = run;
+        let mut around = Around::new(port, live, Net::new());
+        let bss = BssData::unknown();
+        let own = (addresses(), interface(bss), interface(bss));
+        let engine = BothEngine::place(&mut slot, 4, POLICY, own, rights, gate, &mut []);
+        start_station(engine, &mut around);
+        {
+            let mut data = flowing!(engine, station);
+            let _ = open_gate!(data, around);
+        }
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        let _ = flowing!(engine, station).stop(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        around.port.land(&beacon(1), meta());
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let raised = around.port.poll_facts(&mut cx);
+        let _ = engine.transmitted(raised.tx.unwrap(), Signal::Quiet, &mut around.turn());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.port.chains_on(BEST_EFFORT), 0);
+        assert_eq!((around.port.ring_len(), around.port.places_held()), (0, 0));
+        assert!(around.told.frames.is_empty());
+        assert!(
+            around.port.poll_facts(&mut cx).is_empty(),
+            "none stays raised"
+        );
+    });
+}
+
+/// An access point alone hears no Beacon: it speaks to stations, and the machine reads none.
+/// A station alone hears what is for others while it scans.
+#[test]
+fn an_interface_alone_hears_what_is_its_own() {
+    let mut overheard = beacon(1);
+    overheard[0] = 0x50;
+    overheard[4..10].copy_from_slice(&CLIENT_B);
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.port.land(&beacon(1), meta());
+        around.port.land(&overheard, meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.told.frames.is_empty());
+        assert_eq!(engine.rx_refusals().foreign, 2);
+    });
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        around.port.land(&overheard, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.of, [(None, VifRole::Station)]);
+    });
+}
+
+/// One interface's data stopped, then the other's, then the radio: both rest, and both
+/// flow in the next run as in the first, at the two addresses given between the runs.
+#[test]
+fn both_rest_at_the_radios_stop_and_flow_again() {
+    const NEW_STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x31];
+    const NEW_OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x39];
+    running::<Layout, _>(|run| {
+        let mut slot = MaybeUninit::<BothEngine<'_>>::uninit();
+        let (engine, mut around, radio, mut right) = both(run, &mut slot);
+        offer(engine, &mut around, CLIENT_A, 1..3);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 3..4);
+        let _ = flowing!(engine, station).stop(&mut around.turn());
+        let _ = flowing!(engine, access_point).stop(&mut around.turn());
+        assert_eq!(around.net.answers.len(), 0);
+        let _ = engine.round(&mut around.turn());
+        around.live = None;
+        let mut seen = Seen::default();
+        let (_radio, live) =
+            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+                let DataPlace::Stopped(station) = engine.station() else {
+                    panic!("its data is stopped");
+                };
+                station.rest(stopped, port, &mut seen);
+                let DataPlace::Stopped(ap) = engine.access_point() else {
+                    panic!("its data is stopped");
+                };
+                ap.rest(stopped, port, &mut seen);
+                engine.addresses(stopped, pair(NEW_STATION, NEW_OWN));
+            });
+        assert_eq!(
+            seen.0,
+            [Event::Lost(DataLoss::Indeterminate)],
+            "the chain out"
+        );
+        assert!(laid(&around).is_empty());
+        around.live = Some(live);
+        start_station(engine, &mut around);
+        start_access_point(engine, &mut around);
+        {
+            let mut data = flowing!(engine, access_point);
+            let _ = open_gate!(data, around);
+        }
+        let before = around.port.published().len();
+        offer(engine, &mut around, CLIENT_A, 5..6);
+        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 6..7);
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(went(&around)[before..], [5, 6]);
+        // Each at its new address, and at the old one no more.
+        let to = |receiver: [u8; 6], mut frame: Vec<u8>| {
+            frame[4..10].copy_from_slice(&receiver);
+            frame
+        };
+        for (receiver, tag) in [(STATION, 1), (NEW_STATION, 2)] {
+            let frame = to(receiver, data(1, receive::IPV4, tag));
+            around.port.land(&frame, meta());
+        }
+        for (receiver, tag) in [(OWN, 3), (NEW_OWN, 4)] {
+            let frame = to(receiver, to_own(CLIENT_A, data(1, receive::IPV4, tag)));
+            around.port.land(&frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 4]);
+    });
+}
+
+/// Both interfaces' reorders retain in the port's one set of places. The frame that takes the
+/// last one makes the oldest hole give way, whichever interface's it is.
+#[test]
+fn the_oldest_hole_of_both_interfaces_gives_way() {
+    for station_first in [true, false] {
+        on_both(|engine, mut around| {
+            around.net.lend_limit = 0;
+            around.net.copy_room = 8;
+            around.port.land(&addba(0), meta());
+            around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(around.told.replies, [UP, A]);
+            let frame = |of_station: bool, number: u16| {
+                let tag = number as u8 + if of_station { 0 } else { 100 };
+                let frame = qos_data(number, tag);
+                if of_station {
+                    frame
+                } else {
+                    to_own(CLIENT_A, frame)
+                }
+            };
+            // Number 0 of each is lost: behind it wait 1 and 2, then the other's. The model
+            // has eight places.
+            let mut landed = Vec::new();
+            for number in 1..=2 {
+                landed.push((station_first, number));
+            }
+            for number in 1..=5 {
+                landed.push((!station_first, number));
+            }
+            for (of_station, number) in &landed {
+                around.port.land(&frame(*of_station, *number), meta());
+                let _ = engine.received(&mut around.turn());
+            }
+            assert_eq!(engine.rx_held(), (0, 7), "one place is free");
+            assert!(tags(&around).is_empty());
+            // One more of the second takes it: the first's hole is the oldest.
+            around.port.land(&frame(!station_first, 6), meta());
+            let _ = engine.received(&mut around.turn());
+            let expected = if station_first { [1, 2] } else { [101, 102] };
+            assert_eq!(tags(&around), expected);
+            assert_eq!(engine.rx_held(), (0, 6));
+        });
+    }
+}
+
+/// A peer's name over the radio leads to its interface and its name there, and the view of
+/// it gives the first back.
+#[test]
+fn the_radios_name_leads_to_the_interfaces_and_back() {
+    on_both(|engine, _around| {
+        for peer in Peer::<PEERS>::every() {
+            let back = match BothEngine::<'_, 8, MODEL_PLACES, MODEL_WINDOW>::whose(peer) {
+                Whose::Station(_) => linked!(engine, up, |linked| linked.peer()),
+                Whose::AccessPoint(client) => {
+                    let mut data = flowing!(engine, access_point);
+                    let PeerPlace::Linked(linked) = data.client(client) else {
+                        panic!("the client is linked");
+                    };
+                    linked.peer()
+                }
+            };
+            assert_eq!(back, peer);
+        }
+    });
+}
+
+/// The host sizes of the engine with one interface and with both, of as many clients: a
+/// figure for the report. A second interface adds its part and nothing else of the radio's
+/// but its peer's queues.
+#[test]
+fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
+    use core::mem::size_of;
+    type StationAlone = StationEngine<'static, 8>;
+    type ApAlone = ApEngine<'static, 2, 8>;
+    let (station, ap) = (
+        size_of::<StationPart<'static>>(),
+        size_of::<ApPart<'static, 2>>(),
+    );
+    let queues = size_of::<TxQueues<3>>() - size_of::<TxQueues<2>>();
+    std::println!(
+        "engine: station {} (its part {station}), access point of two {} (its part {ap}), \
+         both {} (a peer's queues {queues})",
+        size_of::<StationAlone>(),
+        size_of::<ApAlone>(),
+        size_of::<BothEngine<'static>>(),
+    );
+    assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + queues);
+}
