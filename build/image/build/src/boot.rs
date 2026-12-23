@@ -1,19 +1,19 @@
 //! The boot chain of an image's chip as its three owners state it: the ROM
 //! as the first-stage loader (the chip's facts, [`RomBoot`]), the vendor
 //! SDK's second-stage bootloader ([`SecondStage`]) and its partition table
-//! ([`PartitionTable`]), both `oer-build-boot-chain`'s. No type here
+//! ([`PartitionTable`]), both `oer-build-chip-boot-chain`'s. No type here
 //! joins them: the pipeline reads each where it lies and records in the
 //! bundle where each file goes ([`placement`]).
 
 use std::{collections::BTreeMap, path::Path};
 
-use oer_build_boot_chain::{
+use oer_build_chip_boot_chain::{
     partitions::{self, PartitionTable},
     second_stage::{self, SecondStage},
 };
 use oer_build_chip_facts::{Facts, RomBoot};
 use oer_build_image_bundle::Content;
-use oer_tools_os_durable::{FileSystem, inputs::Inputs};
+use oer_os_files::{FileSystem, inputs::Inputs};
 
 use crate::Result;
 
@@ -97,7 +97,7 @@ mod tests {
         let facts = oer_build_chip_profile::Profile::tracked("esp32s31")
             .unwrap()
             .facts;
-        let (stage, _) = oer_build_boot_chain::tracked::second_stage("esp32s31").unwrap();
+        let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
         let table = PartitionTable::of(
             "applications.csv",
             "nvs, data, nvs, 0x9000, 0x4000\notadata, data, ota, 0xd000, 0x2000\n\

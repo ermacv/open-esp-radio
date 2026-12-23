@@ -12,13 +12,13 @@
 use core::future::poll_fn;
 use core::task::{Context, Poll};
 
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::Instant;
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::Instant;
+use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
     SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
 };
-use oer_protocols_network_port::FramePort;
 
 use crate::boundary::Bell;
 use crate::observation::{LocalEvent, ServiceEvent};

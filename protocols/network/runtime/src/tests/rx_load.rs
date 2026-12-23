@@ -13,13 +13,13 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
 
-use oer_portable_records_events::EventSink;
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_model::VirtualClock;
+use oer_protocols_network_contracts_ethernet::Holding;
 use oer_protocols_network_core::{
     BlockPlace, Interface, NetEvent, NetworkOwner, claim, with_local_network,
 };
-use oer_protocols_network_port::Holding;
 use oer_protocols_network_wire::ip::Dscp;
-use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, WireHeld, WirePort, run_tasks, settle,

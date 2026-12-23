@@ -29,8 +29,8 @@ use std::{
 use oer_build_image_build::{
     compiler::rustflags, instrumentation::Instrumentation, target_features::TargetFeatures,
 };
-use oer_tools_os_process::Parent;
-use oer_tools_repository_toolchain::Tool;
+use oer_build_repository_toolchain::Tool;
+use oer_os_process::Parent;
 
 /// The checkout's root, where every program starts.
 fn root() -> PathBuf {
@@ -95,7 +95,7 @@ impl Drop for Build {
 /// The pinned rustc compiling `source`, given on its standard input, as the
 /// library `name` with `arguments`.
 fn rustc(name: &str, source: &str, arguments: &[String]) -> Output {
-    let rustc = oer_tools_repository_toolchain::program(Parent::test_owner(), Tool::Rustc).unwrap();
+    let rustc = oer_build_repository_toolchain::program(Parent::test_owner(), Tool::Rustc).unwrap();
     let mut child = Command::new(rustc)
         .current_dir(root())
         .env("RUSTC_BOOTSTRAP", "1")
@@ -403,7 +403,7 @@ fn loader_fixture(
     let (_object, object_path) = held("loader-object", &object);
     let (_script, script_path) = held("loader-script", script.as_bytes());
     let output = directory.join("loader.elf");
-    let result = Command::new(oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap())
+    let result = Command::new(oer_build_repository_toolchain::lld(Parent::test_owner()).unwrap())
         .current_dir(root())
         .arg("-T")
         .arg(script_path)
@@ -433,9 +433,9 @@ fn loader_fixture(
 #[test]
 fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
     let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let (stage, _) = oer_build_boot_chain::tracked::second_stage("esp32s31").unwrap();
-    let table = oer_build_boot_chain::partitions::read(
-        &mut oer_build_boot_chain::tracked::Tracked,
+    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
+    let table = oer_build_chip_boot_chain::partitions::read(
+        &mut oer_build_chip_boot_chain::tracked::Tracked,
         "esp32s31",
         16 << 20,
     )
@@ -484,7 +484,7 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
 /// `manifest`, under the facts driver `identity`'s flag, was compiled again
 /// (not `fresh`).
 fn compiled(manifest: &Path, target: &Path, identity: &str) -> bool {
-    let cargo = oer_tools_repository_toolchain::program(Parent::test_owner(), Tool::Cargo).unwrap();
+    let cargo = oer_build_repository_toolchain::program(Parent::test_owner(), Tool::Cargo).unwrap();
     let output = Command::new(cargo)
         .current_dir(root())
         .env_remove("RUSTFLAGS")

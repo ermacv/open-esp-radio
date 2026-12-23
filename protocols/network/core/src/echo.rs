@@ -7,7 +7,7 @@
 //! replies owed at once, each holding one block, never the pool's last free
 //! one, and at most [`ECHO_RATE`] replies a second.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::Block;

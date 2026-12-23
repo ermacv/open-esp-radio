@@ -65,7 +65,7 @@ fn a_write_past_the_end_writes_nothing() {
 /// and sums the run; one the run does not cover is written.
 #[test]
 fn a_repeat_over_a_held_run_writes_nothing_and_sums_it() {
-    let kept = oer_protocols_network_port::Held {
+    let kept = oer_protocols_network_contracts_ethernet::Held {
         at: 2,
         length: 6,
         octet: 0x5a,

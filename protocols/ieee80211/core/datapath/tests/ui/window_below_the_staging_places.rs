@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::Station;
+use oer_protocols_ieee80211_contracts_lower_mac::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{Engine, EngineAgreements};
@@ -20,7 +20,7 @@ pub type StationEngine<const WINDOW: usize> = Engine<
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_port::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_port::Station, ModelCaps>, 1, 1, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, ModelCaps>, 1, 1, FRAMES, WINDOW>;
 
 // The model port stages into eight places: a window of seven leaves one free.
 #[cfg(not(ui_reject))]

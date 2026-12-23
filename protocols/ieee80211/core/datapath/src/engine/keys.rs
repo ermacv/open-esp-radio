@@ -8,7 +8,7 @@
 //! chain goes under its own.
 
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceRole, KeyNow, KeyPlace, KeyWritten, LinkCommands, NewPairwise, PairwiseSlot, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;

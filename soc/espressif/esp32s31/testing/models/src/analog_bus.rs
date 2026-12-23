@@ -20,6 +20,9 @@
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cell::Cell;
 
+use oer_portable_machine_model::{
+    Access, Answers, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width, Write, offset,
+};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 /// A [`Command`]'s direction, the PAC's name, for the readers of the
@@ -30,11 +33,8 @@ use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
-use oer_tools_test_journal::{
-    Access, Answers, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width, Write, offset,
-};
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 
 use crate::{host_idle::HostIdle, regions::i2c_ana_mst::REGION as I2C_ANA_MST};
 

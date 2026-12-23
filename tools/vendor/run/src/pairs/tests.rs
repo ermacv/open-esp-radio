@@ -1,10 +1,10 @@
 use super::*;
+use oer_analysis_journal_run::planes::Word;
+use oer_portable_machine_model::{Direction, Width};
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{Direction, Width};
-use oer_tools_vendor_journal_run::planes::Word;
 
 fn access(
-    region: oer_tools_test_journal::Region,
+    region: oer_portable_machine_model::Region,
     offset: u32,
     direction: Direction,
     value: u32,
@@ -93,14 +93,14 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         extents,
         [
             Extent {
-                begins: oer_tools_test_journal::EntryIndex::new(1),
-                ends: oer_tools_test_journal::EntryIndex::new(3),
+                begins: oer_portable_machine_model::EntryIndex::new(1),
+                ends: oer_portable_machine_model::EntryIndex::new(3),
                 function: Address::new(0x40)
             },
             // A call the record does not see return runs to its end.
             Extent {
-                begins: oer_tools_test_journal::EntryIndex::new(4),
-                ends: oer_tools_test_journal::EntryIndex::new(6),
+                begins: oer_portable_machine_model::EntryIndex::new(4),
+                ends: oer_portable_machine_model::EntryIndex::new(6),
                 function: Address::new(0x40)
             },
         ]
@@ -109,7 +109,7 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     let mark = |at| {
         held(
             &extents,
-            &[oer_tools_test_journal::EntryIndex::new(at)],
+            &[oer_portable_machine_model::EntryIndex::new(at)],
             (None, None),
         )
     };
@@ -118,7 +118,7 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     assert_eq!(
         held(
             &extents,
-            &[oer_tools_test_journal::EntryIndex::new(2)],
+            &[oer_portable_machine_model::EntryIndex::new(2)],
             (None, None)
         ),
         extents.first().copied()
@@ -127,8 +127,8 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         held(
             &extents,
             &[
-                oer_tools_test_journal::EntryIndex::new(2),
-                oer_tools_test_journal::EntryIndex::new(3)
+                oer_portable_machine_model::EntryIndex::new(2),
+                oer_portable_machine_model::EntryIndex::new(3)
             ],
             (None, None)
         ),
@@ -138,8 +138,8 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         held(
             &extents,
             &[
-                oer_tools_test_journal::EntryIndex::new(2),
-                oer_tools_test_journal::EntryIndex::new(5)
+                oer_portable_machine_model::EntryIndex::new(2),
+                oer_portable_machine_model::EntryIndex::new(5)
             ],
             (None, None)
         ),
@@ -152,8 +152,8 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
             &extents,
             &[],
             (
-                Some(oer_tools_test_journal::EntryIndex::new(2)),
-                Some(oer_tools_test_journal::EntryIndex::new(2))
+                Some(oer_portable_machine_model::EntryIndex::new(2)),
+                Some(oer_portable_machine_model::EntryIndex::new(2))
             )
         ),
         extents.first().copied()
@@ -163,8 +163,8 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
             &extents,
             &[],
             (
-                Some(oer_tools_test_journal::EntryIndex::new(2)),
-                Some(oer_tools_test_journal::EntryIndex::new(4))
+                Some(oer_portable_machine_model::EntryIndex::new(2)),
+                Some(oer_portable_machine_model::EntryIndex::new(4))
             )
         ),
         None
@@ -173,7 +173,7 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         held(
             &extents,
             &[],
-            (None, Some(oer_tools_test_journal::EntryIndex::new(2)))
+            (None, Some(oer_portable_machine_model::EntryIndex::new(2)))
         ),
         None
     );

@@ -18,12 +18,12 @@ use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_ports_settle::SettleCounter;
+use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::U8;
-use oer_protocols_ieee80211_contracts_port::owner::Station;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, IndeterminateCause,
     Joins, PhyRate, Ppdu, Protection, Publish, Published, RadioPort, RemainingLifetime, Sent,
     Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
@@ -36,7 +36,7 @@ use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::{
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;

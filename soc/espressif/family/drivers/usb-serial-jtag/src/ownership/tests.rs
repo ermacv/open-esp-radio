@@ -108,9 +108,7 @@ impl EndpointRegisters for Counting<'_> {
 
     fn enable_events(
         &mut self,
-        _authority: &impl oer_soc_espressif_family_platform_interrupt_table::EventAuthority<
-            Self::Interrupt,
-        >,
+        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<Self::Interrupt>,
     ) {
     }
 }

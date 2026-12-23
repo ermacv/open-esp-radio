@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-use oer_tools_os_durable::{FileSystem, Host, Memory};
+use oer_os_files::{FileSystem, Host, Memory};
 
 /// The package whose dependents are runtime images.
 const RUNTIME: &str = "oer-soc-espressif-family-platform-runtime";

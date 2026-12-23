@@ -2,7 +2,7 @@
 //! and memory, which the build begins and measures, and the size
 //! comparisons under the owner's rule #375.
 use crate::{ImageSpec, Result};
-use oer_tools_os_process::{Parent, Program};
+use oer_os_process::{Parent, Program};
 use std::{collections::BTreeMap, path::Path};
 
 pub mod compare;
@@ -35,9 +35,9 @@ pub(crate) fn record(
     .is_empty();
     let rustc = capture(
         parent,
-        oer_tools_repository_toolchain::command(
+        oer_build_repository_toolchain::command(
             parent,
-            oer_tools_repository_toolchain::Tool::Rustc,
+            oer_build_repository_toolchain::Tool::Rustc,
         )?
         .current_dir(&spec.root)
         .arg("-vV"),
@@ -50,7 +50,7 @@ pub(crate) fn record(
                 name.clone(),
                 value
                     .as_ref()
-                    .map(|v| oer_tools_os_durable::sha256_bytes(v.as_bytes())),
+                    .map(|v| oer_os_files::sha256_bytes(v.as_bytes())),
             )
         })
         .collect();
@@ -70,7 +70,7 @@ pub(crate) fn record(
                 .as_str()
                 .or_else(|| setting.get("value").and_then(toml::Value::as_str))
                 .ok_or("invalid image environment setting")?;
-            let digest = Some(oer_tools_os_durable::sha256_bytes(value.as_bytes()));
+            let digest = Some(oer_os_files::sha256_bytes(value.as_bytes()));
             configuration_sha256.insert(name.clone(), digest.clone());
             if setting.get("force").and_then(toml::Value::as_bool) == Some(true) {
                 forced.insert(name.clone(), digest);
@@ -81,7 +81,7 @@ pub(crate) fn record(
         if let Some(name) = name.to_str().filter(|name| image_configuration(name)) {
             configuration_sha256.insert(
                 name.into(),
-                Some(oer_tools_os_durable::sha256_bytes(value.as_encoded_bytes())),
+                Some(oer_os_files::sha256_bytes(value.as_encoded_bytes())),
             );
         }
     }
@@ -91,7 +91,7 @@ pub(crate) fn record(
     let policy: toml::Table = toml::from_str(&source)?;
     let mut stack_policy_sources = BTreeMap::from([(
         spec.stack_policy.to_string_lossy().into_owned(),
-        oer_tools_os_durable::sha256_bytes(source.as_bytes()),
+        oer_os_files::sha256_bytes(source.as_bytes()),
     )]);
     if let Some(base) = policy.get("extends").and_then(toml::Value::as_str) {
         let path = policy_path
@@ -101,7 +101,7 @@ pub(crate) fn record(
         let relative = path.strip_prefix(&spec.root)?;
         stack_policy_sources.insert(
             relative.to_string_lossy().into_owned(),
-            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?,
+            oer_os_files::sha256_file(&oer_os_files::Host, &path)?,
         );
     }
     let manifest: toml::Table =
@@ -206,7 +206,7 @@ pub(crate) fn flags(
 /// the record as written.
 pub(crate) fn publish(
     record: &Building,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     output: &Path,
 ) -> Result<Report> {
     let mut measured = Report {
@@ -230,11 +230,11 @@ pub(crate) fn publish(
 /// runtime copy its bootstrap embeds.
 pub(crate) fn contents(
     sizes: &mut Sizes,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     directory: &Path,
 ) -> Result<()> {
     use oer_build_image_bundle::files;
-    use oer_tools_os_durable::Kind;
+    use oer_os_files::Kind;
     sizes.image_files.clear();
     sizes.embedded_payloads.clear();
     let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
@@ -273,7 +273,7 @@ pub(crate) fn contents(
                 section: section.name.into(),
                 address: section.address + offset as u64,
                 bytes: payload.len() as u64,
-                sha256: oer_tools_os_durable::sha256_bytes(&payload),
+                sha256: oer_os_files::sha256_bytes(&payload),
             });
         }
     }

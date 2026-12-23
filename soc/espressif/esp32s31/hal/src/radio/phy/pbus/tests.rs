@@ -2,17 +2,17 @@
 //! the PAC's accessors with literal values on a second journal, over the
 //! PBUS and modem models; the force test's endings and observations.
 
-use oer_portable_ports_settle::SettleCounter;
-use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_contracts_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::fe::{
     mode::WorkModeEnable,
     pbus_command::DebugModeEnable,
     status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
 };
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
 use crate::phy_blocks;
@@ -229,7 +229,7 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
             .filter(|access| {
                 access.region == regions::fe::REGION
                     && access.offset
-                        == oer_tools_test_journal::offset!(
+                        == oer_portable_machine_model::offset!(
                             oer_soc_espressif_esp32s31_pac::fe::status_clock_force::OFFSET
                         )
             })
@@ -266,7 +266,7 @@ fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
             .filter(|access| {
                 access.region == regions::fe::REGION
                     && access.offset
-                        == oer_tools_test_journal::offset!(
+                        == oer_portable_machine_model::offset!(
                             oer_soc_espressif_esp32s31_pac::fe::status_clock_force::OFFSET
                         )
             })
@@ -386,13 +386,13 @@ fn a_force_txrx_phase_replaces_its_four_bits() {
 /// An answer that gives every nine-bit field of every word a value of its
 /// own: word `n`'s fields at bits 0, 9 and 18 read `3n + 1`, `3n + 2` and
 /// `3n + 3`.
-fn every_field_its_own(read: &oer_tools_test_journal::Read) -> u32 {
+fn every_field_its_own(read: &oer_portable_machine_model::Read) -> u32 {
     let word = read.offset.get() / 4;
     let field = |place: u32| word.wrapping_mul(3).wrapping_add(place) & 0x1ff;
     field(1) | field(2) << 9 | field(3) << 18
 }
 
-type Answer = fn(&oer_tools_test_journal::Read) -> u32;
+type Answer = fn(&oer_portable_machine_model::Read) -> u32;
 type Answered<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Answer, Unmarked>>;
 
 #[test]
@@ -500,7 +500,7 @@ fn each_point_reads_its_own_field() {
 
 #[test]
 fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
-    use oer_tools_test_journal::Read;
+    use oer_portable_machine_model::Read;
     // Every word answers an image of its own: a field read from it names
     // the word and its place in it.
     let answers = |read: &Read| read.offset.get().wrapping_mul(0x9e37_79b1).rotate_left(7);

@@ -9,18 +9,18 @@ description = "ESP32-S31 IP block: the analog I2C master (I2C_ANA_MST) and its c
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-values-byte-registers = { path = "../../../../../../portable/values/byte-registers" }
+oer-portable-bus-byte-registers = { path = "../../../../../../portable/bus/byte-registers" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
-oer-portable-ports-settle = { path = "../../../../../../portable/ports/settle" }
+oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
-oer-portable-values-time = { path = "../../../../../../portable/values/time" }
-oer-tools-test-time-virtual = { path = "../../../../../../tools/test/time-virtual" }
-oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+oer-portable-time-values = { path = "../../../../../../portable/time/values" }
+oer-portable-time-model = { path = "../../../../../../portable/time/model" }
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
 
 [lints]
 workspace = true

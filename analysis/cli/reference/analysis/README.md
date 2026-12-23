@@ -2,7 +2,7 @@
 
 Analyze captured code and inspect coverage, symbolic values and explicit gaps.
 
-[Choose a task](../../README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
+[Choose a task](../../../blobray-README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
 
 ## Function analysis contract
 

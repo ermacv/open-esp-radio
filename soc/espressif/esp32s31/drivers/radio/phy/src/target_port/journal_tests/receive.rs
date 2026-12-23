@@ -5,7 +5,9 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
-use oer_portable_values_time::Instant;
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
@@ -13,8 +15,6 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::with_sensed_hardware,
 };
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
@@ -38,8 +38,8 @@ use crate::{
 /// A counter over a run's time: each sample moves it a microsecond.
 struct Ticking<'t>(&'t VirtualCounter);
 
-impl oer_portable_ports_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+impl oer_portable_time_contracts_settle::SettleCounter for Ticking<'_> {
+    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
@@ -47,7 +47,7 @@ impl oer_portable_ports_settle::SettleCounter for Ticking<'_> {
     }
 }
 
-impl oer_portable_ports_clock::Clock for Ticking<'_> {
+impl oer_portable_time_contracts_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::from(self.0.now()))
     }
@@ -67,7 +67,7 @@ impl crate::wait::WaitTally for Ticking<'_> {
 }
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired; the record it
 /// left beside its result.
@@ -902,11 +902,11 @@ mod crystal_duty {
     }
 
     impl AnalogSpace for Bytes {
-        fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
+        fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
             self.rest.written(address, byte, now);
         }
 
-        fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+        fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
             let initial = analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL;
             if address == initial.address() {
                 return initial
@@ -1269,8 +1269,8 @@ mod crystal_duty {
         marks: core::cell::RefCell<std::vec::Vec<(crate::wait::Departure, usize)>>,
     }
 
-    impl oer_portable_ports_settle::SettleCounter for Departing<'_> {
-        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+    impl oer_portable_time_contracts_settle::SettleCounter for Departing<'_> {
+        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
             limit.micros()
         }
         fn sample(&self) -> u32 {
@@ -1341,8 +1341,8 @@ mod crystal_duty {
             .iter()
             .map(|(_, at)| {
                 entries.iter().skip(*at).find_map(|entry| match entry {
-                    oer_tools_test_journal::Entry::Access(access)
-                        if access.direction == oer_tools_test_journal::Direction::Write =>
+                    oer_portable_machine_model::Entry::Access(access)
+                        if access.direction == oer_portable_machine_model::Direction::Write =>
                     {
                         oer_soc_espressif_esp32s31_testing_models::analog_bus::command_of(access)
                     }
@@ -1525,7 +1525,7 @@ mod crystal_duty {
                 );
                 (
                     outcome,
-                    oer_portable_ports_clock::Clock::now(counter).as_micros(),
+                    oer_portable_time_contracts_clock::Clock::now(counter).as_micros(),
                 )
             },
             |counter, hardware| {
@@ -1660,7 +1660,7 @@ mod bounds {
     /// A force test idle at its window's last read.
     fn longest() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_values_time::Duration::from_micros(
+            oer_portable_time_values::Duration::from_micros(
                 crate::wait::poll::OBSERVATION_MICROS + 1,
             ),
         ))

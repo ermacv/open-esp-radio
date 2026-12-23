@@ -4,7 +4,7 @@
 and the constants of the standard. Fixed-width fields use `oer-portable-values-wire::bitfield!`
 declarations with standard-clause sources; bounded readers and writers handle
 byte streams. The crate holds no time, policy or state: it has no normal
-dependency on `oer-portable-values-time` or on an IEEE 802.11 crate above it
+dependency on `oer-portable-time-values` or on an IEEE 802.11 crate above it
 (`oer-tools-test-layers`). Mutable exchange state, timing and selection policy belong
 to upper-mac, the role cores and the runtime. The lower-MAC port's codecs live
 here: the data and management MAC header (`frame::MacHeader`) with its QoS
@@ -27,8 +27,8 @@ from its named HE MAC and PHY capability fields (`he::he_capability_ie`).
 The chip's RX-report SIG-B streams live in the S31 MAC.
 
 Production code forbids unsafe and denies every sans-IO panic lint, including
-`disallowed_methods` and `disallowed_macros`. Its local Clippy configuration
-retains the common workspace bans and the complete sans-IO catalogue. Tests
+`disallowed_methods` and `disallowed_macros`; the root's `clippy.toml` holds
+the catalogue. Tests
 may assert; shared `test-support` builds keep the production code's policy.
 Fixed fields retain array widths through compile-time offset admission.
 Counted RSN lists retain complete borrowed byte spans and yield fixed arrays.

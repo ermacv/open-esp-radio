@@ -15,14 +15,14 @@
 //!
 //! A probe differs from a scenario only in what it is allowed to use; the
 //! work between the device and the host is done through this agent. The
-//! agent stands below the entry, over the platform runtime's console and
+//! agent stands below the entry, over the chip's console and
 //! records: an image hands [`serve`] its boot identity, what it read before
 //! its boot ([`Records`]) and the value a console fault ends it with. It
 //! holds:
 //!
 //! - [`Writer`]: the console's state, which the image places once and only
 //!   the console's task touches;
-//! - on the chip, [`serve`]: the HIL console over the platform runtime's
+//! - on the chip, [`serve`]: the HIL console over the chip's
 //!   USB console, which answers the base module (Hello, boot evidence, link
 //!   health) from the image's boot identity and records, calls the image's
 //!   handlers ([`Mount`]: what observes, answered in the step that decoded

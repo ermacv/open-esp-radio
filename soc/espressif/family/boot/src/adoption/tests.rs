@@ -6,7 +6,7 @@ use std::vec;
     reason = "the staged runner uses the shared fake mapping events"
 )]
 mod support;
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use support::{Log, Op, arm};
 
 #[test]

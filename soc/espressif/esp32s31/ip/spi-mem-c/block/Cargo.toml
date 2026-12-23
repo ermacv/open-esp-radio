@@ -10,7 +10,7 @@ description = "ESP32-S31 IP block: the flash's cache-side controller (SPI0), the
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
-oer-portable-ports-command-port = { path = "../../../../../../portable/ports/command-port" }
+oer-portable-bus-contracts-command-port = { path = "../../../../../../portable/bus/contracts/command-port" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]

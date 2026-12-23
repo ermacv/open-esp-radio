@@ -6,8 +6,8 @@ use super::{
     types::{self, Class, Prototype},
 };
 use crate::Result;
-use oer_tools_os_durable::{FileSystem, Host, Kind};
-use oer_tools_os_process::{Stream, deadline::Deadline};
+use oer_os_files::{FileSystem, Host, Kind};
+use oer_os_process::{Stream, deadline::Deadline};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -41,7 +41,7 @@ pub(super) struct Findings {
 
 /// The compiler of the header contexts; it starts under `parent`.
 struct Compiler<'a> {
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     options: &'a Options,
     include: Vec<PathBuf>,
     profile: tempfile::TempDir,
@@ -196,10 +196,7 @@ impl<'a> Compiler<'a> {
     /// The compiler of `options`' tree on the host: the tree is scanned
     /// first, then the profile directory that holds its sdkconfig is made
     /// and searched before every other include directory.
-    fn new(
-        parent: oer_tools_os_process::Parent,
-        options: &'a Options,
-    ) -> Result<(Self, Vec<PathBuf>)> {
+    fn new(parent: oer_os_process::Parent, options: &'a Options) -> Result<(Self, Vec<PathBuf>)> {
         let Tree {
             root,
             config,
@@ -247,7 +244,7 @@ _Static_assert(sizeof(void *) == 4 && sizeof(int) == 4 && sizeof(long) == 4, \"R
         let source = directory.join(format!("{stage}.c"));
         fs::write(&source, self.source(header, extra)?)?;
         let ast_path = directory.join(format!("{stage}.json"));
-        let mut command = oer_tools_os_process::Program::new(&self.options.clang);
+        let mut command = oer_os_process::Program::new(&self.options.clang);
         command.args([
             "--target=riscv32-unknown-elf",
             "-march=rv32im",
@@ -270,7 +267,7 @@ _Static_assert(sizeof(void *) == 4 && sizeof(int) == 4 && sizeof(long) == 4, \"R
             .stdin(Stream::null())
             .stdout(fs::File::create(&ast_path)?)
             .stderr(Stream::piped());
-        let output = oer_tools_os_process::owned::Child::spawn(self.parent, &mut command)?
+        let output = oer_os_process::owned::Child::spawn(self.parent, &mut command)?
             .wait_with_output_until(Deadline::never())?;
         fs::write(directory.join(format!("{stage}.stderr")), &output.stderr)?;
         if !output.status.success() {
@@ -361,7 +358,7 @@ fn declarations(
                 name: name.to_owned(),
                 c_name: c_name.to_owned(),
                 header: relative.to_string_lossy().replace('\\', "/"),
-                sha256: oer_tools_os_durable::sha256_bytes(&bytes),
+                sha256: oer_os_files::sha256_bytes(&bytes),
                 line,
             },
         );
@@ -487,7 +484,7 @@ impl<'a> Inspection<'a> {
                     .strip_prefix(&self.root)?
                     .to_string_lossy()
                     .to_string();
-                let id = oer_tools_os_durable::sha256_bytes(relative.as_bytes());
+                let id = oer_os_files::sha256_bytes(relative.as_bytes());
                 let directory = self.output.join("headers").join(&id[..16]);
                 self.current = Some(Current {
                     header,
@@ -701,7 +698,7 @@ fn size_queries(aliases: &str, accepted: &[(usize, Declaration, Prototype)]) -> 
 /// Inspect every header naming one of `names` with the compiler: the one
 /// place the compiler runs.
 pub(super) fn inspect(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     options: &Options,
     names: &BTreeSet<String>,
     revision: &str,
@@ -808,18 +805,18 @@ fn reduce(tree: &Value, stage: &str, names: &BTreeSet<String>, root: &Path) -> R
 /// Record every case's compiler stages with `clang` under `directory`
 /// (`<case>/<header>.<stage>.json`): the one place a case meets a compiler.
 pub(super) fn record_cases(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     clang: &std::ffi::OsStr,
     directory: &Path,
 ) -> Result<()> {
-    let mut command = oer_tools_os_process::Program::new(clang);
+    let mut command = oer_os_process::Program::new(clang);
     command
         .arg("--version")
         .stdin(Stream::null())
         .stdout(Stream::piped())
         .stderr(Stream::piped());
     let version = String::from_utf8_lossy(
-        &oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+        &oer_os_process::owned::Child::spawn(parent, &mut command)?
             .wait_with_output_until(Deadline::never())?
             .stdout,
     )
@@ -866,10 +863,7 @@ pub(super) fn record_cases(
                     "{version}: {relative}, {} stage; the nodes the stage decides on",
                     request.stage
                 ),
-                header_sha256: oer_tools_os_durable::sha256_file(
-                    &oer_tools_os_durable::Host,
-                    &request.header,
-                )?,
+                header_sha256: oer_os_files::sha256_file(&oer_os_files::Host, &request.header)?,
                 extra: request.extra.clone(),
                 tree: match &tree {
                     Ok(tree) => Some(reduce(tree, request.stage, &names, &compiler.root)?),

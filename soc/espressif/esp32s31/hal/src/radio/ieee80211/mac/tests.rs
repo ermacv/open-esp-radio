@@ -3,8 +3,8 @@
 
 extern crate std;
 
-use oer_portable_values_time::Duration;
-use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
+use oer_portable_time_values::Duration;
 
 use super::{MAC_STOP_HOLD, WifiMacHal};
 use crate::radio::ieee80211::client::{HaltedMac, WifiOn};

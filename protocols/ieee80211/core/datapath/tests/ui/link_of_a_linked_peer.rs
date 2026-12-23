@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{AccessPoint, Station};
+use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, Station};
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{

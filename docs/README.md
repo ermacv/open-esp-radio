@@ -6,7 +6,7 @@ Cross-cutting documents. A component's own details live beside it, in its
 - [Architecture](architecture.md): goals, layers, execution, ownership,
   hardware, the radio system, ports, protocols and tools; read with
   [CLAUDE.md](../CLAUDE.md) before any task.
-- [Radio ports](radio-ports.md): the principles every radio port follows.
+- [Radio contracts](radio-contracts.md): the principles every radio contract follows.
 - [Time](time.md): clocks, stamps, alarms and their domains.
 - [Execution notifications](execution-wakes.md): executor contexts, signals,
   wakers and the reviewed raw-waker inventory.

@@ -4,9 +4,9 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_machine_mmio::{Block, Host, hook::Hooked};
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
-use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
 
 use super::{
     Accelerator, Calculation, Done, Memory, ModBase, Number, SecurityMode, VerificationResult,

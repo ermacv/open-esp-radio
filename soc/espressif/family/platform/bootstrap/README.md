@@ -2,7 +2,7 @@
 
 `oer-soc-espressif-family-platform-bootstrap` owns flash entry, the application descriptor,
 payload validation, relocation and the non-returning stage-two handoff.
-It reaches the chip through `oer-soc-espressif-family-platform-port`; the S31 HAL
+It reaches the chip through `oer-soc-espressif-family-contracts-platform`; the S31 HAL
 implements that contract. The board crate supplies mapping adoption and
 links no runtime.
 
@@ -22,7 +22,7 @@ back as `pma-readback` once the console is up. The PMA is configuration the
 runtime inherits; nothing takes it down.
 
 `startup::run` owns the cold-start order over the family's boot drivers.
-The chip binding supplies a `BootProfile` (S31's `profile::S31` in `oer-soc-espressif-esp32s31-platform-bootstrap`);
+The chip binding supplies a `BootProfile` (S31's `profile::S31` in `oer-soc-espressif-esp32s31-bootstrap`);
 the image supplies its layout, payload and tuning reference.
 The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
@@ -95,6 +95,6 @@ from it. The bus's end switches it off. No user switches the bus on.
 All executable bootstrap code and ordinary constants stay in internal SRAM,
 including out-of-line callees. Only explicit payload and tuning-reference
 sections stay in flash. The linked-image audit enforces that placement;
-the [staged layout](../layout/README.md) defines the loader and
+the [staged layout](../../contracts/layout/README.md) defines the loader and
 header contracts. Stage two adopts initialized memory without repeating cold
 boot or changing its mapping.

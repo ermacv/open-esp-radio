@@ -23,6 +23,7 @@ use crate::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_portable_machine_model::{Answers, AsWritten};
 use oer_soc_espressif_esp32s31_hal::radio::phy::baseband;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator;
@@ -39,7 +40,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
-use oer_tools_test_journal::{Answers, AsWritten};
 use std::vec::Vec;
 
 /// The chip's blocks over the models, marked.
@@ -1053,7 +1053,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.
-    let mut log = oer_tools_test_journal::JournalLog::marked(clean());
+    let mut log = oer_portable_machine_model::JournalLog::marked(clean());
     let (result, _) = runs::marked(&mut log, |counter, hardware, record| {
         rx_iq_init::<_, _>(counter, hardware, &root_parameters(), record)
     });
@@ -1062,7 +1062,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         log.answers().fe.pbus.commands(),
         log.answers().analog.commands(),
     );
-    let mut log = oer_tools_test_journal::JournalLog::marked(clean());
+    let mut log = oer_portable_machine_model::JournalLog::marked(clean());
     let _frequency = runs::marked(&mut log, |counter, hardware, record| {
         crate::analog::rfpll::set_table_frequency::<_>(
             counter,
@@ -1147,7 +1147,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                     // Past the completion's window (from 22 µs on), and
                     // over within the take-down's first command's wait for
                     // idle (up to 42 µs).
-                    busy: oer_portable_values_time::Duration::from_micros(30),
+                    busy: oer_portable_time_values::Duration::from_micros(30),
                 },
                 CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
             );
@@ -1371,7 +1371,7 @@ mod bounds {
             TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
             TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND,
         };
-        let micros = |bound: oer_portable_values_time::Duration| bound.as_micros();
+        let micros = |bound: oer_portable_time_values::Duration| bound.as_micros();
         let tone = 1 + 2 + 39;
         let command = 2 * 20;
         let field = 4 * 20;

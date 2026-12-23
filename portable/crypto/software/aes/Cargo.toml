@@ -9,11 +9,11 @@ description = "The RustCrypto AES-128 cipher as a synchronous AES-128 engine tha
 
 [dependencies]
 aes = { version = "0.8.4", default-features = false, features = ["zeroize"] }
-oer-portable-crypto-engine = { path = "../../engine" }
+oer-portable-crypto-contracts-engine = { path = "../../contracts/engine" }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
 [dev-dependencies]
-oer-portable-crypto-engine = { path = "../../engine", features = ["test-support"] }
+oer-portable-crypto-modes = { path = "../../modes", features = ["test-support"] }
 
 [lints]
 workspace = true

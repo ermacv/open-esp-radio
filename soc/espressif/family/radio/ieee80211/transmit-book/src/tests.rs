@@ -3,7 +3,7 @@
 
 use super::*;
 use core::num::NonZeroU16;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse,
     Station, TxOutcome, TxQueue,
 };
@@ -177,7 +177,9 @@ impl Acked {
 
 /// The end of a chain the stop aborted.
 const fn aborted<E>() -> TxOutcome<E> {
-    TxOutcome::Indeterminate(oer_protocols_ieee80211_contracts_port::IndeterminateCause::Aborted)
+    TxOutcome::Indeterminate(
+        oer_protocols_ieee80211_contracts_lower_mac::IndeterminateCause::Aborted,
+    )
 }
 
 /// The air of every end in the model.
@@ -1548,7 +1550,7 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
 /// device.
 mod suite {
     use super::*;
-    use oer_protocols_ieee80211_contracts_port::FrameSet;
+    use oer_protocols_ieee80211_contracts_lower_mac::FrameSet;
     use oer_protocols_ieee80211_testing_conformance::transmit::{
         self, Answer, Record, TxHarness, block_ack,
     };

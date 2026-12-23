@@ -45,7 +45,7 @@ struct Fixture {
     channels: Vec<u8>,
 }
 
-fn fixture(parent: oer_tools_os_process::Parent, stand: &Stand) -> Result<Fixture> {
+fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
     let router = stand
         .router
         .as_ref()
@@ -76,7 +76,7 @@ fn json(value: impl Serialize) -> Result<serde_json::Value> {
 /// Run `operation` on the router of `stand`; a change of the router's
 /// airtime limits goes into `journal`; `ssh` starts under `parent`.
 pub(crate) fn run(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     operation: &RouterOperation,
     stand: &Stand,
     io: &OperationIo,
@@ -330,11 +330,7 @@ const AP_DOWN: Duration = Duration::from_secs(20);
 /// mac80211's defaults, journaled in `journal`. Both are attempted
 /// whatever the other's outcome; the end state is confirmed only when both
 /// are.
-pub(crate) fn park(
-    parent: oer_tools_os_process::Parent,
-    stand: &Stand,
-    journal: &Journal,
-) -> Result<()> {
+pub(crate) fn park(parent: oer_os_process::Parent, stand: &Stand, journal: &Journal) -> Result<()> {
     let mut router = fixture(parent, stand)?;
     let quiet = quiet(&mut router);
     let airtime = restore_airtime(&mut router, journal);

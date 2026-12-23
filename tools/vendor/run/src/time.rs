@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_vendor_journal_run::planes::{Place, Viewed, time_by_place};
+use oer_analysis_journal_run::planes::{Place, Viewed, time_by_place};
 
 use crate::blocks::Block;
 

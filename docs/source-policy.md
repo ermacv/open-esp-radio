@@ -43,7 +43,7 @@ list. The pinned artifacts are listed in
 `soc/<vendor>/<soc>/vendor/artifacts.toml` (`esp32s31`, `esp32c5`); reviewed
 function fingerprints are in `soc/<vendor>/<soc>/vendor/facts/provenance.toml`, and
 the names of functions the vendor renamed are recovered by
-`cargo vendor-check lineage` ([lineage](../tools/vendor/lineage/README.md)).
+`cargo vendor-check lineage` ([lineage](../analysis/lineage/README.md)).
 State unknown
 physical units explicitly. Retain exact numerical behaviour; do not assert
 equivalence by comparing a table with a duplicate fixture.

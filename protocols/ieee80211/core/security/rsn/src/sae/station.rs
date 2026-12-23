@@ -8,8 +8,8 @@
 //! Frames, time and who owns an operation that outlives its exchange are the
 //! role's.
 
-use oer_portable_crypto_engine::curve::{Completion, Operation};
-use oer_portable_crypto_engine::random::RandomSource;
+use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::SaePwe;

@@ -11,13 +11,14 @@
 //! the recipient ends an agreement without an answer; a TID it refused, or
 //! whose attempts ran out, is offered no more in that association.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 
 use super::block_ack::{BlockAckAdmission, SendRoom};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     DialogTokenSequence, OperationalTxBlockAck, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckConfig,
-    TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
+    TxBlockAckEnded, TxBlockAckOriginator, TxBlockAckOriginatorConfig, TxBlockAckOriginatorError,
     TxBlockAckOriginatorPolicy, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
+    TxNotQueued,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -254,10 +255,20 @@ impl StaTxBlockAck {
             changed |= timing != self.timing;
             self.timing = timing;
         }
-        // A live, queued or closed TID refuses; that is its normal state.
-        if self.originator.queue(tid, self.retry) {
-            self.pending = self.originator.next_pending_deadline();
-            changed = true;
+        match self.originator.queue(tid, self.retry) {
+            Ok(()) => {
+                self.pending = self.originator.next_pending_deadline();
+                changed = true;
+            }
+            // Its normal state: data comes to a TID that has its agreement,
+            // asks for one, or was refused.
+            Err(
+                TxNotQueued::NotOwned
+                | TxNotQueued::Negotiating
+                | TxNotQueued::Operational
+                | TxNotQueued::Closed
+                | TxNotQueued::NoAttempts,
+            ) => {}
         }
         changed
     }
@@ -304,7 +315,7 @@ impl StaTxBlockAck {
             }
             for tid in ALL_TIDS {
                 if self.idle_until(tid).is_some_and(|until| now >= until)
-                    && self.originator.stop(tid)
+                    && let TxBlockAckEnded::Agreement(_) = self.originator.stop(tid)
                 {
                     self.delba |= bit(tid);
                 }
@@ -433,8 +444,12 @@ impl StaTxBlockAck {
 
     /// End and close `tid` after a response the station cannot accept.
     fn refuse(&mut self, tid: WmmUserPriority) {
-        if self.originator.close(tid) {
-            self.delba |= bit(tid);
+        match self.originator.close(tid) {
+            // The access point may keep an agreement the station does not.
+            TxBlockAckEnded::Nothing
+            | TxBlockAckEnded::Negotiation
+            | TxBlockAckEnded::Agreement(_) => self.delba |= bit(tid),
+            TxBlockAckEnded::NotOwned => {}
         }
     }
 }

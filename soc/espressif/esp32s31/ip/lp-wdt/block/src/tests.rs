@@ -6,14 +6,14 @@ use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
+use oer_portable_machine_model::{
+    Answers, Direction, JournalBlock, JournalLog, Read, Unmarked, Write, offset,
+};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
     LpWdt, LpWdtSwd, config0, config1, feed, swd_config, swd_wprotect, wprotect,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{
-    Answers, Direction, JournalBlock, JournalLog, Read, Unmarked, Write, offset,
-};
 
 use super::*;
 

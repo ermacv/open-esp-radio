@@ -5,11 +5,11 @@
 //! taking part. The vendor's steps that several leaves share are written
 //! here once.
 
+use oer_portable_machine_model::{
+    Answers, Entry, EntryIndex, JournalLog, compare_runs, compare_runs_by,
+};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     RadioMemories, with_sensed_hardware,
-};
-use oer_tools_test_journal::{
-    Answers, Entry, EntryIndex, JournalLog, compare_runs, compare_runs_by,
 };
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
@@ -58,8 +58,8 @@ impl<'a, A: Answers> Marking<'a, A> {
     }
 }
 
-impl<A: Answers> oer_portable_ports_settle::SettleCounter for Marking<'_, A> {
-    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+impl<A: Answers> oer_portable_time_contracts_settle::SettleCounter for Marking<'_, A> {
+    fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
         self.log.mark(Mark::Settle(limit.micros()));
         limit.micros()
     }
@@ -69,15 +69,15 @@ impl<A: Answers> oer_portable_ports_settle::SettleCounter for Marking<'_, A> {
     }
 }
 
-impl<A: Answers> oer_portable_ports_clock::Clock for Marking<'_, A> {
-    fn now(&self) -> oer_portable_values_time::Instant {
-        oer_portable_values_time::Instant::from_micros(u64::from(self.log.time().now()))
+impl<A: Answers> oer_portable_time_contracts_clock::Clock for Marking<'_, A> {
+    fn now(&self) -> oer_portable_time_values::Instant {
+        oer_portable_time_values::Instant::from_micros(u64::from(self.log.time().now()))
     }
 }
 
-impl<A: Answers> oer_portable_ports_clock::Timer for Marking<'_, A> {
+impl<A: Answers> oer_portable_time_contracts_clock::Timer for Marking<'_, A> {
     /// Marks the wait's length at its place and ends it at once.
-    fn wait_until(&self, at: oer_portable_values_time::Instant) -> impl Future<Output = ()> {
+    fn wait_until(&self, at: oer_portable_time_values::Instant) -> impl Future<Output = ()> {
         let now = u64::from(self.log.time().now());
         let length = at.as_micros().saturating_sub(now);
         self.log.mark(Mark::Wait(length));
@@ -104,11 +104,13 @@ impl<A: Answers> crate::wait::WaitTally for Marking<'_, A> {
 /// A settle of `micros` on `counter`, as an expectation writes the
 /// vendor's delay.
 pub(crate) fn settle<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
-    let limit = oer_portable_ports_settle::SettleLimit::new(
-        oer_portable_values_time::Duration::from_micros(micros),
+    let limit = oer_portable_time_contracts_settle::SettleLimit::new(
+        oer_portable_time_values::Duration::from_micros(micros),
     )
     .expect("the settle is within the settle bound");
-    oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(limit, counter));
+    oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
+        limit, counter,
+    ));
 }
 
 /// A poll of up to `micros` on `counter`, as an expectation writes the
@@ -116,21 +118,21 @@ pub(crate) fn settle<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
 pub(crate) fn poll<'c, 'l, A: Answers>(
     counter: &'c Marking<'l, A>,
     micros: u64,
-) -> oer_portable_ports_settle::Settle<'c, Marking<'l, A>> {
-    let limit = oer_portable_ports_settle::SettleLimit::new(
-        oer_portable_values_time::Duration::from_micros(micros),
+) -> oer_portable_time_contracts_settle::Settle<'c, Marking<'l, A>> {
+    let limit = oer_portable_time_contracts_settle::SettleLimit::new(
+        oer_portable_time_values::Duration::from_micros(micros),
     )
     .expect("the poll is within the settle bound");
-    oer_portable_ports_settle::Settle::new(limit, counter)
+    oer_portable_time_contracts_settle::Settle::new(limit, counter)
 }
 
 /// A timer's wait of `micros` on `counter`, as an expectation writes the
 /// vendor's delay that a timer takes.
 pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
-    use oer_portable_ports_clock::{Clock, Timer};
+    use oer_portable_time_contracts_clock::{Clock, Timer};
     let at = counter
         .now()
-        .checked_add(oer_portable_values_time::Duration::from_micros(micros))
+        .checked_add(oer_portable_time_values::Duration::from_micros(micros))
         .expect("a test's time fits");
     let mut wait = core::pin::pin!(counter.wait_until(at));
     let mut context = core::task::Context::from_waker(core::task::Waker::noop());
@@ -275,7 +277,7 @@ pub(crate) fn vendor_force_txrx_off<K, R>(
     count: &mut u8,
     call: PairCall,
 ) where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
 {
     use crate::analog::pbus::{ForceTxRx, force_txrx};

@@ -63,7 +63,7 @@ use oer_portable_machine_riscv::{
 
 /// The harts with an interrupt stack: the chip facts' harts.
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_port::HARTS;
+use oer_soc_espressif_family_contracts_platform::HARTS;
 
 /// The words of one hart's vector table in `_runtime_mtvt`, the table's
 /// alignment in words, generated from the chip facts
@@ -95,7 +95,7 @@ const STACK_GUARD_TRIGGER: usize = 0;
 const _: () = {
     let mut triggers: &[usize] = &[STACK_GUARD_TRIGGER, ISR_STACK_GUARD_TRIGGER];
     while let [trigger, rest @ ..] = triggers {
-        if *trigger >= oer_soc_espressif_family_platform_port::DEBUG_TRIGGERS {
+        if *trigger >= oer_soc_espressif_family_contracts_platform::DEBUG_TRIGGERS {
             panic!("the stack guards' triggers lie among the hart's debug triggers");
         }
         triggers = rest;
@@ -125,13 +125,13 @@ fn interrupt_stack_guard_bytes(hart: usize) -> Option<usize> {
 
 /// Linked interrupt allocation for a checked hart, including explicit zero.
 #[cfg(target_arch = "riscv32")]
-pub fn isr_stack_bytes(hart: oer_soc_espressif_family_platform_port::Hart) -> usize {
+pub fn isr_stack_bytes(hart: oer_soc_espressif_family_contracts_platform::Hart) -> usize {
     hart.at(&crate::layout::stack_symbols()).irq.len()
 }
 
 /// Linked PSRAM task allocation for a checked hart, including explicit zero.
 #[cfg(target_arch = "riscv32")]
-pub fn stack_bytes(hart: oer_soc_espressif_family_platform_port::Hart) -> usize {
+pub fn stack_bytes(hart: oer_soc_espressif_family_contracts_platform::Hart) -> usize {
     hart.at(&crate::layout::stack_symbols()).task.len()
 }
 
@@ -299,7 +299,7 @@ oer_portable_memory_placement::zeroed_static! {
     /// which every entry stores right after it saved the interrupted
     /// registers (`RECORD_RA` in the trap assembly). In SRAM, which the
     /// entries reach without a cache.
-    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "interrupted_ra");
+    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "interrupted_ra");
 }
 
 /// The return address register of the code this hart's most recent

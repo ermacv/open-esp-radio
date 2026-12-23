@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/foreign_interface_link.rs:15:67
+   |
+15 |     let _laid = port.lay::<AccessPoint>(WmmAccessCategory::Voice, station, 0, |_| length); // ui-error: E0308
+   |                      ------------------                           ^^^^^^^ expected `&<P as TxTypes>::Link<AccessPoint>`, found `&<P as TxTypes>::Link<Station>`
+   |                      |
+   |                      arguments to this method are incorrect
+   |
+   = note: expected reference `&<P as TxTypes>::Link<oer_protocols_ieee80211_contracts_lower_mac::AccessPoint>`
+              found reference `&<P as TxTypes>::Link<oer_protocols_ieee80211_contracts_lower_mac::Station>`
+note: method defined here
+  --> src/transmit.rs
+   |
+   |     fn lay<I: InterfaceRole>(
+   |        ^^^

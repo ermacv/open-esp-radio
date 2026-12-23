@@ -2,6 +2,7 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Region};
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
@@ -36,7 +37,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
 use std::vec::Vec;
 
 use super::{Devices, SdmStable};
@@ -48,7 +48,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// The models of a whole registration, the analog hosts as `hosts` says:
 /// every wait over at its first read, the SAR's sample moving, the TX DC's
@@ -123,7 +123,7 @@ fn registered_accesses(
     devices: Devices,
 ) -> (
     Result<(), PhyFault>,
-    Vec<oer_tools_test_journal::Access>,
+    Vec<oer_portable_machine_model::Access>,
     crate::record::PhyRecord,
 ) {
     let mut log = JournalLog::new(devices);
@@ -278,7 +278,7 @@ fn count(places: &[Place], part: &[Place]) -> usize {
 #[test]
 fn a_busy_master_is_pulsed_and_waited_for() {
     let (answer, busy, _) = registered(models(HostIdle::After(
-        oer_portable_values_time::Duration::from_micros(500),
+        oer_portable_time_values::Duration::from_micros(500),
     )));
     assert_eq!(answer, Ok(()));
     let (_, idle, _) = registered(models(HostIdle::AtFirstRead));
@@ -332,7 +332,7 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
 }
 
 /// The value each write of one BBPLL calibration mode leaves, by place.
-fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_tools_test_journal::Access> {
+fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_portable_machine_model::Access> {
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;

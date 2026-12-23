@@ -1,5 +1,5 @@
 #![no_std]
-use oer_soc_espressif_family_platform_interrupt_table::{Controller, NoBindings};
+use oer_soc_espressif_family_interrupt_table::{Controller, NoBindings};
 use oer_soc_espressif_family_platform_runtime::Adopted;
 
 pub fn publish<H, C: Controller, M>(hardware: H, mapping: M, interrupts: Adopted<C, NoBindings>) {

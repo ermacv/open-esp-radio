@@ -21,10 +21,10 @@ impl Source {
     ///
     /// Git cannot name the tree or the status: the run would not know what
     /// it ran, so it does not build.
-    pub(crate) fn read(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Self> {
+    pub(crate) fn read(parent: oer_os_process::Parent, root: &Path) -> Result<Self> {
         let tree =
-            oer_tools_repository_checkout::git::text(parent, root, ["rev-parse", "HEAD^{tree}"])?;
-        let status = oer_tools_repository_checkout::git::output(
+            oer_build_repository_checkout::git::text(parent, root, ["rev-parse", "HEAD^{tree}"])?;
+        let status = oer_build_repository_checkout::git::output(
             parent,
             root,
             ["status", "--porcelain", "-z"],

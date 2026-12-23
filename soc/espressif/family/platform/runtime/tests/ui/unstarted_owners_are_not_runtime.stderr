@@ -1,8 +1,8 @@
 error[E0308]: mismatched types
- --> tests/ui/unstarted_owners_are_not_runtime.rs:7:161
+ --> tests/ui/unstarted_owners_are_not_runtime.rs:7:152
   |
-7 | ...y: oer_soc_espressif_family_platform_runtime::adoption::Runtime<P::Output, C, oer_soc_espressif_family_platform_interrupt_table::NoBindings, ()> = owners; /...
-  |       ---------------------------------------------------------------------------------------------------------------------------------------------   ^^^^^^ expected `Runtime<<P as Port>::Output, C, ..., ()>`, found `Owners<P>`
+7 | ...y: oer_soc_espressif_family_platform_runtime::adoption::Runtime<P::Output, C, oer_soc_espressif_family_interrupt_table::NoBindings, ()> = owners; /...
+  |       ------------------------------------------------------------------------------------------------------------------------------------   ^^^^^^ expected `Runtime<<P as Port>::Output, C, ..., ()>`, found `Owners<P>`
   |       |
   |       expected due to this
   |

@@ -1,11 +1,12 @@
 //! The receiver's receive port over its ring: the keeper as the level task
 //! of line 20 (P3), the queues and latches between it and the radio task,
-//! and the types the port crate's operations run over.
+//! and the types the driver crate's operations run over.
 
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::Handle;
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
     RingWords,
 };
@@ -14,10 +15,9 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Sta
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_family_drivers_receive_keeper::{Down, Ends, Place};
+use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
-use oer_soc_espressif_family_platform_interrupt_table::Pend;
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -55,7 +55,7 @@ oer_soc_espressif_family_platform_executor::level_task! {
     } = keeper_future;
 }
 
-/// The keeper's future: the port crate's keeper over the HAL's ring, pinned
+/// The keeper's future: the driver crate's keeper over the HAL's ring, pinned
 /// where it is made; each poll of it stamped by the probe.
 #[define_opaque(KeeperRun)]
 fn keeper_future<'a>(
@@ -138,7 +138,7 @@ impl port::KeeperRing<REPORT> for Stamped {
         const PLACES_: usize,
     >(
         &mut self,
-        ends: &mut oer_soc_espressif_family_drivers_receive_keeper::Ends<
+        ends: &mut oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends<
             'static,
             'static,
             Self::Buffer,
@@ -512,7 +512,7 @@ pub(crate) fn record_of(
     outcome: KeeperOutcome<WifiRxDmaDescriptorControl>,
 ) -> oer_hil_services_radio_pair::KeeperRecord {
     use oer_hil_services_radio_pair::AnomalySeen;
-    use oer_soc_espressif_family_drivers_receive_list::Anomaly;
+    use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
     oer_hil_services_radio_pair::KeeperRecord {
         entries: record.entries,
         rebound: record.rebound,
@@ -596,7 +596,7 @@ impl RingWords<RING, REPORT> for RingState {
 /// The ring's standing, its descriptors' control words and their seats,
 /// from the keeper's answer.
 pub(crate) fn ring_report(
-    words: [u32; REPORT],
+    words: &[u32; REPORT],
 ) -> (
     Standing,
     [u32; RING],

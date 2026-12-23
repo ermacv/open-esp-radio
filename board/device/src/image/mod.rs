@@ -101,8 +101,8 @@ impl Receipt {
         image: &str,
         by: &str,
         now: SystemTime,
-    ) -> std::result::Result<Self, oer_tools_os_durable::ClockError> {
-        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
+    ) -> std::result::Result<Self, oer_os_files::ClockError> {
+        let unix_millis = oer_os_files::unix_millis_at(now)?;
         let segments = segments_of(snapshot);
         Ok(Self {
             chip: snapshot.chip.clone(),
@@ -146,7 +146,7 @@ fn digest_of(chip: &str, segments: &[SegmentDigest]) -> String {
             segment.offset, segment.bytes, segment.sha256
         ));
     }
-    oer_tools_os_durable::sha256_bytes(text.as_bytes())
+    oer_os_files::sha256_bytes(text.as_bytes())
 }
 
 /// What the devices layer knows a board's flash holds.
@@ -188,7 +188,7 @@ pub struct Store {
 impl Store {
     /// The store in `directory` of `fs`.
     pub fn at(
-        fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>,
+        fs: std::sync::Arc<dyn oer_os_files::FileSystem>,
         directory: impl Into<PathBuf>,
     ) -> Self {
         Self {
@@ -198,10 +198,10 @@ impl Store {
     }
 
     /// The user's store, `devices/` in the XDG data directory of `fs`.
-    pub fn open(fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>) -> Result<Self> {
+    pub fn open(fs: std::sync::Arc<dyn oer_os_files::FileSystem>) -> Result<Self> {
         Ok(Self::at(
             fs,
-            oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Data, "devices")?,
+            oer_os_files::xdg::path(oer_os_files::xdg::Base::Data, "devices")?,
         ))
     }
 
@@ -273,7 +273,7 @@ impl Store {
     /// commits with. A wall clock that names no time is refused before the
     /// state is replaced.
     fn begin(&self, device: &DeviceId, by: &str, now: SystemTime) -> Result<u64> {
-        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
+        let unix_millis = oer_os_files::unix_millis_at(now)?;
         let _commit = COMMIT
             .lock()
             .map_err(|_| "the receipt commit lock is poisoned")?;
@@ -335,13 +335,13 @@ impl Store {
         })?;
         bytes.push(b'\n');
         let fs = self.fs.0.as_ref();
-        oer_tools_os_durable::create_directories(
+        oer_os_files::create_directories(
             fs,
             &self.directory,
-            oer_tools_os_durable::jsonl::Durability::Cached,
+            oer_os_files::jsonl::Durability::Cached,
         )?;
         let path = self.path(device);
-        oer_tools_os_durable::write(fs, &path, &bytes, oer_tools_os_durable::NEW_FILE_MODE)
+        oer_os_files::write(fs, &path, &bytes, oer_os_files::NEW_FILE_MODE)
             .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())
     }
@@ -423,7 +423,7 @@ pub fn write<'a>(
 ) -> Result<Written<'a>> {
     // The bytes the receipt names are the bytes written: one read, of the
     // bundle the host's file system holds.
-    let snapshot = bundle.snapshot(&oer_tools_os_durable::Host)?;
+    let snapshot = bundle.snapshot(&oer_os_files::Host)?;
     // The write's one read of the wall clock, for its receipt and its
     // `Writing` state: a clock that names no time refuses before either.
     let now = SystemTime::now();
@@ -459,7 +459,7 @@ pub fn write<'a>(
 /// `Started` with the digest of the whole bundle, read once. The only basis
 /// for skipping a flash.
 pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result<Option<Receipt>> {
-    let snapshot = bundle.snapshot(&oer_tools_os_durable::Host)?;
+    let snapshot = bundle.snapshot(&oer_os_files::Host)?;
     let wanted_digest = digest_of(&snapshot.chip, &segments_of(&snapshot));
     // A receipt of another schema (an older tool's) claims nothing this
     // store can compare: the board carries no known image, and the next

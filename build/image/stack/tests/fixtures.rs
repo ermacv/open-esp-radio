@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use oer_tools_repository_toolchain::Tool;
+use oer_build_repository_toolchain::Tool;
 
 mod toolchain;
 
@@ -83,7 +83,7 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
             let output = directory.join("main.elf");
             toolchain::run(
                 Command::new(
-                    oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
+                    oer_build_repository_toolchain::lld(oer_os_process::Parent::test_owner())
                         .unwrap(),
                 )
                 .args(["--emit-relocs", "-e", entry, "-o"])

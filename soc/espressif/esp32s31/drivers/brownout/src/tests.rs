@@ -4,9 +4,11 @@
 //! end before the event is armed, and the boot's deadline.
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_ports_settle::SettleCounter;
+use oer_portable_machine_model::{Direction, Entry, JournalLog, Unmarked};
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
@@ -20,8 +22,6 @@ use oer_soc_espressif_esp32s31_testing_models::{
     regions,
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
-use oer_tools_test_journal::{Direction, Entry, JournalLog, Unmarked};
-use oer_tools_test_time_virtual::VirtualCounter;
 use std::vec::Vec;
 
 use super::*;
@@ -140,9 +140,9 @@ fn the_series_then_the_threshold_then_the_enable_and_nothing_read_back() {
     assert_eq!(outcome, Ok(()));
     let accesses = log.accesses();
     let is_detector =
-        |access: &oer_tools_test_journal::Access| access.region == regions::lp_ana_peri::REGION;
+        |access: &oer_portable_machine_model::Access| access.region == regions::lp_ana_peri::REGION;
     let is_bus =
-        |access: &oer_tools_test_journal::Access| access.region == regions::i2c_ana_mst::REGION;
+        |access: &oer_portable_machine_model::Access| access.region == regions::i2c_ana_mst::REGION;
     let (Some(first_bus), Some(last_bus), Some(last_detector)) = (
         accesses.iter().position(is_bus),
         accesses.iter().rposition(is_bus),

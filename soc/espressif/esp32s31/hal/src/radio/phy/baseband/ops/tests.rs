@@ -106,10 +106,10 @@ fn rx_gain_dc_calibration_writes_its_named_state_and_keeps_the_word() {
 /// The ADC rate's two registers on the journal of register accesses,
 /// against the PAC's accessors with literal values on a second journal.
 mod adc_rate {
+    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
     use oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::{
         Bit0Opaque, Bit1Opaque,
     };
-    use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
     use crate::phy_blocks_mut;
     use crate::radio::domain::PhyHardware;
@@ -765,8 +765,8 @@ mod tone_word_view {
     use crate::radio::phy::baseband::{read_txiq_tone_control, write_back_txiq_tone_control};
     use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
     use crate::system::owner::SharedPhyAccess;
+    use oer_portable_machine_model::{AsWritten, Entry, JournalLog};
     use oer_soc_espressif_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
-    use oer_tools_test_journal::{AsWritten, Entry, JournalLog};
 
     /// The view keeps every entry but the word's reads, each at its index;
     /// the word's write and another word's read stay.
@@ -799,13 +799,13 @@ mod tone_word_view {
         let Entry::Access(read) = entries[0] else {
             panic!("the capture's read first: {entries:?}");
         };
-        let elsewhere = [Entry::<u8>::Access(oer_tools_test_journal::Access {
+        let elsewhere = [Entry::<u8>::Access(oer_portable_machine_model::Access {
             region: oer_soc_espressif_esp32s31_testing_models::regions::wifi_bb::REGION,
             ..read
         })];
         assert_eq!(
             without_tone_word_reads(&elsewhere),
-            [(oer_tools_test_journal::EntryIndex::new(0), elsewhere[0])]
+            [(oer_portable_machine_model::EntryIndex::new(0), elsewhere[0])]
         );
     }
 }

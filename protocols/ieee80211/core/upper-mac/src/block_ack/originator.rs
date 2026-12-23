@@ -16,14 +16,15 @@
 //! and queue the next after the interval; the peer's answer, an agreement or
 //! a refusal, ends them.
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use super::{
-    AddbaRequest, BlockAckAction, OperationalTxBlockAck, TxBlockAckAlarm, TxBlockAckConfig,
-    TxBlockAckError, TxBlockAckResponse, TxBlockAckSession, parse_block_ack_action,
+    AddbaRequest, BlockAckAction, OperationalTxBlockAck, TxBlockAckAlarm, TxBlockAckAlarmed,
+    TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
+    parse_block_ack_action,
 };
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -120,6 +121,34 @@ pub enum TxBlockAckResponseDisposition {
     /// The response names no live negotiation, such as one that already
     /// timed out: it changes no agreement and does not end the link.
     StaleDialogToken(DialogToken),
+}
+
+/// Why no negotiation of a TID was queued ([`TxBlockAckOriginator::queue`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxNotQueued {
+    /// The originator does not own the TID.
+    NotOwned,
+    /// One is queued or out already.
+    Negotiating,
+    /// The TID has its agreement.
+    Operational,
+    /// The peer refused it, its attempts ran out, or it was closed.
+    Closed,
+    /// The retry policy allows no attempt.
+    NoAttempts,
+}
+
+/// What an end of a TID's agreement ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxBlockAckEnded {
+    /// The originator does not own the TID: nothing.
+    NotOwned,
+    /// The TID had neither an agreement nor a negotiation out.
+    Nothing,
+    /// The negotiation that was out, which its peer has not answered.
+    Negotiation,
+    /// This agreement.
+    Agreement(OperationalTxBlockAck),
 }
 
 struct Agreement {
@@ -238,37 +267,50 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
     /// Queue a negotiation of `tid` alone, due at once, with `retry`'s
     /// attempts and interval, when the TID is idle: no agreement, no
     /// negotiation, none queued and not closed by a refusal or by attempts
-    /// that ran out. Whether one was queued.
-    pub fn queue(&mut self, tid: WmmUserPriority, retry: TxBlockAckRetry) -> bool {
-        let Some(agreement) = self.agreement_mut(tid) else {
-            return false;
-        };
-        if agreement.negotiation != Negotiation::Idle
-            || retry.attempts == 0
-            || agreement.session.is_awaiting()
-            || agreement.session.operational().is_some()
-        {
-            return false;
+    /// that ran out.
+    ///
+    /// # Errors
+    ///
+    /// The TID is not idle, or may not negotiate; nothing changed.
+    pub fn queue(
+        &mut self,
+        tid: WmmUserPriority,
+        retry: TxBlockAckRetry,
+    ) -> Result<(), TxNotQueued> {
+        let agreement = self.agreement_mut(tid).ok_or(TxNotQueued::NotOwned)?;
+        match agreement.negotiation {
+            Negotiation::Idle => {}
+            Negotiation::Due(_) | Negotiation::Awaiting(_) => {
+                return Err(TxNotQueued::Negotiating);
+            }
+            Negotiation::Closed => return Err(TxNotQueued::Closed),
+        }
+        if agreement.session.operational().is_some() {
+            return Err(TxNotQueued::Operational);
+        }
+        if agreement.session.is_awaiting() {
+            return Err(TxNotQueued::Negotiating);
+        }
+        if retry.attempts == 0 {
+            return Err(TxNotQueued::NoAttempts);
         }
         agreement.negotiation = Negotiation::Due(Instant::EPOCH);
         agreement.attempts = retry.attempts;
         self.retry_interval = retry.interval;
-        true
+        Ok(())
     }
 
     /// End the agreement or negotiation of `tid` and offer it no more:
     /// [`Self::queue`] refuses it until [`Self::queue_initial`] or
-    /// [`Self::stop_all`]; `false` for a TID the originator does not own.
-    pub fn close(&mut self, tid: WmmUserPriority) -> bool {
-        match self.agreement_mut(tid) {
-            Some(agreement) => {
-                agreement.session.stop();
-                agreement.negotiation = Negotiation::Closed;
-                agreement.attempts = 0;
-                true
-            }
-            None => false,
-        }
+    /// [`Self::stop_all`]. What it ended.
+    pub fn close(&mut self, tid: WmmUserPriority) -> TxBlockAckEnded {
+        let Some(agreement) = self.agreement_mut(tid) else {
+            return TxBlockAckEnded::NotOwned;
+        };
+        let ended = agreement.end();
+        agreement.negotiation = Negotiation::Closed;
+        agreement.attempts = 0;
+        ended
     }
 
     /// Whether `tid` is closed to [`Self::queue`].
@@ -398,7 +440,7 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
                 continue;
             }
             agreement.negotiation = Negotiation::Idle;
-            if agreement.session.on_alarm(alarm) {
+            if agreement.session.on_alarm(alarm) == TxBlockAckAlarmed::Cancelled {
                 agreement.retry(now, interval);
                 return Some(agreement.tid);
             }
@@ -406,20 +448,11 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
         None
     }
 
-    /// End the agreement or negotiation of `tid`, queueing nothing; `false`
-    /// for a TID the originator does not own.
-    pub fn stop(&mut self, tid: WmmUserPriority) -> bool {
-        match self.agreement_mut(tid) {
-            Some(agreement) => {
-                agreement.session.stop();
-                // A queued attempt or a closed TID stays as it is.
-                if let Negotiation::Awaiting(_) = agreement.negotiation {
-                    agreement.negotiation = Negotiation::Idle;
-                }
-                true
-            }
-            None => false,
-        }
+    /// End the agreement or negotiation of `tid`, queueing nothing: a queued
+    /// attempt or a closed TID stays as it is. What it ended.
+    pub fn stop(&mut self, tid: WmmUserPriority) -> TxBlockAckEnded {
+        self.agreement_mut(tid)
+            .map_or(TxBlockAckEnded::NotOwned, Agreement::end)
     }
 
     /// End every agreement and negotiation and drop every queued attempt;
@@ -524,6 +557,20 @@ impl<const TIDS: usize> TxBlockAckOriginator<TIDS> {
 }
 
 impl Agreement {
+    /// End its session, and with it the negotiation that is out: what ended.
+    fn end(&mut self) -> TxBlockAckEnded {
+        let ended = match self.session.operational() {
+            Some(agreement) => TxBlockAckEnded::Agreement(agreement),
+            None if self.session.is_awaiting() => TxBlockAckEnded::Negotiation,
+            None => TxBlockAckEnded::Nothing,
+        };
+        self.session.stop();
+        if let Negotiation::Awaiting(_) = self.negotiation {
+            self.negotiation = Negotiation::Idle;
+        }
+        ended
+    }
+
     /// Queue the next attempt `interval` after `now`, while one remains.
     /// The last one closes the TID.
     fn retry(&mut self, now: Instant, interval: Duration) {

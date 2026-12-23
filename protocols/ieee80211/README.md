@@ -48,7 +48,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `core/arbiter/src/configuration.rs` | The requested owner topology against a backend's service description |
 | `core/roles/sta/src/port.rs` | The station's tokens on a lower-MAC port and its numbered pairwise key |
 | `wire/src/channel.rs` | Validated 2.4/5 GHz channels and 20/40 MHz geometry |
-| `contracts/port/src/regulated.rs` | The regulatory view of a channel: the frequencies it occupies (`RegulatedChannel`) |
+| `contracts/lower-mac/src/regulated.rs` | The regulatory view of a channel: the frequencies it occupies (`RegulatedChannel`) |
 | `wire/src/channel_switch.rs` | Channel Switch Announcement parsing and encoding |
 | `wire/src/phy.rs` | Validated non-HT, HT and HE SU rates |
 | `wire/src/rates.rs` | Legacy rates of the (Extended) Supported Rates elements |
@@ -91,7 +91,7 @@ coordinator turns upstream channel switches into AP announcements and one
 port retune. Its search policy schedules upstream searches between AP TBTTs.
 It takes facts and returns actions for the port owner to execute.
 
-[`contracts/port`](contracts/port/README.md) holds only the peripheral boundary: lifecycle, VIF
+[`contracts/lower-mac`](contracts/lower-mac/README.md) holds only the peripheral boundary: lifecycle, VIF
 configuration, the monitor tap, operation ownership, capabilities, the
 backend's service description and normalized statuses. One submission is one
 hardware attempt; data goes through the port's transmit side (`TxPort`),
@@ -120,7 +120,7 @@ Announcement (the wire's `ndpa.rs`), Trigger frames (`trigger.rs`) and the monit
 build. ESP-NOW's own package is at the tag `legacy-unbuilt-2026-12-08`.
 
 The cores and the runtime keep no counters or diagnostics of their own work.
-An owner (the station, its data plane, the receive agreements) takes `&mut impl oer_portable_records_events::EventSink<E>` as a call
+An owner (the station, its data plane, the receive agreements) takes `&mut impl oer_portable_records_contracts_events::EventSink<E>` as a call
 parameter and reports what it dropped, refused or decided as a value of its
 own event type `E`; it never stores the sink. The station service holds the
 sink its composition chose (`O: StationEvents`, by default `()`) and lends it
@@ -138,9 +138,9 @@ steps out on the port: `installation::drive` for the [installation
 machine](core/installation/README.md). It decides no protocol question and
 neither parses nor builds frames; it depends on neither `wire` nor
 `core/security/cipher`. The station unwraps RSN key data in its step over the
-synchronous AES-128 engine its composition supplies (`oer-portable-crypto-engine`'s
+synchronous AES-128 engine its composition supplies (`oer-portable-crypto-contracts-engine`'s
 `Aes128Engine`). The cores never wait. `cargo test -p oer-tools-test-layers` checks both,
-and that `core/security/cipher`, `contracts/port` and `testing/model` take only the layers below them.
+and that `core/security/cipher`, `contracts/lower-mac` and `testing/model` take only the layers below them.
 
 The [RSN crate](core/security/rsn/README.md) separates secret ownership and derivation
 (`crypto`), packet views and MIC handling (`eapol`), wire formats (`frames`),

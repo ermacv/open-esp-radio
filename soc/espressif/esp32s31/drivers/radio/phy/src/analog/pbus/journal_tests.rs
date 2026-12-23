@@ -4,6 +4,8 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
+use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs};
+use oer_portable_time_model::VirtualCounter;
 use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx;
@@ -19,8 +21,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_family_radio_phy::pbus::{PbusAccess, PbusContext};
-use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
-use oer_tools_test_time_virtual::VirtualCounter;
 use std::vec::Vec;
 
 use super::{
@@ -34,19 +34,19 @@ use crate::{
 };
 
 /// The observation settle's bound, on a counter a microsecond a sample.
-const OBSERVATION_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(20);
+const OBSERVATION_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(20);
 
 /// The settle's last read after its command: a microsecond past its bound
 /// (the command's write and the first sample take no time, the first read
 /// follows the second sample, the read after the sample that sees the
 /// bound is the last).
-const LAST_READ: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
+const LAST_READ: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
 
 /// A host busy a microsecond past the last read: the wait runs out.
-const PAST_LAST_READ: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(LAST_READ.as_micros() + 1);
+const PAST_LAST_READ: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(LAST_READ.as_micros() + 1);
 
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.
@@ -64,7 +64,7 @@ fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
 /// sample: what it returned and the microseconds the counter moved.
 fn timed<T>(
     log: &mut JournalLog<Devices>,
-    body: impl FnOnce(&VirtualCounter, &mut Hardware<'_, '_, oer_tools_test_journal::Unmarked>) -> T,
+    body: impl FnOnce(&VirtualCounter, &mut Hardware<'_, '_, oer_portable_machine_model::Unmarked>) -> T,
 ) -> (T, u32) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
@@ -238,7 +238,7 @@ fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
     for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
         for idle in [
             HostIdle::AtFirstRead,
-            HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(5)),
+            HostIdle::AfterEachCommand(oer_portable_time_values::Duration::from_micros(5)),
         ] {
             let difference = compare_runs(
                 || devices(PbusScript::Idle(idle), baseband),
@@ -571,7 +571,7 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
             hardware,
         );
     });
-    let stores: Vec<(usize, oer_tools_test_journal::Direction, u32)> = log
+    let stores: Vec<(usize, oer_portable_machine_model::Direction, u32)> = log
         .accesses()
         .iter()
         .map(|access| {
@@ -582,14 +582,14 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
             )
         })
         .collect();
-    let packed: Vec<(usize, oer_tools_test_journal::Direction, u32)> = GROUPS
+    let packed: Vec<(usize, oer_portable_machine_model::Direction, u32)> = GROUPS
         .chunks(2)
         .enumerate()
         .map(|(word, pair)| {
             let [(_, even_first, even_last), (_, odd_first, odd_last)] = [pair[0], pair[1]];
             (
                 0x854 + 4 * word,
-                oer_tools_test_journal::Direction::Write,
+                oer_portable_machine_model::Direction::Write,
                 u32::from_le_bytes([even_first, even_last, odd_first, odd_last]),
             )
         })

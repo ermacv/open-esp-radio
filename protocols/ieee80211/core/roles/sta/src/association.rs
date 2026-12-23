@@ -2,7 +2,7 @@
 //! from its scan record before any frame: the format once, then the width.
 
 use oer_portable_values_bounded::Set;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PhyMode};
@@ -240,7 +240,7 @@ pub struct StaAssociatedPeer {
     pub he_bss_color: oer_protocols_ieee80211_wire::he::BssColor,
     /// What the station's MAC follows of an HE association: its peer
     /// state, the AID and the access point's minimum MPDU start spacing.
-    pub he_association: Option<oer_protocols_ieee80211_contracts_port::HeAssociation>,
+    pub he_association: Option<oer_protocols_ieee80211_contracts_lower_mac::HeAssociation>,
     /// The protection facts of the BSS the transmitter's planner applies.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
     /// The EDCA parameters the station's interface contends with: those
@@ -279,7 +279,7 @@ pub enum StaAssociatedPeerError {
     HeElementsUnusable,
     /// An HE association whose AID or HE parameters lie outside their
     /// fields.
-    HeAssociation(oer_protocols_ieee80211_contracts_port::HeAssociationError),
+    HeAssociation(oer_protocols_ieee80211_contracts_lower_mac::HeAssociationError),
 }
 
 impl StaAssociatedPeerError {
@@ -339,7 +339,7 @@ impl StaAssociatedPeer {
             .ht_capability_ie_bytes()
             .map_or(0, |capability| capability[4]);
         let (he_capabilities, he_peer_state, he_bss_color) =
-            if phy.format() == oer_protocols_ieee80211_contracts_port::PhyFormat::He {
+            if phy.format() == oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He {
                 let he = &response.he;
                 if he.unusable() {
                     return Err(StaAssociatedPeerError::HeElementsUnusable);
@@ -375,7 +375,7 @@ impl StaAssociatedPeer {
         // the AID to `hal_he_set_mmss_and_aid`.
         let he_association = match he_peer_state {
             Some(state) => Some(
-                oer_protocols_ieee80211_contracts_port::HeAssociation::new(
+                oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
                     &state,
                     response.association_id,
                     oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([

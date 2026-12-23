@@ -1,0 +1,20 @@
+[package]
+name = "oer-portable-time-contracts-settle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The one named busy-wait a driver of the open ESP radio may make"
+
+[dependencies]
+oer-portable-time-values = { path = "../../values" }
+
+[dev-dependencies]
+oer-portable-time-model = { path = "../../model" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

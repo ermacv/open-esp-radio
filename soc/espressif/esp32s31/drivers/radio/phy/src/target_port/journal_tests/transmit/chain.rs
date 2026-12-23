@@ -15,7 +15,7 @@
 //! own module, on that module's models; the chain's values against the
 //! vendor's are the stand session's.
 
-use oer_tools_test_journal::compare_runs;
+use oer_portable_machine_model::compare_runs;
 
 use super::*;
 use crate::tx::{

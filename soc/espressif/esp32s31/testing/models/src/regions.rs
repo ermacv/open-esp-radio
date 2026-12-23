@@ -4,9 +4,9 @@
 //! a test knows a block by its region, never by its name, which is for a
 //! difference's message alone.
 
+use oer_portable_machine_model::Region;
 use oer_portable_values_address_space::{Address, Image};
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_tools_test_journal::Region;
 
 /// A position of the image's address space: an instance's base.
 type Base = Address<Image>;

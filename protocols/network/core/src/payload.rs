@@ -2,7 +2,7 @@
 //! built there: each octet goes into the UDP checksum as it is written, so
 //! no pass reads the data again.
 
-use oer_protocols_network_port::Held;
+use oer_protocols_network_contracts_ethernet::Held;
 use oer_protocols_network_wire::checksum::Checksum;
 
 /// The data region of one frame in the port's slot, exactly the length its

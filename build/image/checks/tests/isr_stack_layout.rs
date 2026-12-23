@@ -34,7 +34,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 
 use object::{
     Architecture, BinaryFormat, Endianness, Object as _, ObjectSection as _, ObjectSymbol as _,
@@ -164,7 +164,7 @@ fn link_guarded(
     let output = directory.join("runtime.elf");
 
     let mut command = Command::new(
-        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
+        oer_build_repository_toolchain::lld(oer_os_process::Parent::test_owner()).unwrap(),
     );
     command
         .current_dir(build::root())

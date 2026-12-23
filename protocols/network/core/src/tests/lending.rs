@@ -1,6 +1,6 @@
 //! A lending socket: what its datagrams keep, and what each refusal says.
 
-use oer_protocols_network_port::{CopyReason, EthernetFrame, Holding};
+use oer_protocols_network_contracts_ethernet::{CopyReason, EthernetFrame, Holding};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::{

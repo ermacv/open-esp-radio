@@ -1,30 +1,30 @@
 # Clocks, stamps and alarms
 
-How time is represented across the stack. The values are in `oer-portable-values-time`
-(`portable/values/time`), the monotonic clock's ports in `oer-portable-ports-clock`
-(`portable/ports/clock`), and the radio ports' clock vocabulary in `oer-protocols-radio-port` (`protocols/radio/port`); measured
+How time is represented across the stack. The values are in `oer-portable-time-values`
+(`portable/time/values`), the monotonic clock's ports in `oer-portable-time-contracts-clock`
+(`portable/time/contracts/clock`), and the radio ports' clock vocabulary in `oer-protocols-radio-contracts-installation` (`protocols/radio/contracts/installation`); measured
 facts about the Wi-Fi stamp are cataloged as
 `HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03` in
 [hil-open.toml](../soc/espressif/esp32s31/registers/evidence/hil-open.toml).
 
 ## Three kinds of time object
 
-- A **clock** reads "now" in its domain and nothing else: `oer_portable_ports_clock::Clock`
+- A **clock** reads "now" in its domain and nothing else: `oer_portable_time_contracts_clock::Clock`
   for monotonic time, a port's `now()` for its radio domain.
 - A **stamp** is a value the hardware recorded when an event happened. It
   carries its domain and the generation of its clock relation
-  (`oer_protocols_radio_port::RadioStamp<D>`).
+  (`oer_protocols_radio_contracts_installation::RadioStamp<D>`).
 - An **alarm** wakes something at an instant of its domain. An executor wait
-  is an alarm of monotonic time (`oer_portable_ports_clock::Timer`). A hardware timer of a MAC
+  is an alarm of monotonic time (`oer_portable_time_contracts_clock::Timer`). A hardware timer of a MAC
   or PHY (station TBTT, the TSF timers) is an alarm of
   its own domain, armed through a port or driver operation, never an
-  `oer_portable_ports_clock::Timer`.
+  `oer_portable_time_contracts_clock::Timer`.
 
 ## Domains
 
 | Domain | Counted by | Type | Relation to monotonic time |
 | --- | --- | --- | --- |
-| Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-embassy-time` | `oer_portable_values_time::Instant` | itself |
+| Monotonic CPU time (`Monotonic`) | the system timer, through `oer-portable-time-embassy` | `oer_portable_time_values::Instant` | itself |
 | ESP32-S31 Wi-Fi MAC local time | `WIFI_MAC_LOCAL_TIME` (`MacLocalTime`), widened by `MacTimeline` | `Ieee80211Instant`, `Ieee80211Stamp` | affine; its relation owner is the lower-MAC port backend, generations `Ieee80211ClockGeneration` |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant`, as `VifTsf` with its interface | affine to the port's radio clock (`TSF_RELATION`, `TSF_DRIFT_PPM` = 200 ppm: the AP's timer and the station's crystal), sampled by `TsfSample` |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
@@ -44,7 +44,7 @@ sample of another generation does not convert (`StaleSample`).
 - Domains do not mix at the type level: a port's instants are
   `DomainInstant<D>` of its domain `D`, a coordinate in its owner's epoch.
   Raw microseconds establish no relation between clocks.
-- Arithmetic belongs to `oer-portable-values-time`: `DomainDuration<D>` spans add only
+- Arithmetic belongs to `oer-portable-time-values`: `DomainDuration<D>` spans add only
   to instants of the same domain. Checked operations return `None` outside
   the represented range; nothing wraps, narrows or clamps, but for the
   monotonic domain's explicit saturation for deadlines. `DomainWindow` is
@@ -66,6 +66,6 @@ sample of another generation does not convert (`StaleSample`).
   above as read-only capabilities (`MacLocalTime`) or port operations.
 - Only adapters, the executor binding (`soc/espressif/family/platform/executor`, the time
   driver) and the firmware depend on `embassy-time`, dev dependencies
-  included; every lower layer reads and waits through the `oer-portable-ports-clock` ports,
+  included; every lower layer reads and waits through the `oer-portable-time-contracts-clock` ports,
   takes its timer from its owner or caller, and is tested with
-  `oer-tools-test-time-virtual`.
+  `oer-portable-time-model`.

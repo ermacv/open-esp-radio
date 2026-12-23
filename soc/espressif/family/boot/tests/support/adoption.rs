@@ -1,8 +1,8 @@
 //! Test-only owned ports shared by the driver and its staged runner tests.
-use oer_portable_ports_clock::Clock;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_boot::adoption::{self, InitError, Owners, Port};
-use oer_tools_test_time_virtual::VirtualClock;
 use std::{cell::RefCell, marker::PhantomData, vec::Vec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

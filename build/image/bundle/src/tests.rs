@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::{Memory, jsonl::Durability};
+use oer_os_files::{Memory, jsonl::Durability};
 
 /// A tracked chip's profile, from the layer files this build compiled in.
 fn profile() -> oer_build_chip_profile::Profile {
@@ -37,7 +37,7 @@ fn measuring() -> Build {
 fn staged(fs: &Memory, output: &Path, application: &[u8]) -> ImageBundle {
     let profile = profile();
     remove_directory(fs, output).unwrap();
-    oer_tools_os_durable::create_directories(fs, output, Durability::Cached).unwrap();
+    oer_os_files::create_directories(fs, output, Durability::Cached).unwrap();
     let bundle = ImageBundle::new(output, &profile, flash(), Start::Reset, measuring());
     for (file, bytes) in [
         (bundle.bootloader(), &b"boot"[..]),
@@ -76,7 +76,7 @@ fn a_snapshot_holds_the_published_bytes_in_write_order() {
     assert_eq!(snapshot.segments[2].data, b"app");
     assert_eq!(
         snapshot.segments[2].sha256,
-        oer_tools_os_durable::sha256_bytes(b"app")
+        oer_os_files::sha256_bytes(b"app")
     );
 }
 
@@ -100,7 +100,7 @@ fn a_build_cut_short_leaves_no_loadable_bundle_and_the_next_build_writes_it_agai
     assert!(ImageBundle::load(&fs, &output).is_err());
     staged(&fs, &output, b"second").publish(&fs).unwrap();
     // Written in place: nothing is renamed into it.
-    assert!(fs.asked(oer_tools_os_durable::Operation::Rename).is_empty());
+    assert!(fs.asked(oer_os_files::Operation::Rename).is_empty());
     let snapshot = ImageBundle::load(&fs, &output)
         .unwrap()
         .snapshot(&fs)

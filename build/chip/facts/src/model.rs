@@ -479,7 +479,7 @@ pub struct MappedRegion {
 /// PSRAM's size; `sram` is the whole internal SRAM, which the image owns;
 /// `runtime_psram` is the PSRAM after the family's bootstrap probe page.
 /// The part of the SRAM the bootstrap links in is not the chip's: the
-/// second-stage bootloader keeps the rest (`oer-build-boot-chain`).
+/// second-stage bootloader keeps the rest (`oer-build-chip-boot-chain`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Memory {
     /// The chip's whole internal (HP) SRAM, the ROM's and the second-stage
@@ -652,11 +652,11 @@ pub struct InterruptContract {
     /// The CPU line the entry's source is routed to.
     pub table_line: [u32; 2],
     pub table_level: [u32; 2],
-    /// The entry's handler class (`oer_soc_espressif_family_platform_interrupt_table::Class`).
+    /// The entry's handler class (`oer_soc_espressif_family_interrupt_table::Class`).
     pub table_class: [u32; 2],
     pub table_core: [u32; 2],
     pub table_handler: u32,
-    /// The image's level tasks (`oer_soc_espressif_family_platform_interrupt_table::TaskBinding`):
+    /// The image's level tasks (`oer_soc_espressif_family_interrupt_table::TaskBinding`):
     /// a table of their own, with no source and no class.
     pub task_table_symbol: String,
     pub task_entry_bytes: u32,

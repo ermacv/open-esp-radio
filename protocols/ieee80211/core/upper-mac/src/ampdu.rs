@@ -1,6 +1,6 @@
 //! The limits of an A-MPDU's retries.
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 
 /// The limits of one aggregate's retries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

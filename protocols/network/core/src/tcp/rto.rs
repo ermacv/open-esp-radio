@@ -3,7 +3,7 @@
 //! SOURCE: RFC 6298, 2 (The Basic Algorithm), 3 (Taking RTT Samples) and 5
 //! (Managing the RTO Timer).
 
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 
 /// (2.1): before a round trip was measured.
 const FIRST: Duration = Duration::from_secs(1);

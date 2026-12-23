@@ -54,7 +54,7 @@ mod tests;
 use core::mem::MaybeUninit;
 
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     ByCategory, CHAIN_FRAMES, ChainLength, Contention, Delivery, HardwareIs, Ieee80211Capabilities,
     InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent,
     SentOf, Settlement, TxPort, TxQueuePlace, TxTypes,

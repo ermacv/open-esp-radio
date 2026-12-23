@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use oer_build_image_bundle::{Content, ImageBundle, Start};
-use oer_tools_os_durable::FileSystem;
+use oer_os_files::FileSystem;
 
 use crate::{
     Boot, Result,
@@ -46,7 +46,7 @@ pub fn esp_idf<H: Hold>(
     crate::encode::require_chip_image(&bootloader_bytes, espflash)
         .map_err(|error| format!("bootloader {}: {error}", bootloader.display()))?;
     let partition_bytes = read(partition_table)?;
-    oer_build_boot_chain::partitions::check_binary(&partition_bytes)
+    oer_build_chip_boot_chain::partitions::check_binary(&partition_bytes)
         .map_err(|error| format!("partition table {}: {error}", partition_table.display()))?;
     let application = read(application)?;
     let building = Building::begin(fs, lease)?;

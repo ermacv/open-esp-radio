@@ -1,6 +1,6 @@
 //! The hot code an image takes: its `hot` level.
 //!
-//! A function marked `#[hot(N)]` (`oer-portable-machine-hot`) has its own input
+//! A function marked `#[hot(N)]` (`oer-portable-memory-hot`) has its own input
 //! section `.hot.<N>.text.<module path>::<name>`. The image names the highest
 //! level it takes (`[package.metadata.open-radio] hot`); the image's part of
 //! the link (`oer_build_chip_render::parts::image`) gives each level it takes
@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The greatest level, as `oer-portable-machine-hot`'s attribute takes it.
+/// The greatest level, as `oer-portable-memory-hot`'s attribute takes it.
 pub const GREATEST_LEVEL: u8 = 3;
 
 /// A hot level an image takes: from 1 to [`GREATEST_LEVEL`].
@@ -51,7 +51,7 @@ mod tests {
     }
 
     /// The attribute takes the greatest level this module does.
-    #[oer_portable_machine_hot::hot(3)]
+    #[oer_portable_memory_hot::hot(3)]
     fn greatest() {}
 
     #[test]

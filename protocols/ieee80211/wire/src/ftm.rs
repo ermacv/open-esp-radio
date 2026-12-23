@@ -123,8 +123,8 @@ impl MinDeltaFtm {
     }
 
     /// The span of the domain `D`: at most 25.5 ms.
-    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
-        oer_portable_values_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100))
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        oer_portable_time_values::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100))
     }
 }
 
@@ -148,8 +148,8 @@ impl BurstPeriod {
     }
 
     /// The span of the domain `D`: at most about 109 minutes.
-    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
-        oer_portable_values_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100_000))
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        oer_portable_time_values::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100_000))
     }
 }
 
@@ -171,8 +171,8 @@ impl RetryAfter {
     }
 
     /// The span of the domain `D`.
-    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
-        oer_portable_values_time::DomainDuration::from_micros(
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        oer_portable_time_values::DomainDuration::from_micros(
             (self.0 as u64).wrapping_mul(1_000_000),
         )
     }

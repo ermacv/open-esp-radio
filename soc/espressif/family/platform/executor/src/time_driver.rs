@@ -58,7 +58,7 @@ use crate::{Failure, Fault, SoftwareInterrupt};
 use oer_portable_memory_placement::{ContextCell, ContextProof, OnceValue};
 
 use embassy_time_driver::Driver;
-use oer_soc_espressif_family_platform_interrupt_table::{Entry, SourceNumber};
+use oer_soc_espressif_family_interrupt_table::{Entry, SourceNumber};
 use portable_atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::{
@@ -70,7 +70,7 @@ use crate::{
     task::TaskId,
     timer_queue::WakeQueue,
 };
-use oer_soc_espressif_family_platform_port::ExecutorPlatform;
+use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 
 const COMPARATOR_COUNT: usize = 3;
 const NO_COMPARATOR: u8 = u8::MAX;
@@ -210,7 +210,7 @@ enum TimeSetupOwners<P: ExecutorPlatform, A: Entry> {
         _part: A::Part,
     },
     Binding {
-        _error: oer_soc_espressif_family_platform_interrupt_table::Quarantined<A>,
+        _error: oer_soc_espressif_family_interrupt_table::Quarantined<A>,
     },
 }
 
@@ -240,15 +240,15 @@ pub struct TimeDriverReady<B: Binding> {
 /// quarantine. Duplicate installation records a fault and resets.
 pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8, IT>(
     systimer: SystemTimer<PortOf<B>>,
-    router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
+    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
 ) -> Result<TimeDriverReady<B>, SetupFailure<B, A>>
 where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
-    C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-    IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    IT: oer_soc_espressif_family_interrupt_table::Table,
 {
     let identity = const { SoftwareInterrupt::constant::<WRITER_SWI>() };
     // ORDERING: Acquire, stronger than it needs: the word is read only here
@@ -311,15 +311,15 @@ where
 /// assignment or an unavailable timer bank records a fault and resets.
 pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
     ready: &mut TimeDriverReady<B>,
-    router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
+    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<A>>>
+) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
 where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
-    C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-    IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    IT: oer_soc_espressif_family_interrupt_table::Table,
 {
     crate::hart_binding::check::<H, A>();
     let mut part = part;
@@ -380,15 +380,12 @@ where
     pub fn bind<const H: u8, C, IT>(
         self,
         _hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
-        router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
-    ) -> Result<
-        (),
-        Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<A>>,
-    >
+        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
+    ) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
     where
         A: Entry<Table = IT>,
-        C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-        IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+        C: oer_soc_espressif_family_interrupt_table::Controller,
+        IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         crate::hart_binding::check::<H, A>();
         route::<B, SWI, A, C, H, IT>(router, self.alarm, self.part)
@@ -405,7 +402,7 @@ where
 {
     let comparator = const {
         let comparator = comparator_of_source::<PortOf<B>>(
-            <A::Part as oer_soc_espressif_family_platform_interrupt_table::InterruptSource>::SOURCE,
+            <A::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE,
         );
         let Some(comparator) = comparator else {
             panic!("the token is not a SYSTIMER alarm");
@@ -461,15 +458,15 @@ where
 
 /// Route `alarm` with the running hart's router.
 fn route<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
-    router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
+    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<A>>>
+) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
 where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
-    C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-    IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    IT: oer_soc_espressif_family_interrupt_table::Table,
 {
     router
         .bind(alarm, part)

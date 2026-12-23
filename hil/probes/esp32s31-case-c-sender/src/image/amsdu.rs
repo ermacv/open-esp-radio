@@ -41,7 +41,7 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 pub(super) async fn series(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut RadioAccess,
-    timer: &(impl Timer + oer_portable_ports_settle::SettleCounter),
+    timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
     #[cfg(feature = "ccmp")]
@@ -59,7 +59,7 @@ pub(super) async fn series(
 async fn rounds(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut RadioAccess,
-    timer: &(impl Timer + oer_portable_ports_settle::SettleCounter),
+    timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
     let AmsduParts {

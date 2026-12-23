@@ -368,7 +368,7 @@ fn run_cases(
             },
             out,
         );
-        if oer_tools_os_process::cancellation_requested() {
+        if oer_os_process::cancellation_requested() {
             record(Outcome::stand(LinkError::Cancelled.to_string()), out);
             break;
         }

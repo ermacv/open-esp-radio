@@ -135,7 +135,7 @@ fn the_take_down_entry_switches_the_parts_off() {
 
 #[test]
 fn each_registration_retires_the_one_before() {
-    let mut log = oer_tools_test_journal::JournalLog::new(quiet());
+    let mut log = oer_portable_machine_model::JournalLog::new(quiet());
     on_journal(&mut log, 0, |hardware| {
         let first = hardware.begin_registration().epoch();
         let second = hardware.begin_registration().epoch();

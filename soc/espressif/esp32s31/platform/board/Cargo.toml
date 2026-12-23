@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-oer-soc-espressif-family-platform-layout.workspace = true
+oer-soc-espressif-family-contracts-layout.workspace = true
 oer-soc-espressif-esp32s31-platform-layout.workspace = true
 oer-protocols-radio-regulatory = { path = "../../../../../protocols/radio/regulatory" }
 

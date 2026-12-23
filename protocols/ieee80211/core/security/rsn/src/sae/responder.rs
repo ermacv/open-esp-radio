@@ -47,10 +47,10 @@
 //! `esp_supplicant/src/esp_wpa3.c`, whose answers these are but for the
 //! departures marked below.
 
-use oer_portable_crypto_engine::curve::{Completion, Operation};
-use oer_portable_crypto_engine::random::RandomSource;
+use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
 use oer_protocols_ieee80211_wire::sae::access_point::{

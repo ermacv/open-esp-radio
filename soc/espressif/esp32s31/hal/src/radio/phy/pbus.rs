@@ -4,7 +4,7 @@ use crate::{
     phy_blocks, phy_blocks_mut,
     system::owner::{SharedPhyAccess, SharedPhyContext},
 };
-use oer_portable_ports_settle::Wait;
+use oer_portable_time_contracts_settle::Wait;
 
 /// The debug group a command selects: the register model's names.
 pub use oer_soc_espressif_esp32s31_pac::fe::pbus_command::Selector;

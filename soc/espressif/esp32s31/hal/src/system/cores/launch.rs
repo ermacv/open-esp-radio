@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_family_boot::drivers::cores::{
     self as driver, BootWordKept, CoreState, STALL_POLLS, Unconfirmed,
 };
-use oer_soc_espressif_family_platform_port::SecondaryEntry;
+use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use super::{CoresError, Hart, SecondaryHart, operate};
 use crate::{

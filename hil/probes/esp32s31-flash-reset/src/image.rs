@@ -7,8 +7,9 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
-use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_time_embassy::EmbassyClock;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -22,12 +23,11 @@ use oer_soc_espressif_esp32s31_hal::system::root::{FlashParts, Root};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_family_platform_executor::Executor;
 
 use crate::usb;
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; }
@@ -59,9 +59,8 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         InterruptTable,
         board::BootstrapPsram,
         |hardware| {
-            let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
-                hardware.reset_cause,
-            );
+            let reset_causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             (
                 hardware.system_timer,
                 hardware.software_interrupts,

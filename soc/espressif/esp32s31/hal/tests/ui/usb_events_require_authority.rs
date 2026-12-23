@@ -1,8 +1,8 @@
 #![no_std]
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::{ConsoleEndpoint, ConsoleInterrupt};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, EndpointRegisters};
-use oer_soc_espressif_family_platform_interrupt_table::signal::{IrqSignal, SignalExecutor};
-use oer_soc_espressif_family_platform_interrupt_table::{Bound, EventAuthority, Silent};
+use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
+use oer_soc_espressif_family_interrupt_table::{Bound, EventAuthority, Silent};
 
 pub fn endpoint<E: SignalExecutor>(
     registers: ConsoleEndpoint,
@@ -25,7 +25,7 @@ pub fn events(
     registers.enable_events(authority);
 }
 
-pub fn bound<E: SignalExecutor, U: oer_soc_espressif_family_platform_interrupt_table::Entry<Part = ConsoleInterrupt>>(
+pub fn bound<E: SignalExecutor, U: oer_soc_espressif_family_interrupt_table::Entry<Part = ConsoleInterrupt>>(
     registers: ConsoleEndpoint,
     signal: &'static IrqSignal<E>,
     authority: &Bound<U>,

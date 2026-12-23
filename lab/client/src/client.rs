@@ -303,12 +303,12 @@ impl Client {
     /// tree: the first connection of the process runs `cargo stand follow`
     /// in it, which ends a service of another run or protocol when it holds
     /// nothing and starts this tree's (`oer-lab-stand`).
-    pub fn open(parent: oer_tools_os_process::Parent, client: &str) -> Result<Self> {
+    pub fn open(parent: oer_os_process::Parent, client: &str) -> Result<Self> {
         FOLLOWED
             .get_or_init(|| {
-                oer_tools_os_process::run(
+                oer_os_process::run(
                     parent,
-                    oer_tools_os_process::Program::new("cargo").args(["stand", "follow"]),
+                    oer_os_process::Program::new("cargo").args(["stand", "follow"]),
                 )
                 .map_err(|error| format!("`cargo stand follow` failed: {error}"))
             })
@@ -509,7 +509,7 @@ impl Client {
             let reply = match self.replies.recv_timeout(WAIT_POLL) {
                 Ok(reply) => reply,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if oer_tools_os_process::cancellation_requested() {
+                    if oer_os_process::cancellation_requested() {
                         return Err("cancelled while waiting for the lease".to_owned());
                     }
                     continue;

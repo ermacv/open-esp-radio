@@ -346,9 +346,11 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         assert_eq!(bench.key_ended(0), "0: m3 #2");
         let frame = message(&bench.frame);
         let mut wrapped = frame.key_frame().unwrap().key_data().to_vec();
-        let plain = oer_portable_crypto_engine::rfc3394::unwrap(
+        let plain = oer_portable_crypto_modes::rfc3394::unwrap(
             &mut SoftwareAes128,
-            &oer_portable_crypto_engine::Aes128Key::copy_from(client.ptk().kek().as_bytes()),
+            &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(
+                client.ptk().kek().as_bytes(),
+            ),
             &mut wrapped,
         )
         .unwrap();

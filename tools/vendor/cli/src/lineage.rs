@@ -6,7 +6,7 @@ use std::{
 };
 
 use oer_analysis_function_identity::correspond::{Evidence, Policy};
-use oer_tools_vendor_lineage::{
+use oer_analysis_lineage::{
     archive::{Error, Revision, read_archive},
     lineage::{Lineage, NameClass, trace},
 };
@@ -68,7 +68,7 @@ pub struct Arguments {
 }
 
 /// Trace the lineage `arguments` name; Git starts under `parent`.
-pub fn run(parent: oer_tools_os_process::Parent, arguments: Arguments) -> Result<(), Error> {
+pub fn run(parent: oer_os_process::Parent, arguments: Arguments) -> Result<(), Error> {
     let revisions = match (&arguments.repo, &arguments.library) {
         (Some(repo), Some(library)) => from_git(parent, repo, library, &arguments.revisions)?,
         _ if !arguments.archive.is_empty() => arguments
@@ -105,13 +105,13 @@ pub fn run(parent: oer_tools_os_process::Parent, arguments: Arguments) -> Result
 }
 
 fn from_git(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     repo: &Path,
     library: &str,
     selected: &[String],
 ) -> Result<Vec<Revision>, Error> {
     let revisions = if selected.is_empty() {
-        let log = oer_tools_repository_checkout::git::output(
+        let log = oer_build_repository_checkout::git::output(
             parent,
             repo,
             [
@@ -132,13 +132,13 @@ fn from_git(
     };
     let mut archives: Vec<Revision> = Vec::new();
     for revision in revisions {
-        let commit = oer_tools_repository_checkout::git::output(
+        let commit = oer_build_repository_checkout::git::output(
             parent,
             repo,
             ["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
         )?;
         let revision = String::from_utf8(commit)?.trim().to_owned();
-        let bytes = oer_tools_repository_checkout::git::output(
+        let bytes = oer_build_repository_checkout::git::output(
             parent,
             repo,
             ["show", &format!("{revision}:{library}")],

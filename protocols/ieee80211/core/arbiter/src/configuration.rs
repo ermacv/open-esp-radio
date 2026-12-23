@@ -10,7 +10,7 @@ use core::fmt;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use crate::interface::{BoundVirtualInterface, VifId, VirtualInterface};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelContextId, MacServiceCapabilities, MonitorTapPoint, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::monitor::MonitorFilter;

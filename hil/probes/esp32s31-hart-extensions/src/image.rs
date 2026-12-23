@@ -5,11 +5,12 @@
 //! `mstatus.MIE` clear but inside the control case.
 
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
-use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
-use oer_portable_ports_clock::Timer as _;
 use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_clock::Timer as _;
+use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -22,13 +23,12 @@ use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_family_platform_executor::Executor;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::usb;
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; }
@@ -89,7 +89,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             InterruptTable,
             board::BootstrapPsram,
             |hardware| {
-                let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
+                let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(
                     hardware.reset_cause,
                 );
                 (
@@ -136,7 +136,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Ok(Some(mut cores)) = Cores::take() else {
         fail(name!("cores"; 32));
     };
-    let _hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
+    let _hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
         reset_causes,

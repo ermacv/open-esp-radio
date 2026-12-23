@@ -1,4 +1,4 @@
-//! The HIL console over the platform runtime's USB console on the
+//! The HIL console over the chip's USB console on the
 //! ESP32-S31: the one mount of probes and of images on the entry alike.
 
 pub mod profile;
@@ -12,7 +12,7 @@ use oer_protocols_hil_protocol::base::{
     BootEvidence, ExceptionFault, Fault, ImageKeySet, PlatformPanic, PostMortemCheckpoints,
     PostMortemSummary, ResetReason, TrapLine, TrapObservation, TrapState,
 };
-use oer_soc_espressif_esp32s31_platform_runtime::{
+use oer_soc_espressif_esp32s31_composition::{
     exception::Observed,
     reset_causes::{HpcoreResetCause, ResetCause},
 };
@@ -32,7 +32,7 @@ struct EarlyUsb;
 
 impl console::Immediate for EarlyUsb {
     fn take_lost() -> u32 {
-        oer_soc_espressif_esp32s31_platform_runtime::console::take_early_lost()
+        oer_soc_espressif_esp32s31_composition::console::take_early_lost()
     }
 }
 

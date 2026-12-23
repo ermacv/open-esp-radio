@@ -332,7 +332,7 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 /// [`PhyFault`]: the write's bus wait ran out; the record keeps
 /// [`crate::record::WaitSite::BluetoothTxCapField`].
 pub(crate) fn bluetooth_tx_cap<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -517,8 +517,8 @@ const fn requested_attenuation(base_attenuation: i16, serial_error: i16) -> u8 {
 /// The longest [`power_control_point`] spins: its iterations, each two
 /// measurements of two tone conversions.
 #[cfg(test)]
-pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         POWER_CONTROL_MAX_ITERATIONS as u64 * 4 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
     );
 
@@ -534,7 +534,7 @@ pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_values_time::Duration =
 /// [`PhyFault`]: a conversion's poll never saw ready; the tone
 /// is not stopped and the record keeps `site`.
 pub(crate) fn power_control_point<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -605,9 +605,9 @@ pub(crate) fn power_control_point<
 /// two reference codes, and the first channel's frequency and capacitance
 /// written again after them.
 #[cfg(test)]
-pub(crate) const TX_POWER_BOUND: oer_portable_values_time::Duration = {
+pub(crate) const TX_POWER_BOUND: oer_portable_time_values::Duration = {
     let byte_write = crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS;
-    oer_portable_values_time::Duration::from_micros(
+    oer_portable_time_values::Duration::from_micros(
         crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
             + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
             + CHANNEL_FREQUENCIES.len() as u64
@@ -647,7 +647,7 @@ struct Points {
 /// every way out.
 pub(crate) fn tx_power<
     'a,
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -712,7 +712,9 @@ fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
 
 /// `phy_tx_pwctrl_init_cal_new`'s channels, in the environment its mode
 /// names.
-fn calibrate<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn calibrate<
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     parameters: &PhyTxPowerParameters,
@@ -832,7 +834,7 @@ fn calibrate<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTall
 /// The SAR's two reference codes: the reference tone, then for each code
 /// its control written and four tone conversions; then the last control.
 fn reference_codes<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,

@@ -24,7 +24,7 @@ use oer_build_registers_model::{
     chip_policy::{ChipPolicy, Claim, Holder},
 };
 use oer_build_registers_shape::mmio::FieldClass;
-use oer_tools_os_durable::{FileSystem as _, Host, Memory};
+use oer_os_files::{FileSystem as _, Host, Memory};
 
 /// The checkout this test is built from.
 fn root() -> PathBuf {
@@ -277,7 +277,7 @@ fn curated_registers_keep_their_absolute_words() {
 
 #[test]
 fn unestablished_facts_stay_unestablished() {
-    use oer_build_registers_contracts::{
+    use oer_build_registers_evidence::{
         FactAccuracy, FactCompleteness, FactProvenance, NameOrigin,
     };
 

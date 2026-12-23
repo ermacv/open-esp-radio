@@ -2,9 +2,9 @@
 //! from. An access point hears its clients, in frames to itself; a station
 //! hears its access point, in frames to itself and to a group.
 
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupPlace, Ieee80211Capabilities, InterfaceRole, Received, RxHead, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;

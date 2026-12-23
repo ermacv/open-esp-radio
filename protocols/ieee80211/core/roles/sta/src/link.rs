@@ -32,7 +32,7 @@
 //! [`Station::link_returned`]: crate::machine::Station::link_returned
 //! [`Station::tx_sequence`]: crate::machine::Station::tx_sequence
 
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Ieee80211Capabilities, StorageTooShort, SupportedEdca,
 };
 use oer_protocols_ieee80211_wire::frame::MacHeader;

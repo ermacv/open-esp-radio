@@ -77,7 +77,8 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
 /// ROM's values (SOURCE: ROM_REV0_PHY_AGC).
 #[test]
 fn the_baseband_update_stores_the_rx_11b_path_words_whole() {
-    let mut log = oer_tools_test_journal::JournalLog::new(oer_tools_test_journal::AsWritten);
+    let mut log =
+        oer_portable_machine_model::JournalLog::new(oer_portable_machine_model::AsWritten);
     crate::radio::phy::on_journal::on_journal(&mut log, 0, |hardware| {
         super::update_baseband_registers(hardware);
     });
@@ -89,7 +90,7 @@ fn the_baseband_update_stores_the_rx_11b_path_words_whole() {
         })
         .map(|access| (access.offset.get(), access.direction, access.value))
         .collect();
-    let write = oer_tools_test_journal::Direction::Write;
+    let write = oer_portable_machine_model::Direction::Write;
     assert_eq!(
         touched,
         [(0x044, write, 0xfe3f_e1fe), (0x124, write, 0xb220_8553)]

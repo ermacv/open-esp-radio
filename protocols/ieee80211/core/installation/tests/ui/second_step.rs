@@ -1,5 +1,5 @@
 #![no_std]
-use oer_portable_values_time::Instant;
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_core_installation::{Input, Machine, Step};
 // The borrow of the machine is the ticket: while a step is out, the
 // machine cannot be stepped.

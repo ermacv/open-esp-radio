@@ -1,5 +1,6 @@
-//! A manifest says who uses what: every dependency a package under `tools/`
-//! declares is named by its sources of that kind.
+//! A manifest says who uses what: every dependency a package of the computer's
+//! roots declares, or one of what stands in for a thing in a test (the models of
+//! `portable/`), is named by its sources of that kind.
 //!
 //! - a normal dependency by the production code of the library and the
 //!   binaries: their modules from the crate roots, without the items
@@ -14,8 +15,7 @@
 //! `use` or in `extern crate name`; comments and strings name nothing.
 //! Manifests and sources are read as text, lexically: a local module that
 //! shares a crate's name hides the crate, and `include!` is not followed.
-//! No entry is excepted: every entry of the packages under `tools/` is
-//! named by its code.
+//! No entry is excepted: every entry of those packages is named by its code.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -680,12 +680,15 @@ fn production_writers(root: &Path, library: &str, word: &str) -> Result<Vec<Stri
 fn every_dependency_a_tool_declares_is_named_by_its_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let found: Vec<_> = [
+        "os/",
         "tools/",
         "build/",
         "analysis/",
         "board/",
         "lab/",
         "hil/host/",
+        "portable/machine/model",
+        "portable/time/model",
     ]
     .into_iter()
     .flat_map(|host| scan(&root, host).unwrap_or_else(|Unreadable(reason)| panic!("{reason}")))
@@ -698,7 +701,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
     );
 }
 
-/// `oer-tools-os-process` hands a tool's `main` its parent through `route`;
+/// `oer-os-process` hands a tool's `main` its parent through `route`;
 /// its one other maker, `Parent::test_owner`, exists only for tests
 /// (`layers.rs`' `a_right_is_forged_only_by_tests` holds its feature to
 /// the dev-dependencies). No package that depends on the crate writes its
@@ -707,7 +710,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
 #[test]
 fn only_tests_name_the_test_owner() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found = production_writers(&root, "oer_tools_os_process", "test_owner")
+    let found = production_writers(&root, "oer_os_process", "test_owner")
         .unwrap_or_else(|Unreadable(reason)| panic!("{reason}"));
     assert!(
         found.is_empty(),

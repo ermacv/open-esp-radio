@@ -5,6 +5,7 @@
 //! compensation's restore and the grant's release last.
 
 use crate::record::Cause;
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -29,7 +30,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
@@ -43,7 +43,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// The calibration's threshold no shift misses: both its branches run.
 const DUE: u16 = 0;
@@ -63,7 +63,7 @@ fn temperature_of(state: &PhyState) -> crate::tracking::temperature::Temperature
 fn vendor_decided(state: &PhyState, measured: Measured, calibration: u16) -> Decided {
     use crate::tracking::temperature::TemperatureShift;
     let inputs =
-        state.tracking_inputs(&measured, oer_portable_values_time::Instant::from_micros(0));
+        state.tracking_inputs(&measured, oer_portable_time_values::Instant::from_micros(0));
     let at = |shift: TemperatureShift, threshold: u16| {
         if shift >= TemperatureShift::from_sensor_units(threshold) {
             Branch::Run
@@ -490,7 +490,8 @@ fn vendor_order<A: Answers>(
 type Answered = Ran<Result<CalibrationProgress, crate::fault::PhyFault>>;
 
 /// The journals' difference, if any.
-type Difference = Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>>;
+type Difference =
+    Option<oer_portable_machine_model::Difference<oer_portable_machine_model::Unmarked>>;
 
 /// The program's run and the vendor order's over `make`'s models from a
 /// state `prepare` set: their journals compared, both answers and both
@@ -503,7 +504,7 @@ fn compared(
 ) -> (Difference, [Answered; 2]) {
     let mut first = None;
     let mut second = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         make,
         |log| {
             let ran = program(log, prepare, threshold);
@@ -634,9 +635,9 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
 fn places<A: Answers>(
     log: &JournalLog<A>,
 ) -> std::vec::Vec<(
-    oer_tools_test_journal::Region,
+    oer_portable_machine_model::Region,
     usize,
-    oer_tools_test_journal::Direction,
+    oer_portable_machine_model::Direction,
 )> {
     log.accesses()
         .iter()
@@ -1077,7 +1078,7 @@ fn compared_pass(
     let mut ours = None;
     let mut theirs = None;
     let mut commands = std::vec::Vec::new();
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         make,
         |log| ours = Some(pass(log, prepare, how)),
         |log| {
@@ -1237,7 +1238,7 @@ fn a_failed_child_ends_the_pass_with_its_error() {
 #[test]
 fn a_decision_that_names_no_branch_writes_nothing() {
     let mut ours = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         ready,
         |log| ours = Some(pass(log, warm, Decide::Fixed(NONE))),
         |log| {
@@ -1304,7 +1305,7 @@ fn a_disabled_child_does_not_run() {
         ..ALL
     });
     let mut ours = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         ready,
         |log| ours = Some(pass(log, warm, disabled)),
         |log| {
@@ -1413,7 +1414,7 @@ fn vendor_tx_power<A: Answers>(
 fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
     let mut ours = None;
     let mut vendor = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         ready,
         |log| {
             ours = Some(over(
@@ -1582,10 +1583,10 @@ fn vendor_rfpll<A: Answers>(
 /// reference.
 #[test]
 fn the_rfpll_corrects_in_the_vendor_order() {
-    use oer_portable_ports_clock::Clock;
+    use oer_portable_time_contracts_clock::Clock;
     let mut ours = None;
     let mut vendor = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         rfpll_ready,
         |log| {
             ours = Some(over(
@@ -1676,7 +1677,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
     let stuck = || rfpll_models(HostScript::StuckFrom(0));
     let mut ours = None;
     let mut vendor = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         stuck,
         |log| {
             ours = Some(over(
@@ -1751,7 +1752,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
     };
     let mut ours = None;
     let mut vendor = None;
-    let difference = oer_tools_test_journal::compare_runs(
+    let difference = oer_portable_machine_model::compare_runs(
         make,
         |log| {
             ours = Some(over(
@@ -1822,7 +1823,7 @@ fn stretch<A: Answers>(
     how: Decide,
 ) -> Stretch {
     use crate::journal_runs::{Mark, Marking};
-    use oer_portable_ports_clock::Clock;
+    use oer_portable_time_contracts_clock::Clock;
     let mut log = JournalLog::<A, Mark>::marked(make());
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
@@ -1847,7 +1848,12 @@ fn stretch<A: Answers>(
     let settles = log
         .entries()
         .iter()
-        .filter(|entry| matches!(entry, oer_tools_test_journal::Entry::Mark(Mark::Settle(_))))
+        .filter(|entry| {
+            matches!(
+                entry,
+                oer_portable_machine_model::Entry::Mark(Mark::Settle(_))
+            )
+        })
         .count() as u64;
     Stretch {
         outcome: answer.expect("the pass ends"),
@@ -1886,7 +1892,7 @@ fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
 
 /// A pass ends within its stretch's bound: each settle past its limit by
 /// its last sample, a microsecond on this counter.
-fn within_its_bound(stretch: &Stretch, bound: oer_portable_values_time::Duration) {
+fn within_its_bound(stretch: &Stretch, bound: oer_portable_time_values::Duration) {
     assert!(
         stretch.micros <= bound.as_micros() + stretch.settles,
         "{} µs, {} settles, bound {} µs",

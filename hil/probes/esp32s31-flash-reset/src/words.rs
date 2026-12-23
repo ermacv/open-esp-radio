@@ -6,8 +6,8 @@ use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
     TimingCali, Words,
 };
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
 use oer_soc_espressif_esp32s31_hal::system::boot::CPLL_HZ;
@@ -156,7 +156,7 @@ fn chunk(list: &[u32], first: u16) -> Option<[u32; RECORD_CHUNK]> {
 /// image's stretch report): 2 writes and 19 reads of registers over the
 /// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
-#[oer_portable_machine_hot::hot(1)]
+#[oer_portable_memory_hot::hot(1)]
 pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, u32) {
     oer_portable_machine_riscv::interrupt_free(|| {
         let start = oer_portable_machine_riscv::cycle32();
@@ -188,7 +188,7 @@ impl Cycles {
 /// The CPU's cycles in a microsecond.
 pub const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
 
-impl oer_portable_ports_clock::Clock for Cycles {
+impl oer_portable_time_contracts_clock::Clock for Cycles {
     #[inline(always)]
     fn now(&self) -> Instant {
         let passed = oer_portable_machine_riscv::cycle32().wrapping_sub(self.begun);
@@ -224,7 +224,7 @@ fn start(start: FlashStart) -> Start {
 /// this function's own body, and the suspension's, which has no other
 /// caller here and is inlined into it. The image's hot-reach report shows
 /// it (`runtime-hot-reach.txt`: no hot function reaches code outside SRAM).
-#[oer_portable_machine_hot::hot(1)]
+#[oer_portable_memory_hot::hot(1)]
 pub fn suspend<'a>(
     caches: &'a mut L1Cache,
     deadline: &BootDeadline<'_, Cycles>,
@@ -242,7 +242,7 @@ pub fn suspend<'a>(
 /// core 0's fetch suspended. `None` if a wait of it failed. A function of
 /// its own in SRAM, so that the driver's reset and set-ups, inlined into
 /// it, run from there as the pulse does.
-#[oer_portable_machine_hot::hot(1)]
+#[oer_portable_memory_hot::hot(1)]
 fn once(
     driver: &mut Flash,
     clocks: &mut BootClocks,
@@ -267,7 +267,7 @@ fn once(
 /// After the probe's pulse the first take finds the controllers' words at
 /// their reset values and resets them itself before both set-ups; the
 /// second shows what the first left.
-#[oer_portable_machine_hot::hot(1)]
+#[oer_portable_memory_hot::hot(1)]
 pub fn take(
     parts: FlashParts,
     clocks: &mut BootClocks,

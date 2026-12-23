@@ -57,7 +57,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
-        # This includes host tests of soc/espressif/family/platform/interrupt-table.
+        # This includes host tests of soc/espressif/family/interrupt-table.
         run: cargo test --locked
       - name: Tests in the feature sets the workspace run does not build
         run: |
@@ -133,14 +133,14 @@ jobs:
         # conformance suite, covered by the host job;
         # the platform packages (the board, the chip's bootstrap and the
         # staged runtime and bootstrap) are checked with the images.
-        # soc/espressif/family/platform/interrupt-table is included by the soc/ selection.
+        # soc/espressif/family/interrupt-table is included by the soc/ selection.
         run: |
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
             | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
@@ -162,14 +162,14 @@ jobs:
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
           # with their cfgs, as `cargo fw` builds it.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -182,6 +182,13 @@ jobs:
             jq -r '.packages[]
               | select(.metadata."open-radio" | (.instrumentation != null or .features != null))
               | .name' <<<"$meta"
+          }
+          # The features a probe declares: the cells its scenario may build it
+          # with, which no default build compiles.
+          cells() {
+            jq -r --arg package "$1" '.packages[] | select(.name == $package)
+              | select(.manifest_path | contains("/hil/probes/"))
+              | .features | keys[] | select(. != "default")' <<<"$meta"
           }
           # The application entry's chip, for a package that depends on it.
           entry() {
@@ -197,14 +204,22 @@ jobs:
           # type-check names it here.
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)
-          # Its default build and its build without default features, each
-          # with the cfgs the image pipeline sets for it (`cargo fw cfgs`) and
-          # in a target directory of its own, as `cargo fw` keeps the plain
-          # cache free of the cfgs.
+          while read -r flag package; do
+            while read -r cell; do
+              chip "$flag" "$package" --features "$cell"
+            done < <(cells "$package")
+          done < <(probes | paste - -)
+          # Its default build, its build without default features and one with
+          # each of its cells, each with the cfgs the image pipeline sets for it
+          # (`cargo fw cfgs`) and in a target directory of its own, as `cargo fw`
+          # keeps the plain cache free of the cfgs.
           while read -r package; do
-            for build in default no-default; do
-              choice=()
-              [ "$build" = no-default ] && choice=(--no-default-features)
+            for build in default no-default $(cells "$package"); do
+              case "$build" in
+                default) choice=() ;;
+                no-default) choice=(--no-default-features) ;;
+                *) choice=(--features "$build") ;;
+              esac
               cfgs=$(cargo fw cfgs "$package" "${choice[@]}")
               RUSTFLAGS="$cfgs" CARGO_TARGET_DIR="target/instrumented/$package-$build" \
                 chip -p "$package" "${choice[@]}" $(entry "$package")
@@ -229,7 +244,7 @@ jobs:
           # The clippy step checks the instrumented images, with their cfgs.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p " + .name' <<<"$meta"
           }

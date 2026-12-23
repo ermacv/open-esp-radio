@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Band, FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities,
     PhyFormat, RateSupport, ReceiveRule, Support, Width,
 };

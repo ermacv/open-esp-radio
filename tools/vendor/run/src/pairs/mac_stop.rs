@@ -6,11 +6,11 @@
 //! What the reset leaves in these words is the stand's to show
 //! (`radio-pair`'s case `move`): the models answer what was written.
 
+use oer_analysis_journal_run::planes::{Mark, Time};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_tools_test_journal::{Direction, JournalLog};
-use oer_tools_vendor_journal_run::planes::{Mark, Time};
 
 use super::{Devices, Made, Pair, Start, Step};
 

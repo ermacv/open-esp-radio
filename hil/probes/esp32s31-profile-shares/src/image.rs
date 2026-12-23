@@ -4,10 +4,12 @@
 
 use oer_hil_services_profile::sampler as profile;
 use oer_hil_services_profile_shares as shares;
-use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_ports_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
+use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -21,14 +23,12 @@ use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterru
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_platform_runtime::sampler::{Storage, Timer0};
 use oer_soc_espressif_family_platform_executor::Executor;
 
 use crate::spins::Spins;
 use crate::usb;
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; spins: 2; sampler: 6; }
@@ -41,8 +41,8 @@ oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
 
 oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
-        host(host: Host) = host_task;
+        watchdog: ArmedRtcWatchdog = feed_watchdog;
+        host: Host = host_task;
     }
 }
 /// The samples that wait for the host: 85 ms at one in 250 us.
@@ -74,9 +74,8 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         InterruptTable,
         board::BootstrapPsram,
         |hardware| {
-            let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
-                hardware.reset_cause,
-            );
+            let reset_causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             (
                 hardware.timg0_alarm,
                 hardware.timg1_alarm,
@@ -177,7 +176,10 @@ pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_watchdog(
+    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
+) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
@@ -218,8 +220,7 @@ struct Host {
     records: oer_hil_agent::Records,
     writer: &'static mut oer_hil_agent::Writer,
     spins: Spins,
-    sampler:
-        oer_soc_espressif_esp32s31_platform_runtime::sampler::Opened<SampleToken, Timer0, SAMPLES>,
+    sampler: oer_soc_espressif_esp32s31_composition::sampler::Opened<SampleToken, Timer0, SAMPLES>,
 }
 
 /// How the console's serving ends: its transport broke.
@@ -228,24 +229,19 @@ enum Ended {
 }
 
 /// The application level's task: the HIL console, which runs each command.
-async fn host_task(host: Host) {
-    let Host {
-        console,
-        boot,
-        records,
-        writer,
-        spins,
-        sampler,
-    } = host;
-    let mut observing = (oer_hil_agent::profile::served(sampler), Observing);
-    let mut commanding = (NoCommand, spins);
+async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
+    // Taken apart into the places the console serves from: the two values the
+    // module's requests are answered by live as long as it does.
+    let host = start.take();
+    let mut observing = (oer_hil_agent::profile::served(host.sampler), Observing);
+    let mut commanding = (NoCommand, host.spins);
     match oer_hil_agent::serve::<_, Requests, _, _, _>(
-        console,
-        boot,
-        records,
+        host.console,
+        host.boot,
+        host.records,
         IMAGE,
         oer_hil_agent::Mount {
-            writer,
+            writer: host.writer,
             observer: &mut observing,
             commander: &mut commanding,
         },

@@ -245,22 +245,19 @@ fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
         .ok_or_else(|| format!("`{text}` is no duration such as 30s or 2m"))
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+fn main() -> oer_os_process::stub::Role<ExitCode> {
     // The heap's limit, first: a program the stub starts runs without it.
-    if let Err(error) =
-        oer_tools_os_process::heap::limit(oer_tools_os_process::heap::TOOL_DATA_BYTES)
-    {
+    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
         eprintln!("error: the heap's limit: {error}");
-        return oer_tools_os_process::stub::Role::Tool(ExitCode::FAILURE);
+        return oer_os_process::stub::Role::Tool(ExitCode::FAILURE);
     }
-    oer_tools_os_process::route(tool)
+    oer_os_process::route(tool)
 }
 
-fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
-    if oer_tools_repository_command_tree::requested() {
-        let tree =
-            oer_tools_repository_command_tree::command_tree(&Cli::command(), &[String::from("fw")]);
-        return match oer_tools_repository_command_tree::json(&tree) {
+fn tool(parent: oer_os_process::Parent) -> ExitCode {
+    if oer_os_command_line::requested() {
+        let tree = oer_os_command_line::command_tree(&Cli::command(), &[String::from("fw")]);
+        return match oer_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS
@@ -302,7 +299,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
             } => {
                 let result = if additional.is_empty() {
                     oer_build_image_build::sizes::compare_directories(
-                        &oer_tools_os_durable::Host,
+                        &oer_os_files::Host,
                         &base,
                         &head,
                     )?
@@ -342,7 +339,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
             } => {
                 let count = oer_build_image_build::sizes::refresh(
                     parent,
-                    &oer_tools_os_durable::Host,
+                    &oer_os_files::Host,
                     &input,
                     &output,
                     source_root.as_deref().unwrap_or(&root),

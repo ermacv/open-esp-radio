@@ -6,8 +6,8 @@ use oer_protocols_network_wire::ip::IpProtocol;
 use std::vec;
 use std::vec::Vec;
 
-use oer_portable_records_events::EventSink;
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
 use oer_protocols_network_wire::ethernet::EthernetHeader;
@@ -20,7 +20,7 @@ use crate::{
     NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent,
     claim, with_local_network,
 };
-use oer_protocols_network_port::{Class, FramePort, Unpublished};
+use oer_protocols_network_contracts_ethernet::{Class, FramePort, Unpublished};
 
 const SIZE: usize = 1536;
 const BLOCKS: usize = 8;
@@ -96,33 +96,40 @@ struct Port {
     /// The link's epoch while it is up.
     up: Option<u64>,
     /// Frames to take, each held as said.
-    received: std::collections::VecDeque<(Vec<u8>, oer_protocols_network_port::Holding)>,
-    buffer: Option<(Vec<u8>, Option<oer_protocols_network_port::Held>)>,
+    received:
+        std::collections::VecDeque<(Vec<u8>, oer_protocols_network_contracts_ethernet::Holding)>,
+    buffer: Option<(
+        Vec<u8>,
+        Option<oer_protocols_network_contracts_ethernet::Held>,
+    )>,
 }
 
 /// A frame the tests' port lent, in its own octets.
 #[derive(Debug)]
 struct Held(Vec<u8>);
 
-impl oer_protocols_network_port::EthernetFrame for Held {
+impl oer_protocols_network_contracts_ethernet::EthernetFrame for Held {
     fn view(
         &mut self,
     ) -> Result<
-        oer_protocols_network_port::EthernetFrameView<'_>,
-        oer_protocols_network_port::FrameLengthError,
+        oer_protocols_network_contracts_ethernet::EthernetFrameView<'_>,
+        oer_protocols_network_contracts_ethernet::FrameLengthError,
     > {
-        let (header, payload) = EthernetHeader::parse(&self.0)
-            .map_err(|_| oer_protocols_network_port::FrameLengthError::OutsideStorage)?;
-        Ok(oer_protocols_network_port::EthernetFrameView {
-            destination: header.destination,
-            source: header.source,
-            ether_type: header.ether_type,
-            payload,
-        })
+        let (header, payload) = EthernetHeader::parse(&self.0).map_err(|_| {
+            oer_protocols_network_contracts_ethernet::FrameLengthError::OutsideStorage
+        })?;
+        Ok(
+            oer_protocols_network_contracts_ethernet::EthernetFrameView {
+                destination: header.destination,
+                source: header.source,
+                ether_type: header.ether_type,
+                payload,
+            },
+        )
     }
 }
 
-impl oer_protocols_network_port::PortWakes for Port {
+impl oer_protocols_network_contracts_ethernet::PortWakes for Port {
     fn register(&mut self, _: &mut core::task::Context<'_>) -> core::task::Poll<()> {
         if self.received.is_empty() {
             core::task::Poll::Pending
@@ -132,18 +139,18 @@ impl oer_protocols_network_port::PortWakes for Port {
     }
 }
 
-impl oer_protocols_network_port::FrameSource for Port {
+impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
     type Notice = ();
     type Held = Held;
 
     fn take_frame(
         &mut self,
         read: impl FnOnce(
-            oer_protocols_network_port::EthernetFrameView<'_>,
-            oer_protocols_network_port::Holding,
-        ) -> oer_protocols_network_port::Keep,
-    ) -> oer_protocols_network_port::Taken<Held> {
-        use oer_protocols_network_port::{EthernetFrame, Holding, Keep, Taken};
+            oer_protocols_network_contracts_ethernet::EthernetFrameView<'_>,
+            oer_protocols_network_contracts_ethernet::Holding,
+        ) -> oer_protocols_network_contracts_ethernet::Keep,
+    ) -> oer_protocols_network_contracts_ethernet::Taken<Held> {
+        use oer_protocols_network_contracts_ethernet::{EthernetFrame, Holding, Keep, Taken};
         let Some((bytes, holding)) = self.received.pop_front() else {
             return Taken::Empty;
         };
@@ -166,14 +173,14 @@ impl oer_protocols_network_port::FrameSource for Port {
         None
     }
 
-    fn link(&self) -> oer_protocols_network_port::LinkSnapshot {
-        self.up
-            .map_or(oer_protocols_network_port::LinkSnapshot::DOWN, |epoch| {
-                oer_protocols_network_port::LinkSnapshot {
-                    state: oer_protocols_network_port::LinkState::Up,
-                    epoch,
-                }
-            })
+    fn link(&self) -> oer_protocols_network_contracts_ethernet::LinkSnapshot {
+        self.up.map_or(
+            oer_protocols_network_contracts_ethernet::LinkSnapshot::DOWN,
+            |epoch| oer_protocols_network_contracts_ethernet::LinkSnapshot {
+                state: oer_protocols_network_contracts_ethernet::LinkState::Up,
+                epoch,
+            },
+        )
     }
 }
 
@@ -181,18 +188,18 @@ impl FramePort for Port {
     type Refusal = &'static str;
     type Ticket = ();
 
-    fn leaves(refusal: &&'static str) -> oer_protocols_network_port::WorkLeft {
+    fn leaves(refusal: &&'static str) -> oer_protocols_network_contracts_ethernet::WorkLeft {
         match *refusal {
-            "rejected" => oer_protocols_network_port::WorkLeft::Ends,
-            "lost" => oer_protocols_network_port::WorkLeft::EndsWithPort,
-            _ => oer_protocols_network_port::WorkLeft::Waits,
+            "rejected" => oer_protocols_network_contracts_ethernet::WorkLeft::Ends,
+            "lost" => oer_protocols_network_contracts_ethernet::WorkLeft::EndsWithPort,
+            _ => oer_protocols_network_contracts_ethernet::WorkLeft::Waits,
         }
     }
 
     fn publish<E>(
         &mut self,
-        meta: oer_protocols_network_port::FrameMeta,
-        fill: impl FnOnce(&mut oer_protocols_network_port::Slot<'_>) -> Result<(), E>,
+        meta: oer_protocols_network_contracts_ethernet::FrameMeta,
+        fill: impl FnOnce(&mut oer_protocols_network_contracts_ethernet::Slot<'_>) -> Result<(), E>,
     ) -> Result<(), Unpublished<&'static str, E>> {
         let length = meta.length;
         if self.faults.has(PortFault::Full) {
@@ -212,7 +219,7 @@ impl FramePort for Port {
             }
             None => (vec![0; room], None),
         };
-        let mut room = oer_protocols_network_port::Slot::new(&mut slot, held);
+        let mut room = oer_protocols_network_contracts_ethernet::Slot::new(&mut slot, held);
         let written = fill(&mut room);
         let held = room.held();
         if self.faults.has(PortFault::KeepsBuffer) {

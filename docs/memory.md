@@ -5,7 +5,7 @@ contracts; details live with their owners.
 
 ## Regions
 
-The [shared layout](../soc/espressif/family/platform/layout/README.md) defines the
+The [shared layout](../soc/espressif/family/contracts/layout/README.md) defines the
 regions; their addresses and sizes are the
 [chip facts](../build/chip/facts/README.md): the chip layer's internal
 SRAM, flash window and retained memory with each region's attributes, the
@@ -28,7 +28,7 @@ generate --chip <chip> --print <dir>` writes them to read.
 | PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] stacks` names `psram` (the S31's): `runtime.x`. |
 | Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: `bootstrap.x`. |
 | ROM | Chip routines available to the images: the [S31 ROM facts](../soc/espressif/esp32s31/facts/rom-rev0.toml) name them, and the module's part (`module.x`) declares them. |
-| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../soc/espressif/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: `runtime.x`. |
+| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../soc/espressif/family/contracts/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: `runtime.x`. |
 
 ## Code placement
 
@@ -39,7 +39,7 @@ generate --chip <chip> --print <dir>` writes them to read.
   and after `.critical.bss`, each selected from its file in the link's
   part `link.x`: [execution in the
   architecture](architecture.md#execution) and [image checks](../build/image/checks/README.md).
-- Hot code is said at the function: [`#[hot(N)]`](../portable/machine/hot/src/lib.rs),
+- Hot code is said at the function: [`#[hot(N)]`](../portable/memory/hot/src/lib.rs),
   N from 1 (1 is the best gain a byte), gives the function a section of
   its own, `.hot.<N>.text.*`, and keeps it from being inlined. It says
   nothing of memory. An image names the highest level it takes,

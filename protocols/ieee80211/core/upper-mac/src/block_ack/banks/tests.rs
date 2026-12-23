@@ -7,12 +7,12 @@ extern crate std;
 use super::*;
 use crate::block_ack::{Age, Carried};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::PhyFormat;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_contracts_port::Width;
-use oer_protocols_ieee80211_contracts_port::data::Sealed;
-use oer_protocols_ieee80211_contracts_port::data::forge_agreement_slots;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
+use oer_protocols_ieee80211_contracts_lower_mac::data::forge_agreement_slots;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, Agreement, HardwareService, InstalledPairwise, InterfaceLayout,
     LowerMacCapabilities, PairwiseSlot, PortBase, RadioLayout, RateSupport,
 };
@@ -37,19 +37,19 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),
             he: Width::Mhz20.set(),
         },
         rates: RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
 
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             spatial_streams: 1,
         },
         services: HardwareService::Fcs.set(),
@@ -1001,7 +1001,7 @@ fn the_rest_frees_every_bank_in_place_without_a_write() {
     assert_eq!(bench.receive(0, 0, 101, Free), Went::Retained);
     // The data's stop took them first.
     assert_eq!(bench.store.held().count(), 1);
-    let (_, stopped, _) = oer_protocols_ieee80211_contracts_port::life::forge::<'static>();
+    let (_, stopped, _) = oer_protocols_ieee80211_contracts_lower_mac::life::forge::<'static>();
     bench.store.rest(&stopped);
     assert!(bench.store.is_free(), "every bank rests free");
     assert_eq!(bench.port.0, [add(0, 0, 0, 8)], "no write at rest");

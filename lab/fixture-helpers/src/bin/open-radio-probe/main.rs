@@ -33,11 +33,11 @@ use oer_lab_fixture::probe::frame;
 mod linux;
 use oer_lab_fixture::probe::model;
 
-fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
-    oer_tools_os_process::route(probe)
+fn main() -> oer_os_process::stub::Role<std::process::ExitCode> {
+    oer_os_process::route(probe)
 }
 
-fn probe(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
+fn probe(parent: oer_os_process::Parent) -> std::process::ExitCode {
     #[cfg(target_os = "linux")]
     let result = linux::run(parent);
     #[cfg(not(target_os = "linux"))]

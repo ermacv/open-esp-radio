@@ -1,14 +1,14 @@
 //! The controller's atoms over the journal: each field read back through
 //! the PAC's view of the same words, the words' other bits as found.
 
+use oer_portable_bus_contracts_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_portable_machine_mmio::Block;
-use oer_portable_ports_command_port::{MappedCommand, MappedWrite, Opcode};
+use oer_portable_machine_model::{AsWritten, JournalBlock, JournalLog};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_tools_test_journal::{AsWritten, JournalBlock, JournalLog};
 
 use super::*;
 

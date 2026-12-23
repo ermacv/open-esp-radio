@@ -152,7 +152,7 @@ fn missing_and_ambiguous_definitions_are_errors() {
 
 #[test]
 fn malformed_selection_metadata_is_not_silently_ignored() {
-    let fs = oer_tools_os_durable::Memory::new();
+    let fs = oer_os_files::Memory::new();
     let directory = Path::new("/target/image");
     // No record is no placement.
     assert!(

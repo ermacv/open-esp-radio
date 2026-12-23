@@ -13,7 +13,7 @@ use std::{
 /// crate was built from.
 pub const UDHCPC: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../target/hil/udhcpc/busybox"
+    "/../../target/hil/udhcpc/busybox"
 );
 
 /// The variable that places the helper's state directory.
@@ -120,7 +120,8 @@ mod tests {
             SCRIPT.lines().any(|found| found.trim() == contract),
             "{contract}"
         );
-        assert!(UDHCPC.ends_with("/target/hil/udhcpc/busybox"));
+        // The checkout's root is two folders above this package.
+        assert!(UDHCPC.ends_with("/lab/fixture/../../target/hil/udhcpc/busybox"));
     }
 
     #[test]

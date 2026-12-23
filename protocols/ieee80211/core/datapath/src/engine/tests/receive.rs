@@ -5,8 +5,10 @@
 
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::VifRole;
-use oer_protocols_ieee80211_contracts_port::{Aggregation, RxCryptoStatus, RxEvidence, RxMeta};
+use oer_protocols_ieee80211_contracts_lower_mac::VifRole;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    Aggregation, RxCryptoStatus, RxEvidence, RxMeta,
+};
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;

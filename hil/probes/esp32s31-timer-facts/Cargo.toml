@@ -10,7 +10,7 @@ description = "SYSTIMER facts on the stand: targets loaded into comparators 1 an
 build = "build.rs"
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -21,18 +21,18 @@ oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
-oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
-oer-portable-values-time = { path = "../../../portable/values/time" }
-oer-portable-ports-settle = { path = "../../../portable/ports/settle" }
+oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
+oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
-oer-soc-espressif-esp32s31-platform-runtime = { path = "../../../soc/espressif/esp32s31/platform/runtime" }
+oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-soc-espressif-family-platform-port = { path = "../../../soc/espressif/family/platform/port", features = ["esp32s31"] }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
+oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform", features = ["esp32s31"] }
+oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../../soc/espressif/family/drivers/system-timer" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }

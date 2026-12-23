@@ -167,7 +167,7 @@ impl<'a> Chip<'a> {
     fn stage(&self, fact: impl Into<String>) -> Source {
         Source::new(
             fact,
-            oer_build_boot_chain::second_stage::file(&self.facts.id),
+            oer_build_chip_boot_chain::second_stage::file(&self.facts.id),
         )
     }
 

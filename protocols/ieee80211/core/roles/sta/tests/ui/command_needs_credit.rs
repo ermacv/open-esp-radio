@@ -1,6 +1,6 @@
 #![no_std]
 use oer_protocols_ieee80211_core_roles_sta::machine::{ConnectCommand, StaCommand, StaCommandCredit, StaRequest};
-use oer_protocols_radio_port::PoolPath;
+use oer_protocols_radio_contracts_installation::PoolPath;
 
 pub fn start<'id, Path: PoolPath>(credit: StaCommandCredit<'id, Path, ConnectCommand>) {
     #[cfg(ui_reject)]

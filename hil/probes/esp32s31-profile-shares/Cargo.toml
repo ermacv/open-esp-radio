@@ -11,24 +11,23 @@ build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 static_cell = { workspace = true }
-oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-hil-services-profile-shares = { path = "../../services/profile-shares" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
-oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
-oer-portable-ports-settle = { path = "../../../portable/ports/settle" }
-oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
+oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
-oer-soc-espressif-esp32s31-platform-runtime = { path = "../../../soc/espressif/esp32s31/platform/runtime" }
+oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-soc-espressif-family-platform-port = { path = "../../../soc/espressif/family/platform/port", features = ["esp32s31"] }
-oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
+oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 
 [build-dependencies]

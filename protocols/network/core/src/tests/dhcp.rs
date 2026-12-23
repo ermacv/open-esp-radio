@@ -6,7 +6,7 @@ use super::*;
 use crate::{AddressState, Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_port::Class;
+use oer_protocols_network_contracts_ethernet::Class;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
     self as wire, DhcpMessage, Fixed, Flags, HardwareType, MessageType, Op, OptionCode,
@@ -1024,7 +1024,7 @@ fn a_link_lost_and_back_mid_lease_runs_init_reboot_and_keeps_the_address() {
 
 #[test]
 fn the_configuration_names_the_link_the_core_last_saw_and_a_change_of_it_moves_the_count() {
-    use oer_protocols_network_port::{LinkSnapshot, LinkState};
+    use oer_protocols_network_contracts_ethernet::{LinkSnapshot, LinkState};
     leasing!(|stack| {
         assert_eq!(configuration(stack).link, LinkSnapshot::DOWN);
         bound(stack, at(0));

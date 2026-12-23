@@ -14,10 +14,10 @@ path = "src/main.rs"
 
 [dependencies]
 oer-build-registers-generate = { path = "../generate" }
-oer-tools-repository-command-tree = { path = "../../../tools/repository/command-tree" }
-oer-tools-os-process = { path = "../../../tools/os/process" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
-oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
+oer-os-command-line = { path = "../../../os/command-line" }
+oer-os-process = { path = "../../../os/process" }
+oer-os-files = { path = "../../../os/files" }
+oer-build-repository-checkout = { path = "../../repository/checkout" }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

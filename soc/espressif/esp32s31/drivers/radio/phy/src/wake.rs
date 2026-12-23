@@ -101,7 +101,7 @@ impl<'r, 'k, K: ?Sized, R> ForcedTxRx<'r, 'k, K, R> {
 
 impl<K, R> Level for ForcedTxRx<'_, '_, K, R>
 where
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     type SetUpFault = Infallible;
@@ -183,9 +183,13 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         // was enabled after the frequency left the hardware, so the two
         // brackets cross and this level ends both. `cargo vendor-run wake`
         // against `phy_wakeup_init` (BLOB_LIBPHY_PHY_WAKEUP_INIT) holds the
-        // order. Not known: whether the hardware needs it; the two writes
-        // look independent (a field of the front end's frequency control, a
-        // field of the analog-I2C master's control word).
+        // order. A build with the two turned (tasks/717, s31-a, 2026-12-23,
+        // one cold run between eight of the build with this order; oer-notes
+        // research/717-marks-session-2026-12-23.md) woke RF five times with
+        // the same words after it and received as the others. Not known: other
+        // boards and temperatures; the two writes look independent (a field of
+        // the front end's frequency control, a field of the analog-I2C master's
+        // control word). The order stays until the owner's word.
         oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
             self.registers,
             PhyFrequencyControl::Hardware,
@@ -235,7 +239,7 @@ pub fn configure_i2c_master_registers<R: SharedPhyAccess>(
 /// cleared.
 pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
-    counter: &(impl oer_portable_ports_settle::SettleCounter + ?Sized),
+    counter: &(impl oer_portable_time_contracts_settle::SettleCounter + ?Sized),
     index: oer_portable_values_bounded::Index<256>,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::frequency::start_channel_switch(
@@ -270,7 +274,7 @@ pub(crate) fn frequency_ready<R: SharedPhyAccess>(
 /// The bus's transactions of the wake, each inside the calibration, each
 /// a fault of its own wait that the record keeps at `site`.
 pub(crate) mod bus {
-    use oer_portable_ports_settle::SettleCounter;
+    use oer_portable_time_contracts_settle::SettleCounter;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{
         PhyAdcRate, PhyI2cConfigurationOperation,
     };

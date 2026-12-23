@@ -70,9 +70,9 @@ use core::num::{NonZeroU8, NonZeroUsize};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::{Duration, Instant};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, GateIs, GateNow,
     GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout, InterfaceRights,
     InterfaceRole, KeyWritten, PLACES, PairwiseSlot, PortRate, PortSink, RadioLayout, ReceiveOff,
@@ -401,7 +401,7 @@ type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WI
 struct Places<
     'id,
     I: InterfaceRole,
-    P: TxTypes + oer_protocols_ieee80211_contracts_port::PortBase<'id>,
+    P: TxTypes + oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
     const PEERS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -431,7 +431,7 @@ struct Places<
 impl<
     'id,
     I: InterfaceRole,
-    P: TxTypes + oer_protocols_ieee80211_contracts_port::PortBase<'id>,
+    P: TxTypes + oer_protocols_ieee80211_contracts_lower_mac::PortBase<'id>,
     const PEERS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,

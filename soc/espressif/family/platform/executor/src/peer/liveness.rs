@@ -31,9 +31,9 @@ use core::{
 };
 
 use oer_portable_memory_hand_over::RequestSlot;
-use oer_portable_ports_clock::{TimeOverflow, Timer};
-use oer_portable_values_time::{Duration, Instant};
-use oer_soc_espressif_family_platform_interrupt_table::signal::{
+use oer_portable_time_contracts_clock::{TimeOverflow, Timer};
+use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_family_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,
 };
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;

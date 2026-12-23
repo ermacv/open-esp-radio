@@ -44,14 +44,14 @@ fn each_beacon_sets_its_own_erp_requirements() {
     let config = StaBeaconLossConfig::new(
         oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         3,
-        oer_portable_values_time::Duration::from_micros(307_200),
+        oer_portable_time_values::Duration::from_micros(307_200),
     )
     .unwrap();
     let mut monitor = StaBeaconMonitor::new(config);
     let mut last_erp = |elements: &[u8]| {
         monitor
             .observe(
-                oer_portable_values_time::Instant::from_micros(1_000),
+                oer_portable_time_values::Instant::from_micros(1_000),
                 read(elements),
             )
             .unwrap();
@@ -101,32 +101,32 @@ fn exact_deadline_is_lost_but_an_observation_refreshes_the_window() {
     let config = StaBeaconLossConfig::new(
         oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         3,
-        oer_portable_values_time::Duration::from_micros(307_200),
+        oer_portable_time_values::Duration::from_micros(307_200),
     )
     .unwrap();
     let mut monitor = StaBeaconMonitor::new(config);
     monitor
-        .arm(oer_portable_values_time::Instant::from_micros(1_000))
+        .arm(oer_portable_time_values::Instant::from_micros(1_000))
         .unwrap();
     assert_eq!(
         monitor.deadline(),
-        Some(oer_portable_values_time::Instant::from_micros(308_200))
+        Some(oer_portable_time_values::Instant::from_micros(308_200))
     );
-    assert!(!monitor.expired(oer_portable_values_time::Instant::from_micros(308_199)));
+    assert!(!monitor.expired(oer_portable_time_values::Instant::from_micros(308_199)));
 
     monitor
         .observe(
-            oer_portable_values_time::Instant::from_micros(308_200),
+            oer_portable_time_values::Instant::from_micros(308_200),
             BEACON,
         )
         .unwrap();
-    assert!(!monitor.expired(oer_portable_values_time::Instant::from_micros(308_200)));
+    assert!(!monitor.expired(oer_portable_time_values::Instant::from_micros(308_200)));
     assert_eq!(
         monitor.deadline(),
-        Some(oer_portable_values_time::Instant::from_micros(615_400))
+        Some(oer_portable_time_values::Instant::from_micros(615_400))
     );
     assert_eq!(monitor.last_observation(), Some(BEACON));
-    assert!(monitor.expired(oer_portable_values_time::Instant::from_micros(615_400)));
+    assert!(monitor.expired(oer_portable_time_values::Instant::from_micros(615_400)));
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn construction_rejects_unbounded_or_vacuous_policy() {
         StaBeaconLossConfig::new(
             oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
             3,
-            oer_portable_values_time::Duration::from_micros(1)
+            oer_portable_time_values::Duration::from_micros(1)
         ),
         Err(StaBeaconLossConfigError::ZeroInterval)
     );
@@ -143,7 +143,7 @@ fn construction_rejects_unbounded_or_vacuous_policy() {
         StaBeaconLossConfig::new(
             oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
             0,
-            oer_portable_values_time::Duration::from_micros(1)
+            oer_portable_time_values::Duration::from_micros(1)
         ),
         Err(StaBeaconLossConfigError::ZeroMissLimit)
     );
@@ -151,7 +151,7 @@ fn construction_rejects_unbounded_or_vacuous_policy() {
         StaBeaconLossConfig::new(
             oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
             3,
-            oer_portable_values_time::Duration::from_micros(0)
+            oer_portable_time_values::Duration::from_micros(0)
         ),
         Err(StaBeaconLossConfigError::ZeroTimeout)
     );
@@ -162,20 +162,20 @@ fn active_reachability_refresh_does_not_fabricate_a_beacon() {
     let config = StaBeaconLossConfig::new(
         oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
         3,
-        oer_portable_values_time::Duration::from_micros(307_200),
+        oer_portable_time_values::Duration::from_micros(307_200),
     )
     .unwrap();
     let mut monitor = StaBeaconMonitor::new(config);
     monitor
-        .arm(oer_portable_values_time::Instant::from_micros(1_000))
+        .arm(oer_portable_time_values::Instant::from_micros(1_000))
         .unwrap();
     monitor
-        .observe_reachability(oer_portable_values_time::Instant::from_micros(308_200))
+        .observe_reachability(oer_portable_time_values::Instant::from_micros(308_200))
         .unwrap();
 
     assert_eq!(
         monitor.deadline(),
-        Some(oer_portable_values_time::Instant::from_micros(615_400))
+        Some(oer_portable_time_values::Instant::from_micros(615_400))
     );
     assert_eq!(monitor.last_observation(), None);
 }

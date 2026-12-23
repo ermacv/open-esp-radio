@@ -7,6 +7,7 @@
 //! procedure's writes, its tables and thresholds and its faults
 //! ([`order`]).
 
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -25,7 +26,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
 use crate::{
@@ -36,7 +36,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// The models of the transmit path's runs.
 type Devices = PhyDevices<AsWritten>;
@@ -135,7 +135,7 @@ fn vendor_conversion<A: Answers>(
             ready
         }
         crate::tx::sar::ReadyPoll::Reference => {
-            oer_portable_ports_settle::settle(runs::poll(counter, 20), || {
+            oer_portable_time_contracts_settle::settle(runs::poll(counter, 20), || {
                 power_detector::sample_ready(hardware).then_some(())
             })
             .is_ok()
@@ -392,12 +392,12 @@ pub(super) mod bounds {
     /// at most one sample past it, so its run less that count is at most
     /// the sum of their limits.
     pub(in crate::target_port::journal_tests) struct Counting<'t> {
-        time: &'t oer_tools_test_time_virtual::VirtualCounter,
+        time: &'t oer_portable_time_model::VirtualCounter,
         settles: Cell<u64>,
     }
 
-    impl oer_portable_ports_settle::SettleCounter for Counting<'_> {
-        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
+    impl oer_portable_time_contracts_settle::SettleCounter for Counting<'_> {
+        fn cycles(&self, limit: oer_portable_time_contracts_settle::SettleLimit) -> u32 {
             self.settles.set(self.settles.get() + 1);
             limit.micros()
         }
@@ -445,7 +445,7 @@ pub(super) mod bounds {
     /// command.
     pub(in crate::target_port::journal_tests) fn slow_pbus() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_values_time::Duration::from_micros(
+            oer_portable_time_values::Duration::from_micros(
                 crate::wait::poll::OBSERVATION_MICROS + 1,
             ),
         ))
@@ -843,7 +843,7 @@ pub(super) mod bounds {
     #[test]
     fn each_bound_is_its_exact_sum() {
         use crate::tx::{calibration, dc_offset, dc_power_detector, power, power_detector, sar};
-        let micros = |bound: oer_portable_values_time::Duration| bound.as_micros();
+        let micros = |bound: oer_portable_time_values::Duration| bound.as_micros();
         let tone = 1 + 2 + 39;
         assert_eq!(micros(sar::TONE_CONVERSION_BOUND), tone);
         assert_eq!(micros(sar::REFERENCE_CONVERSION_BOUND), 1 + 2 + 20);

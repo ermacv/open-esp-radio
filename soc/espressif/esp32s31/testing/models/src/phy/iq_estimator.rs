@@ -7,6 +7,7 @@
 
 use core::cell::Cell;
 
+use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
     PhyIqEstimatorOracle, dc_i_accumulator, dc_q_accumulator, estimator_control,
@@ -14,7 +15,6 @@ use oer_soc_espressif_esp32s31_pac::fe::{
     signal_power_difference_q, signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
 };
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_tools_test_journal::{Read, Write, offset};
 
 use super::pbus::Pbus;
 use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};

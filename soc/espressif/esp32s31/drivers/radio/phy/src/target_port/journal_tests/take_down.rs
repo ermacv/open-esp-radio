@@ -2,6 +2,7 @@
 //! words answer what was written (`AsWritten`), the rest of the PHY's
 //! devices as the other journal tests model them.
 
+use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
@@ -10,7 +11,6 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{AsWritten, JournalLog};
 
 /// The guard's destructor's take-down, from RF open: the module's clock
 /// held before it, as the registration holds it; after it the modem's

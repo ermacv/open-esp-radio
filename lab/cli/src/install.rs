@@ -19,8 +19,8 @@ use std::{
 };
 
 use crate::Result;
-use oer_tools_os_process as process;
-use oer_tools_repository_checkout::Checkout;
+use oer_build_repository_checkout::Checkout;
+use oer_os_process as process;
 
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
@@ -31,7 +31,7 @@ fn home() -> Result<PathBuf> {
 
 /// Where the published runs and the link to the current one live.
 pub fn tool_directory() -> Result<PathBuf> {
-    oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Data, "stand-tool")
+    oer_os_files::xdg::path(oer_os_files::xdg::Base::Data, "stand-tool")
 }
 
 /// The systemd user units of the LAB service.
@@ -115,11 +115,10 @@ pub fn run(parent: process::Parent, _ctx: &Checkout) -> Result<()> {
         .into());
     }
     if std::env::var_os(oer_lab_model::paths::ARBITER_ENV).is_none() {
-        let previous =
-            oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Cache, "arbiter")?;
+        let previous = oer_os_files::xdg::path(oer_os_files::xdg::Base::Cache, "arbiter")?;
         if let Some(imported) = oer_lab_arbiter::import::previous(
             &previous,
-            &oer_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_tools_os_durable::Host))?,
+            &oer_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_os_files::Host))?,
         )? {
             println!(
                 "imported the stand's earlier records: {} balance(s), {} board(s) under \
@@ -139,7 +138,7 @@ pub fn run(parent: process::Parent, _ctx: &Checkout) -> Result<()> {
     // The first run, so the socket's first start finds one. A run already
     // published may be serving: a later one is published only by a client
     // the running service answered that it ends.
-    if !crate::run_dir::published(&oer_tools_os_durable::Host, &tool)? {
+    if !crate::run_dir::published(&oer_os_files::Host, &tool)? {
         crate::service::publish_own(&tool)?;
     }
     fs::create_dir_all(&directory)?;

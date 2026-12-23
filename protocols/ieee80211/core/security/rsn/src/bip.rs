@@ -12,7 +12,7 @@
 //! Received frames reach [`BipReceiver::verify`]; nothing here panics on them.
 
 use crate::frames::{Igtk, RSN_IPN_LEN, RsnIgtk};
-use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_core_security_cipher::bip::{BipError, BipFrame};
 use oer_protocols_ieee80211_core_upper_mac::packet_number::{PacketNumber48, PacketNumberFrontier};
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;

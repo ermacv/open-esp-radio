@@ -6,7 +6,7 @@
 //! files live at fixed paths below that directory, so no task keeps its own
 //! list of chips.
 use crate::artifacts::Result;
-use oer_tools_os_durable::{FileSystem, Host};
+use oer_os_files::{FileSystem, Host};
 use std::path::Path;
 
 /// Directory of every chip, relative to the root.

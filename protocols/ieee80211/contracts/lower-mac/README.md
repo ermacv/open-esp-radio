@@ -1,0 +1,286 @@
+# The contract with a lower MAC
+
+`oer-protocols-ieee80211-contracts-lower-mac` is what portable Wi-Fi MAC logic
+and the backend that puts frames on the air agree on; its trait is the port, as
+[the architecture](../../../../docs/architecture.md#radio-contracts) describes
+it. It holds only the interaction with the peripheral and the
+representation of the data that crosses it: rights, outcomes and facts.
+Wire codecs live in `oer-protocols-ieee80211-wire`, policy in the cores
+above the port, vendor records in `oer-soc-espressif-family-radio-ieee80211-policy`
+and chip models in the chip's MAC; no normal dependency of the port reaches
+an ieee80211 core (`oer-tools-test-layers`). It is sans-IO: it declares the
+port and its values and never waits on it. No call of the port returns an
+error.
+
+The port is the owner of its hardware in the sense of RAII: what an
+operation sets up, its opposite takes down, and a stop returns the port to
+its state before the start. The hardware's anomalies reach the cores as one
+indication with no payload, "the port needs a stop"
+(`Facts::needs_stop`), which the installation machine
+(`oer-protocols-ieee80211-core-installation`) answers with the stop it has.
+
+## The port's parts
+
+The contract is cut by plane, so that a core is bound on what it uses:
+
+| Part | Module | What it holds |
+| --- | --- | --- |
+| `PortBase` | `life` | the types alone: `Caps`, `Layout` |
+| `RadioPort` | `life` | the radio's life, its channel and its rates |
+| `TxTypes`, `TxPort` | `transmit` | the transmit side: the frames laid, published, settled and withdrawn |
+| `GatePort` | `data` | the gate and the service of the transmit facts |
+| `ReceivePort` | `receive` | receive as a round |
+| `LinkCommands` | `data` | a link's writes: pairwise keys, agreements |
+| `ControlCommands` | `data` | the controller's writes: group keys, the receive rule, values; the clock's sample |
+| `PortWake` | `data` | the facts and the deadline |
+
+Each part but `PortBase` and the transmit side stands on `PortBase` alone
+and on no other part; the transmit side stands on its types alone
+(`TxTypes`). `DataPlanePort` (the radio, the gate, the transmit side's
+types, receive and a link's commands) and `Port` (every part) are sums by
+blanket implementation: a port implements the parts and never a sum, and
+no part forwards to another.
+
+## Rights
+
+Every right of an installation is a value branded by the installation
+(`'id`) and made only by the contract, from the port's `PortKey`; a key
+comes only from an installation's mint (`PortPools`, through
+`oer-protocols-radio-contracts-installation`'s `Mint`), with the radio stopped, the stop's
+right, the rights of the installation's layout (the radio's and each
+interface's, [Interfaces](#interfaces)) and the gate's one place, shut
+(`Install`). A transition consumes the right it takes and returns the next,
+so a call with a spent, a stale or a foreign right cannot be written
+(`tests/ui/forged_right.rs`, E0451). The one door around the key is
+`life::forge`, which exists only with the `test-support` feature; no normal
+or build dependency turns that on (`oer-tools-test-layers`,
+`a_right_is_forged_only_by_tests`).
+
+| Right | Made by | Held by | Taken by |
+| --- | --- | --- | --- |
+| `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
+| `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
+| `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
+| `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
+| `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` |
+| `StopRight` | the install | the machine, lent to a stop | `release` |
+| `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
+| `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
+
+## Interfaces
+
+An installation runs a closed set of interfaces of the product:
+
+| | Address | Receive rule | Keys | TSF | Agreements |
+| --- | --- | --- | --- | --- | --- |
+| station | its own | its BSS | one pairwise, its group keys | the access point's, followed | its access point's |
+| access point | its own, its BSSID | its BSS | one pairwise a client, its group keys | its own | its clients' |
+
+What differs between two interfaces of different roles is counts:
+pairwise key places, group key places, agreements' places. An interface's
+rights are one bundle (`InterfaceRights<'id, I, PAIRWISE, GROUPS,
+AGREEMENTS>`): `PAIRWISE` pairwise key places (one for a station, one a
+client for an access point), its group key slots, its receive agreements'
+slots and its receive rule's right, off (`ReceiveOff`).
+
+The life, the channel, the gate, the transmit side and the receive ring
+are the radio's and have no place in a bundle.
+
+**An interface is a type.** Every right of an interface carries its role
+`I: InterfaceRole` (sealed: `Station`, `AccessPoint`), its index the
+interface's own; a command and its held and end values carry it too. A
+port reads the hardware's selector from the type: a chain's interface is
+its link's (`TxTypes::Link<I>`, `TxPort::lay::<I>`), so a frame names its
+interface with no argument. A right or a link of one interface does not
+build in another's call (`tests/ui/foreign_interface_link.rs`,
+`tests/ui/foreign_interface_key.rs`).
+An installation has at most one interface of a role.
+
+**The layout** is a tuple of one or two interface layouts
+(`InterfaceLayout<I, PAIRWISE, GROUPS, AGREEMENTS>`), named
+`RadioLayout<M>`: its mint gives the bundle for one interface and a tuple
+of the bundles for two, and its one check, evaluated
+where it is named, refuses two members of one role
+(`tests/ui/one_interface_a_role.rs`). A port serves the layouts its
+`PortBase` is implemented for (`PortBase::Layout`); a layout it does not
+serve does not build.
+
+**The receive rule is a right.** An interface's bundle holds
+`ReceiveOff<'id, I>`. `ReceiveCommand::Set` gives the port the interface's
+own address and its role's rule (`I::Receive<K>`: `StationReceive`,
+`AccessPointReceive`) and ends `Receiving<'id, I>`; `Change` takes and gives
+back `Receiving`; `End` takes `Receiving` and ends `ReceiveOff`. As a key's
+command, its end always returns the right, set or off: a setting that
+expires ends off, the hardware as before it; a change that expires ends off,
+the port having cleared the address and the rule. Receiving nothing is the
+right off, no value of a rule.
+
+**Who holds what.** An engine has one interface: its form builds every
+place from its interface's bundle once, where the engine lives, and holds
+them for the installation's life. The data's stop answers at once: what
+waits in the port of a link is withdrawn, and a
+frame still on the air is the port's, for the radio's stop. At the
+radio's stop each place writes its rest in place by the radio's
+`Stopped`, lent (`rest(&Stopped)`, which each place has): a key's, a
+group's, an agreement's and the rule's places empty, the gate shut. A
+place at rest writes only its own state.
+
+## The radio's life
+
+`RadioPort` (module `life`): `start(stopped, channel, now)` and
+`poll_start`, `retune(running, live, channel, now)` and
+`poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
+`poll_units_home`, `retire(stopped, units)` and
+`release(retired, right)`. The two polls answer `Result`: a start that
+fails is its error, `StartFailed` (the radio stopped and its
+`StartFailure`); a retune that fails is its error, `RetuneFailure` (the
+radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
+leaves. A stop always ends in `Stopped`, with what the hardware held of
+every interface ended: its pairwise and group keys, its receive agreements
+and its receive rule cleared, the gate shut and what was on the air ended.
+The data's stop writes none of these ends: each place writes its rest by
+the radio's `Stopped`.
+
+A run has two halves, which a confirmed start or retune makes and nothing
+else does (`tests/ui/second_live_running.rs`, `copied_live_running.rs`):
+`Running`, the machine's, all a stop needs, and `LiveRunning`, the
+controller's, which opens the gate. A retune takes both
+(`tests/ui/retune_with_one_half.rs`), and its request is made under the shut
+gate: so it begins with the gate shut, and nothing opens the gate before it
+ends. The controller's half of an interrupted run opens nothing: the data is
+stopped with it. There is no restart and no
+reinstall: a port is installed once.
+
+## The data path
+
+`GatePort` (module `data`) holds the gate and the service of the transmit
+facts (`serve`, which tells the TBTT, `PortSink`); `PortWake` the facts and
+the deadline (`poll_facts`, `deadline`); `ControlCommands` the clock's
+sample (`sample_clock`). The rates the port sends and aggregates at,
+checked once and branded by the installation, are the radio's
+(`RadioPort::rate` gives a `PortRate`, `RadioPort::ampdu_rate` an
+`AmpduRate`).
+
+## The transmit side
+
+`TxPort<Q, R, S, A, BYTES, FRAMES>` (module `transmit`) is the transmit
+side as the engine sees it: frames of the engine's logical queues `Q`,
+each a list of its own (`TxQueue`, which names its access category, and
+through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
+`BYTES` octets, sent as the engine's publications, a single's `S` or an
+aggregate's `A`. The buffers, their book and the hardware queues are the
+port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
+no buffer, handle, index or view. A record is the engine's: the port
+carries it, gives it back and never reads it. A publication is the
+engine's too: the port gives it to its hardware as the rate and the format
+of the PPDU, carries it with the chain and gives it back at the chain's
+end, so the engine keeps nothing of what is on the air. A chain that
+starts contends as its publication says, asked once before the start
+(`Publish::contention`): its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
+`contention`). The window is the engine's: it starts at ECWmin, doubles
+after a start that delivered nothing and kept a frame, up to ECWmax, and
+goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
+the draw is asked at each start of the source the engine's turn lends
+(`BackoffSource`). With it the chain's lifetime is asked once
+(`Publish::lifetime`, shown the chain's frames): the largest remaining
+MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
+`SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
+cuts a chain that waits too long on its queue cuts it at that time and
+gives its frames back kept; the engine drops the expired ones at the
+settlement. The category's TXOP limit stays in the link's set, the
+engine's. The device writes the values and keeps none.
+
+| Call | What it does | Its answer |
+| --- | --- | --- |
+| `lay::<I>(queue, link, record, write)` | `write` writes an MPDU into the buffer it is lent for the call, at the tail of `queue` | `Ok`, or `NoBuffer`: nothing written, `write` not called |
+| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue of the list's category has a chain out) |
+| `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
+| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
+| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
+| `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
+
+An aggregate's outcome carries its BlockAck's report, which names sequence
+numbers: the engine marks a frame acknowledged by its record's number, and
+the port names no frame. The radio's stop ends each
+chain on the air, its outcome `Indeterminate` with `Aborted`, and drops
+no frame: the engine settles those chains and withdraws what rests, and so
+accounts for every frame it laid. The shared conformance suite
+(`oer-protocols-ieee80211-testing-conformance`) runs over the model port
+and over the book on a model device.
+
+**A slot's write answers at once.** A slot's right lies in its place
+(module `data::slots`) for the place's life: a pairwise key's
+(`KeyPlace`), with what its holder keeps of the installed key, or of a key
+that waits while the place is empty; a group key's (`GroupPlace`), with what
+its holder keeps of the installed key; a receive agreement's
+(`AgreementPlace`) and an interface's receive rule (`RulePlace`). A pairwise
+key's place has one write (`KeyPlace::write`), which its state chooses: what
+the holder kept there says which key is installed, or that the key goes. The
+state of the others is read as a proof that borrows the place (`GroupNow`,
+`AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a write is the
+proof's method. Each write lends the slot's right to the port's sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
+`add_agreement`, `end_agreement`; `ControlCommands::install_group`,
+`remove_group`, `set_receive`,
+`change_receive`, `end_receive`), which answers at once, and writes the
+successor in the place. Nothing of a slot is begun and polled, and no
+right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a
+write runs is its holder's order: the engine writes a link's key only
+while nothing written under the installed key is on the air. Values
+(the BSS color, HE) are written by `set_values`; a stop leaves them
+as they were before the start, as it leaves every key place empty and
+every receive rule off: the radio's stop is the end of what a run wrote,
+and nothing of it is told or taken down by the run's controller.
+
+**The gate is a place** (`TransmitGate`), one an installation, made by the
+mint: shut, open, or closing. What it is lies there alone, and who acts on
+it is lent a view (`TransmitGate::now`). `ShutGate::open` is lent the
+controller's half of the run (`tests/ui/open_by_a_foreign_run.rs`); a
+publication is lent the `OpenGate`; `OpenGate::begin_close` begins the
+closing, and `ClosingGate::poll` shuts the place once what is on the air
+ended: the data plane's one operation that is begun and polled. A closing
+gate is not closed again and an open one not opened
+(`tests/ui/close_of_a_closing_gate.rs`, `open_of_a_gate_not_shut.rs`).
+
+## Receive as a round
+
+`ReceivePort` (module `receive`) gives a round's primitives, each sealed
+(`Sealed`, which only this crate makes: `tests/ui/sealed_round.rs`), and
+`Round` is the contract's: it borrows the port, opens once
+(`round_open`), services the ring once at its first `staged`, hands each
+staged unit in ring order (`Unit::view`, `Unit::take`), names a taken unit
+by its `UnitHandle` (`Round::unit`, `Round::lend`, `Round::release`) and
+returns at its close every unit not taken (`round_close`), with what comes
+next (`Rest`). A unit stays in the port's staging place from the ring's
+service to its return and is read in place: its `RxHead`, classified once
+at its staging, is a data or a management frame's decoded `RxHeader`, or a
+control frame's Frame Control (a BlockAckReq), whose reader parses its
+bytes; a frame that is neither is counted and goes back to the ring at its
+staging, as a frame the air damaged.
+
+## Vocabulary
+
+The PHY and channel values come from
+[`oer-protocols-ieee80211-wire`](../../wire/src/phy.rs): `Channel` and
+`PhyRate`. A port's limits are its capabilities (`LowerMacCapabilities`,
+`AmpduCapabilities` with its per-rate `AmpduLengthTable`), and a value
+outside them has no checked type (`SupportedChannel`, `MpduLength`,
+`SupportedBlockAck`, `SupportedEdca`). A publication is a `Ppdu`, one
+transmission of a single at one stage (`TxStage`: a rate and a
+protection; the retry plan is the engine's) or an aggregate's
+(`AggregatePpdu`); outcomes are
+`SingleOutcome` and `AggregateOutcome`.
+`RxEvidence` and `RxCryptoStatus` describe receive provenance. The values a
+backend and the layers above it share are in `contract`
+(`MacServiceCapabilities`, `MacRxMetadata`, `MacTxStatus`), a VIF's EDCA
+table is an `EdcaParameterSet`, the monitor boundary (`monitor`) carries
+the tap point, the channel context, the observed frame and the injection
+request. The access point's receive rules, TSF control and beacon timing
+(`access_point`, `extensions`, `tsf`) stay for the access point's port.
+
+## Implementers
+
+The host model in `oer-protocols-ieee80211-testing-model` implements the
+port (`ModelPort`) for the layouts it serves (`Served`: a station alone, an
+access point alone) and runs the shared conformance suite
+(`oer-protocols-ieee80211-testing-conformance`). No chip implements this
+contract yet: the S31 backend has no port.

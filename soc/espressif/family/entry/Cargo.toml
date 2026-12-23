@@ -9,7 +9,6 @@ publish = false
 description = "What the family's application entry shares across chips: the boot's identity and the typed channel between task groups"
 
 [dependencies]
-oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-memory-waker = { path = "../../../../portable/memory/waker" }

@@ -5,7 +5,7 @@ One function identity across binaries: what a function is
 (`correspond`). Its readers are
 [`oer-tools-vendor-provenance`](../../tools/vendor/provenance/README.md) (the
 registry's fingerprints and `vendor-check diff`),
-[`oer-tools-vendor-lineage`](../../tools/vendor/lineage/README.md) (source names
+[`oer-analysis-lineage`](../lineage/README.md) (source names
 across archive revisions), `cargo vendor-check`'s `copies` and
 `lineage`, and Blobray's `mmio-diff`
 ([`oer-analysis-blobray-application`](../blobray-application)).

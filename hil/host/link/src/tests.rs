@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::test_support::{Device, HELLO};
 use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY};
-use oer_portable_values_time::Instant;
-use oer_tools_test_time_virtual::START;
+use oer_portable_time_model::START;
+use oer_portable_time_values::Instant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ping(u32);
@@ -83,7 +83,7 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
 
 /// The link's time after `steps` of the asks' spacing.
 fn after_asks(steps: u32) -> Instant {
-    START.saturating_add(oer_tools_os_clock::span(
+    START.saturating_add(oer_os_clock::span(
         crate::hello_ask_spacing(TIMEOUT).saturating_mul(steps),
     ))
 }
@@ -166,7 +166,7 @@ fn no_answer_to_any_ask_gives_no_hello_once_after_the_last() {
     );
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_os_clock::span(TIMEOUT))
     );
 }
 
@@ -197,7 +197,7 @@ fn a_boot_shown_before_its_waits_go_unanswered_is_the_one_they_end_on() {
     let device = server.join().unwrap();
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_os_clock::span(TIMEOUT))
     );
 }
 
@@ -218,7 +218,7 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
     assert_eq!(late.request_id, request_id);
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_os_clock::span(TIMEOUT))
     );
     device.send(request_id, Pong(100));
     let server = thread::spawn(move || {

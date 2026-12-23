@@ -12,11 +12,11 @@ use super::transmit::{
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
-use oer_portable_ports_settle::SettleCounter;
-use oer_portable_records_events::EventSink;
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, HardwareIs,
     Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection,
     Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement,
@@ -41,7 +41,7 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::{NoDenial, TxLink, TxSent};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxLink, TxSent};
 use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::MacAckSnr;
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};

@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{BlockAckSnr, SnrSample};
+use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, SnrSample};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AmpduUnavailable, BlockAckTally, RateControl};
 
 /// BlockAck evidence that splits into an SNR sample or none.
@@ -16,7 +16,7 @@ pub struct Opaque;
 
 pub fn observe<C: RateControl>(
     control: &mut C,
-    now: oer_portable_values_time::Instant,
+    now: oer_portable_time_values::Instant,
     tally: BlockAckTally,
 ) -> Result<(), AmpduUnavailable> {
     #[cfg(ui_reject)]

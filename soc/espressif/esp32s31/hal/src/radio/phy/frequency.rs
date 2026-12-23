@@ -3,7 +3,7 @@
 //! The generated radio PAC owns every custom MMIO leaf in this module. This
 //! HAL layer retains only semantic sequencing and coordination with the
 //! official platform PAC. Register identities and field provenance live in
-//! `soc/espressif/esp32s31/registers/published/radio.svd`.
+//! the chip's register model (`soc/espressif/esp32s31/registers/`).
 
 use crate::{
     phy_blocks_mut, phy_pac_mut,

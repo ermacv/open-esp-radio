@@ -2,14 +2,14 @@
 //!
 //! A PHY wait is either a short minimum settle, which completes inside the
 //! exclusive hardware transaction, spun ([`short_settle`]), or a wait on
-//! the caller's [`oer_portable_ports_clock::Timer`]: scheduling backoff, long settles and
+//! the caller's [`oer_portable_time_contracts_clock::Timer`]: scheduling backoff, long settles and
 //! readiness retries. [`delay`] chooses between them.
 
 use core::future::Future;
 
-use oer_portable_ports_clock::Timer;
-use oer_portable_ports_settle::{SettleCounter, SettleLimit};
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_values::Duration;
 
 pub(crate) mod poll;
 
@@ -29,7 +29,7 @@ pub enum Kind {
 /// this many microseconds is part of its hardware transaction and arms no
 /// timer; a longer one, and every completion, waits on the timer.
 ///
-/// SOURCE: `oer_portable_ports_settle::SettleLimit::MAX`, the 20 µs a settle may
+/// SOURCE: `oer_portable_time_contracts_settle::SettleLimit::MAX`, the 20 µs a settle may
 /// spin (CLAUDE.md, Execution: "a settle of up to 20 µs").
 pub const SPUN_SETTLE_MICROS: u32 = {
     let micros = SettleLimit::MAX.as_micros();
@@ -42,7 +42,9 @@ pub const SPUN_SETTLE_MICROS: u32 = {
 /// A short settle of `limit`, spun on `counter`: the vendor's blocking
 /// `ets_delay_us` inside one admitted hardware transaction.
 pub fn short_settle<K: SettleCounter + ?Sized>(counter: &K, limit: SettleLimit) {
-    oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(limit, counter));
+    oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
+        limit, counter,
+    ));
 }
 
 /// What a counted wait was, by how it ran.
@@ -252,7 +254,7 @@ pub fn polled<T, R>(
     seen: impl FnOnce(&R) -> Option<(u32, Seen)>,
 ) -> R
 where
-    T: oer_portable_ports_clock::Clock + WaitTally + ?Sized,
+    T: oer_portable_time_contracts_clock::Clock + WaitTally + ?Sized,
 {
     if !T::COUNTS {
         return poll();
@@ -351,16 +353,16 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
 }
 
-impl<T: oer_portable_ports_clock::Clock + ?Sized, K, W> oer_portable_ports_clock::Clock
-    for PhyTimer<'_, T, K, W>
+impl<T: oer_portable_time_contracts_clock::Clock + ?Sized, K, W>
+    oer_portable_time_contracts_clock::Clock for PhyTimer<'_, T, K, W>
 {
-    fn now(&self) -> oer_portable_values_time::Instant {
+    fn now(&self) -> oer_portable_time_values::Instant {
         self.timer.now()
     }
 }
 
 impl<T: Timer + ?Sized, K, W> Timer for PhyTimer<'_, T, K, W> {
-    fn wait_until(&self, deadline: oer_portable_values_time::Instant) -> impl Future<Output = ()> {
+    fn wait_until(&self, deadline: oer_portable_time_values::Instant) -> impl Future<Output = ()> {
         self.timer.wait_until(deadline)
     }
 }

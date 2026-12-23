@@ -20,7 +20,7 @@
 //! payloads carry.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::ChainLength;
+use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -146,8 +146,8 @@ struct World<'w, 'id> {
     engine: &'w mut StationEngine<'id, POOL>,
     around: Around<'id, StationModel>,
     /// The radio runs: a data's stop stops it and starts it again.
-    running: Option<oer_protocols_ieee80211_contracts_port::Running<'id>>,
-    right: oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+    running: Option<oer_protocols_ieee80211_contracts_lower_mac::Running<'id>>,
+    right: oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
     left: Bounds,
     offered: u32,
     /// What the last move owed.

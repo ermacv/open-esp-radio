@@ -8,7 +8,7 @@ use super::*;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Air as AirOfEnd, BlockAckReport, ByCategory, Contention, HardwareIs, Ieee80211Capabilities,
     InterfaceRole, NoBuffer, PortBase, Ppdu, Publish, Published, QueueNow, Sent, SentOf,
     Settlement, SingleEnd, TxOutcome, TxPort, TxTypes,

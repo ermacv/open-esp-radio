@@ -25,8 +25,8 @@ use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,
     SymbolScope,
 };
-use oer_tools_os_process::Parent;
-use oer_tools_repository_toolchain::Tool;
+use oer_build_repository_toolchain::Tool;
+use oer_os_process::Parent;
 
 mod build;
 
@@ -37,12 +37,12 @@ const SRAM: (u32, u32) = (0x2f00_0000, 0x1000);
 
 /// The pinned program `tool`.
 fn program(tool: Tool) -> OsString {
-    oer_tools_repository_toolchain::program(Parent::test_owner(), tool).unwrap()
+    oer_build_repository_toolchain::program(Parent::test_owner(), tool).unwrap()
 }
 
 /// The pinned LLD.
 fn lld() -> PathBuf {
-    oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap()
+    oer_build_repository_toolchain::lld(Parent::test_owner()).unwrap()
 }
 
 /// Run `command` at the checkout's root with `input` on its standard input;

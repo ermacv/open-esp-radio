@@ -5,8 +5,8 @@ use core::pin::pin;
 
 use crate::boundary::{Receiver, Sender, put};
 use embassy_futures::select::{Either, select};
-use oer_portable_ports_clock::Timer;
-use oer_portable_values_time::Duration;
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::Duration;
 use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, ReceivedText, Remote};
 
 use super::lanes::{ANSWERS, Answer, Asked, Down, Grant, Heard, Life, Side, Speaks, Up, Voice};

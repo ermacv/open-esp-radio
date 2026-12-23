@@ -29,7 +29,7 @@ use crate::{
     scope::{Level, within},
     wait::WaitTally,
 };
-use oer_portable_ports_settle::{SettleCounter, SettleLimit};
+use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyContext,
     types::{PhyClockPair, PhyRxGainDcCalibration},
@@ -109,7 +109,7 @@ const SEARCH_CONTROL: u16 = 0x800;
 /// The settle before each search's estimate.
 pub(crate) const SEARCH_SETTLE_MICROS: u64 = 10;
 const SEARCH_SETTLE: SettleLimit = match SettleLimit::new(
-    oer_portable_values_time::Duration::from_micros(SEARCH_SETTLE_MICROS),
+    oer_portable_time_values::Duration::from_micros(SEARCH_SETTLE_MICROS),
 ) {
     Some(limit) => limit,
     None => panic!("the search's settle lies within the longest a settle may wait"),
@@ -129,7 +129,7 @@ const DCO_UNSET: u16 = 0x100;
 /// shared field's two writes, every gain's force tests and search, the five
 /// fine searches, then both banks' publication.
 #[cfg(test)]
-pub(crate) const RX_GAIN_BOUND: oer_portable_values_time::Duration = {
+pub(crate) const RX_GAIN_BOUND: oer_portable_time_values::Duration = {
     use crate::analog::pbus::FORCE_TEST_BOUND;
     let force = FORCE_TEST_BOUND.as_micros();
     let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
@@ -149,7 +149,7 @@ pub(crate) const RX_GAIN_BOUND: oer_portable_values_time::Duration = {
         + (RX_ON.len() + RX_OFF.len()) as u64 * force
         + 3;
     let publish = 2 * (2 * RX_ON.len() as u64 * force + 3);
-    oer_portable_values_time::Duration::from_micros(
+    oer_portable_time_values::Duration::from_micros(
         2 * bank + force + 2 * field + gains + fine + publish,
     )
 };
@@ -217,10 +217,12 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     // registration's baseband: the RX table's init's `phy_reg_init` wrote
     // it before, the register init's `phy_reg_init` writes it after
     // (`hardware::configure_phy_registers`); no write between clears it by
-    // the program's calls. Not known: whether a level of this procedure
-    // writes that bit in its other baseband words (its take-downs are not
-    // read for it), and whether the tracking's RX gain, which runs without
-    // the register init after it, needs it; so it stays.
+    // the program's calls. A build without it (tasks/717, s31-a, 2026-12-23,
+    // one cold run between eight of the build with it; oer-notes
+    // research/717-marks-session-2026-12-23.md) held the enable's bits after
+    // the registration, after a tracking pass that recalibrated and after a
+    // wake, and received as the others. Not known: other boards and
+    // temperatures, and an effect of the write beyond its value; so it stays.
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
     Ok(())
 }

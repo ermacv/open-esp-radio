@@ -2,6 +2,7 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use oer_portable_machine_model::{Answers, AsWritten, JournalLog, compare_runs};
 use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as hal_analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c as hal_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
@@ -31,7 +32,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use crate::{
     PhyConfig, PhyState,
@@ -52,7 +52,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_portable_machine_model::Unmarked>>;
 
 /// The SAR2's initial code the analog space answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,11 +75,11 @@ const SAR2_CODE: hal_i2c::Field =
     analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR;
 
 impl AnalogSpace for Analog {
-    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
+    fn written(&self, address: Address, byte: u8, now: oer_portable_machine_model::RunInstant) {
         self.written.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
+    fn answer(&self, address: Address, now: oer_portable_machine_model::RunInstant) -> u8 {
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
         } else if address == SAR2_CODE.address() && self.sar2 == Sar2::Set {

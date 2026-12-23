@@ -1,6 +1,6 @@
 //! What the data plane decided without delivering it: lost data and how
 //! each aggregate settled. The plane reports each as a [`DataEvent`] to the
-//! sink its caller lends a call ([`oer_portable_records_events`]), and keeps no
+//! sink its caller lends a call ([`oer_portable_records_contracts_events`]), and keeps no
 //! count of them.
 
 /// One decision of the data plane.
@@ -32,7 +32,7 @@ pub struct AggregateSettled {
     pub holes: Option<u64>,
     /// The rate its last transmission went at; `None` when none reached
     /// the air.
-    pub rate: Option<oer_protocols_ieee80211_contracts_port::PhyRate>,
+    pub rate: Option<oer_protocols_ieee80211_contracts_lower_mac::PhyRate>,
 }
 
 /// Why the data machine retired an MSDU of the current link, or dropped an

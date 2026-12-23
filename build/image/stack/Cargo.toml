@@ -26,8 +26,8 @@ oer-build-image-taken = { path = "../taken" }
 [dev-dependencies]
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-tools-os-process = { path = "../../../tools/os/process", features = ["test-support"] }
-oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+oer-os-process = { path = "../../../os/process", features = ["test-support"] }
+oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 # The memfds the trap exits' toolchain test hands rustc.
 rustix = { workspace = true, features = ["fs"] }
 object = { workspace = true, features = ["elf", "std", "write"] }

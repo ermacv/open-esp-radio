@@ -54,7 +54,7 @@ pub use bss::{
     BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxProtectionDecision,
     TxProtectionReason, TxPsdu, TxReceiver,
 };
-use oer_protocols_ieee80211_contracts_port::Protection;
+use oer_protocols_ieee80211_contracts_lower_mac::Protection;
 
 /// The local dot11RTSThreshold: off, or the MPDU length above which an
 /// individually addressed MPDU is protected.

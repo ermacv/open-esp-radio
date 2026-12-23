@@ -1,6 +1,6 @@
 //! The PHY of one association, its format and its channel width, and the
 //! elements its request carries.
-use oer_protocols_ieee80211_contracts_port::{PhyFormat, Width};
+use oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width};
 use oer_protocols_ieee80211_wire::station::{
     AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability, StaPowerCapability,
 };

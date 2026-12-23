@@ -73,8 +73,8 @@ impl std::fmt::Display for PortUnknown {
 /// the hub switches it and the stand's hub policy allows it; or why that
 /// port is not known.
 pub fn hub_port(
-    parent: oer_tools_os_process::Parent,
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    parent: oer_os_process::Parent,
+    fs: &dyn oer_os_files::FileSystem,
     stand: &oer_lab_model::Stand,
     board: &oer_lab_model::Board,
 ) -> BoardPower {
@@ -92,7 +92,7 @@ pub fn hub_port(
 /// ladder lists `power` and which is attached. A sysfs that could not be
 /// read is the cause, never "not attached" or a port to switch.
 pub(crate) fn hub_port_in(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     devices: &std::path::Path,
     report: impl FnOnce() -> Result<String>,
     stand: &oer_lab_model::Stand,
@@ -141,12 +141,12 @@ impl HubPower {
     }
 
     /// Power the port on.
-    pub fn on(&self, parent: oer_tools_os_process::Parent) -> crate::power::Result<()> {
+    pub fn on(&self, parent: oer_os_process::Parent) -> crate::power::Result<()> {
         self.action(parent, "on", 2)
     }
 
     /// Power the port off and on again.
-    pub fn cycle(&self, parent: oer_tools_os_process::Parent) -> crate::power::Result<()> {
+    pub fn cycle(&self, parent: oer_os_process::Parent) -> crate::power::Result<()> {
         self.action(parent, "cycle", 2)
     }
 
@@ -154,7 +154,7 @@ impl HubPower {
     /// to see which button's light goes out.
     pub fn cycle_holding(
         &self,
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         off: Duration,
     ) -> crate::power::Result<()> {
         self.action(parent, "cycle", off.as_secs().max(1))
@@ -166,7 +166,7 @@ impl HubPower {
     /// download-mode entry) require, whose outcome then shows on its own.
     pub fn cycle_observed(
         &self,
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         mac: &oer_board_identity::DeviceId,
     ) -> crate::power::Result<PowerCycle> {
         observed_cycle(
@@ -183,7 +183,7 @@ impl HubPower {
     /// reset again before the cause is read.
     pub fn prove_power_loss(
         &self,
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         mac: &oer_board_identity::DeviceId,
         reset_cause: impl FnOnce() -> crate::power::Result<ResetCause>,
     ) -> crate::power::Result<PowerLoss> {
@@ -197,21 +197,18 @@ impl HubPower {
 
     fn action(
         &self,
-        parent: oer_tools_os_process::Parent,
+        parent: oer_os_process::Parent,
         action: &str,
         delay_secs: u64,
     ) -> crate::power::Result<()> {
-        let mut command = oer_tools_os_process::Program::new("uhubctl");
+        let mut command = oer_os_process::Program::new("uhubctl");
         command
             .args(["--location", &self.port.location, "--ports"])
             .arg(self.port.port.to_string())
             .args(["--action", action, "--delay"])
             .arg(delay_secs.to_string());
-        let output = oer_tools_os_process::output(
-            parent,
-            &mut command,
-            Duration::from_secs(30 + delay_secs),
-        )?;
+        let output =
+            oer_os_process::output(parent, &mut command, Duration::from_secs(30 + delay_secs))?;
         if !output.status.success() {
             return Err(format!(
                 "uhubctl could not {action} {} port {}: {}",
@@ -325,8 +322,7 @@ impl ResetCauseField {
         chip: &str,
         profile: &oer_build_chip_facts::ResetCause,
     ) -> crate::power::Result<Self> {
-        let loaded =
-            oer_build_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?;
+        let loaded = oer_build_registers_model::Chip::load(&oer_os_files::Host, root, chip)?;
         Self::of(&loaded.model, profile)
             .map_err(|error| format!("{chip}'s register model: {error}").into())
     }
@@ -407,10 +403,10 @@ pub fn wait_until<E>(
 }
 
 /// `uhubctl`'s report of every hub it reaches, as it printed it.
-pub fn report_text(parent: oer_tools_os_process::Parent) -> crate::power::Result<String> {
-    let output = oer_tools_os_process::output(
+pub fn report_text(parent: oer_os_process::Parent) -> crate::power::Result<String> {
+    let output = oer_os_process::output(
         parent,
-        &mut oer_tools_os_process::Program::new("uhubctl"),
+        &mut oer_os_process::Program::new("uhubctl"),
         Duration::from_secs(30),
     )?;
     if !output.status.success() {
@@ -426,7 +422,7 @@ pub fn report_text(parent: oer_tools_os_process::Parent) -> crate::power::Result
 /// `uhubctl`'s report of every hub it reaches, read by
 /// `oer_lab_model::hubs::parse`.
 pub fn hubs(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
 ) -> crate::power::Result<Vec<oer_lab_model::hubs::HubStatus>> {
     hubs_from(|| report_text(parent))
 }

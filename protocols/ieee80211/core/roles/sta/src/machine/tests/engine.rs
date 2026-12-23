@@ -5,7 +5,7 @@
 
 use super::*;
 use core::cell::RefCell;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, RadioPort, Received, RetryPlan,
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
@@ -30,7 +30,7 @@ type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
 type StationEngine<'m> = Engine<
     'm,
     Port<'m>,
-    oer_protocols_ieee80211_contracts_port::Station,
+    oer_protocols_ieee80211_contracts_lower_mac::Station,
     1,
     8,
     MODEL_GROUPS,
@@ -112,10 +112,10 @@ impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
         _plan: PpduPlan<PEERS>,
     ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
         Some(RetryPlan::new(
-            oer_protocols_ieee80211_contracts_port::RetryStage {
+            oer_protocols_ieee80211_contracts_lower_mac::RetryStage {
                 rate: self.0,
                 transmissions: core::num::NonZeroU8::MIN,
-                protection: oer_protocols_ieee80211_contracts_port::Protection::None,
+                protection: oer_protocols_ieee80211_contracts_lower_mac::Protection::None,
             },
         ))
     }
@@ -244,7 +244,7 @@ impl<'m> Meeting<'_, 'm> {
         for _ in 0..4 {
             let _ = self.engine.transmitted(
                 TxFacts::DUE,
-                oer_protocols_ieee80211_contracts_port::Signal::Quiet,
+                oer_protocols_ieee80211_contracts_lower_mac::Signal::Quiet,
                 &mut turn!(self, now),
             );
         }

@@ -10,15 +10,15 @@ description = "The stand's scheduling for the LAB service: the queue, balances, 
 
 [dependencies]
 oer-board-identity = { path = "../../board/identity" }
-oer-tools-os-durable = { path = "../../tools/os/durable" }
-oer-tools-os-process = { path = "../../tools/os/process" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+oer-os-files = { path = "../../os/files", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

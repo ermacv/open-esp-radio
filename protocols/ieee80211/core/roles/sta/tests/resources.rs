@@ -1,4 +1,4 @@
-use oer_protocols_ieee80211_contracts_port::*;
+use oer_protocols_ieee80211_contracts_lower_mac::*;
 use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, LeasePlace};
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     StaConfig, StaTypes, Station, StationResources,
@@ -9,19 +9,19 @@ impl Ieee80211Capabilities for Caps {
     type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         bands: Band::Ghz2_4.set(),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+        formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
             non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),
             he: Width::Mhz20.set(),
         },
         rates: RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+            dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+            ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
             he_max_mcs: HeMcs::new(9),
 
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
+            he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+            he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
             spatial_streams: 1,
         },
         services: HardwareService::Fcs.set(),
@@ -44,8 +44,12 @@ impl Ieee80211Capabilities for Caps {
 }
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 impl<'id> StaTypes for Types<'id> {
-    type ArbiterPath = oer_protocols_radio_port::Root<oer_protocols_radio_port::LocalId<'id>>;
-    type ConfigurationPath = oer_protocols_radio_port::Root<oer_protocols_radio_port::LocalId<'id>>;
+    type ArbiterPath = oer_protocols_radio_contracts_installation::Root<
+        oer_protocols_radio_contracts_installation::LocalId<'id>,
+    >;
+    type ConfigurationPath = oer_protocols_radio_contracts_installation::Root<
+        oer_protocols_radio_contracts_installation::LocalId<'id>,
+    >;
     type AckEvidence = ();
     type AirDenied = ();
     type RxMeta = RxMeta;

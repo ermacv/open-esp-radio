@@ -14,7 +14,7 @@ definition: `lab/fixture-helpers` holds `open-radio-net-client` and
 operator, with the capabilities the launcher raises
 ([one-time setup](../linux-net/README.md#one-time-setup)); nothing installs
 them and nothing runs as root. The library's repository dependencies are
-`oer-tools-os-durable` and `oer-tools-os-process`.
+`oer-os-files` and `oer-os-process`.
 
 The helper keeps its state, its daemons' control sockets, pid files and
 leases in `$XDG_RUNTIME_DIR/open-esp-radio/linux-net/`, a directory of the

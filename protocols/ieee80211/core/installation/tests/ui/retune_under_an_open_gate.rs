@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{LiveRunning, OpenGate, ShutGate};
+use oer_protocols_ieee80211_contracts_lower_mac::{LiveRunning, OpenGate, ShutGate};
 use oer_protocols_ieee80211_core_installation::Request;
 // A retune is asked under the shut gate: an open gate's view does not ask
 // it.

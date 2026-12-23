@@ -13,14 +13,14 @@ shlex = { workspace = true }
 hex = { workspace = true }
 oer-lab-records = { path = "../records" }
 oer-lab-model = { path = "../model" }
-oer-tools-os-process = { path = "../../tools/os/process" }
+oer-os-process = { path = "../../os/process" }
 rustix = { workspace = true, features = ["event"] }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+oer-os-process = { path = "../../os/process", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

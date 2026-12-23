@@ -202,12 +202,14 @@ pub fn clear_previous(record: &PanicRecord) {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_platform_port::EarlyText>() {
+pub(crate) fn report_previous_fault<P: oer_soc_espressif_family_contracts_platform::EarlyText>() {
     if let Some(mut slot) = retained_fault::peek(&SLOT) {
         report_fault_early::<P>(&mut slot);
     }
 }
-fn report_fault_early<P: oer_soc_espressif_family_platform_port::EarlyText>(slot: &mut Record) {
+fn report_fault_early<P: oer_soc_espressif_family_contracts_platform::EarlyText>(
+    slot: &mut Record,
+) {
     let _reported = slot.report(|view| {
         if view.domain == Domain::InvalidHart as u32 {
             if view.reason != INVALID_HART || !view.payload.is_empty() {
@@ -269,7 +271,7 @@ fn encode_invalid_hart(raw: u32) -> Result<Record, oer_portable_records_diagnost
 }
 
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn reset_fault<P: oer_soc_espressif_family_platform_port::Platform>(
+pub fn reset_fault<P: oer_soc_espressif_family_contracts_platform::Platform>(
     reason: FaultReason,
     observations: [u32; 4],
 ) -> ! {
@@ -349,7 +351,7 @@ fn encode_panic(
 
 #[doc(hidden)]
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn handle<'i, P: oer_soc_espressif_family_platform_port::Platform>(
+pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
     info: &'i core::panic::PanicInfo<'_>,
     hook: impl for<'a, 'b> FnOnce(&Claim<'_>, &PanicDetails<'i>, Result<&'b P::Stop<'a>, P::StopError>),
 ) -> ! {
@@ -361,7 +363,7 @@ pub fn handle<'i, P: oer_soc_espressif_family_platform_port::Platform>(
         || {
             let claim = retained_fault::claim().ok()?;
             let hart = oer_portable_machine_riscv::hart_id();
-            if oer_soc_espressif_family_platform_port::Hart::new(hart as u32).is_err() {
+            if oer_soc_espressif_family_contracts_platform::Hart::new(hart as u32).is_err() {
                 return Some((
                     claim,
                     PanicDetails {
@@ -454,7 +456,7 @@ mod tests {
     /// parts are installed, while another record holds it, or after a
     /// dropped tail.
     struct Refusing;
-    impl oer_soc_espressif_family_platform_port::EarlyText for Refusing {
+    impl oer_soc_espressif_family_contracts_platform::EarlyText for Refusing {
         fn text(_: &[u8]) -> bool {
             false
         }
@@ -462,7 +464,7 @@ mod tests {
 
     /// An early writer whose every record went out whole.
     struct Whole;
-    impl oer_soc_espressif_family_platform_port::EarlyText for Whole {
+    impl oer_soc_espressif_family_contracts_platform::EarlyText for Whole {
         fn text(_: &[u8]) -> bool {
             true
         }

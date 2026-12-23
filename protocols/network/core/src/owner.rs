@@ -1,8 +1,8 @@
 //! The one owner of a core, its pool and its port.
 
-use oer_portable_records_events::{EventSink, report};
-use oer_portable_values_time::Instant;
-use oer_protocols_network_port::{
+use oer_portable_records_contracts_events::{EventSink, report};
+use oer_portable_time_values::Instant;
+use oer_protocols_network_contracts_ethernet::{
     FramePort, FrameSource, Keep, PortWakes, Taken, Unpublished, WorkLeft,
 };
 use oer_protocols_network_wire::ip::Dscp;

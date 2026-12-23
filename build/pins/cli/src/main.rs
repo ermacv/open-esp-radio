@@ -60,17 +60,14 @@ fn root() -> artifacts::Result<PathBuf> {
     Ok(std::fs::canonicalize(manifest.join("../../.."))?)
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    oer_tools_os_process::route(tool)
+fn main() -> oer_os_process::stub::Role<ExitCode> {
+    oer_os_process::route(tool)
 }
 
-fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
-    if oer_tools_repository_command_tree::requested() {
-        let tree = oer_tools_repository_command_tree::command_tree(
-            &Cli::command(),
-            &[String::from("pins")],
-        );
-        return match oer_tools_repository_command_tree::json(&tree) {
+fn tool(parent: oer_os_process::Parent) -> ExitCode {
+    if oer_os_command_line::requested() {
+        let tree = oer_os_command_line::command_tree(&Cli::command(), &[String::from("pins")]);
+        return match oer_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS

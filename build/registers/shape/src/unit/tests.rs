@@ -1,6 +1,6 @@
 //! A unit read from its facts and rendered: no chip, no instance.
 
-use oer_tools_os_durable::Memory;
+use oer_os_files::Memory;
 use std::path::Path;
 
 use super::{Claim, Unit};

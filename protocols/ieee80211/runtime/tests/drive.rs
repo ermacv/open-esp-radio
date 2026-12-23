@@ -13,8 +13,8 @@
 use core::mem::MaybeUninit;
 use core::task::{Context, Waker};
 
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_installation::{
@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_core_installation::{
 use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
 use oer_protocols_ieee80211_testing_model::{ModelCaps, ModelPort, StationModel};
-use oer_protocols_radio_port::{Mint, branded};
+use oer_protocols_radio_contracts_installation::{Mint, branded};
 
 const NOW: Instant = Instant::from_micros(0);
 
@@ -143,7 +143,7 @@ fn a_release_waits_for_the_units() {
         assert_eq!(party.heard, [Heard::Started]);
         port.land(
             &data_mpdu(40),
-            oer_protocols_ieee80211_contracts_port::RxMeta::unavailable(channel.channel()),
+            oer_protocols_ieee80211_contracts_lower_mac::RxMeta::unavailable(channel.channel()),
         );
         let mut round = Round::open(&mut port, NOW);
         let handle = round.staged().expect("the ring holds the unit").take();

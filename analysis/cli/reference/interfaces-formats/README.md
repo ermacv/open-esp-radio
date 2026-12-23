@@ -2,7 +2,7 @@
 
 Reference application owners, content identities, result assessment and native formats.
 
-[Choose a task](../../README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
+[Choose a task](../../../blobray-README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
 
 ## Owners and interfaces
 
@@ -12,7 +12,7 @@ Reference application owners, content identities, result assessment and native f
 | [artifacts](../../../blobray-artifacts/README.md) | ELF/AR inventory over borrowed captured bytes |
 | [analysis](../../../blobray-analysis/README.md) | Register-access recognition and navigation over the shared function analysis |
 | [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis and data |
-| [cli](../../src/main.rs) | CLI rendering and host composition |
+| [cli](../../README.md) | CLI rendering and host composition |
 
 Which crate may depend on which, the `oer-riscv-*` crates of the
 [shared RV32 layer](../../../riscv-README.md) included, is the enforced table

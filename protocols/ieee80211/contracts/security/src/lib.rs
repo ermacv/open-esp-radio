@@ -14,7 +14,7 @@
 /// key's place (`EmptyKey::install` of the port's contract); its holder
 /// keeps it.
 /// Hardware programming borrows its bytes and software CCMP its AES-128
-/// key (`oer_portable_crypto_engine::Aes128Key`, held inside); there is no
+/// key (`oer_portable_crypto_contracts_engine::Aes128Key`, held inside); there is no
 /// cloning or owned byte-extraction API, and `Debug` redacts the material.
 /// The byte owner needs no C layout or word alignment: backends encode the
 /// borrowed octets into register words instead of casting this object.
@@ -24,7 +24,7 @@
 #[derive(zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 #[must_use]
 pub struct Ccmp128Key {
-    key: oer_portable_crypto_engine::Aes128Key,
+    key: oer_portable_crypto_contracts_engine::Aes128Key,
 }
 
 impl Ccmp128Key {
@@ -33,7 +33,7 @@ impl Ccmp128Key {
     /// must itself have a zeroizing owner (PTK, GTK or a derivation buffer).
     pub const fn new(bytes: &[u8; 16]) -> Self {
         Self {
-            key: oer_portable_crypto_engine::Aes128Key::copy_from(bytes),
+            key: oer_portable_crypto_contracts_engine::Aes128Key::copy_from(bytes),
         }
     }
 
@@ -45,7 +45,7 @@ impl Ccmp128Key {
 
     /// Lend the key to an AES-128 engine for software CCMP, without a copy
     /// a frame.
-    pub const fn aes_key(&self) -> &oer_portable_crypto_engine::Aes128Key {
+    pub const fn aes_key(&self) -> &oer_portable_crypto_contracts_engine::Aes128Key {
         &self.key
     }
 }

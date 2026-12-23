@@ -2,7 +2,7 @@
 //! process: `role` is a test that does nothing unless [`ROLE`] names a part.
 
 use super::{Child, Ended, GRACE, Why, answer, supervise};
-use oer_tools_os_process::ending::Ending;
+use oer_os_process::ending::Ending;
 use std::{io::Read as _, process::Command};
 
 const ROLE: &str = "OER_TOOLS_LAB_CLI_TEST_ROLE";
@@ -21,9 +21,9 @@ const ROLE_TEST: [&str; 4] = [
 
 /// This binary running only the `role` test as `role`, started by the
 /// crate, its standard output a pipe whose read end the test holds.
-fn this_binary(role: &str) -> oer_tools_os_process::Program {
-    use oer_tools_os_process::Stream;
-    let mut command = oer_tools_os_process::Program::new(std::env::current_exe().unwrap());
+fn this_binary(role: &str) -> oer_os_process::Program {
+    use oer_os_process::Stream;
+    let mut command = oer_os_process::Program::new(std::env::current_exe().unwrap());
     command
         .args(ROLE_TEST)
         .env(ROLE, role)
@@ -75,8 +75,8 @@ fn role() {
 
 #[test]
 fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing() {
-    let mut owned = oer_tools_os_process::owned::Child::spawn_with_grace(
-        oer_tools_os_process::Parent::test_owner(),
+    let mut owned = oer_os_process::owned::Child::spawn_with_grace(
+        oer_os_process::Parent::test_owner(),
         &mut this_binary("fails-leaving-a-descendant"),
         GRACE,
     )

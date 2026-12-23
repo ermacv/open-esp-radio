@@ -43,7 +43,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
 pub use oer_build_chip_facts::{Boot, Start};
@@ -371,7 +371,7 @@ impl ImageBundle {
                 .into());
             }
             let recorded = bundle.recorded(&segment)?;
-            if oer_tools_os_durable::sha256_file(fs, &segment.file)? != recorded.sha256 {
+            if oer_os_files::sha256_file(fs, &segment.file)? != recorded.sha256 {
                 return Err(bundle.changed(&segment).into());
             }
         }
@@ -425,7 +425,7 @@ impl ImageBundle {
                 let data = fs
                     .read(&segment.file)
                     .map_err(|error| format!("{}: {error}", segment.file.display()))?;
-                let sha256 = oer_tools_os_durable::sha256_bytes(&data);
+                let sha256 = oer_os_files::sha256_bytes(&data);
                 let recorded = self.recorded(&segment)?;
                 if sha256 != recorded.sha256 || data.len() as u64 != recorded.bytes {
                     return Err(self.changed(&segment).into());
@@ -460,7 +460,7 @@ impl ImageBundle {
                         .ok_or("a flash file has no name")?
                         .to_string_lossy()
                         .into_owned(),
-                    sha256: oer_tools_os_durable::sha256_file(fs, &segment.file)?,
+                    sha256: oer_os_files::sha256_file(fs, &segment.file)?,
                     bytes: fs.metadata(&segment.file)?.len,
                 })
             })
@@ -468,7 +468,7 @@ impl ImageBundle {
         let mut manifest = serde_json::to_vec_pretty(&self)?;
         manifest.push(b'\n');
         let path = self.directory.join(MANIFEST);
-        oer_tools_os_durable::write(fs, &path, &manifest, oer_tools_os_durable::NEW_FILE_MODE)
+        oer_os_files::write(fs, &path, &manifest, oer_os_files::NEW_FILE_MODE)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(self)
     }

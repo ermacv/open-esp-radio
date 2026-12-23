@@ -13,11 +13,11 @@
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    oer_tools_os_process::route(entry)
+fn main() -> oer_os_process::stub::Role<ExitCode> {
+    oer_os_process::route(entry)
 }
 
-fn entry(parent: oer_tools_os_process::Parent) -> ExitCode {
+fn entry(parent: oer_os_process::Parent) -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     match arguments.split_first() {
         Some((first, rest)) if first == "serve" => serve(parent, rest),
@@ -32,7 +32,7 @@ fn entry(parent: oer_tools_os_process::Parent) -> ExitCode {
 /// hand, `serve --root REPOSITORY` serves a checkout as run `unpublished`.
 /// Call it first: it takes the socket systemd handed over before any
 /// thread starts.
-fn serve(parent: oer_tools_os_process::Parent, arguments: &[OsString]) -> ExitCode {
+fn serve(parent: oer_os_process::Parent, arguments: &[OsString]) -> ExitCode {
     let place = match arguments {
         [] => published(),
         [flag, root] if flag == "--root" => Ok((PathBuf::from(root), String::from("unpublished"))),

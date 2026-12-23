@@ -70,7 +70,7 @@ macro_rules! software_interrupt {
             }
         }
 
-        impl<P: Placement> oer_soc_espressif_family_platform_port::SoftwareLine for $line<P> {
+        impl<P: Placement> oer_soc_espressif_family_contracts_platform::SoftwareLine for $line<P> {
             #[inline(always)]
             fn raise(&self) {
                 Self::raise(self);

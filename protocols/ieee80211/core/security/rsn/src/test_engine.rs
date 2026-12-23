@@ -1,6 +1,6 @@
 //! A test engine that refuses every key, as a failed hardware engine would.
 
-use oer_portable_crypto_engine::{
+use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::{Aes128Engine, Block, BlockEngine, EngineStopped},
 };

@@ -24,7 +24,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 
 /// Modulus the vendor reduces its random first transaction identifier by.

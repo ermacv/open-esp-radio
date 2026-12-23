@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::{FileSystem, Kind, Memory, Operation};
+use oer_os_files::{FileSystem, Kind, Memory, Operation};
 
 #[test]
 fn the_repository_directory_is_this_package() {
@@ -347,7 +347,7 @@ fn runtime_checks_refuse_requested_link_time_gates() {
         level: crate::Level::Size,
     };
     for check in [RuntimeCheck::Types, RuntimeCheck::Clippy] {
-        let error = super::check(oer_tools_os_process::Parent::test_owner(), &spec, check)
+        let error = super::check(oer_os_process::Parent::test_owner(), &spec, check)
             .unwrap_err()
             .to_string();
         assert!(error.contains("runtime check"), "{error}");
@@ -375,7 +375,7 @@ pub(crate) fn flash_profiles() -> Vec<oer_build_chip_profile::Profile> {
 fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
     oer_build_chip_facts::tracked::FILES
         .iter()
-        .chain(oer_build_boot_chain::tracked::FILES)
+        .chain(oer_build_chip_boot_chain::tracked::FILES)
         .copied()
         .chain([
             (

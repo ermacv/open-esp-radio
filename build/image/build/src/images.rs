@@ -11,7 +11,7 @@ use crate::{Application, Gates, ImageSpec, Level, Result};
 use oer_build_chip_profile::Profile;
 use oer_build_image_bundle::{ImageBundle, Purpose};
 use oer_build_image_checks::{Enforced, interrupts::Required};
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 /// The chip every image is built for.
 pub const CHIP: &str = "esp32s31";
@@ -175,7 +175,7 @@ pub fn bundle(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<ImageBund
 mod tests {
     use super::*;
     use oer_build_image_checks::Check;
-    use oer_tools_os_durable::Memory;
+    use oer_os_files::Memory;
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";

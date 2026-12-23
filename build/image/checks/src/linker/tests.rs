@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use oer_tools_os_durable::{FileSystem as _, Memory};
+use oer_os_files::{FileSystem as _, Memory};
 
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -318,7 +318,7 @@ fn an_initialized_bss_section_fails_the_link_before_the_real_linker_runs() {
     let output = Path::new("/link/image.elf");
     // `rust-lld` would start under the test's parent and write the output;
     // a refused link never reaches it.
-    let parent = oer_tools_os_process::Parent::test_owner();
+    let parent = oer_os_process::Parent::test_owner();
     let status = crate::linker::run(
         parent,
         &fs,
@@ -347,7 +347,7 @@ fn a_link_without_the_harts_isa_is_refused_before_the_real_linker_runs() {
     let output = Path::new("/link/image.elf");
     let link = |handed: &Handed| {
         crate::linker::run(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &std::time::Duration::default,
             vec![
@@ -601,7 +601,7 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
         )
         .unwrap();
         let error = link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
@@ -672,7 +672,7 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         };
         let mut laps = oer_build_image_report::steps::Laps::start(&clock);
         let status = link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &mut laps,
             &mut arguments,
@@ -767,7 +767,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         };
         let part = root.join(oer_build_chip_render::parts::LINK);
         let status = link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
@@ -849,7 +849,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         ];
         let part = root.join(oer_build_chip_render::parts::IMAGE);
         let status = link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
@@ -895,7 +895,7 @@ fn folding_and_merging_in_response_files_fail_before_lld_runs() {
         fs.put(response, flag.as_bytes()).unwrap();
         let mut arguments = expand_response_files(&fs, vec!["@/link/outer.rsp".into()]).unwrap();
         let error = link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &fs,
             &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,
@@ -925,7 +925,7 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
     ];
     assert_eq!(
         link(
-            oer_tools_os_process::Parent::test_owner(),
+            oer_os_process::Parent::test_owner(),
             &Memory::new(),
             &mut oer_build_image_report::steps::Laps::start(&std::time::Duration::default),
             &mut arguments,

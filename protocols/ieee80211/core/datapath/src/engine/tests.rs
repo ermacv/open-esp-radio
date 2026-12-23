@@ -11,13 +11,13 @@ use crate::plane::{AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, Protection, RetryStage,
     SupportedEdca,
 };
-use oer_protocols_ieee80211_contracts_port::{HardwareIs, RadioPort, TxPort, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, RadioPort, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::Programmed;
@@ -562,7 +562,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
 pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
-        oer_protocols_ieee80211_contracts_port::ByCategory {
+        oer_protocols_ieee80211_contracts_lower_mac::ByCategory {
             best_effort: lifetime,
             background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
             video: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
@@ -749,8 +749,8 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
 ) -> (
     &'e mut StationEngineOn<'id, POOL, P, W>,
     Around<'id, StationModel, P>,
-    oer_protocols_ieee80211_contracts_port::Running<'id>,
-    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     station_over(run, slot, budget, attempts, lifetime, &mut [])
 }
@@ -778,8 +778,8 @@ pub(super) fn station_over<
 ) -> (
     &'e mut StationEngineOn<'id, POOL, P, W>,
     Around<'id, StationModel, P>,
-    oer_protocols_ieee80211_contracts_port::Running<'id>,
-    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     let Running {
         port,
@@ -2021,8 +2021,8 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
 fn halt<'id>(
     engine: &mut StationEngine<'id, 8>,
     around: &mut Around<'id, StationModel>,
-    running: oer_protocols_ieee80211_contracts_port::Running<'id>,
-    right: &mut oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+    running: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
+    right: &mut oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     station_flowing(&mut *engine).stop(&mut around.turn());
     let seen = &mut around.seen;
@@ -2115,8 +2115,8 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
 ) -> (
     &'e mut ApEngine<'id, PEERS, POOL>,
     Around<'id, AccessPointModel<PEERS>>,
-    oer_protocols_ieee80211_contracts_port::Running<'id>,
-    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
+    oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     let Running {
         port,
@@ -2641,8 +2641,11 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
         assert!(around.seen.0.is_empty(), "nothing is lost");
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
-            oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut around.port, &mut cx)
-                .needs_stop,
+            oer_protocols_ieee80211_contracts_lower_mac::PortWake::poll_facts(
+                &mut around.port,
+                &mut cx
+            )
+            .needs_stop,
             Signal::Raised,
             "the port raised its indication"
         );

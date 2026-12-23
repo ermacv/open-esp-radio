@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{Creation, FileSystem};
-use oer_tools_os_process::{Parent, Program, Stream};
+use oer_os_files::{Creation, FileSystem};
+use oer_os_process::{Parent, Program, Stream};
 
 use crate::Result;
 
@@ -42,7 +42,7 @@ impl<'a> BuildLog<'a> {
     /// Start an empty log at `path` in `fs`: a new file, or the one already
     /// there emptied.
     pub fn create(parent: Parent, fs: &'a dyn FileSystem, path: &Path) -> Result<Self> {
-        fs.create(path, oer_tools_os_durable::NEW_FILE_MODE)
+        fs.create(path, oer_os_files::NEW_FILE_MODE)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self {
             parent,
@@ -69,7 +69,7 @@ impl<'a> BuildLog<'a> {
         eprintln!("==> {description}");
         self.append(&format!("==> {description}\n"))?;
         command.stderr(Stream::piped());
-        let mut child = oer_tools_os_process::owned::Child::spawn(self.parent, command)?;
+        let mut child = oer_os_process::owned::Child::spawn(self.parent, command)?;
         let stderr = child
             .take_stderr()
             .ok_or("the build step has no standard error")?;
@@ -88,7 +88,7 @@ impl<'a> BuildLog<'a> {
             }
             lines
         });
-        let status = child.wait_until(oer_tools_os_process::deadline::Deadline::after(
+        let status = child.wait_until(oer_os_process::deadline::Deadline::after(
             std::time::Instant::now(),
             std::time::Duration::from_secs(30 * 60),
         ))?;
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_log_starts_empty_over_an_earlier_one_and_names_a_failed_step() {
-        use oer_tools_os_durable::Memory;
+        use oer_os_files::Memory;
         let fs = Memory::new();
         let path = Path::new("/out/build.log");
         fs.put(path, b"the last build's log").unwrap();

@@ -10,8 +10,8 @@ use super::{PhyInitializationAccess, PhyObserver, PhyState, registration::regist
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register_state<R, O>(
     timer: &(
-         impl oer_portable_ports_clock::Timer
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Timer
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
      ),
     registers: &mut R,

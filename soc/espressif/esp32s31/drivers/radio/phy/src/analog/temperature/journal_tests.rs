@@ -7,6 +7,7 @@
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
+use oer_portable_machine_model::{AsWritten, JournalLog, compare_runs_by};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -23,7 +24,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
-use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs_by};
 
 use super::{TEMPERATURE_BOUND, temperature};
 use crate::PhyTemperatureOutcome;

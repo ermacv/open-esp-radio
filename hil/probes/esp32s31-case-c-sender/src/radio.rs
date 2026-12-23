@@ -11,17 +11,17 @@
 use core::mem::MaybeUninit;
 
 use oer_hil_services_radio_pair as service;
-use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_ports_clock::Clock as _;
+use oer_portable_time_contracts_clock::Clock as _;
+use oer_portable_time_embassy::EmbassyClock;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Lent, NeedsMac, NoRadio, PortLink, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{Masked, run::PowerEvents};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{Masked, run::PowerEvents};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyTxTargetPowerProfile,
     owner::{ChipPhy, PhyStateRight},
@@ -126,7 +126,7 @@ pub struct PortParts {
 /// it open and one that waits finds it closed.
 pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Policy =
     oer_soc_espressif_esp32s31_drivers_radio_session::Policy::vendor(
-        oer_portable_values_time::Duration::from_millis(5),
+        oer_portable_time_values::Duration::from_millis(5),
     );
 
 /// The radio's place, for the image's life.
@@ -257,7 +257,11 @@ impl Cold {
             .and_then(RegulatoryDomain::of)
             .and_then(|domain| {
                 domain
-                    .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(CHANNEL))
+                    .permit(
+                        oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
+                            CHANNEL,
+                        ),
+                    )
                     .ok()
             })
             .map(|permitted| {
@@ -398,8 +402,8 @@ impl<N: QueueNotify> Questions<N> {
 
 /// The microseconds from `began` to `ended`, saturated.
 pub(crate) fn micros_between(
-    began: oer_portable_values_time::Instant,
-    ended: oer_portable_values_time::Instant,
+    began: oer_portable_time_values::Instant,
+    ended: oer_portable_time_values::Instant,
 ) -> u32 {
     u32::try_from(ended.saturating_duration_since(began).as_micros()).unwrap_or(u32::MAX)
 }
@@ -419,10 +423,8 @@ fn station_policy(access: &mut RadioAccess) {
 
 /// The MAC's run of either image: the port's, its power bank open while it
 /// lives. No line of either image routes the power source.
-pub(crate) type MacRun<'e> = oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::run::MacRun<
-    'e,
-    MacPowerInterruptRegisters,
->;
+pub(crate) type MacRun<'e> =
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<'e, MacPowerInterruptRegisters>;
 
 /// The power bank, masked.
 pub(crate) type PowerMasked<'e> = Masked<'e, MacPowerInterruptRegisters>;
@@ -563,7 +565,7 @@ pub(crate) async fn restart<H, S: 'static, K>(
 ) -> service::LevelRestarted
 where
     H: oer_soc_espressif_family_platform_executor::level::LevelHost<Start = S, Output = S>,
-    K: oer_soc_espressif_family_platform_interrupt_table::TaskLineControl<0>,
+    K: oer_soc_espressif_family_interrupt_table::TaskLineControl<0>,
 {
     use core::sync::atomic::Ordering::Relaxed;
     let (ended, start) = line.ended().await;
@@ -588,10 +590,10 @@ where
 
 /// A millisecond on the application's clock.
 async fn settle() {
-    use oer_portable_ports_clock::Timer as _;
+    use oer_portable_time_contracts_clock::Timer as _;
     if let Some(at) = EmbassyClock
         .now()
-        .checked_add(oer_portable_values_time::Duration::from_millis(1))
+        .checked_add(oer_portable_time_values::Duration::from_millis(1))
     {
         EmbassyClock.wait_until(at).await;
     }

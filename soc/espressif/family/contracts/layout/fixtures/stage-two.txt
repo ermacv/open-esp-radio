@@ -1,0 +1,7 @@
+# The stage-two packing fixture both packers check against: this crate's
+# `stage_two` (the bootstrap's view) and the host packer
+# (`oer_build_image_build::encode::stage_two` with each staged chip's
+# `[staged.stage-two]` profile data). `unpacked` is a runtime image with its
+# CRC field zero, `crc32` the payload CRC-32 the packer stores (hex).
+unpacked 5354473202000000001000004010000000200000002000000021000030000000301000000018000003000000000000000102030405060708090a0b0c0d0e0f10
+crc32 8262022a

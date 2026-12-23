@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use oer_tools_os_durable::{FileSystem, Memory};
+use oer_os_files::{FileSystem, Memory};
 
 use super::*;
 
@@ -543,15 +543,15 @@ impl FileSystem for Reversed {
         self.0.read(path)
     }
 
-    fn open(&self, path: &Path) -> std::io::Result<Box<dyn oer_tools_os_durable::File>> {
+    fn open(&self, path: &Path) -> std::io::Result<Box<dyn oer_os_files::File>> {
         self.0.open(path)
     }
 
-    fn metadata(&self, path: &Path) -> std::io::Result<oer_tools_os_durable::Metadata> {
+    fn metadata(&self, path: &Path) -> std::io::Result<oer_os_files::Metadata> {
         self.0.metadata(path)
     }
 
-    fn symlink_metadata(&self, path: &Path) -> std::io::Result<oer_tools_os_durable::Metadata> {
+    fn symlink_metadata(&self, path: &Path) -> std::io::Result<oer_os_files::Metadata> {
         self.0.symlink_metadata(path)
     }
 
@@ -593,27 +593,19 @@ impl FileSystem for Reversed {
         self.0.set_owner(path, uid, gid)
     }
 
-    fn create_new(
-        &self,
-        path: &Path,
-        mode: u32,
-    ) -> std::io::Result<Box<dyn oer_tools_os_durable::File>> {
+    fn create_new(&self, path: &Path, mode: u32) -> std::io::Result<Box<dyn oer_os_files::File>> {
         self.0.create_new(path, mode)
     }
 
-    fn create(
-        &self,
-        path: &Path,
-        mode: u32,
-    ) -> std::io::Result<Box<dyn oer_tools_os_durable::File>> {
+    fn create(&self, path: &Path, mode: u32) -> std::io::Result<Box<dyn oer_os_files::File>> {
         self.0.create(path, mode)
     }
 
     fn open_append(
         &self,
         path: &Path,
-        creation: oer_tools_os_durable::Creation,
-    ) -> std::io::Result<Box<dyn oer_tools_os_durable::File>> {
+        creation: oer_os_files::Creation,
+    ) -> std::io::Result<Box<dyn oer_os_files::File>> {
         self.0.open_append(path, creation)
     }
 

@@ -9,8 +9,8 @@
 //! the Espressif one (`oer-soc-espressif-family-radio-ieee80211-policy::rate_selection`)
 //! sends as the vendor's station does.
 
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, Band, RetryPlan, RxMetadata, SingleOutcome, TxOutcome,
 };
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
@@ -207,7 +207,7 @@ pub trait RateSelection<M: RxMetadata, A, BA = A> {
 mod learn_tests {
     use super::*;
     use core::num::NonZeroU16;
-    use oer_protocols_ieee80211_contracts_port::{
+    use oer_protocols_ieee80211_contracts_lower_mac::{
         Air, RxMeta, SingleEnd, SingleResponse, TxOutcome, WithdrawCause,
     };
     use std::vec::Vec;

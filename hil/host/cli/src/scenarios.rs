@@ -22,14 +22,13 @@ pub struct Scenario {
 const METADATA_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The workspace's `cargo metadata --no-deps`; Cargo starts under `parent`.
-pub fn metadata(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Value> {
-    let mut command = oer_tools_os_process::Program::new(
-        std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-    );
+pub fn metadata(parent: oer_os_process::Parent, root: &Path) -> Result<Value> {
+    let mut command =
+        oer_os_process::Program::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command
         .current_dir(root)
         .args(["metadata", "--format-version", "1", "--no-deps", "--locked"]);
-    let output = oer_tools_os_process::output(parent, &mut command, METADATA_WAIT)?;
+    let output = oer_os_process::output(parent, &mut command, METADATA_WAIT)?;
     if !output.status.success() {
         return Err(format!(
             "cargo metadata failed: {}",

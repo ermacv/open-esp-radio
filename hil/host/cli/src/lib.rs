@@ -8,7 +8,7 @@
 
 use std::process::ExitCode;
 
-use oer_tools_os_process::{Parent, Program, deadline::Deadline, ending::Ending, grace::Grace};
+use oer_os_process::{Parent, Program, deadline::Deadline, ending::Ending, grace::Grace};
 
 /// What a run to its end answers: the program's exit code, in every
 /// outcome, and what the tool says to the person beside it.
@@ -21,12 +21,8 @@ pub struct Ran {
 /// Run `command` in an owned process group to its end. A cancelled tool
 /// gives the group `grace` before it kills it, and the answer says so when
 /// it had to. Its parent is the stub under `parent`.
-pub fn owned(
-    parent: Parent,
-    command: &mut Program,
-    grace: Grace,
-) -> oer_tools_os_process::Result<Ran> {
-    let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(parent, command, grace)?;
+pub fn owned(parent: Parent, command: &mut Program, grace: Grace) -> oer_os_process::Result<Ran> {
+    let mut child = oer_os_process::owned::Child::spawn_with_grace(parent, command, grace)?;
     let outcome = child.wait_or_end(Deadline::never())?;
     let note = match outcome.ending() {
         Some(Ending::Killed { grace, .. }) => Some(format!(
@@ -44,7 +40,7 @@ pub fn owned(
         Some(Ending::ExitedBefore(_) | Ending::WithinGrace(_)) | None => None,
     };
     Ok(Ran {
-        code: oer_tools_os_process::exit_code(outcome.status()),
+        code: oer_os_process::exit_code(outcome.status()),
         note,
     })
 }

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_os_files::{FileSystem, Kind};
 
 use crate::{Error, Result};
 
@@ -145,7 +145,7 @@ mod tests {
 
     #[test]
     fn descriptions_are_found_at_any_depth_and_names_are_not() {
-        let fs = oer_tools_os_durable::Memory::new();
+        let fs = oer_os_files::Memory::new();
         let root = Path::new("/repository");
         let model = root.join("soc/espressif/chip/registers/types/radio");
         fs.put(

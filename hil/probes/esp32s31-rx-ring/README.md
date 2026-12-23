@@ -90,7 +90,7 @@ home, the PHY goes down after it, and the port is at rest until the next
 `bring-up`, refusing every other step as `NotUp`.
 
 The ring is served by the receive port's keeper
-(`oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port`), the level task of line 20,
+(`oer-soc-espressif-esp32s31-drivers-radio-ieee80211`), the level task of line 20,
 P3, between the MAC handler and the radio task: the port's start enables
 the walker and the MAC's receive, starts the keeper with the ring and
 publishes the station mask; its stop masks the bank, orders the keeper to

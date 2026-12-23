@@ -6,7 +6,7 @@
 //! is its verdict (0 pass, 1 fail, 2 incomplete). The program runs in a
 //! process group the tool owns: a signal to the tool stops the group, with
 //! the grace of a tool that ends a stand session
-//! ([`oer_tools_os_process::grace::ENDS_A_STAND_SESSION`]), and the group
+//! ([`oer_lab_client::grace::ENDS_A_SESSION`]), and the group
 //! dies with the tool however it ends ([`oer_hil_host_cli::owned`]).
 #![expect(
     clippy::print_stdout,
@@ -30,7 +30,7 @@
 
 use std::process::ExitCode;
 
-use oer_tools_os_process::{Parent, Program};
+use oer_os_process::{Parent, Program};
 
 use clap::{Parser, Subcommand};
 
@@ -56,8 +56,8 @@ enum Command {
     },
 }
 
-fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
-    oer_tools_os_process::route(hil)
+fn main() -> oer_os_process::stub::Role<ExitCode> {
+    oer_os_process::route(hil)
 }
 
 fn hil(parent: Parent) -> ExitCode {
@@ -71,8 +71,8 @@ fn hil(parent: Parent) -> ExitCode {
 }
 
 fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
-    let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let root = oer_tools_repository_checkout::Checkout::discover("cargo hil")?.root;
+    let _signals = oer_os_process::install_signal_handlers()?;
+    let root = oer_build_repository_checkout::Checkout::discover("cargo hil")?.root;
     let found = scenarios::discover(&scenarios::metadata(parent, &root)?)?;
     match cli.command {
         Command::List => {
@@ -105,7 +105,7 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
             let ran = oer_hil_host_cli::owned(
                 parent,
                 &mut command,
-                oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
+                oer_lab_client::grace::ENDS_A_SESSION,
             )?;
             if let Some(note) = &ran.note {
                 eprintln!("{note}");

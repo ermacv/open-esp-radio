@@ -1,6 +1,6 @@
 use super::*;
 use crate::scheduler::Scheduler;
-use oer_tools_os_durable::{Errno, Fault, Kind, Memory, Operation};
+use oer_os_files::{Errno, Fault, Kind, Memory, Operation};
 use std::sync::Arc;
 
 const A: &str = "02:00:00:00:00:0A";

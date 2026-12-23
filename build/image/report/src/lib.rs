@@ -566,7 +566,7 @@ impl Verdict {
 impl Report {
     /// The record of `directory` in `fs`, refused where its format is not
     /// this reader's.
-    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
+    pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
         Self::from_bytes(&fs.read(&directory.join(FILE))?)
     }
 

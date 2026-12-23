@@ -15,7 +15,7 @@ fn ghz2_4(number: u8) -> SupportedChannel<Caps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(
-                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                     Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
                 ),
             )
@@ -28,7 +28,7 @@ fn ghz5(number: u8) -> SupportedChannel<Caps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(
-                oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(
                     Channel::ghz5(number, ChannelWidth::Mhz20).unwrap(),
                 ),
             )

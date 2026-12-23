@@ -8,15 +8,15 @@ use core::cell::Cell;
 
 use alloc::vec::Vec;
 
+use oer_portable_machine_model::{Read, RunInstant, Write, offset};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path, Selector};
 use oer_soc_espressif_esp32s31_pac::{
     fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
     instances,
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
-use oer_tools_test_journal::{Read, RunInstant, Write, offset};
 
 use crate::host_idle::HostIdle;
 

@@ -51,8 +51,8 @@ impl TxopLimit {
 
     /// The span of the domain `D` the limit lasts: every count fits, as
     /// `u16::MAX * 32` is below `2^21`.
-    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
-        oer_portable_values_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(32))
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        oer_portable_time_values::DomainDuration::from_micros((self.0 as u64).wrapping_mul(32))
     }
 }
 

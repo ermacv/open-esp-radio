@@ -10,7 +10,7 @@ description = "ESP32-S31 chip knowledge: hardware-free tables, transmit-power le
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
-oer-portable-ports-command-port = { path = "../../../../portable/ports/command-port" }
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }

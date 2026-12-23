@@ -66,7 +66,7 @@ pub fn configure_i2c_master_command_memory(
 /// A wait ran out: the record keeps the byte of the host it waited for and
 /// `site`; the normal host map is restored.
 pub(crate) fn configure_i2c_initialization_stage_two<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -111,7 +111,7 @@ pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
 }
 
 /// A field the PHY writes on its routed byte, and the value written.
-pub(crate) type FieldValue = oer_portable_values_byte_registers::FieldValue<
+pub(crate) type FieldValue = oer_portable_bus_byte_registers::FieldValue<
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
 >;
 
@@ -135,7 +135,7 @@ pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 ///
 /// A wait ran out: the record keeps the byte it stopped at and `site`.
 pub(crate) fn write_field<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -156,7 +156,7 @@ pub(crate) type Byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request;
 
 /// A field the PHY reads on its routed byte (`routed_field!`), whose values
 /// are `V`: a code, or its field's dictionary.
-pub(crate) type RoutedField<V = u8> = oer_portable_values_byte_registers::ByteField<Byte, V>;
+pub(crate) type RoutedField<V = u8> = oer_portable_bus_byte_registers::ByteField<Byte, V>;
 
 /// The bus's fault at `site`, written to `record`.
 pub(crate) fn bus_fault(
@@ -176,7 +176,7 @@ pub(crate) fn bus_fault(
 ///
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_byte<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -200,7 +200,7 @@ pub(crate) fn read_byte<
 ///
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn write_byte<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -226,7 +226,7 @@ pub(crate) fn write_byte<
 ///
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_field<
-    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     V,
 >(
     counter: &K,

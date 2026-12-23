@@ -46,7 +46,7 @@ pub struct TaskLayout {
 
 /// What an entry's handler may do, as the image declares it: the first
 /// two by the interrupt table's class byte
-/// (`oer_soc_espressif_family_platform_interrupt_table::Class`, whose discriminants
+/// (`oer_soc_espressif_family_interrupt_table::Class`, whose discriminants
 /// these are), a level task by its own table.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Class {
@@ -61,7 +61,7 @@ pub enum Class {
     LevelTask,
 }
 
-/// The byte of `oer_soc_espressif_family_platform_interrupt_table::Class::LevelTask`,
+/// The byte of `oer_soc_espressif_family_interrupt_table::Class::LevelTask`,
 /// which the image exports in its task table and never in the source table.
 const LEVEL_TASK_BYTE: u32 = 4;
 

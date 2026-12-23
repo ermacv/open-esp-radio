@@ -5,13 +5,13 @@ use crate::cost::{PsduOctets, transmission_air};
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed};
 use core::num::{NonZeroU8, NonZeroU16};
-use oer_portable_values_time::Duration;
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, ChainLength, EdcaParameterSet, FrameSet, SingleOutcome,
     SingleResponse, Station, SupportedEdca, TxEstimate, TxResponse,
 };
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduLengthTable, AmpduRate, GateNow, PhyFormat, PhyRate, PortRate, Protection, RadioPort,
     RetryPlan, RetryStage, RxMeta, TransmitGate,
 };
@@ -62,7 +62,7 @@ fn ht() -> PhyRate {
 fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
-        oer_protocols_ieee80211_contracts_port::ByCategory {
+        oer_protocols_ieee80211_contracts_lower_mac::ByCategory {
             best_effort: lifetime,
             background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
             video: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
@@ -682,7 +682,7 @@ fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCa
     let lifetime = Duration::from_millis(100);
     SupportedEdca::new(EdcaParameterSet::new(
         wmm,
-        oer_protocols_ieee80211_contracts_port::ByCategory {
+        oer_protocols_ieee80211_contracts_lower_mac::ByCategory {
             best_effort: lifetime,
             background: lifetime,
             video: lifetime,
@@ -1707,7 +1707,7 @@ fn txop_limit_changed(model: Installed<'_>) {
                 standard.uapsd,
                 WmmAccessCategory::ALL.map(limited),
             ),
-            oer_protocols_ieee80211_contracts_port::ByCategory::from_fn(|_| {
+            oer_protocols_ieee80211_contracts_lower_mac::ByCategory::from_fn(|_| {
                 EdcaParameterSet::DEFAULT_MSDU_LIFETIME
             }),
         ))
@@ -1876,7 +1876,7 @@ impl RateSelection<RxMeta, i8, ()> for Taught {
 
 #[test]
 fn a_single_lesson_reaches_the_selection_through_its_ack_evidence() {
-    let air = oer_protocols_ieee80211_contracts_port::Air {
+    let air = oer_protocols_ieee80211_contracts_lower_mac::Air {
         transmissions: NonZeroU16::MIN,
         rate: ht(),
     };

@@ -46,9 +46,9 @@
 //! ([`SecondaryHandoff::adopt`]). The image's `main` adopts
 //! the bootstrap's PSRAM mapping through its board and takes its hart's
 //! routes and lines ([`adoption::run`]), binds its interrupts through the
-//! [`Router`](oer_soc_espressif_family_platform_interrupt_table::Router) it gets back and enables
+//! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
 //! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
-//! chip through the platform port (`oer-soc-espressif-family-platform-port`), whose
+//! chip through the platform port (`oer-soc-espressif-family-contracts-platform`), whose
 //! metadata names it to the build; the build generates the vector tables,
 //! every hart's line entries, each line's default handler and the interrupt
 //! table's lines from its facts (`oer-build-chip-facts`): its harts and CLIC
@@ -59,7 +59,7 @@
 //! and the checked exit; the common entry and exit are `vectors.s`), the
 //! image's `critical-section` (`critical`), the panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
-//! port's [`Platform`](oer_soc_espressif_family_platform_port::Platform), which lends
+//! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
@@ -95,9 +95,9 @@ pub mod interrupts;
 #[cfg(chip_vectors)]
 pub use hart::{Hart, PreAdmission};
 /// The boot hart, as the parameter of its [`Hart`] token: the port's
-/// [`BOOT_HART`](oer_soc_espressif_family_platform_port::BOOT_HART), from the chip facts.
+/// [`BOOT_HART`](oer_soc_espressif_family_contracts_platform::BOOT_HART), from the chip facts.
 #[cfg(chip_vectors)]
-pub const BOOT_HART: u8 = oer_soc_espressif_family_platform_port::BOOT_HART as u8;
+pub const BOOT_HART: u8 = oer_soc_espressif_family_contracts_platform::BOOT_HART as u8;
 /// The chip's CPU lines and vector-table words, which the build generates
 /// from its facts.
 #[cfg(chip_vectors)]
@@ -126,21 +126,21 @@ pub mod stacks;
 pub mod trap;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_interrupt_table as __interrupt_table;
+pub use oer_soc_espressif_family_interrupt_table as __interrupt_table;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_port as __port;
+pub use oer_soc_espressif_family_contracts_platform as __port;
 
-pub use oer_soc_espressif_family_platform_layout::handoff::AdoptsBootstrapMapping;
+pub use oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping;
 
 #[doc(hidden)]
 pub use oer_portable_memory_placement as __memory;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_layout::section;
+pub use oer_soc_espressif_family_contracts_layout::section;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_platform_layout::handoff::StageTwoHandoff as __StageTwoHandoff;
+pub use oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff as __StageTwoHandoff;
 
 /// A refused stage-two interrupt installation or enable. The image reports
 /// this through its existing boot-failure path, with interrupts disabled.
@@ -155,7 +155,7 @@ pub enum BootError {
     /// Vector CSRs no longer name the runtime's checked entries.
     ForeignVectors,
     /// Controller geometry, configuration, routes or lines failed verification.
-    InterruptController(oer_soc_espressif_family_platform_interrupt_table::Error),
+    InterruptController(oer_soc_espressif_family_interrupt_table::Error),
 }
 
 impl BootError {
@@ -173,17 +173,13 @@ impl BootError {
                 oer_portable_records_diagnostics::name!("interrupt-vectors"; 32)
             }
             Self::InterruptController(
-                oer_soc_espressif_family_platform_interrupt_table::Error::WrongControlBits {
-                    ..
-                },
+                oer_soc_espressif_family_interrupt_table::Error::WrongControlBits { .. },
             ) => oer_portable_records_diagnostics::name!("interrupt-control-bits"; 32),
             Self::InterruptController(
-                oer_soc_espressif_family_platform_interrupt_table::Error::WrongInterruptCount {
-                    ..
-                },
+                oer_soc_espressif_family_interrupt_table::Error::WrongInterruptCount { .. },
             ) => oer_portable_records_diagnostics::name!("interrupt-count"; 32),
             Self::InterruptController(
-                oer_soc_espressif_family_platform_interrupt_table::Error::WrongLevelBits { .. },
+                oer_soc_espressif_family_interrupt_table::Error::WrongLevelBits { .. },
             ) => oer_portable_records_diagnostics::name!("interrupt-level-bits"; 32),
             Self::InterruptController(_) => {
                 oer_portable_records_diagnostics::name!("interrupt-table"; 32)
@@ -192,14 +188,14 @@ impl BootError {
     }
 }
 
-impl From<oer_soc_espressif_family_platform_interrupt_table::Error> for BootError {
-    fn from(error: oer_soc_espressif_family_platform_interrupt_table::Error) -> Self {
+impl From<oer_soc_espressif_family_interrupt_table::Error> for BootError {
+    fn from(error: oer_soc_espressif_family_interrupt_table::Error) -> Self {
         Self::InterruptController(error)
     }
 }
 
-impl From<oer_soc_espressif_family_platform_port::ForeignHart> for BootError {
-    fn from(error: oer_soc_espressif_family_platform_port::ForeignHart) -> Self {
+impl From<oer_soc_espressif_family_contracts_platform::ForeignHart> for BootError {
+    fn from(error: oer_soc_espressif_family_contracts_platform::ForeignHart) -> Self {
         Self::WrongHart {
             actual: error.actual,
             expected: error.expected,
@@ -213,7 +209,7 @@ impl From<oer_soc_espressif_family_platform_port::ForeignHart> for BootError {
 /// image's platform `P` (the chip HAL's port type).
 #[must_use = "the handoff adopts the bootstrap's mapping"]
 pub struct Handoff<P> {
-    proof: oer_soc_espressif_family_platform_layout::handoff::StageTwoHandoff,
+    proof: oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
     #[cfg(chip_vectors)]
     admission: PreAdmission<BOOT_HART>,
     _platform: core::marker::PhantomData<fn() -> P>,
@@ -223,7 +219,7 @@ impl<P> Handoff<P> {
     #[doc(hidden)]
     /// Wrap the proof minted by [`entry!`].
     pub const fn from_proof(
-        proof: oer_soc_espressif_family_platform_layout::handoff::StageTwoHandoff,
+        proof: oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
     ) -> Self {
         Self {
             proof,
@@ -240,7 +236,7 @@ impl<P> Handoff<P> {
     }
 }
 
-impl<P: oer_soc_espressif_family_platform_port::EarlyText> Handoff<P> {
+impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
     /// Adopt the bootstrap's PSRAM mapping through `board` and install the
     /// stage-two interrupt context of the boot hart: its SRAM interrupt stack and
     /// vectors, the stack watchpoint, and the hart's routes and lines,
@@ -264,33 +260,34 @@ impl<P: oer_soc_espressif_family_platform_port::EarlyText> Handoff<P> {
     pub(crate) fn adopt<
         B: AdoptsBootstrapMapping,
         I,
-        C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-        T: oer_soc_espressif_family_platform_interrupt_table::Table,
+        C: oer_soc_espressif_family_interrupt_table::Controller,
+        T: oer_soc_espressif_family_interrupt_table::Table,
     >(
         mut self,
         interrupt_table: T,
         interrupts: I,
-        controller: impl FnOnce(I) -> Result<C, oer_soc_espressif_family_platform_port::ForeignHart>,
+        controller: impl FnOnce(
+            I,
+        )
+            -> Result<C, oer_soc_espressif_family_contracts_platform::ForeignHart>,
         board: B,
     ) -> Result<(B::Mapping, Adopted<C, T>), BootError> {
         panic::report_previous_fault::<P>();
         let mapping = oer_soc_espressif_family_boot::adoption::adopt_mapping(board, &self.proof);
         let controller = controller(interrupts).map_err(BootError::from)?;
         let actual = usize::from(controller.hart());
-        let expected = oer_soc_espressif_family_platform_port::BOOT_HART.get();
+        let expected = oer_soc_espressif_family_contracts_platform::BOOT_HART.get();
         if actual != expected {
             return Err(BootError::WrongHart { actual, expected });
         }
         stacks::install_interrupt_stack(&mut self.admission)?;
-        let router = oer_soc_espressif_family_platform_interrupt_table::Router::install(
-            controller,
-            interrupt_table,
-        )?;
+        let router =
+            oer_soc_espressif_family_interrupt_table::Router::install(controller, interrupt_table)?;
         // Interrupts are disabled and trigger 0 is the runtime's; the
         // generated table names this checked hart's stack guard.
         #[cfg(stack_guard)]
         stacks::guard_stack(
-            oer_soc_espressif_family_platform_port::BOOT_HART
+            oer_soc_espressif_family_contracts_platform::BOOT_HART
                 .at(&layout::stack_symbols())
                 .task_guard
                 .clone(),
@@ -311,11 +308,11 @@ impl<P: oer_soc_espressif_family_platform_port::EarlyText> Handoff<P> {
 /// [`SecondaryHandoff`]); each hart has one, over its own controller.
 #[must_use = "interrupts stay disabled until `enable_interrupts`"]
 pub struct Adopted<
-    C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-    T: oer_soc_espressif_family_platform_interrupt_table::Table,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    T: oer_soc_espressif_family_interrupt_table::Table,
     const H: u8 = DEFAULT_HART,
 > {
-    router: oer_soc_espressif_family_platform_interrupt_table::Router<C, H, T>,
+    router: oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
     #[cfg(chip_vectors)]
     admission: PreAdmission<H>,
 }
@@ -326,11 +323,11 @@ pub struct Adopted<
 #[cfg(chip_vectors)]
 const DEFAULT_HART: u8 = BOOT_HART;
 #[cfg(not(chip_vectors))]
-const DEFAULT_HART: u8 = oer_soc_espressif_family_platform_layout::boot::BOOT_HART as u8;
+const DEFAULT_HART: u8 = oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u8;
 
 impl<
-    C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-    T: oer_soc_espressif_family_platform_interrupt_table::Table,
+    C: oer_soc_espressif_family_interrupt_table::Controller,
+    T: oer_soc_espressif_family_interrupt_table::Table,
     const H: u8,
 > Adopted<C, T, H>
 {
@@ -340,15 +337,13 @@ impl<
         &mut self,
     ) -> (
         &Hart<H>,
-        &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, T>,
+        &mut oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
     ) {
         (self.admission.hart(), &mut self.router)
     }
 
     /// The hart's router: bind entries before interrupts are enabled.
-    pub fn router(
-        &mut self,
-    ) -> &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, T> {
+    pub fn router(&mut self) -> &mut oer_soc_espressif_family_interrupt_table::Router<C, H, T> {
         &mut self.router
     }
 
@@ -369,7 +364,7 @@ impl<
         self,
     ) -> Result<
         (
-            oer_soc_espressif_family_platform_interrupt_table::Router<C, H, T>,
+            oer_soc_espressif_family_interrupt_table::Router<C, H, T>,
             Hart<H>,
         ),
         BootError,
@@ -401,7 +396,7 @@ pub fn halt() -> ! {
 
 /// The image's entry and its one panic entry, for the image's platform
 /// `$platform` (the chip HAL's port type, a
-/// [`Platform`](oer_soc_espressif_family_platform_port::Platform)): `runtime_main`,
+/// [`Platform`](oer_soc_espressif_family_contracts_platform::Platform)): `runtime_main`,
 /// which `_runtime_start` calls once on the boot hart, gives `$main` the one
 /// [`Handoff`], and the panic handler records the panic and resets
 /// ([`panic`]). The same entry binds the common CPU-exception handler.

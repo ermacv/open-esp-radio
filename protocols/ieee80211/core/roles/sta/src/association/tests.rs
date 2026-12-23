@@ -85,7 +85,7 @@ mod associated_peer {
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20,
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
         )
@@ -132,7 +132,7 @@ mod associated_peer {
 
     fn ht_mode() -> oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode {
         oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-            width: oer_protocols_ieee80211_contracts_port::Width::Mhz20,
+            width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
         }
         .mode()
     }
@@ -187,7 +187,7 @@ mod associated_peer {
             oer_protocols_ieee80211_wire::protection::ErpProtection::from_information(Some(0x07)),
             &response(0),
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20,
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20,
             }
             .mode(),
         )
@@ -223,7 +223,7 @@ mod associated_peer {
 mod request {
     use super::super::{StaPhyRequest, StaPhyRequestError};
     use oer_portable_values_bounded::Set;
-    use oer_protocols_ieee80211_contracts_port::{
+    use oer_protocols_ieee80211_contracts_lower_mac::{
         FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
         RateSupport, ReceiveRule, Support, Width,
     };

@@ -64,7 +64,7 @@ fn power() -> StaHePower {
 }
 
 /// The beacon of channel 6 with HT, and with HE when `he`.
-fn access_point_beacon(format: oer_protocols_ieee80211_contracts_port::PhyFormat) -> Vec<u8> {
+fn access_point_beacon(format: oer_protocols_ieee80211_contracts_lower_mac::PhyFormat) -> Vec<u8> {
     use oer_protocols_ieee80211_wire::ht::ht_operation_ie;
     let mut frame = with_element(&beacon(), &ht_capability());
     frame = with_element(
@@ -74,7 +74,7 @@ fn access_point_beacon(format: oer_protocols_ieee80211_contracts_port::PhyFormat
             Default::default(),
         ),
     );
-    if format == oer_protocols_ieee80211_contracts_port::PhyFormat::He {
+    if format == oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He {
         frame = with_element(&frame, &HE_CAPABILITY);
         frame = with_element(&frame, &HE_OPERATION);
     }
@@ -160,7 +160,7 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
         let (mut world, request) = associating(
             mint,
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz40),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         // The vendor's order: Power Capability after the rates, HT and HE
         // Capabilities, the UL-MU power, WMM, Extended Capabilities.
@@ -214,7 +214,7 @@ fn an_access_point_without_he_gets_the_ht_request() {
         let (mut world, request) = associating(
             mint,
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::Ht),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         // HT20 without the HE elements or the HE path's Power Capability.
         assert_eq!(
@@ -228,7 +228,7 @@ fn an_access_point_without_he_gets_the_ht_request() {
         assert_eq!(
             world.station.peer().unwrap().associated.phy,
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
             }
             .mode()
         );
@@ -236,7 +236,7 @@ fn an_access_point_without_he_gets_the_ht_request() {
             connected_phy(&world),
             Some(
                 oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                    width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                    width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
                 }
                 .mode()
             )
@@ -254,7 +254,7 @@ fn an_access_point_that_does_not_grant_he_is_no_link() {
             let (mut world, _) = associating(
                 mint,
                 request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20),
-                &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+                &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
             );
             world.receive(at(31), &response(granted));
             world.run(at(31));
@@ -290,7 +290,7 @@ fn answered(elements: &[&[u8]]) -> Answer {
         let (mut world, _) = associating(
             mint,
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         world.receive(at(31), &response(elements));
         world.run(at(31));
@@ -380,7 +380,7 @@ fn a_station_not_asking_for_he_never_requests_it() {
         let (mut world, request) = associating(
             mint,
             request(PHY_NON_HT_AND_HT, Width::Mhz20),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         assert_eq!(
             request_elements(&request),
@@ -392,7 +392,7 @@ fn a_station_not_asking_for_he_never_requests_it() {
         assert_eq!(
             world.station.peer().unwrap().associated.phy,
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
             }
             .mode()
         );
@@ -400,7 +400,7 @@ fn a_station_not_asking_for_he_never_requests_it() {
             connected_phy(&world),
             Some(
                 oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                    width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                    width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
                 }
                 .mode()
             )
@@ -433,7 +433,7 @@ fn he_without_ht_is_not_admitted() {
 }
 
 /// The HE states the station set, in order of the actions it took.
-fn he_settings(seen: &[Seen]) -> Vec<oer_protocols_ieee80211_contracts_port::StationHe> {
+fn he_settings(seen: &[Seen]) -> Vec<oer_protocols_ieee80211_contracts_lower_mac::StationHe> {
     seen.iter()
         .filter_map(|seen| match seen {
             Seen::He(he) => Some(*he),
@@ -448,9 +448,9 @@ fn position(seen: &[Seen], pick: impl Fn(&Seen) -> bool) -> Option<usize> {
 }
 
 /// The HE BSS the beacon's HE Operation names: color 27, enabled.
-fn scanned_bss() -> oer_protocols_ieee80211_contracts_port::StationHe {
-    oer_protocols_ieee80211_contracts_port::StationHe::Bss(
-        oer_protocols_ieee80211_contracts_port::HeBssColor::of(
+fn scanned_bss() -> oer_protocols_ieee80211_contracts_lower_mac::StationHe {
+    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Bss(
+        oer_protocols_ieee80211_contracts_lower_mac::HeBssColor::of(
             &oer_protocols_ieee80211_wire::he::parse_he_operation(&HE_OPERATION).unwrap(),
         ),
     )
@@ -476,7 +476,7 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
             &mut world,
             0,
             1,
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         assert_eq!(
             request_elements(&request),
@@ -487,7 +487,7 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
             connected_phy(&world),
             Some(
                 oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                    width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                    width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
                 }
                 .mode()
             )
@@ -496,19 +496,19 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
         // non-HE connect does, and sets nothing more.
         assert_eq!(
             he_settings(&world.take()),
-            [oer_protocols_ieee80211_contracts_port::StationHe::Off]
+            [oer_protocols_ieee80211_contracts_lower_mac::StationHe::Off]
         );
     });
 }
 
 #[test]
 fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_data() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     installed(|mint| {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         let seen = world.take();
@@ -572,12 +572,12 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
 
 #[test]
 fn an_ht_link_starts_with_he_off_and_sets_nothing_more() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     installed(|mint| {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::Ht),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         world.receive(at(31), &response(&[]));
         world.command(at(40), 2, StaCommand::Disconnect).unwrap();
@@ -588,12 +588,12 @@ fn an_ht_link_starts_with_he_off_and_sets_nothing_more() {
 
 #[test]
 fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     installed(|mint| {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         world.command(at(40), 2, StaCommand::Disconnect).unwrap();
@@ -613,14 +613,14 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
             &mut world,
             100,
             3,
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::Ht),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         assert!(!request_elements(&request).contains(&(255, Some(35))));
         world.receive(at(131), &response(&[]));
         assert_eq!(
             world.station.peer().unwrap().associated.phy,
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
             }
             .mode()
         );
@@ -633,7 +633,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
             &mut world,
             200,
             5,
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         assert!(request_elements(&request).contains(&(255, Some(35))));
         world.receive(at(231), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
@@ -651,7 +651,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
 
 #[test]
 fn a_refused_association_between_the_stages_ends_the_bss_before_the_next_ht_join() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     // The BSS is set, then the access point refuses the association
     // (status 17): the leave ends the BSS; the next join of an access point
     // without HE starts with HE off and no association is ever set.
@@ -659,7 +659,7 @@ fn a_refused_association_between_the_stages_ends_the_bss_before_the_next_ht_join
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         let mut refused = response(&[&HE_CAPABILITY, &HE_OPERATION]);
         refused[26..28].copy_from_slice(&17_u16.to_le_bytes());
@@ -680,14 +680,14 @@ fn a_refused_association_between_the_stages_ends_the_bss_before_the_next_ht_join
             &mut world,
             100,
             3,
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::Ht),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         assert!(!request_elements(&request).contains(&(255, Some(35))));
         world.receive(at(131), &response(&[]));
         assert_eq!(
             world.station.peer().unwrap().associated.phy,
             oer_protocols_ieee80211_core_upper_mac::phy_mode::NegotiatedPhy::Ht {
-                width: oer_protocols_ieee80211_contracts_port::Width::Mhz20
+                width: oer_protocols_ieee80211_contracts_lower_mac::Width::Mhz20
             }
             .mode()
         );
@@ -697,12 +697,12 @@ fn a_refused_association_between_the_stages_ends_the_bss_before_the_next_ht_join
 
 #[test]
 fn an_he_response_with_an_aid_outside_its_field_is_no_link() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     installed(|mint| {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         let mut frame = response(&[&HE_CAPABILITY, &HE_OPERATION]);
         // AID 0, its two top bits set.
@@ -721,7 +721,7 @@ fn an_he_response_with_an_aid_outside_its_field_is_no_link() {
 
 #[test]
 fn the_association_carries_the_response_s_color_over_the_scan_s() {
-    use oer_protocols_ieee80211_contracts_port::StationHe;
+    use oer_protocols_ieee80211_contracts_lower_mac::StationHe;
     use oer_protocols_ieee80211_wire::he::BssColor;
     // The owner's counterexample: the beacon names color 27, the
     // Association Response 5. The BSS goes with the scan's 27 before
@@ -730,7 +730,7 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         let mut operation = HE_OPERATION;
         operation[6] = 5;
@@ -744,8 +744,8 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
             association.color().get(),
             (
                 BssColor::new(5).unwrap(),
-                oer_protocols_ieee80211_contracts_port::BssColorUse::Enabled,
-                oer_protocols_ieee80211_contracts_port::BssColorScope::Full
+                oer_protocols_ieee80211_contracts_lower_mac::BssColorUse::Enabled,
+                oer_protocols_ieee80211_contracts_lower_mac::BssColorScope::Full
             )
         );
         assert_eq!(
@@ -769,7 +769,7 @@ fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
             link.data.bss.color
         })
     };
-    use oer_protocols_ieee80211_contracts_port::PhyFormat;
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
     let mut operation = HE_OPERATION;
     operation[6] = 5;
     assert_eq!(
@@ -790,7 +790,7 @@ fn a_restarted_station_sets_no_he_off_for_an_association_of_its_last_run() {
         let (mut world, _) = associating(
             mint,
             prefer(),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         assert_eq!(
@@ -917,7 +917,7 @@ fn an_he_only_request_refuses_an_access_point_without_he_before_any_frame() {
         world.advance();
         world.receive(
             at(13),
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::Ht),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         let refused = |world: &World<'_>| {
             world.seen.iter().any(|seen| {
@@ -979,7 +979,7 @@ fn an_he_request_carries_the_power_of_its_channel() {
             &mut world,
             0,
             1,
-            &access_point_beacon(oer_protocols_ieee80211_contracts_port::PhyFormat::He),
+            &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
         let power_capability = [33, 2, (-11_i8) as u8, 12];
         assert!(

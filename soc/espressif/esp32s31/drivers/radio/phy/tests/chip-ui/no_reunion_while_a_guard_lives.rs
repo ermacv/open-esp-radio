@@ -12,9 +12,9 @@ pub async fn reunite<T>(
     mut shared: Occupied<'_, RadioDomain>,
     mut partitions: ProtocolPartitions,
 ) where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
-        + oer_portable_ports_clock::Clock
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
+        + oer_portable_time_contracts_clock::Clock
         + WaitTally,
 {
     let sensor = partitions.sensor.power_on_for_registration(|| {});

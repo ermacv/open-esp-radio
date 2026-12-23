@@ -1,6 +1,6 @@
 //! Block Ack negotiation and receive reorder owners.
 
-use oer_protocols_ieee80211_contracts_port::BlockAckReport;
+use oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport;
 use oer_protocols_ieee80211_wire::block_ack::{BlockAckAction, parse_block_ack_action};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -35,9 +35,9 @@ pub use banks::{
     RxDisposition, RxLane, RxOffer, RxReplyOwed, WindowFits,
 };
 pub use originator::{
-    DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckOriginator, TxBlockAckOriginatorConfig,
-    TxBlockAckOriginatorError, TxBlockAckOriginatorPolicy, TxBlockAckOriginatorResponse,
-    TxBlockAckResponseDisposition, TxBlockAckRetry,
+    DialogTokenSequence, TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckOriginator,
+    TxBlockAckOriginatorConfig, TxBlockAckOriginatorError, TxBlockAckOriginatorPolicy,
+    TxBlockAckOriginatorResponse, TxBlockAckResponseDisposition, TxBlockAckRetry, TxNotQueued,
 };
 pub use recipient::{
     AddbaResponse, AddbaStatus, Age, Amsdu, AmsduInAmpdu, Arrival, Carried, RxAddbaRequest,
@@ -49,7 +49,7 @@ pub use reorder::{
 };
 pub use session::{
     AddbaRequest, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,
-    TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
+    TxBlockAckAlarmed, TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
 };
 
 #[cfg(test)]

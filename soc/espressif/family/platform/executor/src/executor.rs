@@ -1,11 +1,11 @@
 use crate::SoftwareInterrupt;
 use core::{marker::PhantomData, task::Context};
 use oer_portable_memory_placement::signal::SignalList;
-use oer_soc_espressif_family_platform_port::ExecutorPlatform;
+use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 
 use crate::{Failure, Fault};
 use oer_portable_memory_placement::ExecutionContext;
-use oer_soc_espressif_family_platform_interrupt_table::{
+use oer_soc_espressif_family_interrupt_table::{
     Entry, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
 };
@@ -21,7 +21,7 @@ pub(crate) use crate::context::NO_EXECUTOR;
 use crate::context::Running;
 use crate::task::{Current, Interrupt as InterruptMode, Ready, Spawner, TaskId, Tasks, Thread};
 
-use oer_soc_espressif_family_platform_port::HARTS;
+use oer_soc_espressif_family_contracts_platform::HARTS;
 const UNASSIGNED_CORE: usize = usize::MAX;
 
 /// Each thread-mode executor's wake flag: work other than a ready task (an
@@ -36,7 +36,7 @@ unsafe impl bytemuck::Zeroable for WorkPending {}
 
 oer_portable_memory_placement::zeroed_static! {
     /// Placement: critical SRAM, where the executor's interrupt context reads it.
-    static WORK_PENDING: WorkPending = zeroed in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "executor");
+    static WORK_PENDING: WorkPending = zeroed in oer_soc_espressif_family_contracts_layout::section!(".critical.bss", "executor");
 }
 
 /// The core that claimed each executor, [`UNASSIGNED_CORE`] before its start.
@@ -44,7 +44,7 @@ oer_portable_memory_placement::zeroed_static! {
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = oer_soc_espressif_family_platform_layout::section!(".critical.data", "executor"))]
+#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
 static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
     [const { AtomicUsize::new(UNASSIGNED_CORE) }; SOFTWARE_INTERRUPT_COUNT];
 
@@ -53,7 +53,7 @@ static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = oer_soc_espressif_family_platform_layout::section!(".critical.data", "executor"))]
+#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
 static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
     [const { Ready::new() }; SOFTWARE_INTERRUPT_COUNT];
 
@@ -66,7 +66,7 @@ static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = oer_soc_espressif_family_platform_layout::section!(".critical.data", "executor"))]
+#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
 static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
@@ -200,25 +200,25 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
-        router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
+        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
         mut roots: R,
         init: impl FnOnce(&Spawner<T>),
     ) -> Result<
         core::convert::Infallible,
-        Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<W>>,
+        Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<W>>,
     >
     where
         Self: SignalExecutor,
         T: Tasks<Binding = B, Mode = Thread>,
         W: Entry<Table = IT>,
-        W::Part: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
-        C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-        IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+        W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
+        C: oer_soc_espressif_family_interrupt_table::Controller,
+        IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         const {
-            if !<W::Part as oer_soc_espressif_family_platform_interrupt_table::InterruptSource>::SOURCE.is(
+            if !<W::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE.is(
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>()),
             ) {
                 panic!("the token is not this executor's software interrupt");
@@ -255,7 +255,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
                 crate::time_driver::service::<B, T>(const { SoftwareInterrupt::constant::<SWI>() });
                 // Raised signals wake their tasks before the round; a signal
                 // raised meanwhile marks the work flag again.
-                oer_soc_espressif_family_platform_interrupt_table::signal::service::<Self>();
+                oer_soc_espressif_family_interrupt_table::signal::service::<Self>();
                 let _ = poll_tasks::<B, T, R>(&mut roots);
             });
             wait_for_work::<B, T, SWI>();
@@ -341,23 +341,23 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
     pub fn start<T, W, C, const H: u8, IT>(
         self,
         _hart: &Hart<H>,
-        router: &mut oer_soc_espressif_family_platform_interrupt_table::Router<C, H, IT>,
+        router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
         wake: W,
         part: W::Part,
     ) -> Result<
         Spawner<T>,
-        Failure<PortOf<B>, oer_soc_espressif_family_platform_interrupt_table::Quarantined<W>>,
+        Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<W>>,
     >
     where
         T: Tasks<Binding = B, Mode = InterruptMode>,
-        W: oer_soc_espressif_family_platform_interrupt_table::ExecutorEntry<Handler = Round<T>>
+        W: oer_soc_espressif_family_interrupt_table::ExecutorEntry<Handler = Round<T>>
             + Entry<Table = IT>,
-        W::Part: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
-        C: oer_soc_espressif_family_platform_interrupt_table::Controller,
-        IT: oer_soc_espressif_family_platform_interrupt_table::Table,
+        W::Part: oer_soc_espressif_family_interrupt_table::InterruptSource,
+        C: oer_soc_espressif_family_interrupt_table::Controller,
+        IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         const {
-            if !<W::Part as oer_soc_espressif_family_platform_interrupt_table::InterruptSource>::SOURCE.is(
+            if !<W::Part as oer_soc_espressif_family_interrupt_table::InterruptSource>::SOURCE.is(
                 software_interrupt_source::<PortOf<B>>(SoftwareInterrupt::constant::<SWI>()),
             ) {
                 panic!("the token is not this executor's software interrupt");
@@ -469,7 +469,7 @@ impl_executor_constructors!(3, Line3, own_line_3);
 pub fn wake_handler<
     B: Binding,
     const SWI: u8,
-    P: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
+    P: oer_soc_espressif_family_interrupt_table::InterruptSource,
 >(
     _: &mut P,
 ) {
@@ -487,17 +487,17 @@ pub fn wake_handler<
 /// of the tasks `T` names (its software interrupt, `FROM_CPU_INTR<N>`, whose
 /// line's interrupt part the entry holds): each run serves the executor's
 /// timers and signals and polls one round of its ready tasks. The entry's
-/// token states it ([`oer_soc_espressif_family_platform_interrupt_table::ExecutorEntry`]), and
+/// token states it ([`oer_soc_espressif_family_interrupt_table::ExecutorEntry`]), and
 /// [`InterruptExecutor::start`] binds only the entry whose handler is
 /// `Round<T>` for the tasks `T` it starts, checked at compile time. It is a
 /// type, never constructed.
 pub struct Round<T>(PhantomData<fn() -> T>);
 
-impl<T, P> oer_soc_espressif_family_platform_interrupt_table::ExecutorHandler<P> for Round<T>
+impl<T, P> oer_soc_espressif_family_interrupt_table::ExecutorHandler<P> for Round<T>
 where
     T: Tasks<Mode = InterruptMode>,
     T::Binding: Binding,
-    P: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
+    P: oer_soc_espressif_family_interrupt_table::InterruptSource,
 {
     fn handle(part: &mut P) {
         interrupt_handler::<T, P>(part);
@@ -507,7 +507,7 @@ where
 /// One run of the handler of the interrupt-mode executor of the tasks `T`.
 fn interrupt_handler<
     T: Tasks<Mode = InterruptMode>,
-    P: oer_soc_espressif_family_platform_interrupt_table::InterruptSource,
+    P: oer_soc_espressif_family_interrupt_table::InterruptSource,
 >(
     _: &mut P,
 ) where
@@ -526,7 +526,7 @@ fn interrupt_handler<
 
 /// One round of the interrupt-mode executor `swi`.
 fn round<B: Binding, T: Tasks<Binding = B, Mode = InterruptMode>>(swi: SoftwareInterrupt) {
-    use oer_soc_espressif_family_platform_interrupt_table::signal::service;
+    use oer_soc_espressif_family_interrupt_table::signal::service;
     // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
     if !swi.at(&INTERRUPT_MODE).load(Ordering::Acquire) {
         return;

@@ -86,10 +86,10 @@ on the application executor: the RTC watchdog feed.
 `AesPeripheral::open` proves the AES interrupt silent; both go to the task that
 uses them. There `CryptoClocksOn::lend` gives AES's clock, and
 `AesAccelerator::engine` the image's synchronous AES-128 engine on it
-(`AesEngine`, an `oer_portable_crypto_engine::block::Aes128Engine`). It stays in that task:
+(`AesEngine`, an `oer_portable_crypto_contracts_engine::block::Aes128Engine`). It stays in that task:
 each block waits on its `STATE` flag within its settle,
 and an operation borrows the engine for the length of its call
-(`oer_portable_crypto_engine::rfc3394::unwrap`), so no operation outlives it and nothing
+(`oer_portable_crypto_modes::rfc3394::unwrap`), so no operation outlives it and nothing
 waits on another holder. The AES interrupt stays silent.
 
 `Console::open` takes the USB Serial/JTAG block from the early writer and
@@ -105,7 +105,7 @@ returns `false`; a fatal note still reaches the host.
 | A boot step fails after a binding or a claimed storage | bound owners stay bound, claimed storage stays claimed | `Error`, which the library records and resets on |
 | `boot` returns `Err`, or the application's future returns `Err` | all owners stay where they are | record and reset |
 | The entropy source fails its health check when the library draws the boot's identity | all owners stay where they are | record and reset |
-| A CPU exception | all owners stay where they are | the runtime records the trap frame before it stops the other hart, the library's hook (`oer-soc-espressif-esp32s31-platform-runtime::exception`) what the interrupt controller showed after the stop; reset. The next boot prints both and serves them in `Boot::evidence` (`previous_exception`) |
+| A CPU exception | all owners stay where they are | the runtime records the trap frame before it stops the other hart, the library's hook (`oer-soc-espressif-esp32s31-composition::exception`) what the interrupt controller showed after the stop; reset. The next boot prints both and serves them in `Boot::evidence` (`previous_exception`) |
 | A channel's refusal | unchanged | handled `Result` |
 
 ## Cancellation

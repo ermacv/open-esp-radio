@@ -2,13 +2,13 @@
 //! place the sides part, and the time plane of both sides in full. It
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
-use oer_analysis_riscv_execute::Stop;
-use oer_portable_values_address_space::{Address, Image};
-use oer_tools_vendor_journal_run::{
+use oer_analysis_journal_run::{
     planes::{Planed, Viewed},
     report::{self as planes_report, Side, Verdict, made_in},
     run,
 };
+use oer_analysis_riscv_execute::Stop;
+use oer_portable_values_address_space::{Address, Image};
 
 use crate::blocks::{self, Block, Border, Declaration, Item, Kind, Plane};
 use crate::procedures::{Procedures, Tally, WritesParted};
@@ -17,7 +17,7 @@ use crate::{
     registration::{self, Owner},
     span,
 };
-use oer_tools_test_journal::{Access, EntryIndex};
+use oer_portable_machine_model::{Access, EntryIndex};
 
 #[cfg(test)]
 mod tests;
@@ -277,12 +277,12 @@ const SHOWN: usize = 12;
 
 fn access(access: &Access) -> String {
     let width = match access.width {
-        oer_tools_test_journal::Width::Word => "word",
-        oer_tools_test_journal::Width::Byte => "byte",
+        oer_portable_machine_model::Width::Word => "word",
+        oer_portable_machine_model::Width::Byte => "byte",
     };
     let direction = match access.direction {
-        oer_tools_test_journal::Direction::Read => "read ",
-        oer_tools_test_journal::Direction::Write => "write",
+        oer_portable_machine_model::Direction::Read => "read ",
+        oer_portable_machine_model::Direction::Write => "write",
     };
     format!(
         "{direction} {width} {}+{:#05x} = {:#010x}",

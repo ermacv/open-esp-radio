@@ -1,0 +1,22 @@
+[package]
+name = "oer-analysis-journal-run"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "A function of an image laid out from its ELF, run on a bus onto a journal over device models, and two journals compared in two planes"
+
+[dependencies]
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
+oer-analysis-elf = { path = "../elf" }
+oer-analysis-riscv-decode = { path = "../riscv-decode" }
+oer-analysis-riscv-program = { path = "../riscv-program" }
+oer-analysis-riscv-execute = { path = "../riscv-execute" }
+oer-analysis-riscv-model = { path = "../riscv-model" }
+oer-portable-machine-model = { path = "../../portable/machine/model" }
+oer-portable-time-values = { path = "../../portable/time/values" }
+
+[lints]
+workspace = true

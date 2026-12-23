@@ -7,7 +7,7 @@ manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
 HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
 are trees of files reads through the tree its caller passes, an
-`oer-tools-os-durable` `FileSystem`: the checkout through `Host`, a synthetic
+`oer-os-files` `FileSystem`: the checkout through `Host`, a synthetic
 tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
@@ -18,35 +18,64 @@ loads over it and it renders (`esp32s31_register_model`).
 
 ## Roles
 
-`tests/layers.rs` lists the role of every package under `soc/`,
-`protocols/hil/` and `hil/` (but `hil/probes/`) and of any `hil` leaf (`ROLES`); a
-listed role whose package does not exist yet waits in `AWAITED_ROLES`. Other
-packages follow their root: protocol leaves (`wire`, `cipher`, `port`,
-`model`, `runtime`, otherwise a core; `instrumentation` is an
-`ObservationContract`), `protocols/{radio,network}` shared vocabulary,
-`portable/machine/*` hardware access but `hot`, `portable/embassy/*` adapters,
-the other groups of `portable/` support, firmware images, and the host's roots
-(`tools/`, `build/`, `analysis/`, `board/`, `lab/`, `hil/host/`) tools.
+A folder is what its code knows, so a package's role follows from its path
+(`role_of_path`) and is written nowhere else. A path no rule knows has no
+role, and `every_package_has_the_role_its_path_says` fails on it. Two
+packages are not yet what their folder says (`ROLES_BESIDE_THE_PATH`, each
+with the task that ends it). A protocol's leaf says its part (`wire`,
+`cipher`, `model`, `runtime`, otherwise a core; `contracts/*` a contract, but
+for `contracts/lower-mac`, whose role `port` a backend fulfils).
 
-| Role | Packages | Direct normal dependencies allowed |
+| Role | Its path | Direct normal dependencies allowed |
 | --- | --- | --- |
-| `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
-| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
-| `Pac` | `esp32s31/pac` | units, facts, portable, hardware access |
-| `Hal` | `esp32s31/hal` | PAC, units, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
-| `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
-| `ChipAdapter` | `esp32s31/drivers/radio/ieee80211/port` | as a hardware driver, and chip adapters |
-| `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |
-| `PlatformContract` | `espressif/{interrupt-table,platform-port,platform-layout}` | platform contracts, facts, portable, hardware access |
-| `Platform` | `espressif/{executor,platform-bootstrap,platform-runtime}`, `esp32s31/{board,layout}` | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
-| `Composition` | `esp32s31/platform/runtime` | every chip role but PAC and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
-| `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
+| `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
+| `Facts` | a family's `registers/*`, a chip's `knowledge` | facts, portable, shared vocabulary, wire |
+| `Pac` | a chip's `pac` | units, facts, portable, hardware access |
+| `Ip` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
+| `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
+| `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, `radio/**`; a chip's `drivers/radio/phy` | HAL, blocks, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, and chip adapters |
+| `CoreSidePolicy` | beside the path: `family/radio/ieee80211/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
+| `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
+| `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
+| `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
+| `Sdk` | `entry` of a family or a chip, `oer` | as a composition, compositions and entries |
+| `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/ports/clock` and `tools/test/time-virtual` (the values of `portable/values/time`, not its ports) |
-| `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
+| `HilSdkAgent` | `hil/agent`, a chip's HIL agent | the entry, the composition, the platform and its contracts, HIL agent and protocol, portable, the instructions; the profile service |
+| `HilBinding` | `hil/services/*` | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without the contracts a wait stands behind (`portable/time/contracts/*`, `portable/bus/contracts/*`) |
+| `HilImage` | `hil/images/*` | the application entry (each depends on it), the chip's HIL agent, HIL bindings, agent and protocol, portable, Embassy adapters |
+| `Image` | `hil/probes/*`, `examples/*`, a chip's `bootstrap` | its own rules |
+| `TestSupport` | a `model` of `portable/` | portable, hardware access, the tests' time |
+| `Tool` | the computer's roots, `hil/host/*`, `hil/scenarios/*` | its own rules |
 
-| `TestSupport` | `tools/test/journal`, `tools/test/time-virtual` | portable, hardware access, the tests' time |
+## Roots and folders
+
+What knows less is used by what knows more, never the reverse:
+
+- `a_package_uses_its_own_root_and_those_before_it`: the order is `ROOTS`,
+  the chip's roots first, so no code of a chip uses the computer's;
+- `no_folders_of_one_level_use_one_another_in_a_circle`: at every level.
+  Cargo refuses a circle of packages and sees none of folders;
+- `the_computers_system_takes_portable_alone` and
+  `the_analyzer_takes_only_the_analyzer_and_portable`, by every edge;
+  `a_board_needs_no_laboratory` and
+  `what_an_image_is_made_with_stands_below_every_program` too, the second
+  with the two edges of one test into a chip's code;
+- `a_package_s_tests_keep_the_order_of_the_roots`: a test that joins two
+  packages lies with the one that knows more. The runner of compile-fail
+  cases, which knows no package, is taken by every root's tests; what is
+  left against the order is listed with what ends it
+  (`TESTS_ON_A_LATER_ROOT`);
+- `a_chip_s_bootstrap_is_the_package_the_image_s_maker_names`: the maker
+  names it by the chip's id alone.
+
+A recipe (`[build-dependencies]`) is a relation of its own: it runs on the
+computer while a crate of the chip is built, and
+`a_recipe_names_what_an_image_is_made_with_and_opens_nothing_outside` judges
+it.
 
 Roles outside this table keep their own rules. The backend rule holds for
 facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
@@ -54,17 +83,18 @@ contracts and protocol models: no normal path, direct or transitive, reaches a
 protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
-`portable/ports/settle`, the one busy-wait a driver may make, is hardware code's: the
-chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
-`tools/test/time-virtual` may depend on it, and so may a host tool (role `Tool`),
-which lends a settle counter to the hardware code it runs on the host
-(`tools/vendor/run`) and reaches no image; no other package does, a
+`portable/time/contracts/settle`, the one busy-wait a driver may make, is hardware code's: a
+chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
+crates, the probes and `portable/time/model` may depend on it, and so may a host
+tool (role `Tool`), which lends a settle counter to the hardware code it runs on
+the host (`tools/vendor/run`) and reaches no image; no other package does, a
 protocol package among them.
 
 `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
 package for which `must_not_wait` holds (below) has a normal or build
-dependency on `oer-portable-ports-clock`, the monotonic clock and timer ports, or
-on `oer-portable-ports-settle`; it takes time as values from `oer-portable-values-time`.
+dependency on a contract of `portable/time` or `portable/bus` (the monotonic
+clock with its timers, the settle, a command port), behind which a wait
+stands; it takes time as values from `oer-portable-time-values`.
 The strict codecs may take those values and nothing else beyond their lists,
 and the IEEE 802.11 wire reaches the ports of time by no path.
 
@@ -72,14 +102,15 @@ and the IEEE 802.11 wire reaches the ports of time by no path.
 
 `TestSupport` is the role of a host library that a product package builds
 only for tests: the register journal's record, memories and comparison
-(`tools/test/journal`). `test_support_is_reached_only_by_tests` reads every
+(`portable/machine/model`). `test_support_is_reached_only_by_tests` reads every
 member's manifest:
 
-- only the HAL and the host tools have a normal edge to a `TestSupport`
-  package. The HAL's edge is optional, and only the HAL's own
+- only the HAL, the models of units and blocks (`ip/<vendor>/<unit>/model`,
+  `soc/<vendor>/<soc>/ip/<block>/model`, `soc/<vendor>/<soc>/testing/models`)
+  and the host tools have a normal edge to a `TestSupport` package. The HAL's edge is optional, and only the HAL's own
   `test-support` feature names it, as `dep:`; no other feature names it, so
   no implicit feature enables it. A host tool reaches no image and takes
-  the edge plainly (`tools/vendor/journal-run`, whose bus records a
+  the edge plainly (`analysis/journal-run`, whose bus records a
   run onto the journal, and `tools/vendor/run`, which runs our procedure
   and the vendor's over the HAL's models);
 - outside the host tools (role `Tool`) and the test-support packages
@@ -89,9 +120,9 @@ member's manifest:
   no other feature enables it, and no `default` contains `test-support`.
   Both kinds are built for the host alone; the tools that take a
   dependency's `test-support` are `build/registers/model-rendered` (a
-  build-dependency), `tools/vendor/journal-run` (`portable/machine/mmio`'s, the
+  build-dependency), `analysis/journal-run` (`portable/machine/mmio`'s, the
   hook its bus calls) and `tools/vendor/run` (the HAL's and
-  `portable/machine/mmio`'s), and `tools/test/journal` takes `portable/machine/mmio`'s,
+  `portable/machine/mmio`'s), and `portable/machine/model` takes `portable/machine/mmio`'s,
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
 
@@ -126,8 +157,8 @@ is gone both fail, so every list only shrinks:
 - `NO_EDGE_ON_AN_IMAGE_OR_PROGRAM`, `FAMILY_BELOW_THE_CHIPS`,
   `PORTABLE_BELOW_THE_PROTOCOLS`: edges onto images and programs, from the
   family onto a chip, from portable support onto a protocol or chip;
-- `FIRMWARE_SOURCES_INCLUDED`: `#[path]` inclusions of `firmware/` sources
-  from any other root;
+- `FIRMWARE_SOURCES_INCLUDED`: `#[path]` inclusions of an image's sources
+  (`hil/images`, `hil/probes`, `examples`) from any other root;
 - `HAL_SEQUENCES`: HAL files that wait;
 - `WAITING_DEVIATIONS`: files of a protocol package that must not wait and
   still does;
@@ -204,12 +235,12 @@ is gone both fail, so every list only shrinks:
 
 ## IEEE 802.11 foreign dependencies
 
-`ieee80211_protocol_packages_take_no_trace_serialization_or_hil` rejects a
+`ieee80211_protocol_packages_take_no_trace_serialization_hil_or_network_codec` rejects a
 direct normal edge from any package under `protocols/ieee80211/` to
 `oer-portable-records-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
 package, resolving `package =` and including optional and target-specific
 entries. Development and build edges are outside the rule. Protocol owners
-report to a caller-lent `oer-portable-records-events` sink instead.
+report to a caller-lent `oer-portable-records-contracts-events` sink instead.
 
 ## External async crates
 
@@ -222,9 +253,9 @@ are outside this rule; it does not inspect third-party dependency closures.
 | --- | --- |
 | `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
 | `embassy-sync` | None |
-| `embassy-time` | `portable/embassy/time`, `oer` (the executors' clock) |
+| `embassy-time` | `portable/time/embassy`, a chip's `entry` (the executors' clock) |
 | `embassy-time-driver` | `soc/espressif/family/platform/executor` |
-| `trouble-host` | `portable/embassy/trouble`, `firmware/*` |
+| `trouble-host` | the packages of images |
 | `bt-hci` | None |
 
 `protocols_never_use_the_bt_hci_async_controller` scans Rust tokens in all
@@ -235,17 +266,16 @@ name resolution.
 ## ROM declarations
 
 `tests/rom_declarations.rs` reads the foreign C functions our code declares
-under `soc/espressif/esp32s31`, `soc/espressif/family`, `oer`, `examples` and `hil` (a
-`#[link_name]` counts as the name) and fails unless they are exactly the S31
-ROM exports of the committed chip facts (`oer-build-chip-facts`). A
-declared symbol that one of our `global_asm!` blocks makes global, by a
+in the chip's roots and `hil` (a `#[link_name]` counts as the name) and fails
+on every one: no link provides a ROM symbol. A declared symbol that one of our `global_asm!` blocks makes global, by a
 literal `.global <name>` or `.globl <name>` line, is our own and no ROM
 function: a symbol made global inside an assembler macro is not seen.
 
 ## Declared dependencies
 
-`tests/declared_dependencies.rs` reads each package of the host's roots and fails
-on a dependency its sources of that kind never name: a normal one by the
+`tests/declared_dependencies.rs` reads each package of the host's roots and the
+models of `portable/`, which stand in for a thing in a test, and fails on a
+dependency its sources of that kind never name: a normal one by the
 production modules of the library and the binaries (items under `cfg(test)`
 and `cfg(all(test, ...))`, and the files they load, are test code), a
 development one by `tests/`, `benches/`, `examples/` or the test code of
@@ -256,6 +286,14 @@ start of a path, after `use` or in `extern crate`, attributes included;
 comments and strings name nothing. No entry is excepted. The scan is
 lexical: a local module that shares a crate's name hides the crate, and
 `include!` is not followed.
+
+## Links of the pages
+
+`links.rs` `every_relative_link_of_a_page_leads_somewhere` reads every `.md` of
+the tree but those under `target/`: a relative link, inline or by reference,
+leads to a file or a folder, and an anchor of a page to one of its headings, by
+the name the web gives it. A link in a fenced block is code and no link. No
+compiler reads a page, so a move that leaves one behind is found here.
 
 ## Terminal-site registry
 
@@ -300,8 +338,8 @@ staged bootstrap, executor, the application entry (`oer`, on the
 image's behalf) and the image containing the site. An ordinary driver
 or sans-IO source cannot gain an owner merely by adding a registry entry.
 
-The scan starts at library/binary roots below `soc/`, `firmware/`,
-`portable/` and `protocols/`, follows out-of-line/inline modules, `#[path]`
+The scan starts at library/binary roots below the chip's roots (`portable/`,
+`ip/`, `protocols/`, `soc/`, `oer/`, `examples/`) and `hil/`, follows out-of-line/inline modules, `#[path]`
 and literal `include!` files, and considers target/feature alternatives
 together. It skips `cfg(test)`, `cfg(all(test, ...))` and `#[test]` items,
 const/static initializers and inline const blocks; `test-support` counts as
@@ -347,8 +385,9 @@ roots, as the HAL scan below does, and compares what it finds with its list:
 
 - `protocol_cores_never_wait_outside_their_tests`: the identifiers `async`,
   `Future`, `Poll`, `Waker` and `Context` in every package under
-  `protocols/` whose leaf is not `runtime`, `port`, `model` or `agent`, not
-  under `testing/` and not `protocols/radio/port` (`must_not_wait`): the set
+  `protocols/` whose leaf is not `runtime`, `model` or `agent`, not under
+  `testing/` and none of the three contracts whose methods are woken
+  (`CONTRACTS_THAT_WAKE`; `must_not_wait`): the set
   is computed, so a new core is covered when it appears;
   `WAITING_DEVIATIONS` lists the files that still wait.
 - `hal_code_that_decides_is_listed_and_only_shrinks`: the production lines

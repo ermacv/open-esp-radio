@@ -2,7 +2,7 @@
 
 | File | Holds | Read by |
 | --- | --- | --- |
-| `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-build-chip-facts`, `oer-build-chip-profile` and everything that loads a profile |
+| `chip.toml` | the chip layer of the [chip facts](../../../../build/chip/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-build-chip-facts`, `oer-build-chip-profile` and everything that loads a profile |
 | `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-build-chip-facts` |
 | `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-build-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`) and the flash fitted on it | `oer-build-chip-facts` |
@@ -23,7 +23,7 @@ layer keeps, and why:
 
 The second-stage bootloader and the partition table are the vendor SDK's,
 not the chip's: [`soc/espressif/esp32s31/vendor/esp-idf/`](../vendor/esp-idf)
-([`oer-build-boot-chain`](../../../../build/boot-chain/README.md)).
+([`oer-build-chip-boot-chain`](../../../../build/chip/boot-chain/README.md)).
 
 The linker scripts are rendered from these facts and the family's link rows
 where each link is made ([render](../../../../build/chip/render/README.md)); the

@@ -5,18 +5,18 @@
 
 #![forbid(unsafe_code)]
 
-fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
+fn main() -> oer_os_process::stub::Role<std::process::ExitCode> {
     // The heap's limit, first: a program the stub starts runs without it.
     if let Err(code) = oer_build_image_checks::linker::limit_heap() {
-        return oer_tools_os_process::stub::Role::Tool(code);
+        return oer_os_process::stub::Role::Tool(code);
     }
-    oer_tools_os_process::route(link)
+    oer_os_process::route(link)
 }
 
 /// The link, `rust-lld` started under `parent`: one more exec of this
 /// binary, as the stub, for every `rust-lld` it starts. The host's files
 /// and environment are read here, in this thin line.
-fn link(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
+fn link(parent: oer_os_process::Parent) -> std::process::ExitCode {
     use oer_build_image_checks::linker;
     let handed = linker::Handed {
         runtime_link: std::env::var_os(linker::RUNTIME_LINK_ENV).map(Into::into),
@@ -32,7 +32,7 @@ fn link(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
     let clock = || origin.elapsed();
     let code = linker::run(
         parent,
-        &oer_tools_os_durable::Host,
+        &oer_os_files::Host,
         &clock,
         std::env::args_os().skip(1).collect(),
         &linker::zeroed_inputs(),

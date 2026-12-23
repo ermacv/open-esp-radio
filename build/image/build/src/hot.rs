@@ -1,6 +1,6 @@
 //! The hot code an image takes, in `[package.metadata.open-radio]`:
 //! `hot = N`, the highest level of `#[hot(N)]` functions the link places in
-//! SRAM (`oer-portable-machine-hot`); absent, none. The image linker writes the
+//! SRAM (`oer-portable-memory-hot`); absent, none. The image linker writes the
 //! image's part of the link with those levels
 //! (`oer_build_chip_render::parts::image`).
 
@@ -34,7 +34,7 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Option<Leve
 
 /// The highest hot level `package` takes, from the workspace at `root`.
 pub(crate) fn declared(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &std::path::Path,
     package: &str,
 ) -> Result<Option<Level>> {

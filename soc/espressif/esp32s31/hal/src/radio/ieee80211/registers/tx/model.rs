@@ -25,6 +25,7 @@ use core::cell::Cell;
 
 use alloc::vec;
 
+use oer_portable_machine_model::{Answers, Read, Write, offset};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
@@ -34,7 +35,6 @@ use oer_soc_espressif_esp32s31_pac::{
         queue_state_clear,
     },
 };
-use oer_tools_test_journal::{Answers, Read, Write, offset};
 
 use crate::types::MacTxQueueIndex;
 use oer_soc_espressif_esp32s31_testing_models::regions;

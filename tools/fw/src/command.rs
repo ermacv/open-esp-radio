@@ -33,7 +33,7 @@ pub fn root() -> Result<PathBuf> {
 /// The stand board `selector` names, which this tool may reset and write.
 fn board(selector: &str) -> Result<stand::Board> {
     let path = stand::path()?;
-    let stand = stand::Stand::load(&oer_tools_os_durable::Host, &path)?;
+    let stand = stand::Stand::load(&oer_os_files::Host, &path)?;
     let board = stand.board(selector).cloned().ok_or_else(|| {
         format!(
             "the stand file {} has no board `{selector}`",
@@ -56,7 +56,7 @@ fn board(selector: &str) -> Result<stand::Board> {
 /// operation on it. A command that ends releases it and fails when the
 /// service could not bring the board back to its end state (its ROM's
 /// download mode or, for a board without a USB reset, its power off).
-fn lease(parent: oer_tools_os_process::Parent, board: &stand::Board) -> Result<Client> {
+fn lease(parent: oer_os_process::Parent, board: &stand::Board) -> Result<Client> {
     let command = std::env::args().collect::<Vec<_>>().join(" ");
     let mut client = Client::open(parent, &command)?;
     client.acquire(
@@ -78,16 +78,16 @@ fn lease(parent: oer_tools_os_process::Parent, board: &stand::Board) -> Result<C
 /// Write `image`'s bundle into `board` through the service, which records
 /// the board's receipt, journals the write and starts the image.
 fn write_image(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     board: &stand::Board,
     client: &mut Client,
 ) -> Result<()> {
-    let bundle = image::bundle(&oer_tools_os_durable::Host, root, image)?;
+    let bundle = image::bundle(&oer_os_files::Host, root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
     let git =
-        |arguments: &[&str]| oer_tools_repository_checkout::git::text(parent, root, arguments).ok();
+        |arguments: &[&str]| oer_build_repository_checkout::git::text(parent, root, arguments).ok();
     let written = client.run(
         Operation::Flash {
             board: board.mac.clone(),
@@ -216,7 +216,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 pub fn run(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image: &str,
     selector: &str,
@@ -322,7 +322,7 @@ fn hil_run(
     let line = oer_lab_client::line::bridge(console)?;
     let link = oer_hil_host_link::Link::start(
         Box::new(line),
-        std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
+        std::sync::Arc::new(oer_os_clock::HostClock::new()),
     )?;
     eprintln!(
         "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \
@@ -363,7 +363,7 @@ fn hil_run(
 /// `start`, until the command is stopped. Without `start` it shows what the
 /// board runs now: in its ROM's download mode, unless an enclosing lease
 /// started an image.
-pub fn monitor(parent: oer_tools_os_process::Parent, selector: &str, start: bool) -> Result<()> {
+pub fn monitor(parent: oer_os_process::Parent, selector: &str, start: bool) -> Result<()> {
     let board = board(selector)?;
     let mut client = lease(parent, &board)?;
     let lines = lines(client.start(Operation::Console {
@@ -385,7 +385,7 @@ pub fn monitor(parent: oer_tools_os_process::Parent, selector: &str, start: bool
     }
 }
 
-pub fn list_boards(parent: oer_tools_os_process::Parent) -> Result<()> {
+pub fn list_boards(parent: oer_os_process::Parent) -> Result<()> {
     let boards = Client::open(parent, "cargo fw boards")?.inventory()?;
     println!(
         "{:<10} {:<18} {:<14} {:<13} {:<16} POWER-CYCLE",
@@ -411,7 +411,7 @@ pub fn list_boards(parent: oer_tools_os_process::Parent) -> Result<()> {
     Ok(())
 }
 
-pub fn power_cycle(parent: oer_tools_os_process::Parent, selector: &str) -> Result<ExitCode> {
+pub fn power_cycle(parent: oer_os_process::Parent, selector: &str) -> Result<ExitCode> {
     let board = board(selector)?;
     let mut client = lease(parent, &board)?;
     eprintln!("fw: power-cycling {} through its hub port", board.id);
@@ -439,7 +439,7 @@ fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
 }
 
 pub fn build(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image_name: &str,
     binary: Option<&str>,
@@ -451,7 +451,7 @@ pub fn build(
         root,
         image_name,
         build_enforcement(
-            &image::package(&oer_tools_os_durable::Host, root, image_name)?,
+            &image::package(&oer_os_files::Host, root, image_name)?,
             diagnostic,
         )?,
         binary,
@@ -474,7 +474,7 @@ pub fn build(
 /// The board runs the image until the lease ends; then the service parks it
 /// in its ROM's download mode. `cargo fw monitor --start` runs it again.
 pub fn flash_image(
-    parent: oer_tools_os_process::Parent,
+    parent: oer_os_process::Parent,
     root: &Path,
     image_name: &str,
     selector: &str,

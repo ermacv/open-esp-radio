@@ -29,7 +29,7 @@
 //! fn requires_clone<C: Clone>() {}
 //! fn check<T>()
 //! where
-//!     T: oer_portable_ports_clock::Clock + oer_portable_ports_settle::SettleCounter + WaitTally + 'static,
+//!     T: oer_portable_time_contracts_clock::Clock + oer_portable_time_contracts_settle::SettleCounter + WaitTally + 'static,
 //! {
 //!     requires_clone::<Phy<'static, 'static, T>>();
 //! }
@@ -75,8 +75,8 @@ pub(in crate::target_port) enum RfState {
 /// registration borrows it for the guard's life.
 pub struct PhyPlace<'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -88,8 +88,8 @@ where
 
 impl<'a, T> PhyPlace<'a, T>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
@@ -108,8 +108,8 @@ where
 
 impl<'a, T, P> PhyPlace<'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -135,8 +135,8 @@ where
 
 impl<T, P> PhyPlace<'_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -159,15 +159,15 @@ where
 #[must_use = "letting the guard go takes the PHY down"]
 pub struct Phy<'p, 'a, T, P = ChipPlacement>(pub(in crate::target_port) &'p mut PhyPlace<'a, T, P>)
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement;
 
 impl<T, P> Drop for Phy<'_, '_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -184,8 +184,8 @@ where
 /// The view of the state RF is in ([`Phy::rf`]).
 pub enum Rf<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -200,8 +200,8 @@ where
 impl<T, P> oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::LendsRadio
     for Phy<'_, '_, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -213,8 +213,8 @@ where
 
 impl<'a, T, P> Phy<'_, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -244,8 +244,8 @@ where
 /// state. Two words: the place's borrow and the channel tuned last.
 pub struct RfOpen<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -257,8 +257,8 @@ where
 /// released: a wake alone. Two words: the place's borrow and the channel.
 pub struct RfClosed<'g, 'a, T, P = ChipPlacement>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -270,8 +270,8 @@ macro_rules! registered_view {
     ($view:ident) => {
         impl<T, P> $view<'_, '_, T, P>
         where
-            T: oer_portable_ports_clock::Clock
-                + oer_portable_ports_settle::SettleCounter
+            T: oer_portable_time_contracts_clock::Clock
+                + oer_portable_time_contracts_settle::SettleCounter
                 + crate::wait::WaitTally,
             P: RadioPlacement,
         {
@@ -321,8 +321,8 @@ pub async fn register<'p, 'a, T, P, O>(
     observer: O,
 ) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
     O: PhyObserver,
@@ -350,9 +350,12 @@ where
     // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
     // (the registration) and `phy_wakeup_init` (the wake) each call
     // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-    // `cargo vendor-run registration` and `wake`). Not known: whether the
-    // second write of a held value has an effect; it stays until a stand run
-    // shows the open without it.
+    // `cargo vendor-run registration` and `wake`). A build with
+    // neither this write nor the wake's (tasks/717, s31-a, 2026-12-23, one
+    // cold run between eight of the build with both; oer-notes
+    // research/717-marks-session-2026-12-23.md) held the bit after the
+    // registration and after five wakes, and received as the others. Not
+    // known: other boards; it stays until the owner's word.
     oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
     *rf = RfState::Open(channel);
     Ok(phy)
@@ -360,8 +363,8 @@ where
 
 impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Clock
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Clock
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -478,7 +481,7 @@ where
                 decided,
             )?
         };
-        state.mark_tracked(oer_portable_ports_clock::Clock::now(timer));
+        state.mark_tracked(oer_portable_time_contracts_clock::Clock::now(timer));
         place.rf = RfState::Open(channel);
         Ok((Self { place, channel }, outcome))
     }
@@ -486,8 +489,8 @@ where
 
 impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -521,10 +524,13 @@ where
             // ESP-IDF's adapter does before `esp_phy_disable`
             // (`esp_phy_disable_wrapper`: `phy_wifi_enable_set(0)`). The close
             // writes it 0 again inside `phy_xpd_rf_new` (the RF baseband
-            // control's clear; oer-notes research/685, the addendum). Not
-            // known: whether the first write, before the close's temperature
-            // read, has an effect the second does not; it stays until a stand
-            // run shows the close without it.
+            // control's clear; oer-notes research/685, the addendum). A
+            // build without it (tasks/717, s31-a, 2026-12-23, one cold run
+            // between eight of the build with it; oer-notes
+            // research/717-marks-session-2026-12-23.md) closed and woke RF five
+            // times with the same temperature DAC, words and traffic. Not known:
+            // other boards, and a frame in the air at the close's start; it stays
+            // until the owner's word.
             oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
@@ -543,8 +549,8 @@ where
 
 impl<'g, 'a, T, P> RfClosed<'g, 'a, T, P>
 where
-    T: oer_portable_ports_clock::Timer
-        + oer_portable_ports_settle::SettleCounter
+    T: oer_portable_time_contracts_clock::Timer
+        + oer_portable_time_contracts_settle::SettleCounter
         + crate::wait::WaitTally,
     P: RadioPlacement,
 {
@@ -585,9 +591,10 @@ where
             // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
             // (the registration) and `phy_wakeup_init` (the wake) each call
             // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-            // `cargo vendor-run registration` and `wake`). Not known: whether the
-            // second write of a held value has an effect; it stays until a stand run
-            // shows the open without it.
+            // `cargo vendor-run registration` and `wake`). The build with
+            // neither this write nor the registration's (tasks/717) held the bit
+            // after five wakes (`register`'s mark). Not known: other boards; it
+            // stays until the owner's word.
             oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(
                 &mut clocked.hardware(),
             );
@@ -621,8 +628,8 @@ pub(crate) fn take_down_hardware<
     P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
 >(
     timer: &(
-         impl oer_portable_ports_clock::Clock
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Clock
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
          + ?Sized
      ),
@@ -641,8 +648,8 @@ pub(in crate::target_port) fn take_down_phy_registers<
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 >(
     timer: &(
-         impl oer_portable_ports_clock::Clock
-         + oer_portable_ports_settle::SettleCounter
+         impl oer_portable_time_contracts_clock::Clock
+         + oer_portable_time_contracts_settle::SettleCounter
          + crate::wait::WaitTally
          + ?Sized
      ),

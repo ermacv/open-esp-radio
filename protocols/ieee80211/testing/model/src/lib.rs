@@ -60,21 +60,21 @@ use core::cell::Cell;
 use core::num::NonZeroU16;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_port::PhyFormat;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_contracts_port::RemainingLifetime;
-use oer_protocols_ieee80211_contracts_port::Width;
-use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence};
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
+use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
-use oer_portable_values_time::Instant;
-use oer_protocols_ieee80211_contracts_port::data::Sealed;
-use oer_protocols_ieee80211_contracts_port::{
+use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
+use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
@@ -98,7 +98,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_port::{ClockError, Mint, branded};
+use oer_protocols_radio_contracts_installation::{ClockError, Mint, branded};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The longest MPDU the model carries.
@@ -133,19 +133,19 @@ pub static MODEL_AMPDU_LENGTHS: AmpduLengthTable = {
 /// What the model serves.
 pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
-    formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
+    formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths {
         non_ht: Width::Mhz20.set(),
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
         he: Width::Mhz20.set(),
     },
     rates: RateSupport {
-        dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-        ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
+        dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+        ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
         ht_max_mcs: HtMcs::new(7),
         he_max_mcs: HeMcs::new(9),
 
-        he_dcm: oer_protocols_ieee80211_contracts_port::Support::Supported,
-        he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Supported,
+        he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+        he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
         spatial_streams: 1,
     },
     services: HardwareService::Fcs

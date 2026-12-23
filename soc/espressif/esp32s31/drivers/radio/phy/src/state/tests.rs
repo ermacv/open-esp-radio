@@ -77,7 +77,7 @@ fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() 
         decision::Measured,
         temperature::{Temperature, TemperatureShift},
     };
-    use oer_portable_values_time::{Duration, Instant};
+    use oer_portable_time_values::{Duration, Instant};
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
         temperature: 20,

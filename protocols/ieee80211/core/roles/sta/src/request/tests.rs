@@ -46,14 +46,14 @@ fn discovery_keeps_protocol_policy_chip_independent() {
     let ssid = Ssid::new(b"portable-station").unwrap();
     let scan = StationScanPolicy::new(
         StationScanChannels::permitted(&germany(), &[1, 6, 11]).unwrap(),
-        NonZeroDomainDuration::new(oer_portable_values_time::Duration::from_millis(40)).unwrap(),
+        NonZeroDomainDuration::new(oer_portable_time_values::Duration::from_millis(40)).unwrap(),
     );
     let discovery = StationDiscovery::new(ssid, scan);
     assert_eq!(discovery.ssid(), ssid);
     assert_eq!(discovery.scan(), scan);
     assert_eq!(
         discovery.scan().dwell().get(),
-        oer_portable_values_time::Duration::from_millis(40)
+        oer_portable_time_values::Duration::from_millis(40)
     );
 }
 

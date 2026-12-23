@@ -18,8 +18,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-use oer_tools_os_process::Parent;
-use oer_tools_repository_toolchain::Tool;
+use oer_build_repository_toolchain::Tool;
+use oer_os_process::Parent;
 
 /// The checkout's root.
 pub fn root() -> PathBuf {
@@ -83,7 +83,7 @@ impl Drop for Build {
 
 /// The pinned program `tool`.
 pub fn program(tool: Tool) -> OsString {
-    oer_tools_repository_toolchain::program(Parent::test_owner(), tool).unwrap()
+    oer_build_repository_toolchain::program(Parent::test_owner(), tool).unwrap()
 }
 
 /// Run `command` at the checkout's root with `input` on its standard input;

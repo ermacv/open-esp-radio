@@ -115,7 +115,7 @@ pub const PSRAM_CLOCK: Hertz = const {
 /// The ROM's `esp_rom_spi_cmd_config` and its callers poll `CMD.USR`
 /// without a time limit; this bound is the driver's.
 pub const TRANSACTION_WAIT: BootWait = const {
-    let cycles = oer_portable_ports_command_port::OctalDdr.longest_cycles();
+    let cycles = oer_portable_bus_contracts_command_port::OctalDdr.longest_cycles();
     let micros = match (
         (cycles as u64).checked_mul(1_000_000),
         (PSRAM_CLOCK.get() as u64).checked_sub(1),
@@ -131,7 +131,7 @@ pub const TRANSACTION_WAIT: BootWait = const {
     };
     match BootWait::new(
         "psram-transaction",
-        oer_portable_values_time::Duration::from_micros(micros),
+        oer_portable_time_values::Duration::from_micros(micros),
     ) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),

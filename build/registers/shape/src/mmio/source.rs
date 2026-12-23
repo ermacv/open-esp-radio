@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_build_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
+use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use oer_portable_values_bounded::{Index, Length};
 use serde::Deserialize;
 

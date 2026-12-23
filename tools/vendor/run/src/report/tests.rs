@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::pbus_clear::CASES;
+use oer_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 use oer_analysis_riscv_execute::{Attempt, Stop};
 use oer_portable_machine_mmio::HostTooSmall;
+use oer_portable_machine_model::{Access, Direction, Entry, Region, Width};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
-use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
-use oer_tools_vendor_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -52,7 +52,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
         vendor: run::Run {
             answer: None,
             ended,
-            labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
+            labels: vec![(oer_portable_machine_model::EntryIndex::new(0), CODE)],
         },
         vendor_view: view(vendor),
         vendor_state: Default::default(),
@@ -223,7 +223,7 @@ fn registration_of(
         vendor: run::Run {
             answer: None,
             ended,
-            labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
+            labels: vec![(oer_portable_machine_model::EntryIndex::new(0), CODE)],
         },
         vendor_view: view(vendor),
         vendor_state: Default::default(),
@@ -532,8 +532,8 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     let write = |value| Access {
         region: region("fe", 0x2010_0000, 0x100),
         offset: oer_portable_values_address_space::Offset::new(0x34),
-        width: oer_tools_test_journal::Width::Word,
-        direction: oer_tools_test_journal::Direction::Write,
+        width: oer_portable_machine_model::Width::Word,
+        direction: oer_portable_machine_model::Direction::Write,
         value,
     };
     procedures(
@@ -542,19 +542,19 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
             at: 7,
             called: Some(CODE),
             ours: vec![
-                (oer_tools_test_journal::EntryIndex::new(40), write(1)),
-                (oer_tools_test_journal::EntryIndex::new(42), write(2)),
+                (oer_portable_machine_model::EntryIndex::new(40), write(1)),
+                (oer_portable_machine_model::EntryIndex::new(42), write(2)),
             ],
             vendor: vec![
-                (oer_tools_test_journal::EntryIndex::new(50), write(1)),
-                (oer_tools_test_journal::EntryIndex::new(53), write(3)),
+                (oer_portable_machine_model::EntryIndex::new(50), write(1)),
+                (oer_portable_machine_model::EntryIndex::new(53), write(3)),
             ],
         }),
         &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
         &[
-            (oer_tools_test_journal::EntryIndex::new(0), CODE),
+            (oer_portable_machine_model::EntryIndex::new(0), CODE),
             (
-                oer_tools_test_journal::EntryIndex::new(52),
+                oer_portable_machine_model::EntryIndex::new(52),
                 Address::new(0x2f00_9000),
             ),
         ],

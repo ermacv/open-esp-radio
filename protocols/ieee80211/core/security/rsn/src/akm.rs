@@ -6,7 +6,7 @@
 //! is an exhaustive match so adding a suite forces every dependent decision.
 
 use hmac::Mac;
-use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use zeroize::Zeroize;
 
@@ -86,7 +86,7 @@ impl AkmKeys for Akm {
             }
             Self::PskSha256 | Self::Sae => {
                 let keyed = engine.load(kck.aes_key())?;
-                oer_portable_crypto_engine::cmac::tag(keyed, message)
+                oer_portable_crypto_modes::cmac::tag(keyed, message)
             }
         }
     }
@@ -111,12 +111,12 @@ impl AkmKeys for Akm {
                 let keyed = engine
                     .load(kck.aes_key())
                     .map_err(crate::MicFailure::Engine)?;
-                oer_portable_crypto_engine::cmac::verify(keyed, message, mic).map_err(|error| {
+                oer_portable_crypto_modes::cmac::verify(keyed, message, mic).map_err(|error| {
                     match error {
-                        oer_portable_crypto_engine::cmac::CmacVerifyError::InvalidTag => {
+                        oer_portable_crypto_modes::cmac::CmacVerifyError::InvalidTag => {
                             crate::MicFailure::Mismatch
                         }
-                        oer_portable_crypto_engine::cmac::CmacVerifyError::Engine(stop) => {
+                        oer_portable_crypto_modes::cmac::CmacVerifyError::Engine(stop) => {
                             crate::MicFailure::Engine(stop)
                         }
                     }
@@ -239,12 +239,12 @@ mod tests {
         for akm in [Akm::PskSha256, Akm::Sae] {
             assert_eq!(
                 akm.mic(&kck, &mut Refusing, [b"frame".as_slice()]).err(),
-                Some(oer_portable_crypto_engine::block::EngineStopped)
+                Some(oer_portable_crypto_contracts_engine::block::EngineStopped)
             );
             assert_eq!(
                 akm.verify_mic(&kck, &mut Refusing, [b"frame".as_slice()], &[0; 16]),
                 Err(crate::MicFailure::Engine(
-                    oer_portable_crypto_engine::block::EngineStopped
+                    oer_portable_crypto_contracts_engine::block::EngineStopped
                 ))
             );
         }

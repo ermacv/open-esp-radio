@@ -6,13 +6,13 @@
 
 use core::cell::Cell;
 
+use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
     PhyBasebandConfigOracleFe, power_detector_control, power_detector_sar_control_status,
     power_detector_sar_result,
 };
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_tools_test_journal::{Read, Write, offset};
 
 use super::pbus::Pbus;
 use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};

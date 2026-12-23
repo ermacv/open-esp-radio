@@ -1,7 +1,7 @@
 //! Executor failures retain their observations and quarantine every owner.
 
 use core::marker::PhantomData;
-use oer_soc_espressif_family_platform_interrupt_table::Error;
+use oer_soc_espressif_family_interrupt_table::Error;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
 /// Source observations of an executor or time-driver invariant failure.
@@ -31,7 +31,7 @@ pub enum Fault {
         executor: u8,
         comparator: u8,
     },
-    Binding(oer_soc_espressif_family_platform_interrupt_table::BindFault),
+    Binding(oer_soc_espressif_family_interrupt_table::BindFault),
     Route {
         executor: u8,
         error: Error,
@@ -59,8 +59,8 @@ impl Fault {
     }
 
     #[cfg(feature = "chip")]
-    pub(crate) fn binding<E: oer_soc_espressif_family_platform_interrupt_table::Entry>(
-        held: &oer_soc_espressif_family_platform_interrupt_table::Quarantined<E>,
+    pub(crate) fn binding<E: oer_soc_espressif_family_interrupt_table::Entry>(
+        held: &oer_soc_espressif_family_interrupt_table::Quarantined<E>,
     ) -> Self {
         Self::Binding(held.fault)
     }
@@ -119,7 +119,7 @@ impl Fault {
     /// this reason and reset through platform `P`'s fatal path. The next
     /// staged boot reports the same words.
     #[cfg(feature = "chip")]
-    pub fn reset<P: oer_soc_espressif_family_platform_port::Platform>(self) -> ! {
+    pub fn reset<P: oer_soc_espressif_family_contracts_platform::Platform>(self) -> ! {
         #[cfg(target_arch = "riscv32")]
         {
             let (reason, observations) = self.diagnostic();
@@ -161,7 +161,7 @@ impl<P, T> Failure<P, T> {
 }
 
 #[cfg(feature = "chip")]
-impl<P: oer_soc_espressif_family_platform_port::Platform, T> Failure<P, T> {
+impl<P: oer_soc_espressif_family_contracts_platform::Platform, T> Failure<P, T> {
     /// The image terminates setup while retaining every refused input.
     pub fn reset(self) -> ! {
         self.fault.reset::<P>()
@@ -266,7 +266,7 @@ mod tests {
         let fault = Fault::Route {
             executor: 3,
             error: Error::ForeignRoute {
-                source: oer_soc_espressif_family_platform_interrupt_table::SourceNumber::new(168),
+                source: oer_soc_espressif_family_interrupt_table::SourceNumber::new(168),
                 line: 20,
             },
         };
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_wrong_line_keeps_the_line_s_word_and_the_expectation() {
-        use oer_soc_espressif_family_platform_interrupt_table::{LineExpectation, LineObservation};
+        use oer_soc_espressif_family_interrupt_table::{LineExpectation, LineObservation};
         assert_eq!(
             route_diagnostic(
                 2,

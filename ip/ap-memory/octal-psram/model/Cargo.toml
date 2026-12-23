@@ -10,7 +10,7 @@ description = "The AP Memory octal PSRAM die's host model: its mode registers, a
 
 [dependencies]
 oer-ip-ap-memory-octal-psram-block = { path = "../block" }
-oer-portable-ports-command-port = { path = "../../../../portable/ports/command-port" }
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
 
 [lints]
 workspace = true

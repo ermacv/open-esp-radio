@@ -11,6 +11,7 @@ use core::cell::Cell;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
@@ -21,7 +22,6 @@ use oer_soc_espressif_esp32s31_pac::{
     },
     instances,
 };
-use oer_tools_test_journal::{Read, Write, offset};
 
 /// The mode in which a read of the memory latches its word: the device's
 /// rule, stated here apart from the driver's constant, so that a driver

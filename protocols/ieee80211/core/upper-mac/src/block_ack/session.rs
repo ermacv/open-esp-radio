@@ -1,7 +1,7 @@
 //! One bounded TX Block Ack negotiation and operational session.
 
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, encode_addba_request,
     parse_block_ack_action,
@@ -54,6 +54,15 @@ pub struct TxBlockAckAlarm {
     pub generation: u32,
     /// When the outstanding negotiation times out.
     pub deadline: Instant,
+}
+
+/// What an alarm did ([`TxBlockAckSession::on_alarm`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxBlockAckAlarmed {
+    /// It cancelled the negotiation it was set for, which had no answer.
+    Cancelled,
+    /// That negotiation ended before: nothing changed.
+    Stale,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,17 +263,17 @@ impl TxBlockAckSession {
         Ok(TxBlockAckResponse::Operational(agreement))
     }
 
-    /// Consume one exact async timer edge. Returns true only when it cancelled
-    /// the currently outstanding negotiation.
-    pub fn on_alarm(&mut self, alarm: TxBlockAckAlarm) -> bool {
+    /// Consume one exact async timer edge: it cancels the negotiation it was
+    /// set for, while that is the one out.
+    pub fn on_alarm(&mut self, alarm: TxBlockAckAlarm) -> TxBlockAckAlarmed {
         if alarm.generation != self.generation
             || !matches!(self.phase, TxBlockAckPhase::Awaiting { .. })
         {
-            return false;
+            return TxBlockAckAlarmed::Stale;
         }
         self.phase = TxBlockAckPhase::Idle;
         self.generation = next_generation(self.generation);
-        true
+        TxBlockAckAlarmed::Cancelled
     }
 
     /// Mark delivered MSDUs: bit i names `starting_sequence + i`.

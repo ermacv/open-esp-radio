@@ -4,16 +4,16 @@ use std::{
 };
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_ports_settle::SettleCounter;
-use oer_portable_values_time::Instant;
+use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
+use oer_portable_time_contracts_settle::SettleCounter;
+use oer_portable_time_model::VirtualCounter;
+use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
 };
 use oer_soc_espressif_esp32s31_pac::cache::{CacheBoot, cache_divide};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
-use oer_tools_test_journal::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
-use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::*;
 

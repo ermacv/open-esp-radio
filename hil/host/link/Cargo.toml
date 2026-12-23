@@ -10,23 +10,23 @@ description = "HIL host link: one board's serial line, the protocol's frames on 
 
 [features]
 # A simulated device for other packages' tests.
-test-support = ["oer-tools-os-clock/test-support"]
+test-support = ["oer-os-clock/test-support"]
 
 [dependencies]
-oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics", features = ["render"] }
-oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
-oer-tools-os-clock = { path = "../../../tools/os/clock" }
-oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-os-clock = { path = "../../../os/clock" }
+oer-os-process = { path = "../../../os/process" }
 mio = { workspace = true, features = ["os-poll", "os-ext"] }
 postcard = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-oer-tools-os-clock = { path = "../../../tools/os/clock", features = ["test-support"] }
-oer-tools-test-time-virtual = { path = "../../../tools/test/time-virtual" }
+oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }
+oer-portable-time-model = { path = "../../../portable/time/model" }
 postcard-schema = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
 

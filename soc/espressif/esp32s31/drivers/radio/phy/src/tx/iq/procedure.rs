@@ -11,7 +11,7 @@
 //! Every level is taken down on every way out, in the reverse of its
 //! set-up.
 
-use oer_portable_ports_settle::SettleCounter;
+use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::baseband::TxIqToneControlFields,
     system::owner::{SharedPhyAccess, SharedPhyContext},
@@ -93,31 +93,31 @@ const INTERNAL_DCODE_1: RoutedField =
 /// The longest [`tx_iq_linear_power`] spins: its two passes, two tone
 /// conversions each.
 #[cfg(test)]
-pub(crate) const TX_IQ_LINEAR_POWER_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_IQ_LINEAR_POWER_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         LINEAR_POWER_PASSES as u64 * 2 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
     );
 
 /// The longest [`tx_iq_mis_power`] spins: each polarity's hold and linear
 /// power.
 #[cfg(test)]
-pub(crate) const TX_IQ_MIS_POWER_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_IQ_MIS_POWER_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         2 * (POLARITY_SETTLE_MICROS + TX_IQ_LINEAR_POWER_BOUND.as_micros()),
     );
 
 /// The longest [`tx_iq_cover`] spins: its iterations, two mismatch powers
 /// each; the coefficients' writes are writes.
 #[cfg(test)]
-pub(crate) const TX_IQ_COVER_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_IQ_COVER_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         TXIQ_COVER_ITERATIONS as u64 * 2 * TX_IQ_MIS_POWER_BOUND.as_micros(),
     );
 
 /// The longest [`tx_iq_loopback`] waits: its field write's waits.
 #[cfg(test)]
-pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS,
     );
 
@@ -126,12 +126,12 @@ pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_values_time::Duration =
 /// points forced again), the exit, the loopback's two ends, the
 /// attenuation's search and the cover.
 #[cfg(test)]
-pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_values_time::Duration = {
+pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time_values::Duration = {
     let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
         + crate::tx::calibration::FORCE_DCO_BOUND.as_micros();
     let gain = LOOPBACK_GAIN_FORCES as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
     let entry = if enter > gain { enter } else { gain };
-    oer_portable_values_time::Duration::from_micros(
+    oer_portable_time_values::Duration::from_micros(
         entry
             + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
             + 2 * TX_IQ_LOOPBACK_BOUND.as_micros()
@@ -143,8 +143,8 @@ pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_values_time::Duration = {
 /// The longest [`tx_iq_init`] spins: the frequency, three byte writes and
 /// three field reads, both phases and the temperature between them.
 #[cfg(test)]
-pub(crate) const TX_IQ_INIT_BOUND: oer_portable_values_time::Duration =
-    oer_portable_values_time::Duration::from_micros(
+pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time_values::Duration =
+    oer_portable_time_values::Duration::from_micros(
         crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
             + 6 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
             + 2 * TX_IQ_CALIBRATION_BOUND.as_micros()

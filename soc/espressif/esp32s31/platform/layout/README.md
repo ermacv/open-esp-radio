@@ -9,4 +9,4 @@ and the module's `module.x`, which each link renders
 `script`).
 
 The chip-neutral contract is
-[`oer-soc-espressif-family-platform-layout`](../../../family/platform/layout/README.md).
+[`oer-soc-espressif-family-contracts-layout`](../../../family/contracts/layout/README.md).

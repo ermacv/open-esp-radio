@@ -14,14 +14,15 @@ use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
-use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_ports_clock::{Clock, Timer};
 use oer_portable_records_diagnostics::{Name, name};
-use oer_portable_values_time::Duration;
-use oer_protocols_ieee80211_contracts_port::GateNow;
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{Link, PortLink, SessionLink};
+use oer_portable_time_contracts_clock::{Clock, Timer};
+use oer_portable_time_embassy::EmbassyClock;
+use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_contracts_lower_mac::GateNow;
+use oer_soc_espressif_esp32s31_composition::Esp32s31;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{Link, PortLink, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::Release;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -47,7 +48,6 @@ use oer_soc_espressif_esp32s31_hal::{
     system::root::Root,
 };
 use oer_soc_espressif_esp32s31_platform_board as board;
-use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
@@ -73,12 +73,12 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 
-oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; radio_task: 2; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    radio: RadioTask = oer_soc_espressif_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
+    radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
@@ -86,7 +86,7 @@ oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
 
 /// The radio level's pend: by TIMG0 T0's handler above it, or by the
 /// owner's task below it.
-pub type RadioPend = oer_soc_espressif_family_platform_interrupt_table::Pend<
+pub type RadioPend = oer_soc_espressif_family_interrupt_table::Pend<
     RadioTask,
     RadioAlarm,
     WakeToken,
@@ -95,7 +95,7 @@ pub type RadioPend = oer_soc_espressif_family_platform_interrupt_table::Pend<
 >;
 /// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
 pub type RadioAlarmPart =
-    oer_soc_espressif_family_platform_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
+    oer_soc_espressif_family_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
 /// The radio level's notify: a pend of its line, by the owner's task.
 pub type RadioNotify = LevelNotify<
     Esp32s31,
@@ -118,7 +118,7 @@ pub struct RadioStart {
 
 /// TIMG0 T0 as the radio task's alarm.
 pub type RadioAlarmProgram =
-    oer_soc_espressif_esp32s31_platform_runtime::level_alarm::Timg0LevelAlarm<RadioAlarm>;
+    oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm<RadioAlarm>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
@@ -137,7 +137,7 @@ static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
     alarm: &mut RadioAlarmPart,
-    here: oer_soc_espressif_family_platform_interrupt_table::Here<'_, RadioAlarm>,
+    here: oer_soc_espressif_family_interrupt_table::Here<'_, RadioAlarm>,
 ) {
     if alarm.part.acknowledge().pending {
         alarm.pend.from_handler(&here);
@@ -184,7 +184,7 @@ fn main(
         _psram,
         mut adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
-        oer_soc_espressif_esp32s31_platform_runtime::Esp32s31,
+        oer_soc_espressif_esp32s31_composition::Esp32s31,
         _,
         _,
         _,
@@ -194,9 +194,8 @@ fn main(
         InterruptTable,
         board::BootstrapPsram,
         |hardware| {
-            let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
-                hardware.reset_cause,
-            );
+            let reset_causes =
+                oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             crate::diagnostic::report_previous();
             (
                 reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
@@ -755,17 +754,19 @@ fn session_future<'a>(
         let worked = {
             // The transmit side's installation is the worker's life: its
             // brand names the rates and the gate of this run alone.
-            let body = core::pin::pin!(oer_protocols_radio_port::branded(async |mint, _grant| {
-                let installed = installed::Installed::new(mint);
-                core::pin::pin!(worker(
-                    start.parts,
-                    start.link,
-                    start.work,
-                    &timer,
-                    installed
-                ))
-                .await
-            }));
+            let body = core::pin::pin!(oer_protocols_radio_contracts_installation::branded(
+                async |mint, _grant| {
+                    let installed = installed::Installed::new(mint);
+                    core::pin::pin!(worker(
+                        start.parts,
+                        start.link,
+                        start.work,
+                        &timer,
+                        installed
+                    ))
+                    .await
+                }
+            ));
             let mut driven =
                 core::pin::pin!(oer_soc_espressif_family_platform_executor::level::drive(
                     &timer,
@@ -1028,7 +1029,7 @@ async fn serving<'e, 'id>(
     mac_irq.mask_all_mac_interrupts();
     let (mut run, mut ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
         prepared,
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked::take(&mut power_irq),
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut power_irq),
         place,
         parts,
     );
@@ -1425,7 +1426,7 @@ async fn serving<'e, 'id>(
             SenderCommand::Stop(_) => break (Stop::Asked(id), EmbassyClock.now()),
         }
     };
-    let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked::take(&mut mac_irq);
+    let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
     let mut down = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
     sender.retire(down.mac.access(), timer, down.transmit);

@@ -114,7 +114,7 @@ pub(super) fn baseband<T, R, O>(
     request: ChannelRequest,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {
@@ -137,10 +137,15 @@ where
             // runs between the two enables (`cargo blobray callers` over the
             // pinned ROM and libphy: `phy_xpd_rf`, `phy_xpd_rf_new`,
             // `phy_chip_set_chan`, `phy_chip_set_chan_offset`; tasks/622, "The
-            // second AGC enable, checked"). Not known: whether its forced-gain
-            // pulse (`AGC_SHARED_CONTROL` set, then cleared) is needed after the
-            // RX gain, the register init and the AGC's updates rewrote the AGC's
-            // registers; only the stand can show it, so the enable stays whole.
+            // second AGC enable, checked"). A build without it (tasks/717, s31-a,
+            // 2026-12-23, one cold run between eight of the build with it;
+            // oer-notes research/717-marks-session-2026-12-23.md) left the same
+            // words and received 3 000 frames at 54 Mb/s and -9 dBm as the others.
+            // Not known: whether its forced-gain pulse (`AGC_SHARED_CONTROL` set,
+            // then cleared) is needed after the RX gain, the register init and the
+            // AGC's updates rewrote the AGC's registers: it leaves no word behind
+            // it, and a strong signal does not show a lost sensitivity; so the
+            // enable stays whole.
             crate::hardware::enable_phy_agc(mode.registers);
             channel::<_, _, _>(timer, mode.registers, observer, state, request)
         },
@@ -162,7 +167,7 @@ pub(super) fn transmit<T, R>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let (results, record) = state.tx_results_and_record();
@@ -214,7 +219,7 @@ pub(super) fn receive<T, R>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
@@ -250,17 +255,24 @@ where
     // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
     // enabling branch, after the RX gain table.
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::enable_rf_rx_saturation(registers);
-    // REDUNDANT: `phy_reg_init` again: the RX table's init ran it already
-    // (`hardware::configure_phy_rx_table`), with the same constants but its
-    // two indices (0x4f/0x4f there, the generated tables' 71/75 here), and
-    // its other writes take no input (`hardware::configure_phy_registers`).
-    // Not known: whether the first run's other writes are needed by the
-    // saturation check and the RX gain between the two, so both stay.
+    // `phy_reg_init` again: the RX table's init ran it already
+    // (`hardware::configure_phy_rx_table`) with other indices (0x4f/0x4f
+    // there, the generated tables' 71/75 here), and the saturation's enable
+    // above wrote 0x800 where this one writes 0xbb8 back
+    // (`AGC_SATURATION_CONTROL`, its low 19 bits). A build without it
+    // (tasks/717, s31-a, 2026-12-23; oer-notes
+    // research/717-marks-session-2026-12-23.md) ended the registration with
+    // four words of the AGC otherwise: its two initial gain indices, its
+    // parameters and the saturation's.
     crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
     // REDUNDANT: the AGC's register update again: the RX table's init ran
     // it already (`hardware::configure_phy_rx_table`), and it takes no
-    // input (`agc::update_baseband_registers`). Not known: whether the
-    // steps between (saturation check, RX gain) need the first one, so
+    // input (`agc::update_baseband_registers`). A build without this second
+    // one (tasks/717, s31-a, 2026-12-23, one cold run between eight of the
+    // build with it; oer-notes research/717-marks-session-2026-12-23.md) left
+    // the same words and received as the others. Not known: other boards and
+    // temperatures, an effect of the writes beyond their values, and whether
+    // the steps between (saturation check, RX gain) need the first one; so
     // both stay.
     crate::hardware::configure_phy_bb_agc_register_update(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
@@ -277,7 +289,7 @@ pub(super) fn channel<T, R, O>(
     request: ChannelRequest,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {

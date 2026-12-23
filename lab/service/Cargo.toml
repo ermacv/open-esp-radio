@@ -19,19 +19,19 @@ oer-lab-board = { path = "../board" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
 oer-lab-router = { path = "../router" }
-oer-tools-os-clock = { path = "../../tools/os/clock" }
-oer-tools-os-durable = { path = "../../tools/os/durable" }
-oer-tools-os-process = { path = "../../tools/os/process" }
+oer-os-clock = { path = "../../os/clock" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process" }
 rustix = { workspace = true, features = ["net"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-soc-espressif-family-platform-layout = { path = "../../soc/espressif/family/platform/layout" }
-oer-tools-os-clock = { path = "../../tools/os/clock", features = ["test-support"] }
+oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family/contracts/layout" }
+oer-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-lab-client = { path = "../client", features = ["testing"] }
-oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
-oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use oer_portable_values_time::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
@@ -134,7 +134,14 @@ fn the_earliest_deadline_follows_the_live_negotiations() {
         originator.earliest_alarm_deadline(),
         Some(Instant::from_micros(100_025))
     );
-    assert!(originator.stop(WmmUserPriority::UP7));
+    assert_eq!(
+        originator.stop(WmmUserPriority::UP7),
+        TxBlockAckEnded::Negotiation
+    );
+    assert_eq!(
+        originator.stop(WmmUserPriority::UP7),
+        TxBlockAckEnded::Nothing
+    );
     assert_eq!(
         originator.earliest_alarm_deadline(),
         Some(Instant::from_micros(100_050))
@@ -156,7 +163,12 @@ fn an_unowned_tid_and_a_stale_token_change_nothing() {
             DialogToken::new(42)
         ))
     );
-    assert!(!originator.stop(WmmUserPriority::UP3));
+    for ended in [
+        originator.stop(WmmUserPriority::UP3),
+        originator.close(WmmUserPriority::UP3),
+    ] {
+        assert_eq!(ended, TxBlockAckEnded::NotOwned);
+    }
 }
 
 #[test]
@@ -692,44 +704,77 @@ const RETRY: TxBlockAckRetry = TxBlockAckRetry {
 fn queue_offers_one_idle_tid_and_never_a_live_one() {
     let mut originator = originator(32, &[]);
     let at = Instant::from_micros(0);
-    assert!(
-        !originator.queue(WmmUserPriority::UP3, RETRY),
-        "a TID outside the policy"
-    );
-    assert!(originator.queue(WmmUserPriority::UP7, RETRY));
-    assert!(
-        !originator.queue(WmmUserPriority::UP7, RETRY),
-        "already queued"
-    );
+    let none = TxBlockAckRetry {
+        attempts: 0,
+        ..RETRY
+    };
+    for (tid, retry, answer) in [
+        (WmmUserPriority::UP3, RETRY, Err(TxNotQueued::NotOwned)),
+        (WmmUserPriority::UP7, none, Err(TxNotQueued::NoAttempts)),
+        (WmmUserPriority::UP7, RETRY, Ok(())),
+        (WmmUserPriority::UP7, RETRY, Err(TxNotQueued::Negotiating)),
+    ] {
+        assert_eq!(originator.queue(tid, retry), answer);
+    }
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));
     assert_eq!(originator.take_pending(at), None, "only TID 7 was queued");
     let request = originator
         .begin(WmmUserPriority::UP7, sequence(9), at)
         .unwrap();
-    assert!(
-        !originator.queue(WmmUserPriority::UP7, RETRY),
-        "a negotiation is live"
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP7, RETRY),
+        Err(TxNotQueued::Negotiating),
+        "its request is out"
     );
     originator
         .on_response_action(response(request.dialog_token.value(), 7, 0, 32))
         .unwrap();
-    assert!(originator.operational(WmmUserPriority::UP7).is_some());
-    assert!(
-        !originator.queue(WmmUserPriority::UP7, RETRY),
-        "an agreement is live"
-    );
-    assert!(originator.stop(WmmUserPriority::UP7));
-    assert!(
+    let agreement = originator.operational(WmmUserPriority::UP7).unwrap();
+    assert_eq!(
         originator.queue(WmmUserPriority::UP7, RETRY),
+        Err(TxNotQueued::Operational)
+    );
+    assert_eq!(
+        originator.stop(WmmUserPriority::UP7),
+        TxBlockAckEnded::Agreement(agreement)
+    );
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP7, RETRY),
+        Ok(()),
         "a stopped TID may negotiate again"
     );
+}
+
+/// A TID that is closed says what ended with it, once, and is offered no
+/// more.
+#[test]
+fn a_closed_tid_says_what_ended_and_is_not_queued() {
+    let mut originator = originator(32, &[]);
+    let (tid, at) = (WmmUserPriority::UP7, Instant::from_micros(0));
+    let request = originator.begin(tid, sequence(9), at).unwrap();
+    originator
+        .on_response_action(response(request.dialog_token.value(), 7, 0, 32))
+        .unwrap();
+    let agreement = originator.operational(tid).unwrap();
+    assert_eq!(originator.close(tid), TxBlockAckEnded::Agreement(agreement));
+    assert_eq!(originator.operational(tid), None);
+    assert_eq!(originator.close(tid), TxBlockAckEnded::Nothing);
+    assert_eq!(originator.queue(tid, RETRY), Err(TxNotQueued::Closed));
+    originator
+        .begin(WmmUserPriority::UP5, sequence(1), at)
+        .unwrap();
+    assert_eq!(
+        originator.close(WmmUserPriority::UP5),
+        TxBlockAckEnded::Negotiation
+    );
+    assert_eq!(originator.earliest_alarm_deadline(), None);
 }
 
 #[test]
 fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     let mut originator = originator(32, &[]);
     let mut at = Instant::from_micros(0);
-    assert!(originator.queue(WmmUserPriority::UP0, RETRY));
+    assert_eq!(originator.queue(WmmUserPriority::UP0, RETRY), Ok(()));
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP0));
     let request = originator
         .begin(WmmUserPriority::UP0, sequence(1), at)
@@ -738,10 +783,13 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
         .on_response_action(response(request.dialog_token.value(), 0, 37, 32))
         .unwrap();
     assert!(originator.is_closed(WmmUserPriority::UP0));
-    assert!(!originator.queue(WmmUserPriority::UP0, RETRY));
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP0, RETRY),
+        Err(TxNotQueued::Closed)
+    );
 
     // Two unanswered attempts close TID 5.
-    assert!(originator.queue(WmmUserPriority::UP5, RETRY));
+    assert_eq!(originator.queue(WmmUserPriority::UP5, RETRY), Ok(()));
     for _ in 0..2 {
         assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP5));
         originator
@@ -753,16 +801,24 @@ fn a_refusal_or_spent_attempts_close_the_tid_until_stop_all() {
     }
     assert!(!originator.has_pending());
     assert!(originator.is_closed(WmmUserPriority::UP5));
-    assert!(!originator.queue(WmmUserPriority::UP5, RETRY));
-
-    assert!(originator.close(WmmUserPriority::UP7));
-    assert!(!originator.queue(WmmUserPriority::UP7, RETRY));
-    originator.stop_all();
-    assert!(
-        originator.queue(WmmUserPriority::UP0, RETRY)
-            && originator.queue(WmmUserPriority::UP5, RETRY)
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP5, RETRY),
+        Err(TxNotQueued::Closed)
     );
-    assert!(originator.queue(WmmUserPriority::UP7, RETRY));
+
+    assert_eq!(
+        originator.close(WmmUserPriority::UP7),
+        TxBlockAckEnded::Nothing
+    );
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP7, RETRY),
+        Err(TxNotQueued::Closed)
+    );
+    originator.stop_all();
+    for tid in [WmmUserPriority::UP0, WmmUserPriority::UP5] {
+        assert_eq!(originator.queue(tid, RETRY), Ok(()));
+    }
+    assert_eq!(originator.queue(WmmUserPriority::UP7, RETRY), Ok(()));
 }
 
 #[test]
@@ -844,18 +900,16 @@ fn a_negotiation_is_queued_awaited_and_expires_only_at_its_deadline() {
         !originator.is_closed(WmmUserPriority::UP7),
         "a new TID is open"
     );
-    assert!(
-        !originator.queue(
-            WmmUserPriority::UP7,
-            TxBlockAckRetry {
-                attempts: 0,
-                interval: Duration::ZERO,
-            }
-        ),
-        "no attempt queues nothing"
+    let none = TxBlockAckRetry {
+        attempts: 0,
+        interval: Duration::ZERO,
+    };
+    assert_eq!(
+        originator.queue(WmmUserPriority::UP7, none),
+        Err(TxNotQueued::NoAttempts)
     );
     assert!(!originator.has_pending());
-    assert!(originator.queue(WmmUserPriority::UP7, RETRY));
+    assert_eq!(originator.queue(WmmUserPriority::UP7, RETRY), Ok(()));
     assert!(originator.has_pending());
     let at = Instant::from_micros(1_000);
     assert_eq!(originator.take_pending(at), Some(WmmUserPriority::UP7));

@@ -50,7 +50,7 @@ fn hart_name(stacks: &InterruptStacks, hart: u32) -> String {
 /// Write the interrupt stacks' report into `directory`, then [`select`]:
 /// a refusal leaves the report beside it.
 pub(crate) fn report_and_select(
-    fs: &dyn oer_tools_os_durable::FileSystem,
+    fs: &dyn oer_os_files::FileSystem,
     directory: &std::path::Path,
     stacks: &InterruptStacks,
     declared: &[DeclaredIsrStack],
@@ -377,8 +377,8 @@ mod tests {
 
     #[test]
     fn a_refused_stack_leaves_its_report_in_the_output_directory() {
-        use oer_tools_os_durable::FileSystem as _;
-        let fs = oer_tools_os_durable::Memory::new();
+        use oer_os_files::FileSystem as _;
+        let fs = oer_os_files::Memory::new();
         let directory = std::path::Path::new("/out");
         fs.create_dir(directory).unwrap();
         let stacks = partial(1000);

@@ -1,6 +1,6 @@
 use super::model::{self, Config, Report};
-use oer_tools_os_process::Parent;
-use oer_tools_os_process::linux_socket::LinkAddress;
+use oer_os_process::Parent;
+use oer_os_process::linux_socket::LinkAddress;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::{
@@ -17,9 +17,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 const MONITOR: &str = "oerprobe0";
 
 fn iw(parent: Parent, args: &[&str]) -> Result<String> {
-    let output = oer_tools_os_process::output(
+    let output = oer_os_process::output(
         parent,
-        oer_tools_os_process::Program::new("/usr/bin/iw").args(args),
+        oer_os_process::Program::new("/usr/bin/iw").args(args),
         std::time::Duration::from_secs(5),
     )?;
     if !output.status.success() {
@@ -36,7 +36,7 @@ struct Monitor {
 impl Drop for Monitor {
     fn drop(&mut self) {
         if self.owned {
-            oer_tools_os_process::cleanup(|| {
+            oer_os_process::cleanup(|| {
                 let _ = iw(self.parent, &["dev", MONITOR, "del"]);
             });
         }
@@ -46,13 +46,13 @@ impl Drop for Monitor {
 struct Control<I> {
     input: I,
     cancel: std::os::unix::net::UnixStream,
-    _notification: oer_tools_os_process::CancellationNotification,
+    _notification: oer_os_process::CancellationNotification,
 }
 impl<I: AsFd> Control<I> {
     fn new(input: I) -> Result<Self> {
         let (read, write) = std::os::unix::net::UnixStream::pair()?;
         write.set_nonblocking(true)?;
-        let notification = oer_tools_os_process::notify_on_cancel(move || {
+        let notification = oer_os_process::notify_on_cancel(move || {
             let _ = (&write).write(&[1]);
         });
         Ok(Self {
@@ -63,7 +63,7 @@ impl<I: AsFd> Control<I> {
     }
     fn wait(&self, deadline: Instant) -> Result<bool> {
         loop {
-            oer_tools_os_process::check_cancelled()?;
+            oer_os_process::check_cancelled()?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Ok(false);
@@ -74,7 +74,7 @@ impl<I: AsFd> Control<I> {
                 PollFd::new(&self.cancel, PollFlags::IN),
             ];
             poll(&mut fds, Some(&timeout))?;
-            oer_tools_os_process::check_cancelled()?;
+            oer_os_process::check_cancelled()?;
             if !fds[0].revents().is_empty() {
                 return Ok(true);
             }
@@ -116,7 +116,7 @@ fn socket() -> Result<OwnedFd> {
 }
 
 pub fn run(parent: Parent) -> Result<()> {
-    let _signals = oer_tools_os_process::install_signal_handlers()?;
+    let _signals = oer_os_process::install_signal_handlers()?;
     let control = Control::new(std::io::stdin())?;
     use std::os::unix::fs::DirBuilderExt as _;
     // The probe's lock lies in the network helper's state directory.
@@ -126,7 +126,7 @@ pub fn run(parent: Parent) -> Result<()> {
         .mode(0o700)
         .create(&state)?;
     let path = state.join("probe.lock");
-    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+    use oer_os_process::lock::{FileLock, Mode, Moved};
     let lock = FileLock::try_acquire(
         &path,
         Mode::Exclusive,
@@ -186,9 +186,9 @@ pub fn run(parent: Parent) -> Result<()> {
             "monitor",
         ],
     )?;
-    let status = oer_tools_os_process::output(
+    let status = oer_os_process::output(
         parent,
-        oer_tools_os_process::Program::new("/usr/bin/ip").args(["link", "set", MONITOR, "up"]),
+        oer_os_process::Program::new("/usr/bin/ip").args(["link", "set", MONITOR, "up"]),
         std::time::Duration::from_secs(5),
     )?
     .status;

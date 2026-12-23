@@ -15,7 +15,7 @@
 //!
 //! The chip-neutral contract (the `Layout` type, the stage-two header, the
 //! zeroed sections and the shared linker scripts) is
-//! `oer-soc-espressif-family-platform-layout`. This crate's build generates the board's
+//! `oer-soc-espressif-family-contracts-layout`. This crate's build generates the board's
 //! [`LAYOUT`] from the chip facts (`oer-build-chip-facts`: its layers from the
 //! ISA to the board, `soc/espressif/esp32s31/facts/`) and the chip's stack policy,
 //! for the bootstrap and the board; each value's `SOURCE:` is in those
@@ -26,7 +26,7 @@
 //!
 //! ```compile_fail,E0080
 //! use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
-//! use oer_soc_espressif_family_platform_layout::Layout;
+//! use oer_soc_espressif_family_contracts_layout::Layout;
 //! const INVALID: Layout = Layout { bootstrap_psram_bytes: u32::MAX, ..LAYOUT };
 //! const _: () = if let Some(fault) = INVALID.fault() { panic!("{}", fault.message()); };
 //! ```
@@ -38,7 +38,7 @@ include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 // the bootstrap computes among them.
 const _: () = {
     use core::mem::offset_of;
-    use oer_soc_espressif_family_platform_layout::stage_two::{self as code, Header};
+    use oer_soc_espressif_family_contracts_layout::stage_two::{self as code, Header};
     if code::MAGIC != stage_two::MAGIC
         || code::ABI_VERSION != stage_two::ABI_VERSION
         || code::HEADER_BYTES != stage_two::HEADER_BYTES
@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn the_boot_stage_word_is_the_last_retained_word_below_the_tail_and_nowhere_else() {
-        use oer_soc_espressif_family_platform_layout::{Layout, LayoutFault};
+        use oer_soc_espressif_family_contracts_layout::{Layout, LayoutFault};
         let layout = super::LAYOUT;
         assert_eq!(layout.boot_stage_word, 0x2e00_7fe4);
         assert_eq!(layout.fault(), None);

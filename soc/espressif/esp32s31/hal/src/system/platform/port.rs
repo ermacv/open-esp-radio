@@ -1,4 +1,4 @@
-//! The family platform contracts on this chip (`oer-soc-espressif-family-platform-port`),
+//! The family platform contracts on this chip (`oer-soc-espressif-family-contracts-platform`),
 //! implemented by [`Port`]: the early console writer, the fatal path
 //! ([`crate::system::cores`]: the mask and its proof, the stop of the other hart and
 //! the software reset), the source identities
@@ -9,7 +9,7 @@
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_memory_placement::zeroed::ZeroedOnce;
 use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
-use oer_soc_espressif_family_platform_port as port;
+use oer_soc_espressif_family_contracts_platform as port;
 
 use crate::peripherals::{
     software_interrupt::{
@@ -202,7 +202,7 @@ fn debug_module_active<P: oer_portable_machine_mmio::Placement>(
 mod tests {
     use super::Port;
     use oer_soc_espressif_esp32s31_pac::Interrupt;
-    use oer_soc_espressif_family_platform_port::ExecutorPlatform;
+    use oer_soc_espressif_family_contracts_platform::ExecutorPlatform;
 
     #[test]
     fn the_sources_are_the_pac_s_interrupts() {
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn every_port_hart_is_the_pac_hart_of_its_index() {
-        for (port, pac) in oer_soc_espressif_family_platform_port::Hart::ALL
+        for (port, pac) in oer_soc_espressif_family_contracts_platform::Hart::ALL
             .into_iter()
             .zip(crate::system::platform::Hart::ALL)
         {
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn nothing_is_observed_before_the_banks_are_published() {
         // The host test binary never splits the root's interrupt matrix.
-        for hart in oer_soc_espressif_family_platform_port::Hart::ALL {
+        for hart in oer_soc_espressif_family_contracts_platform::Hart::ALL {
             assert!(!crate::system::platform::interrupt_controller::is_pending(
                 super::hart(hart),
                 oer_portable_machine_mmio::SourceNumber::new(68)

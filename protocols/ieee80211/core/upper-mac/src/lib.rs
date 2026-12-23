@@ -25,7 +25,7 @@
 //! Portable IEEE 802.11 frame-exchange state above the lower-MAC port.
 //!
 //! One lower-MAC submission is one hardware transmission attempt
-//! (`oer-protocols-ieee80211-contracts-port`). Everything a backend does not do on its own
+//! (`oer-protocols-ieee80211-contracts-lower-mac`). Everything a backend does not do on its own
 //! lies above that port and is decided here, once for every backend:
 //!
 //! - [`retry`]: the limits of one MPDU's retries and the [`RateLadder`] its

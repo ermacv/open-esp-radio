@@ -5,6 +5,9 @@
 //! initialization with its record, its bound and the fault at each command.
 
 use oer_portable_machine_mmio::LayoutWord;
+use oer_portable_machine_model::{
+    Access, AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by,
+};
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyI2cCommandCommand;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordSdmHigh;
@@ -32,9 +35,6 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_test_journal::{
-    Access, AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by,
-};
 use std::{collections::BTreeMap, vec::Vec};
 
 use super::{

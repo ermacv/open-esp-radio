@@ -8,12 +8,12 @@
 use core::cell::Cell;
 
 use alloc::vec::Vec;
+use oer_portable_machine_model::{Direction, Entry, EntryIndex, Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
     PhyBasebandConfigOracleFe, tx_dc_measurement_control_status,
 };
 use oer_soc_espressif_esp32s31_pac::instances;
-use oer_tools_test_journal::{Direction, Entry, EntryIndex, Read, Write, offset};
 
 use crate::regions;
 
