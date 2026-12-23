@@ -3,11 +3,6 @@
 //! inputs by, and the checkout's root, where every program starts, so
 //! `rust-toolchain.toml` pins rustc as it pins Cargo's.
 
-#![allow(
-    dead_code,
-    reason = "each test binary that includes this module uses the parts it needs"
-)]
-
 use std::{
     io::Write as _,
     path::{Path, PathBuf},

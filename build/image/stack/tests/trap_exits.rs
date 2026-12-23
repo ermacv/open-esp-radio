@@ -27,6 +27,7 @@ const fn at(address: u32) -> Address<Image> {
     Address::new(address)
 }
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod toolchain;
 
 /// Run `body` over the facts of `elf`, read without a work budget.

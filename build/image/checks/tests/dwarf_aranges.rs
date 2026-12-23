@@ -14,6 +14,7 @@ use oer_analysis_elf::{
 use oer_build_repository_toolchain::{Tool, program};
 use std::{process::Command, sync::Arc};
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod build;
 
 use build::{Build, OnFailure, held};

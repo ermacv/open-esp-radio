@@ -233,16 +233,18 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
 
     /// Retain facts without touching task-owned state.
     #[cfg(oer_debug_control)]
-    pub fn debug_hold(&self, facts: u32, hold: bool) {
-        if hold {
-            // ORDERING: Release, stronger than it needs: the held mask
-            // publishes no data; its reader takes the facts by their own
-            // `Acquire` swap.
-            self.held.fetch_or(facts, Ordering::Release);
-        } else {
-            // ORDERING: Release, stronger than it needs: as the hold above.
-            self.held.fetch_and(!facts, Ordering::Release);
-        }
+    pub fn debug_hold(&self, facts: u32) {
+        // ORDERING: Release, stronger than it needs: the held mask
+        // publishes no data; its reader takes the facts by their own
+        // `Acquire` swap.
+        self.held.fetch_or(facts, Ordering::Release);
+    }
+
+    /// Let go the facts [`Self::debug_hold`] retains, the same way.
+    #[cfg(oer_debug_control)]
+    pub fn debug_release(&self, facts: u32) {
+        // ORDERING: Release, stronger than it needs: as the hold above.
+        self.held.fetch_and(!facts, Ordering::Release);
     }
 
     /// Run `f` on the owned half with proof of the executor context.

@@ -82,6 +82,10 @@ jobs:
               fi
             done <<<"$members")
             echo "cfg($cfg):" $packages
+            # The same code under all its lists of lints, which no other pass
+            # reads.
+            RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="$PWD/target/cfg/$cfg" \
+              cargo lint --locked $packages
             # UI tests run nested Cargo from the package directory. Keep its
             # target directory identical to the outer workspace invocation.
             RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="$PWD/target/cfg/$cfg" \
@@ -265,6 +269,12 @@ jobs:
                 chip -p "$package" "${choice[@]}" $(entry "$package")
             done
           done < <(instrumented)
+          # The libraries' code under an instrumentation cfg, which an
+          # image's own run above does not read (`--no-deps`).
+          for cfg in oer_trace oer_debug_control oer_cpu_load oer_profile; do
+            RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="target/instrumented/$cfg" \
+              chip --features oer/esp32s31 $(libraries)
+          done
           # Every diagnostic, then the report: the futures above the
           # threshold.
           jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]

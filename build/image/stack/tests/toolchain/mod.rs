@@ -6,11 +6,6 @@
 //! Every program starts at the checkout's root, so `rust-toolchain.toml`
 //! pins rustc as it pins Cargo's.
 
-#![allow(
-    dead_code,
-    reason = "each test binary that includes this module uses the parts it needs"
-)]
-
 use std::{
     ffi::OsString,
     io::Write as _,

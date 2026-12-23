@@ -57,7 +57,6 @@
 //! enable_timer_interrupt(&bound);
 //! ```
 #![no_std]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
@@ -901,6 +900,11 @@ macro_rules! __interrupt_handler {
     ([$(#[$attribute:meta])*], $token:ident, Task, $handler:path, [], $hart:literal, $line:literal) => {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            /// The vector of the entry's line.
+            ///
+            /// # Safety
+            ///
+            /// The line's dispatch alone calls it.
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 // SAFETY: the vector of the entry's line makes this call.
@@ -911,6 +915,11 @@ macro_rules! __interrupt_handler {
     ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, [], $hart:literal, $line:literal) => {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            /// The vector of the entry's line.
+            ///
+            /// # Safety
+            ///
+            /// The line's dispatch alone calls it.
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 // SAFETY: the vector of the entry's line makes this call.
@@ -923,6 +932,11 @@ macro_rules! __interrupt_handler {
     ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [here], $hart:literal, $line:literal) => {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            /// The vector of the entry's line.
+            ///
+            /// # Safety
+            ///
+            /// The line's dispatch alone calls it.
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) = $handler;
@@ -934,6 +948,11 @@ macro_rules! __interrupt_handler {
     ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [], $hart:literal, $line:literal) => {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            /// The vector of the entry's line.
+            ///
+            /// # Safety
+            ///
+            /// The line's dispatch alone calls it.
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 // SAFETY: the vector of the entry's line makes this call.

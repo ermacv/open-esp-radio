@@ -15,21 +15,15 @@
 //! Encodings: the unprivileged ISA, <https://docs.riscv.org/reference/isa/unpriv/>.
 #![expect(
     clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![cfg_attr(
     not(test),
-    expect(
-        clippy::enum_glob_use,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
+    expect(clippy::enum_glob_use, reason = "the sites are the host line's debt")
 )]
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::option_option,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::option_option, reason = "the sites are the host line's debt")]
 
 use core::fmt;
 use oer_portable_values_bounded::Set;

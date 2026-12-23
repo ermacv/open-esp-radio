@@ -1,5 +1,3 @@
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-
 use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use zeroize::{ZeroizeOnDrop, Zeroizing};

@@ -152,13 +152,6 @@ fn prf_sha1(pmk: &Pmk, context: &[u8; 76], ptk: &mut [[u8; 16]; 3]) {
 
 #[cfg(test)]
 mod tests {
-    #![allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        clippy::arithmetic_side_effects,
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )]
     use super::*;
     use crate::test_engine::Refusing;
     use oer_portable_crypto_software_aes::SoftwareAes128;

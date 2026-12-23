@@ -4,46 +4,34 @@
 //! SHA-256 of its content; requests name executables, objects and symbols by
 //! that identity. No project, store, journal or worker participates, and every
 //! result stays with the caller.
-#![expect(
-    clippy::string_slice,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::string_slice, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(
     clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(clippy::cast_sign_loss, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![cfg_attr(
     not(test),
     expect(
         clippy::wildcard_imports,
-        reason = "host tool: the rule covers the code an image reaches"
+        reason = "the sites are the host line's debt"
     )
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_lossless,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
+#![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
+#![expect(clippy::cast_lossless, reason = "the sites are the host line's debt")]
 #![forbid(unsafe_code)]
 
 use oer_analysis_blobray_artifacts::inspect_source;

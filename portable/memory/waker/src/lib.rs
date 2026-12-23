@@ -1,5 +1,4 @@
 #![cfg_attr(not(feature = "loom"), no_std)]
-#![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! A cell holding one task's waker, shared with the producers that wake it.
 //!

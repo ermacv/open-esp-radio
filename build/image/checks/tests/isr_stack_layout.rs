@@ -22,6 +22,7 @@ use object::{
     write::{Object, Symbol, SymbolSection},
 };
 
+#[expect(dead_code, reason = "this test uses the parts it needs")]
 mod build;
 
 use build::{Build, OnFailure, hart_stacks, held, runtime_link};

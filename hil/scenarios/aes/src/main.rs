@@ -4,7 +4,7 @@
 //! with the image's.
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
+    reason = "the sites are the host line's debt"
 )]
 #![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 #![forbid(unsafe_code)]
