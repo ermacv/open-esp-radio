@@ -250,9 +250,11 @@ pub struct UnresetMac<M: MacPlacement = Chip> {
 /// foreign words inside the block are written back.
 ///
 /// What the pulse leaves: no queue has a chain, no key entry is valid, no
-/// receive agreement stands. What it leaves switched on: the receive walker's
-/// enable, with BASE at a value of no storage's; so what makes the block's
-/// next use safe clears it first, the ring's release and the preparation.
+/// receive agreement stands, the core's gates are closed. What it leaves
+/// switched on: the receive walker's enable, with BASE at a value of no
+/// storage's (`HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223`); so what makes
+/// the block's next use safe clears it first, the ring's release and the
+/// preparation.
 ///
 /// It is the proof of the reset, by a borrow, and it serves one preparation:
 ///

@@ -375,11 +375,11 @@ where
             // walker's registers, so no other ring was published meanwhile and
             // the edge is this ring's. The next preparation takes the MAC by
             // value, so a borrow of it at its reset is of no earlier run.
-            // After such a reset no buffer or descriptor changed
-            // (`HW_RST_WIFIMAC_AFTER_STOP_PORT_ORDER_20261119`,
-            // `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
-            // `HW_RST_WIFIMAC_RUNNING_RX_20261119`): the walker writes none
-            // of these buffers again; the ring is taken by value, each slot once.
+            // From such a reset on no word of the ring's descriptors and
+            // buffers changed, the walker's enable still set
+            // (`HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223`), and the
+            // enable is clear by now: the walker writes none of these buffers
+            // again; the ring is taken by value, each slot once.
             let released = unsafe { Released::assume(index, Span::FULL) };
             arena.reclaim(released)
         };
