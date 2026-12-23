@@ -3,7 +3,7 @@
 use oer_build_registers_evidence::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::Deserialize;
 
-use crate::review_defaults::ReviewMetadata;
+use super::review_defaults::ReviewMetadata;
 
 /// The ordinary template and an optional independent opaque template.
 #[derive(Deserialize)]

@@ -19,7 +19,9 @@ use oer_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{
-    Error, line,
+    Error,
+    layouts::{self, LayoutField, MemoryLayout},
+    line,
     mmio::{
         BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Register,
         Space, VendorNarrowing, bytes,
@@ -147,6 +149,8 @@ pub struct Unit {
     /// stands alone.
     joined: Vec<usize>,
     forms: Forms,
+    /// The structures in RAM it reads or writes.
+    layouts: Vec<MemoryLayout>,
     /// The division that has each form but a narrowing, by the form's name.
     holders: BTreeMap<String, usize>,
 }
@@ -202,7 +206,56 @@ impl Unit {
         })?;
         let file: UnitFile = toml_edit::de::from_str(&text(&unit_path)?)
             .map_err(|error| Error::new(&unit_path.display().to_string(), error.to_string()))?;
-        Self::check(block, file, &ids)
+        let layouts = Self::load_layouts(fs, directory, &ids)?;
+        layouts::check_carries(&block, &layouts)
+            .map_err(|error| Error::new(&error.entity, error.kind))?;
+        Self::check(block, file, layouts, &ids)
+    }
+
+    /// The layouts of `facts/layouts`, none where there is no such directory:
+    /// each cites the unit's sources, and none names a RAM region, which is a
+    /// chip's.
+    fn load_layouts(
+        fs: &dyn FileSystem,
+        directory: &Path,
+        ids: &BTreeSet<String>,
+    ) -> Result<Vec<MemoryLayout>, Error> {
+        let facts = directory.join("facts");
+        let entries = facts.join("layouts");
+        if fs.metadata(&entries).is_err() {
+            return Ok(Vec::new());
+        }
+        let mut files = fs
+            .read_dir(&entries)
+            .map_err(|error| Error::new(&entries.display().to_string(), error))?
+            .into_iter()
+            .map(|name| format!("layouts/{}", name.to_string_lossy()))
+            .collect::<Vec<_>>();
+        files.sort();
+        let layouts = layouts::parse_layouts(fs, &facts, &files)?;
+        layouts::validate_layout_set(&layouts)?;
+        for layout in &layouts {
+            for review in &layout.review {
+                if let Some(id) = review.sources.iter().find(|id| !ids.contains(*id)) {
+                    return Err(Error::new(
+                        &review.entity,
+                        format!("cites {id}, no source of the unit"),
+                    ));
+                }
+            }
+            let addresses = layout
+                .units
+                .iter()
+                .flat_map(|unit| &unit.fields)
+                .any(LayoutField::is_address);
+            if !layout.placement.is_empty() || addresses {
+                return Err(Error::new(
+                    &layout.name,
+                    "names a RAM region or an address in one: a unit has none",
+                ));
+            }
+        }
+        Ok(layouts)
     }
 
     /// The type's name.
@@ -228,6 +281,11 @@ impl Unit {
     /// Its divisions.
     pub fn divisions(&self) -> &[DivisionEntry] {
         &self.file.divisions
+    }
+
+    /// The structures in RAM it reads or writes.
+    pub fn layouts(&self) -> &[MemoryLayout] {
+        &self.layouts
     }
 
     /// The access forms of its words.
@@ -287,6 +345,7 @@ impl Unit {
     fn check(
         block: BlockType,
         mut file: UnitFile,
+        layouts: Vec<MemoryLayout>,
         sources: &BTreeSet<String>,
     ) -> Result<Self, Error> {
         let name = block.name().to_owned();
@@ -443,6 +502,7 @@ impl Unit {
             reached,
             joined,
             forms,
+            layouts,
             holders,
         })
     }
@@ -510,7 +570,12 @@ impl Unit {
                 .ok_or_else(|| Error::new(&narrowing.name, "it names no field of the type"))?;
             narrowings.push((key, field, narrowing));
         }
-        let plan = TypePlan::new(&self.block, &[], &BTreeMap::new(), &narrowings)?;
+        let plan = TypePlan::new(
+            &self.block,
+            &[],
+            &layouts::carried(&self.layouts, "super::layouts"),
+            &narrowings,
+        )?;
         let offset_of = |entity: &str, name: &str| {
             self.offset(name)
                 .ok_or_else(|| Error::new(entity, format!("{name} is no register of the type")))
@@ -584,6 +649,7 @@ impl Unit {
                 },
             );
         }
+        output.push_str(&layouts::render(&self.layouts, &BTreeMap::new())?);
         Ok(output)
     }
 }
@@ -888,16 +954,16 @@ fn join(name: &str, reached: &[Reached]) -> Result<Vec<usize>, Error> {
 }
 
 /// A unit's block crate's recipe: the unit at `directory` read from the
-/// host's file system, its module written to `out/registers.rs`; the files
-/// read, for the recipe to track.
+/// host's file system, its module written to `out/registers.rs`; the directory
+/// of its facts, for the recipe to track.
 ///
 /// # Errors
 ///
 /// The unit does not load or render, or the module is not written.
-pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 3], Error> {
+pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 1], Error> {
     let unit = Unit::load(&oer_os_files::Host, directory)?;
     let path = out.join("registers.rs");
     std::fs::write(&path, unit.render()?)
         .map_err(|error| Error::new(&path.display().to_string(), error))?;
-    Ok(Unit::files(directory))
+    Ok([directory.join("facts")])
 }

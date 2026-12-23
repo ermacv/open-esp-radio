@@ -67,8 +67,10 @@ pub enum Setter {
 pub struct Carried {
     /// The accessors' stem after the field's: the range's name.
     pub stem: String,
-    /// The range's Rust type, as the register module sees `layouts`.
+    /// The range's Rust type, by its name in `module`.
     pub ty: String,
+    /// The module of the layouts as a register's module sees it.
+    pub module: &'static str,
     /// The bits the range's fields reach, unshifted.
     pub reach: u32,
     /// The range's word type: narrower than the register's `u32`, its value
@@ -1388,7 +1390,14 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
                     ),
                 );
             }
-            for Carried { stem, ty, word, .. } in &field.carries {
+            for Carried {
+                stem,
+                ty,
+                module,
+                word,
+                ..
+            } in &field.carries
+            {
                 let word = if *word != "u32" {
                     "u32::from(value.0)"
                 } else {
@@ -1404,7 +1413,7 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
                     format_args!(
                         "/// Set `{}` to a `{ty}` word cut to the field's width: the\n\
                      /// word's bits above it are not written, and every other lane is kept.\n\
-                     #[inline]\npub fn set_{}_{stem}(&mut self, value: super::super::layouts::{ty}) -> &mut Self {{\n\
+                     #[inline]\npub fn set_{}_{stem}(&mut self, value: {module}::{ty}) -> &mut Self {{\n\
                      self.0 = {placed};\nself\n}}\n",
                         field.field.name, field.stem,
                     ),
@@ -1624,6 +1633,7 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
     for Carried {
         stem,
         ty,
+        module,
         reach,
         word,
     } in &field.carries
@@ -1653,8 +1663,8 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
             format_args!(
                 "/// `{}` read as a `{ty}` word: only the bits the range's fields\n\
              /// reach, so a wider field's other bits stay out of it.\n#[inline]\n\
-             pub const fn {}_{stem}(self) -> super::super::layouts::{ty} {{\n\
-             super::super::layouts::{ty}({read})\n}}\n",
+             pub const fn {}_{stem}(self) -> {module}::{ty} {{\n\
+             {module}::{ty}({read})\n}}\n",
                 field.field.name, field.stem,
             ),
         );

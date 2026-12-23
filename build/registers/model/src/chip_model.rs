@@ -27,7 +27,8 @@ use oer_build_registers_shape::{
     unit::Unit,
 };
 
-use crate::{MemoryLayout, RegisterEvidenceSet, analog::AnalogAddress};
+use crate::{RegisterEvidenceSet, analog::AnalogAddress};
+use oer_build_registers_shape::layouts::{self, LayoutCarrier, MemoryLayout};
 
 mod controls;
 mod error;
@@ -216,9 +217,9 @@ impl ChipModel {
         check_analog(context, &root, &types, &mut names)?;
         let command_ports = check_command_ports(context, &root, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
-        crate::layouts::validate_layout_set(&layouts)
+        layouts::validate_layout_set(&layouts)
             .map_err(|error| refused(context, "", ErrorKind::Layouts(Box::new(error))))?;
-        facts::check(context, &types, &layouts, &ram_regions)?;
+        facts::check(context, &types, &units, &layouts, &ram_regions)?;
         let mut budget = ExpansionBudget::default();
         let registers = expand(context, &root, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
@@ -618,7 +619,7 @@ fn load_layouts(
     if includes.is_empty() {
         return Ok(Vec::new());
     }
-    let layouts = crate::layouts::parse_layouts(fs, base, includes, &mut BTreeMap::new())
+    let layouts = layouts::parse_layouts(fs, base, includes)
         .map_err(|error| refused(context, "", ErrorKind::Layouts(Box::new(error))))?;
     for layout in &layouts {
         if !layout.placement.is_empty() {
@@ -1114,7 +1115,7 @@ fn place_layouts(
             .iter_mut()
             .find(|layout| layout.name == placement.layout)
             .ok_or_else(|| fail(format!("no included layout is {}", placement.layout)))?;
-        if layout.carrier == crate::layouts::LayoutCarrier::CpuNumber {
+        if layout.carrier == LayoutCarrier::CpuNumber {
             return Err(fail(
                 "a number the CPU computes is no memory and lies in no region".to_owned(),
             ));
