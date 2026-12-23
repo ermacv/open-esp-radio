@@ -29,8 +29,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduCapabilities, AmpduLengthTable, AmpduRate, BackoffDraw,
     BackoffSource, BlockAckReport, ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet,
     GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PhyFormat,
-    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueBusy,
-    QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
+    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueNow,
+    RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
     Settlement, SingleEnd, SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca,
     TxOutcome, TxPort, TxTypes,
 };
@@ -269,16 +269,16 @@ impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Mode
         *bytes = [0; BYTES];
         *buffer.slot(&mut self.lengths) = write(bytes).get();
     }
+
+    fn rewrite(&mut self, (buffer, ()): (Index<BUFFERS>, ()), write: impl FnOnce(&mut [u8])) {
+        let length = buffer.read(&self.lengths);
+        write(&mut buffer.slot(&mut self.buffers)[..length]);
+    }
 }
 
 impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
     type Linked = LinkedView<'d, C, S, A>;
     type Laid = ();
-
-    fn rewrite(&mut self, buffer: Index<BUFFERS>, write: impl FnOnce(&mut [u8])) {
-        let length = buffer.read(&self.0.lengths);
-        write(&mut buffer.slot(&mut self.0.buffers)[..length]);
-    }
 
     fn link_single(self, (first, ()): (Index<BUFFERS>, ()), plan: &S) -> LinkedView<'d, C, S, A> {
         LinkedView(self.0, self.1, vec![first], Ppdu::Single(*plan))
@@ -317,10 +317,9 @@ impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
 }
 
 impl<'d, C, S, A> ChainEnded<C> for EndedView<'d, C, S, A> {
-    type Free = FreeView<'d, C, S, A>;
     type Sent = Sent<S, A, (), (), ()>;
 
-    fn settle(self) -> Option<ChainSettled<FreeView<'d, C, S, A>, C, Self::Sent>> {
+    fn settle(self) -> Option<ChainSettled<C, Self::Sent>> {
         let Self(model, hardware) = self;
         let Queue::Ended(chain, ppdu, answered) =
             core::mem::replace(hardware.slot(&mut model.queues), Queue::Free)
@@ -328,7 +327,6 @@ impl<'d, C, S, A> ChainEnded<C> for EndedView<'d, C, S, A> {
             panic!("the view is of an ended chain")
         };
         Some(ChainSettled {
-            free: FreeView(model, hardware),
             chain,
             sent: ended(ppdu, answered),
         })
@@ -435,11 +433,7 @@ impl<'id>
         )
     }
 
-    fn rewrite(
-        &mut self,
-        queue: QueueId<1>,
-        write: impl FnMut(&Frame, &mut [u8]),
-    ) -> Result<(), QueueBusy> {
+    fn rewrite(&mut self, queue: QueueId<1>, write: impl FnMut(&Frame, &mut [u8])) {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
             &mut self.book,
             queue,

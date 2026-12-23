@@ -32,9 +32,9 @@ The book implements the engine's side of the port contract
   book answers the engine's settlement with the queue and the
   chain as it went, then asks it of each frame: one that leaves goes to
   the free list, one kept is marked Retry where it lies;
-- **rewrite** lends each frame of a queue's list, whose hardware queue is free, to
-  the engine, oldest first: its record and its MPDU, which goes on under another
-  key;
+- **rewrite** lends each frame of a queue that waits, behind the chain out of it,
+  to the engine, oldest first: its record and its MPDU, which goes on under another
+  key. As a withdrawal it touches nothing the hardware reads, and waits for no air;
 - **withdraw** takes the oldest frame of a queue that waits: the first behind
   the chain out of it, else its head. A chain's frames are the front of its
   list and none is unlinked before its settlement, so a withdrawal and a lay
@@ -48,11 +48,13 @@ The book implements the engine's side of the port contract
 The book reaches the hardware only through a `Device` of the chip's atoms,
 which keeps what the hardware holds: a hardware queue free, sending a
 chain or holding an ended one (`AirIs`), each chain the value the book
-gave its publication, which a read of the air answers. A waiting frame is written (its entry at a lay, its MPDU at a
-settlement or a rewrite) only through a hardware queue's free view, which the device
-gives only while that queue runs no chain: the free view's `rewrite` lends
-a kept frame's MPDU bytes to the engine's settlement, which sets Retry in
-them, and a waiting frame's to the engine's rewrite. Nothing writes a frame while the hardware reads it. A hardware queue
+gave its publication, which a read of the air answers. A frame is written
+by the device's `lay` and by its `rewrite`, each of a buffer that no chain holds,
+which the book knows: its lists say which frames a chain has. A `rewrite` lends the
+MPDU as long as its lay's answer says, to the engine's settlement, which sets Retry
+in a kept frame once its chain is detached, and to the engine's own rewrite. A
+hardware queue's free view links a chain and does nothing else, and the device gives
+it only while that queue runs no chain. Nothing writes a frame while the hardware reads it. A hardware queue
 that holds an ended chain the device must let go gives nothing from then
 on: its device raised the port's indication, and the stop takes it down.
 

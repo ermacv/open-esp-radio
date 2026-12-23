@@ -242,26 +242,58 @@ fn a_renewed_key_counts_nothing_of_the_old_ones_frames() {
     });
 }
 
-/// A client's frames that wait behind another client's chain cannot be written
-/// while that chain is on the air: they are left behind, and the client's next
-/// one goes under the new key with the number they gave back.
+/// A client's key is renewed while another client's chain is on the air of the
+/// same hardware queue: what waits of the client takes the new key's numbers all
+/// the same, and nothing of it is lost.
 #[test]
-fn a_renewal_behind_another_clients_chain_leaves_what_waits_behind() {
+fn a_renewal_behind_another_clients_chain_renumbers_what_waits() {
     on_keyed_clients(|engine, mut around| {
-        around.net.offer(1, UP0, CLIENT_B);
-        let _ = engine.offered(&mut around.turn());
-        around.net.offer(2, UP0, CLIENT_A);
-        let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.port.published().len(), 1, "A's waits behind B's");
-        let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 7), &mut around.turn());
-        assert_eq!(around.told.key_peers, [0, 1, 0]);
-        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
-        around.net.offer(3, UP0, CLIENT_A);
+        around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         ends(engine, &mut around, BEST_EFFORT);
-        let last = &around.port.published().last().unwrap().frames[0];
-        assert_eq!((named(last), packet_number(last)), (Some(3), 1));
-        assert_eq!(first_sequence(&around, 1), 0);
+        around.net.offer(2, UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(3, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 2, "A's waits behind B's");
+        let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 7), &mut around.turn());
+        assert_eq!(
+            around.told.key_peers,
+            [0, 1, 0],
+            "B's chain holds nothing up"
+        );
+        around.net.offer(4, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        ends(engine, &mut around, BEST_EFFORT);
+        ends(engine, &mut around, BEST_EFFORT);
+        let sent: Vec<_> = (0..4)
+            .map(|at| {
+                let frame = &around.port.published()[at].frames[0];
+                (
+                    named(frame),
+                    packet_number(frame),
+                    first_sequence(&around, at),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                (Some(1), 1, 0),
+                (Some(2), 1, 0),
+                // The new key's first numbers, A's next Sequence Numbers.
+                (Some(3), 1, 1),
+                (Some(4), 2, 2)
+            ]
+        );
+        assert!(
+            !around
+                .seen
+                .0
+                .iter()
+                .any(|event| matches!(event, Event::Lost(_)))
+        );
+        assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
 

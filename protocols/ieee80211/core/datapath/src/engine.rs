@@ -1525,8 +1525,8 @@ where
 
     /// `peer`'s pairwise key was replaced, no chain of it on the air: what the
     /// port holds of it, written under the old one, takes the new one's numbers
-    /// ([`DataPlane::renumber`]). A queue whose category another peer's chain
-    /// keeps busy cannot be written now, and its frames are withdrawn.
+    /// ([`DataPlane::renumber`]), whatever chain of another peer is on the air.
+    /// What finds no number is withdrawn.
     fn rekeyed<E: EventSink<DataEvent>>(
         &mut self,
         peer: Peer<PEERS>,

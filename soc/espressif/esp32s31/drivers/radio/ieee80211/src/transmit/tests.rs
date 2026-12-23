@@ -1018,6 +1018,39 @@ fn an_aggregates_length_holds_the_mic_the_mac_appends() {
     });
 }
 
+/// A frame that waits is lent while a chain is on the air, as long as it was laid
+/// and not the room its MIC and FCS go in; the MAC is written nothing, and the
+/// frame on the air is as it was.
+#[test]
+fn a_waiting_frame_is_lent_at_its_length_while_a_chain_is_on_the_air() {
+    bench(|bench| {
+        let second = Index::constant::<1>();
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, TxResponse::Ack, 7);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        let laid = {
+            let length = Length::constant::<30>();
+            lay(
+                &mut bench.device(),
+                second,
+                &TxLink::<Station>::OPEN,
+                length,
+            )
+        };
+        let written = bench.written(|bench| {
+            bench.device().rewrite((second, laid), |mpdu| {
+                assert_eq!(mpdu, [0x5a; 30]);
+                mpdu.fill(0xa5);
+            });
+        });
+        assert!(written.is_empty());
+        let rewritten = bench.installation.bytes(second).mpdu;
+        assert_eq!(rewritten[..30], [0xa5; 30]);
+        assert!(!rewritten[30..].contains(&0xa5));
+        assert_eq!(bench.installation.bytes(FIRST).mpdu[..24], [0x5a; 24]);
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
+    });
+}
+
 /// Frames that go again without a lay between are linked anew: nothing of
 /// the chain they went in is left in an entry or a link word, whether a
 /// frame becomes the last of an aggregate or goes alone.

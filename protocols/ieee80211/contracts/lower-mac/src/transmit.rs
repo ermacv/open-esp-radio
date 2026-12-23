@@ -156,15 +156,9 @@ pub trait Settlement<R> {
     fn frame(&mut self, record: &mut R) -> Delivery;
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
     /// Retry bit set (IEEE Std 802.11-2020, 9.2.4.1.6), in `mpdu`, its
-    /// bytes.
+    /// bytes, of the length it was laid with, which stays.
     fn retry(&mut self, record: &R, mpdu: &mut [u8]);
 }
-
-/// The hardware queue of a queue's category has a chain out, this queue's or
-/// another's, which is settled first: the frames that wait may be written once
-/// the hardware queue is free.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct QueueBusy;
 
 /// A hardware queue's air, as a read of it answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -276,12 +270,10 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// chain out: so it is never refused, also while one is on the air.
     fn withdraw(&mut self, queue: Q) -> Option<R>;
 
-    /// Lend each frame of `queue`, oldest first, to `write`: its record and
-    /// its MPDU, of the length it was laid with, which stays. It is for a
-    /// frame that goes on under another key, whose packet number it takes.
-    ///
-    /// # Errors
-    ///
-    /// [`QueueBusy`]: nothing was lent.
-    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, &mut [u8])) -> Result<(), QueueBusy>;
+    /// Lend each frame of `queue` that waits, behind the chain out of it, oldest
+    /// first, to `write`: its record and its MPDU, of the length it was laid
+    /// with, which stays. It is for a frame that goes on under another key,
+    /// whose packet number it takes. What the hardware reads is not touched, the
+    /// frames of a chain out: so it is never refused, whatever is on the air.
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, &mut [u8]));
 }

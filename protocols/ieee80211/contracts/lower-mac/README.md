@@ -198,7 +198,7 @@ engine's. The device writes the values and keeps none.
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
 | `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
 | `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
-| `rewrite(queue, write)` | lends each frame of the list, oldest first, to `write`, its record and its MPDU of the length laid: frames that go on under another key | `QueueBusy` while the hardware queue has a chain out: nothing was lent |
+| `rewrite(queue, write)` | lends each frame that waits in the list, behind the chain out of it, oldest first, to `write`: its record and its MPDU, of the length laid; whatever is on the air. For frames that go on under another key | nothing: it is never refused |
 
 An aggregate's outcome carries its BlockAck's report, which names sequence
 numbers: the engine marks a frame acknowledged by its record's number, and

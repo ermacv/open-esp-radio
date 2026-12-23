@@ -70,9 +70,9 @@ use oer_protocols_ieee802_wire::{Eui48, ethernet::EthernetHeader};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
     Contention, EdcaParameterSet, Ieee80211Capabilities, InterfaceRole, Joins, MpduLength,
-    NoBuffer, OpenGate, PortRate, Ppdu, Publish, Published, QueueBusy, RemainingLifetime,
-    RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome,
-    TxQueue, TxResponse, TxTypes, WindowExponent,
+    NoBuffer, OpenGate, PortRate, Ppdu, Publish, Published, RemainingLifetime, RetryPlan,
+    RxMetadata, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxQueue,
+    TxResponse, TxTypes, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -163,8 +163,8 @@ impl TxWindow {
     }
 }
 
-/// The frames of a queue did not take their numbers of the new key: its hardware
-/// queue has a chain out, of another peer, or the key has no numbers left.
+/// The frames of a queue did not take their numbers of the new key: it has none
+/// left.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct NotRenumbered;
 
@@ -882,8 +882,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
                 .header
                 .renumber(mpdu, CcmpHeader::new(number, CcmpKeyId::PAIRWISE)),
             Err(_) => spent = Err(NotRenumbered),
-        })
-        .map_err(|QueueBusy| NotRenumbered)?;
+        });
         spent
     }
 

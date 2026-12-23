@@ -405,6 +405,14 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
         it.laid = self.stamp;
         it.laid
     }
+
+    fn rewrite(&mut self, (buffer, laid): (Index<N>, Stamp), write: impl FnOnce(&mut [u8])) {
+        assert!(!self.out(buffer), "a waiting frame is written in no chain");
+        let it = buffer.slot(&mut self.buffers);
+        assert_eq!(it.laid, laid, "a frame goes with its own lay's answer");
+        let length = it.length;
+        write(it.bytes.get_mut(..length).unwrap_or_default());
+    }
 }
 
 impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
@@ -412,16 +420,6 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
 {
     type Linked = LinkedView<'d, N, H, C, B>;
     type Laid = Stamp;
-
-    fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
-        assert!(
-            !self.0.out(buffer),
-            "a waiting frame is written in no chain"
-        );
-        let it = buffer.slot(&mut self.0.buffers);
-        let length = it.length;
-        write(it.bytes.get_mut(..length).unwrap_or_default());
-    }
 
     fn link_single(self, first: (Index<N>, Stamp), plan: &u8) -> LinkedView<'d, N, H, C, B> {
         let going = self.0.given(first);
@@ -485,10 +483,9 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
 }
 
 impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedView<'d, N, H, C, B> {
-    type Free = FreeView<'d, N, H, C, B>;
     type Sent = Sent<u8, u8, (), (), ()>;
 
-    fn settle(self) -> Option<Settled<FreeView<'d, N, H, C, B>, C, Self::Sent>> {
+    fn settle(self) -> Option<Settled<C, Self::Sent>> {
         let (chain, sent) = match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free)
         {
             ModelAir::Ended(chain) if self.1.read(&self.0.detach) == Detach::Holds => {
@@ -509,7 +506,6 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedVi
         };
         self.0.unchanged(&chain);
         Some(Settled {
-            free: FreeView(self.0, self.1),
             chain: chain.carried,
             sent,
         })

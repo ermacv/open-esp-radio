@@ -82,8 +82,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
     InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
     LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortPools,
-    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueBusy, QueueNow, RadioLayout,
-    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
+    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
     RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal,
     SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged, StagedPlaces,
     StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
@@ -1796,16 +1796,17 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
             .map(|frame| frame.record)
     }
 
-    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) -> Result<(), QueueBusy> {
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) {
         self.call();
-        let on = self.on(queue.category());
-        if self.chains.iter().any(|chain| chain.on == on) {
-            return Err(QueueBusy);
-        }
-        for frame in self.lists.list(queue).into_iter().flatten() {
+        let out = self
+            .chains
+            .iter()
+            .find(|chain| chain.from == queue)
+            .map_or(0, |chain| chain.count.get());
+        let list = self.lists.list(queue).into_iter().flatten();
+        for frame in list.skip(out) {
             write(&frame.record, &mut frame.mpdu);
         }
-        Ok(())
     }
 }
 

@@ -13,8 +13,8 @@ use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameSet,
     HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish,
-    Published, QueueBusy, QueueNow, RemainingLifetime, Sent, Settlement, Station, SupportedEdca,
-    TxOutcome, TxPort, TxTypes,
+    Published, QueueNow, RemainingLifetime, Sent, Settlement, Station, SupportedEdca, TxOutcome,
+    TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -902,11 +902,11 @@ pub fn a_withdrawal_takes_the_oldest_that_waits<
     assert_eq!(harness.port().withdraw(Ac::Background), None);
 }
 
-/// **A rewrite lends each frame that waits**: the frames of a queue go to it
-/// oldest first, each with its record, and go on the air as it wrote them, their
-/// length as laid; while the hardware queue has a chain out it refuses and lends
-/// none.
-pub fn a_rewrite_lends_each_frame_that_waits_and_none_behind_a_chain<
+/// **A rewrite lends each frame that waits**: the frames of a queue behind the
+/// chain out of it go to it oldest first, each with its record and of the length
+/// it was laid with, whatever is on the air, and go as it wrote them. The chain's
+/// own frames are not lent.
+pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     const BYTES: usize,
     const FRAMES: usize,
     H: TxHarness<BYTES, FRAMES>,
@@ -914,16 +914,26 @@ pub fn a_rewrite_lends_each_frame_that_waits_and_none_behind_a_chain<
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
-    for tag in 1..=3 {
+    const MARKED: usize = 30;
+    let marked = |tag: u8| {
+        let mut frame = mpdu(tag, 40 + usize::from(tag));
+        frame[MARKED] = 0xc0 | tag;
+        frame
+    };
+    // Rewrite `category`: the frames lent, each marked.
+    let rewrite = |harness: &mut H, category| {
+        let mut lent = Vec::new();
+        harness.port().rewrite(category, |record, mpdu| {
+            lent.push((record.tag, mpdu.len()));
+            mpdu[MARKED] = 0xc0 | record.tag;
+        });
+        lent
+    };
+    for tag in 1..=4 {
         lay(harness, Ac::BestEffort, tag, 40 + usize::from(tag)).expect("a buffer is free");
     }
-    let mut lent = Vec::new();
-    let rewritten = harness.port().rewrite(Ac::BestEffort, |record, mpdu| {
-        lent.push((record.tag, mpdu.len()));
-        mpdu[30] = 0xc0 | record.tag;
-    });
-    assert_eq!(rewritten, Ok(()));
-    assert_eq!(lent, [(1, 41), (2, 42), (3, 43)]);
+    // Of every category, one that shares the hardware queue on a port of one.
+    lay(harness, Ac::Voice, 5, 45).expect("a buffer is free");
     harness.hold(Ac::BestEffort);
     drop(harness.went());
     let aggregate = harness.aggregate();
@@ -932,25 +942,52 @@ pub fn a_rewrite_lends_each_frame_that_waits_and_none_behind_a_chain<
         harness.port().publish(Ac::BestEffort, &mut choice),
         Published::Sent
     );
-    let expected = |tag: u8| {
-        let mut frame = mpdu(tag, 40 + usize::from(tag));
-        frame[30] = 0xc0 | tag;
-        frame
-    };
-    assert_eq!(harness.went(), [[expected(1), expected(2)]]);
-    let refused = harness
-        .port()
-        .rewrite(Ac::BestEffort, |_, _| panic!("a chain is out"));
-    assert_eq!(refused, Err(QueueBusy));
-    harness.answer(Ac::BestEffort, Answer::Ack);
-    drop(settle_all(harness, &[]));
     assert_eq!(
-        harness
-            .port()
-            .rewrite(Ac::Voice, |_, _| panic!("none waits")),
-        Ok(())
+        rewrite(harness, Ac::BestEffort),
+        [(3, 43), (4, 44)],
+        "those behind the chain"
     );
-    drain(harness, Ac::BestEffort);
+    assert_eq!(
+        rewrite(harness, Ac::Voice),
+        [(5, 45)],
+        "another queue's chain is nothing to it"
+    );
+    assert_eq!(rewrite(harness, Ac::Video), [], "none waits");
+    assert_eq!(
+        harness.went(),
+        [[mpdu(1, 41), mpdu(2, 42)]],
+        "the chain went as it was laid"
+    );
+    // The second is kept: it waits again, before the others.
+    harness.answer(Ac::BestEffort, Answer::Ack);
+    harness.acknowledge(FrameSet::from_bits(0b01));
+    drop(settle_all(harness, &[2]));
+    assert_eq!(
+        rewrite(harness, Ac::BestEffort),
+        [(2, 42), (3, 43), (4, 44)]
+    );
+    let mut choice = Choice::new(
+        Some(Ppdu::Aggregate(aggregate)),
+        &[3, 4],
+        harness.contention(),
+    );
+    assert_eq!(
+        harness.port().publish(Ac::BestEffort, &mut choice),
+        Published::Sent
+    );
+    let mut kept = marked(2);
+    kept[1] = REWRITTEN;
+    assert_eq!(harness.went(), [[kept, marked(3), marked(4)]]);
+    drop(settle_all(harness, &[]));
+    harness.answer(Ac::Voice, Answer::Ack);
+    let single = harness.single();
+    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    assert_eq!(
+        harness.port().publish(Ac::Voice, &mut choice),
+        Published::Sent
+    );
+    assert_eq!(harness.went(), [[marked(5)]]);
+    drop(settle_all(harness, &[]));
 }
 
 /// The read of `category`: the frames it holds, those of its chain out
@@ -1137,7 +1174,7 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     two_chains_out_each_settle_with_their_own_plan(harness);
     a_kept_frame_stays_at_the_front_as_rewritten(harness);
     a_withdrawal_takes_the_oldest_that_waits(harness);
-    a_rewrite_lends_each_frame_that_waits_and_none_behind_a_chain(harness);
+    a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
     a_read_counts_the_frames_and_names_the_air(harness);
     a_stop_ends_the_air_and_drops_nothing(harness);

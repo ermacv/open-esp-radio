@@ -183,9 +183,7 @@ key before:
   goes meanwhile, so no aggregate has frames of two keys. What waits in the port
   then, a retry among it, takes the new key's next packet numbers in place
   (`DataPlane::renumber`, `TxPort::rewrite`) and keeps its Sequence Number, its
-  Retry bit and its attempts. Where another client's chain is on the air of the
-  same hardware queue the port cannot be written: what waits there is left behind,
-  as at a removal.
+  Retry bit and its attempts, whatever chain of another client is on the air.
 
 **What an access point is told of its clients** (`Told::client`,
 `ClientEvent`), read from the ring before a frame's own way:
