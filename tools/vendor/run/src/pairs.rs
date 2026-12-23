@@ -10,12 +10,13 @@
 //! pair's module, every other step the vendor's exactly. It is never a
 //! list written out by hand, and nothing of it lies in the product.
 //!
-//! The whole-run comparison reads a parting that lies wholly inside the
-//! vendor's procedure of a pair as held by that pair ([`held`]).
+//! In a whole run the pair's expectation stands over the vendor's steps of
+//! each call of its function, and ours is compared with it there
+//! ([`crate::standing`]).
 
 use oer_analysis_journal_run::{
     image::Image,
-    planes::{self, Asked, Mark, Planed, Time},
+    planes::{self, Asked, Mark, Planed, Time, Viewed},
     report, run,
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
@@ -110,31 +111,58 @@ impl Step {
     }
 }
 
-/// `entries` as steps: the journal's view (its accesses, its time) with
-/// each write of a host's control word read as its command
-/// ([`bus_view`]), and the reads of those words (the busy polls) left out.
-pub fn steps(entries: &[Entry<Mark>]) -> Vec<Step> {
-    let bus = bus_view(entries);
-    let commands: std::collections::BTreeMap<EntryIndex, Command> = bus
-        .iter()
-        .filter_map(|(at, entry)| match entry {
-            Entry::Mark(OnTheBus::Command(command)) => Some((*at, *command)),
-            _ => None,
-        })
-        .collect();
-    let kept: std::collections::BTreeSet<EntryIndex> = bus
-        .iter()
-        .filter_map(|(at, entry)| matches!(entry, Entry::Access(_)).then_some(*at))
-        .collect();
-    planes::view(entries)
-        .into_iter()
-        .filter_map(|viewed| match viewed.entry {
-            Planed::Access(access) => match commands.get(&viewed.at) {
+/// A record at the bus's level ([`bus_view`]): which of its entries is a
+/// command of a host, and which a busy poll of one.
+#[derive(Clone, Debug, Default)]
+pub struct Bus {
+    commands: std::collections::BTreeMap<EntryIndex, Command>,
+    /// The accesses that are none of a host's control word's.
+    others: std::collections::BTreeSet<EntryIndex>,
+}
+
+impl Bus {
+    /// The bus's level of `entries`.
+    pub fn of(entries: &[Entry<Mark>]) -> Self {
+        let mut bus = Self::default();
+        for (at, entry) in bus_view(entries) {
+            match entry {
+                Entry::Mark(OnTheBus::Command(command)) => {
+                    bus.commands.insert(at, command);
+                }
+                Entry::Access(_) => {
+                    bus.others.insert(at);
+                }
+                Entry::Mark(OnTheBus::Mark(_)) => {}
+            }
+        }
+        bus
+    }
+
+    /// The step `viewed`, an entry of the record's view, is: a write of a
+    /// host's control word its command, another access and time themselves;
+    /// none for a busy poll of a host.
+    pub fn step(&self, viewed: &Viewed) -> Option<Step> {
+        match viewed.entry {
+            Planed::Access(access) => match self.commands.get(&viewed.at) {
                 Some(command) => Some(Step::Command(*command)),
-                None => kept.contains(&viewed.at).then_some(Step::Access(access)),
+                None => self
+                    .others
+                    .contains(&viewed.at)
+                    .then_some(Step::Access(access)),
             },
             Planed::Time(time) => Some(Step::Time(time)),
-        })
+        }
+    }
+}
+
+/// `entries` as steps: the journal's view (its accesses, its time) with
+/// each write of a host's control word read as its command, and the reads of
+/// those words (the busy polls) left out.
+pub fn steps(entries: &[Entry<Mark>]) -> Vec<Step> {
+    let bus = Bus::of(entries);
+    planes::view(entries)
+        .iter()
+        .filter_map(|viewed| bus.step(viewed))
         .collect()
 }
 
@@ -282,6 +310,23 @@ pub enum Answers {
     Compared,
 }
 
+/// What a pair expects of ours, computed from the vendor's steps.
+#[derive(Clone, Copy)]
+pub enum Expected<C> {
+    /// From one call's steps alone: the expectation stands in a whole run
+    /// too, wherever the vendor's run calls the function.
+    OfCall(fn(&[Step]) -> Vec<Step>),
+    /// From the pair's case as well, which a whole run does not name: there
+    /// a call of the function is compared as any other.
+    OfCase(fn(C, &[Step]) -> Vec<Step>),
+    /// From a value the pair's start states and a whole run's own steps
+    /// hold: the pair's, and that of one call in a whole run.
+    OfStart {
+        pair: fn(&[Step]) -> Vec<Step>,
+        in_run: fn(&[Step]) -> Vec<Step>,
+    },
+}
+
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
 /// expectation computed from the vendor's steps.
@@ -326,7 +371,7 @@ pub struct Pair<C: Copy + 'static> {
     /// expectation's, in the pair's module.
     pub differences: &'static [&'static str],
     /// What ours is expected to do where the vendor did `vendor`.
-    pub expected: fn(C, &[Step]) -> Vec<Step>,
+    pub expected: Expected<C>,
 }
 
 /// One case's two runs.
@@ -366,7 +411,42 @@ impl Ran {
     }
 }
 
+/// The calls a pair answers, `names` with their values, each at its address
+/// by `function`.
+///
+/// # Errors
+///
+/// A name the image does not have: the vendor's code no longer calls what
+/// the pair says it does.
+fn answers(
+    names: &[(&str, u32)],
+    function: impl Fn(&str) -> Option<Address<Space>>,
+) -> Result<Vec<(Address<Space>, u32)>, String> {
+    names
+        .iter()
+        .map(|(name, value)| {
+            function(name)
+                .map(|at| (at, *value))
+                .ok_or_else(|| format!("the image has no `{name}`, which the pair answers"))
+        })
+        .collect()
+}
+
 impl<C: Copy> Pair<C> {
+    /// The pair as it stands in a whole run, where its expectation does.
+    const fn standing(&self) -> Option<Standing> {
+        match self.expected {
+            Expected::OfCall(expected)
+            | Expected::OfStart {
+                in_run: expected, ..
+            } => Some(Standing {
+                name: self.name,
+                expected,
+            }),
+            Expected::OfCase(_) => None,
+        }
+    }
+
     /// Run `case`: ours, then the vendor's from `image` (already started as
     /// [`Self::start`] says, its installer, where the start has one, at
     /// `installer`), each call to
@@ -406,13 +486,7 @@ impl<C: Copy> Pair<C> {
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
-        let mut answered = Vec::with_capacity(self.answered.len());
-        for (name, value) in self.answered {
-            let at = image
-                .function(name)
-                .ok_or_else(|| format!("the image has no `{name}`, which the pair answers"))?;
-            answered.push((at, *value));
-        }
+        let answered = answers(self.answered, |name| image.function(name))?;
         let mut image = image.clone();
         for (pointer, object) in self.pointers {
             let to = image
@@ -472,7 +546,12 @@ impl<C: Copy> Pair<C> {
         if self.answers == Answers::Compared {
             vendor.extend(ran.answer.map(Step::Answer));
         }
-        let expected = (self.expected)(case, &vendor);
+        let expected = match self.expected {
+            Expected::OfCall(expected) | Expected::OfStart { pair: expected, .. } => {
+                expected(&vendor)
+            }
+            Expected::OfCase(expected) => expected(case, &vendor),
+        };
         Ok(Ran {
             ours_end,
             ours,
@@ -555,6 +634,21 @@ impl Paired {
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
+        }
+    }
+
+    /// The pair as it stands in a whole run, where its expectation does.
+    pub const fn standing(self) -> Option<Standing> {
+        match self {
+            Self::TsensTempRead => tsens::PAIR.standing(),
+            Self::OpenI2cXpd => open_i2c::PAIR.standing(),
+            Self::TsensReadInit => tsens_init::PAIR.standing(),
+            Self::TxdcPwdet => txdc_pwdet::PAIR.standing(),
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
+            Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::MacQuiet => mac_quiet::PAIR.standing(),
+            Self::MacStop => mac_stop::PAIR.standing(),
         }
     }
 
@@ -699,22 +793,31 @@ fn report<C: Copy>(
     Ok((out, parted, pair.cases.len()))
 }
 
-/// The first address of each pair's vendor function in `image`: the calls
-/// the whole run marks ([`run::Calls::paired`]).
-pub fn addresses(image: &Image) -> Vec<Address<Space>> {
+/// A pair as it stands in a whole run: its name, and what it expects of
+/// ours at each call of its function, from the vendor's steps there.
+#[derive(Clone, Copy, Debug)]
+pub struct Standing {
+    pub name: &'static str,
+    pub expected: fn(&[Step]) -> Vec<Step>,
+}
+
+/// The pairs that stand in a whole run over `image`, each by the first
+/// address of its vendor's function: the calls the run marks
+/// ([`run::Calls::paired`]).
+pub fn standing(image: &Image) -> Vec<(Address<Space>, Standing)> {
     Paired::ALL
         .iter()
-        .filter_map(|pair| image.function(pair.vendor()))
+        .filter_map(|pair| image.function(pair.vendor()).zip(pair.standing()))
         .collect()
 }
 
 /// One call of a pair's vendor function in a record: the entries of its
-/// call's mark and its return's, and the call's target.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// call's mark and its return's, and the pair.
+#[derive(Clone, Copy, Debug)]
 pub struct Extent {
     pub begins: EntryIndex,
     pub ends: EntryIndex,
-    pub function: Address<Space>,
+    pub pair: Standing,
 }
 
 impl Extent {
@@ -724,62 +827,31 @@ impl Extent {
     }
 }
 
-/// Each call of a pair's vendor function `entries` marks: from its
+/// Each call of a function of `standing` that `entries` marks: from its
 /// [`Mark::PairedBegan`] to its [`Mark::PairedEnded`]. A call whose return
 /// the record does not hold runs to the record's end.
-pub fn extents(entries: &[Entry<Mark>]) -> Vec<Extent> {
-    let mut out = Vec::new();
-    let mut open: Option<(EntryIndex, Address<Space>)> = None;
+pub fn extents(entries: &[Entry<Mark>], standing: &[(Address<Space>, Standing)]) -> Vec<Extent> {
+    let mut out: Vec<Extent> = Vec::new();
+    let mut open: Option<(EntryIndex, Standing)> = None;
+    let mut close = |open: &mut Option<(EntryIndex, Standing)>, ends| {
+        if let Some((begins, pair)) = open.take() {
+            out.push(Extent { begins, ends, pair });
+        }
+    };
     for (at, entry) in entries.iter().enumerate() {
         match entry {
             Entry::Mark(Mark::PairedBegan(function)) => {
-                open = Some((EntryIndex::new(at), *function));
+                open = standing
+                    .iter()
+                    .find(|(address, _)| address == function)
+                    .map(|(_, pair)| (EntryIndex::new(at), *pair));
             }
-            Entry::Mark(Mark::PairedEnded(_)) => {
-                if let Some((begins, function)) = open.take() {
-                    out.push(Extent {
-                        begins,
-                        ends: EntryIndex::new(at),
-                        function,
-                    });
-                }
-            }
+            Entry::Mark(Mark::PairedEnded(_)) => close(&mut open, EntryIndex::new(at)),
             _ => {}
         }
     }
-    if let Some((begins, function)) = open {
-        out.push(Extent {
-            begins,
-            ends: EntryIndex::new(entries.len()),
-            function,
-        });
-    }
+    close(&mut open, EntryIndex::new(entries.len()));
     out
-}
-
-/// The one rule of the whole run: a parting whose vendor side lies wholly
-/// inside one call of a pair's vendor function is held by that pair. The
-/// vendor's side is `inside`, the record entries of its accesses in the
-/// block; where it has none (ours alone parts there), `around`, the
-/// entries of the vendor's accesses just before and just after the block,
-/// both inside the call. The call of `extents` that holds them, if one.
-pub fn held(
-    extents: &[Extent],
-    inside: &[EntryIndex],
-    around: (Option<EntryIndex>, Option<EntryIndex>),
-) -> Option<Extent> {
-    let entries: Vec<EntryIndex> = if inside.is_empty() {
-        match around {
-            (Some(before), Some(after)) => vec![before, after],
-            _ => return None,
-        }
-    } else {
-        inside.to_vec()
-    };
-    extents
-        .iter()
-        .find(|extent| entries.iter().all(|&at| extent.holds(at)))
-        .copied()
 }
 
 #[cfg(test)]

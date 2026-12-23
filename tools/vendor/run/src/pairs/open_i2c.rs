@@ -57,7 +57,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
         "the peripheral (SAR) analog I2C's power and reset are the sensor's",
         "the SDM poll counts its samples, not the MAC's time",
     ],
-    expected,
+    expected: super::Expected::OfCall(expected),
 };
 
 /// The vendor's argument: `true` for the registration's call.
@@ -159,7 +159,7 @@ fn reads_mac_time(step: &Step) -> bool {
 ///    9 999 µs); ours bounds the poll by its count of samples (`SDM_SAMPLES`,
 ///    at least that time in holds): the MAC's clock is not the PHY's to read.
 ///    The owner's word, 2026-12-14. Every read of the counter is dropped.
-fn expected(_case: OpenI2c, vendor: &[Step]) -> Vec<Step> {
+fn expected(vendor: &[Step]) -> Vec<Step> {
     let tie = words::BB_I2C_TIE.offset;
     let sar = words::SAR_POWER_WORD.offset;
     let first_hold = vendor

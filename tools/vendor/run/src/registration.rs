@@ -291,8 +291,12 @@ pub struct Compared {
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
     pub vendor_calls: Vec<(EntryIndex, ImageAddress<Space>)>,
-    /// Each call of a function a pair holds, by its record entries: where a
-    /// parting is held by its pair ([`crate::pairs::Extent`]).
+    /// Each side's record at the bus's level, by which a pair's call is
+    /// compared.
+    pub ours_bus: crate::pairs::Bus,
+    pub vendor_bus: crate::pairs::Bus,
+    /// Each call of a pair's function, by its record entries: where the
+    /// pair's expectation stands ([`crate::standing`]).
     pub vendor_paired: Vec<crate::pairs::Extent>,
     /// Each declaration's mark: the operations of the vendor's ours leaves
     /// out by decision, marked by ours, and each call of a function of
@@ -491,7 +495,8 @@ pub fn compare(
     let mut vendor_edges = Vec::new();
     let parents = extents(image, &PARENTS);
     let overridden = overridden(image);
-    let paired = crate::pairs::addresses(image);
+    let standing = crate::pairs::standing(image);
+    let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let vendor = run::run(
         image,
         entry,
@@ -514,7 +519,9 @@ pub fn compare(
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
-        vendor_paired: crate::pairs::extents(&vendor_entries),
+        ours_bus: crate::pairs::Bus::of(&ours_entries),
+        vendor_bus: crate::pairs::Bus::of(&vendor_entries),
+        vendor_paired: crate::pairs::extents(&vendor_entries, &standing),
         marks: crate::blocks::marks(&ours_entries, &vendor_entries, &OVERRIDES),
         spans: span.map(|_| {
             Spans::of(

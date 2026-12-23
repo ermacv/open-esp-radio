@@ -209,6 +209,26 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     assert!(out.contains("not run"), "{out}");
 }
 
+/// A pair of the function at [`CODE`] that expects 9 where the vendor wrote
+/// 2, and every other step the vendor's.
+const NINE: crate::pairs::Standing = crate::pairs::Standing {
+    name: "nine",
+    expected: |vendor| {
+        vendor
+            .iter()
+            .map(|step| match step {
+                crate::pairs::Step::Access(access) if access.value == 2 => {
+                    crate::pairs::Step::Access(Access {
+                        value: 9,
+                        ..*access
+                    })
+                }
+                step => *step,
+            })
+            .collect()
+    },
+};
+
 /// A registration whose sides ran `ours` and `vendor`, ours ending as
 /// `ours_ended` and the vendor's as `ended`.
 fn registration_of(
@@ -231,7 +251,9 @@ fn registration_of(
         vendor_state: Default::default(),
         procedures: None,
         vendor_calls: crate::blocks::calls(vendor),
-        vendor_paired: crate::pairs::extents(vendor),
+        ours_bus: crate::pairs::Bus::of(ours),
+        vendor_bus: crate::pairs::Bus::of(vendor),
+        vendor_paired: crate::pairs::extents(vendor, &[(CODE, NINE)]),
         marks: crate::blocks::marks(ours, vendor, &OVERRIDES),
         spans: None,
     }
@@ -1041,51 +1063,11 @@ fn the_counts_of_several_cases_add() {
     );
 }
 
-/// A parting whose vendor side lies wholly inside a call of a pair's
-/// function is held by the pair: the verdict is the same where nothing
-/// else parts, and a parting outside the call still parts.
+/// A pair's call is compared with what the pair expects: the verdict is the
+/// same where ours is that, and anything else in the call parts.
 #[test]
-fn a_parting_inside_a_paired_call_is_held_by_its_pair() {
-    let paired = |value: u32| {
-        vec![
-            write(1),
-            Entry::Mark(Mark::PairedBegan(CODE)),
-            write(value),
-            Entry::Mark(Mark::PairedEnded(CODE)),
-            write(3),
-        ]
-    };
-    let ours = [write(1), write(9), write(3)];
-    let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
-        &ours,
-        &paired(2),
-        returned(),
-    ));
-    assert_eq!(verdict, Verdict::Same, "{out}");
-    assert!(out.contains("held by its pair"), "{out}");
-    // Ours alone writes inside the call: held where the vendor's accesses
-    // on both sides of it lie in the call.
-    let ours_more = [write(1), write(2), write(8), write(3)];
-    let vendor_inside = [
-        write(1),
-        Entry::Mark(Mark::PairedBegan(CODE)),
-        write(2),
-        Entry::Mark(Mark::PairedEnded(CODE)),
-        write(3),
-    ];
-    let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
-        &ours_more,
-        &vendor_inside,
-        returned(),
-    ));
-    assert_eq!(
-        verdict,
-        Verdict::Differs,
-        "the extra write lies after the call's last access: {out}"
-    );
-    let vendor_around = [
+fn a_pair_s_call_is_judged_by_its_expectation() {
+    let vendor = [
         write(1),
         Entry::Mark(Mark::PairedBegan(CODE)),
         write(2),
@@ -1093,24 +1075,57 @@ fn a_parting_inside_a_paired_call_is_held_by_its_pair() {
         Entry::Mark(Mark::PairedEnded(CODE)),
         write(3),
     ];
-    let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
-        &[write(1), write(2), write(8), write(4), write(3)],
-        &vendor_around,
-        returned(),
-    ));
-    assert_eq!(
-        verdict,
-        Verdict::Same,
-        "the extra write lies between two of the call's: {out}"
+    let of = |ours: &[Entry<Mark>], vendor: &[Entry<Mark>]| {
+        registered(&registration_of(
+            Ok(Some(Ok("registered".to_owned()))),
+            ours,
+            vendor,
+            returned(),
+        ))
+    };
+    let (out, verdict) = of(&[write(1), write(9), write(4), write(3)], &vendor);
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(
+        out.contains("  pair     nine (#1 to #4): ours as expected"),
+        "{out}"
     );
-    // The same parting outside any paired call parts.
-    let (out, verdict) = registered(&registration_of(
-        Ok(Some(Ok("registered".to_owned()))),
-        &ours,
-        &[write(1), write(2), write(3)],
-        returned(),
-    ));
+    // Another value inside the call, more of ours, and the vendor's own.
+    for ours in [
+        &[write(1), write(9), write(5), write(3)][..],
+        &[write(1), write(9), write(8), write(4), write(3)],
+        &[write(1), write(2), write(4), write(3)],
+    ] {
+        let (out, verdict) = of(ours, &vendor);
+        assert_eq!(verdict, Verdict::Differs, "{out}");
+        assert!(out.contains("NOT as expected"), "{out}");
+    }
+    // The same accesses outside any call of a pair part.
+    let (out, verdict) = of(
+        &[write(1), write(9), write(4), write(3)],
+        &[write(1), write(2), write(4), write(3)],
+    );
     assert_eq!(verdict, Verdict::Differs, "{out}");
-    assert!(!out.contains("held by its pair"), "{out}");
+    assert!(!out.contains("  pair     "), "{out}");
+}
+
+#[test]
+fn the_weak_functions_the_vendor_s_run_called_are_named() {
+    let same = [write(1)];
+    let mut compared = registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &same,
+        &same,
+        returned(),
+    );
+    let (out, _) = registered(&compared);
+    assert!(!out.contains("  weak "), "{out}");
+    compared.vendor.weak = [CODE].into();
+    let (out, verdict) = registered(&compared);
+    let name = one_function(CODE).unwrap();
+    assert!(
+        out.contains(&format!("which a firmware may replace: {name}\n")),
+        "{out}"
+    );
+    // It is told, and judges nothing.
+    assert_eq!(verdict, Verdict::Same);
 }

@@ -17,6 +17,12 @@ pub enum SensorOutput {
     Code(u8),
 }
 
+/// The code a read of the control word that answered `word` found, in its
+/// output field.
+pub const fn code_of(word: u32) -> u8 {
+    U32::<{ ctrl::OUT_WIDTH }>::field::<{ ctrl::OUT_START }>(word).to_u8()
+}
+
 /// The temperature sensor, of which the PHY reads the code in the control
 /// word's output field.
 ///

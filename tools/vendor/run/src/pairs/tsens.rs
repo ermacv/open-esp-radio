@@ -27,6 +27,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
+use oer_soc_espressif_esp32s31_testing_models::phy::temperature::code_of;
 
 use super::{Devices, Pair, Start, Step};
 
@@ -85,7 +86,7 @@ pub const PAIR: Pair<Case> = Pair {
         "the DAC at reset is primed to DAC 5",
         "each side selects from the range it entered with",
     ],
-    expected,
+    expected: super::Expected::OfCall(expected),
 };
 
 /// The models of `case`: every analog register reads `case.dac` until
@@ -182,20 +183,27 @@ fn field_write(template: &[Step], found: u8, written: u8) -> Vec<Step> {
 ///
 /// Every other step is the vendor's, exactly: at any DAC of the table the
 /// two are the same.
-fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
-    if case.dac != 0 {
-        return vendor.to_vec();
-    }
+fn expected(vendor: &[Step]) -> Vec<Step> {
     // Where the vendor's steps are not of these three parts, ours is
     // expected to be the vendor's and the pair parts on it.
-    let Some(read_end) = vendor.iter().position(|step| of_dac(step).is_some()) else {
+    let Some((read_end, found)) = vendor
+        .iter()
+        .enumerate()
+        .find_map(|(at, step)| of_dac(step).map(|command| (at, DAC.extract(command.byte))))
+    else {
         return vendor.to_vec();
     };
-    let Some(code_at) = vendor
+    if found != 0 {
+        return vendor.to_vec();
+    }
+    let Some((code_at, measured)) = vendor
         .iter()
         .enumerate()
         .skip(read_end.saturating_add(1))
-        .find_map(|(at, step)| matches!(step, Step::Access(_)).then_some(at))
+        .find_map(|(at, step)| match step {
+            Step::Access(access) => Some((at, code_of(access.value))),
+            _ => None,
+        })
     else {
         return vendor.to_vec();
     };
@@ -203,9 +211,9 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let (between, rest) = rest.split_at(code_at.saturating_sub(read_end.saturating_add(1)));
     let (code, template) = rest.split_at(1);
     let prime = TemperatureRange::Dac5;
-    let next = selected_from(prime, case.code);
+    let next = selected_from(prime, measured);
     let mut out: Vec<Step> = head.to_vec();
-    out.extend(field_write(template, case.dac, prime.dac()));
+    out.extend(field_write(template, found, prime.dac()));
     out.extend_from_slice(between);
     out.extend_from_slice(code);
     if next != prime {

@@ -51,7 +51,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",
     ],
-    expected,
+    expected: super::Expected::OfCall(expected),
 };
 
 /// The vendor's function takes no argument.
@@ -188,7 +188,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 /// Where ours powers the sensor (before a registration, the owner's word,
 /// 2026-12-14) the pair does not hold: the image's composition does, and a
 /// stand run shows it.
-fn expected(_case: Cold, vendor: &[Step]) -> Vec<Step> {
+fn expected(vendor: &[Step]) -> Vec<Step> {
     let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
     let leaf = vendor
         .iter()

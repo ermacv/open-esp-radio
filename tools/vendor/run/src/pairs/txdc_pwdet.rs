@@ -50,7 +50,7 @@ pub const PAIR: Pair<Use> = Pair {
         "the two fields are not read at the entry",
         "the exit writes the registration's values in place of the read ones",
     ],
-    expected,
+    expected: super::Expected::OfCall(expected),
 };
 
 /// Every function `phy_txdc_cal_pwdet_init` calls, answered: the pair is
@@ -147,7 +147,7 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
 /// the fields held 0x64 and 0x50 when the level was made. From this pair's
 /// start (every word zero) the vendor writes back zero, so the difference is
 /// seen.
-fn expected(_case: Use, vendor: &[Step]) -> Vec<Step> {
+fn expected(vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::{
         POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,
         POWER_DETECTOR_REGISTRATION_TABLE as TABLE,
