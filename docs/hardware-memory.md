@@ -269,7 +269,10 @@ checked. `cargo fw` refuses an image that enables `test-support`.
 
 A transmit buffer is memory the MAC only reads: it has no custody. The
 transmit installation (`dma::transmit`) holds its buffers and descriptors in
-one placed place; the port's transmit device lays a frame in a buffer, starts
+one placed place; its claim gives out each buffer's room, the MPDU's octets and the MIC
+and FCS room after them (`TxRoom`), as an ordinary `&'static mut`. The port's book has it
+(`oer-soc-espressif-family-radio-ieee80211-transmit-book`), or whoever writes the next
+payload in it. The port's transmit device lays a frame in a buffer, starts
 its queue with the buffer's first descriptor and takes the queue's right back
 at its completion or its abort. Only the final PAC register publication
 extracts the descriptor address bits.

@@ -335,9 +335,12 @@ fn link<'c, 'id>(
     let place = Placed::host(place.try_take().ok_or("the place is taken")?);
     let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
         Box::leak(Box::new(MaybeUninit::uninit()));
-    let Ok(mut installation) = TxInstallation::claim::<HostDma>(into, place) else {
+    let mut rooms = Vec::new();
+    let claimed = TxInstallation::claim::<HostDma>(into, place, |_, room| rooms.push(room));
+    let Ok(mut installation) = claimed else {
         return Err("the installation is not placed".to_owned());
     };
+    let mut rooms = <[_; FRAMES]>::try_from(rooms).map_err(|_| "a room a buffer")?;
     let mut air = MaybeUninit::uninit();
     let mut air = TxAir::<'id, Minted, u8>::build(&mut air, TxQueues::for_host_model());
     let powers = MacTxPowerTable::new(
@@ -361,12 +364,14 @@ fn link<'c, 'id>(
             indication: &mut Unraised,
         };
         let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
-        let [first, second] =
-            [first, second].map(|at| (at, device.lay(at, &TxLink::<Station>::OPEN, |_| mpdu)));
+        let [first, second] = [first, second].map(|at: Index<FRAMES>| {
+            let room = at.slot(&mut rooms);
+            (at, device.lay(at, room, &TxLink::<Station>::OPEN, mpdu))
+        });
         let queue = Index::<TX_QUEUES>::constant::<0>();
         let free = device.free(queue).ok_or("the queue is not free")?;
         let _linked = free.link_aggregate(first, core::iter::once(second), ppdu);
-        Ok::<_, String>(*device.installation.bytes(first.0).entry)
+        Ok::<_, String>(*device.installation.entry(first.0))
     })
     .map_err(|error| format!("{error:?}"))?
 }

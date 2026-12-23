@@ -6997,7 +6997,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     (
         "radio/ieee80211/dma/transmit.rs",
-        369,
+        368,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/ieee80211/dma/space.rs", 69, WIFI_DMA),

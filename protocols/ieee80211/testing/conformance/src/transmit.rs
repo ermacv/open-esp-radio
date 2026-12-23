@@ -11,10 +11,10 @@ use std::vec::Vec;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac as port;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameSet,
-    HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish,
-    Published, QueueNow, RemainingLifetime, Sent, Settlement, Station, SupportedEdca, TxOutcome,
-    TxPort, TxTypes,
+    AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameRoom,
+    FrameSet, FrontLength, HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, Laying,
+    NoBuffer, NotLaid, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent, Settlement,
+    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -137,21 +137,75 @@ pub fn block_ack(frames: &[Vec<u8>], acknowledged: FrameSet) -> BlockAckReport {
     BlockAckReport::new(start, bitmap)
 }
 
-/// Lay the frame of `tag` on `category`, its MPDU `length` octets.
+/// The front of an MPDU of the suite of `length` octets: ten, or the whole of a
+/// shorter one. The payload holds its Sequence Control field.
+fn front(length: usize) -> FrontLength {
+    FrontLength::clamped(length.min(10))
+}
+
+/// Lend a buffer for the frame of `tag` on `category`, its MPDU `length` octets, and
+/// write its payload; `None` when no buffer is free.
+fn filled<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    category: WmmAccessCategory,
+    tag: u8,
+    length: usize,
+) -> Option<<H::Port as TxTypes>::Room> {
+    let front = front(length);
+    let mut room = match harness.port().lend(category, front) {
+        Ok(room) => room,
+        Err(NoBuffer) => return None,
+    };
+    assert_eq!(room.front(), front, "the front it was asked for");
+    let octets = room.octets();
+    assert_eq!(octets.len(), BYTES, "a whole buffer");
+    let payload = front.get()..length;
+    octets[payload.clone()].copy_from_slice(&mpdu(tag, length)[payload]);
+    Some(room)
+}
+
+/// Lay the frame of `tag` on the queue its `room` was lent for, its MPDU `length`
+/// octets: that queue, or `None` for a buffer that nobody owns.
+fn lay_in<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    room: <H::Port as TxTypes>::Room,
+    tag: u8,
+    length: usize,
+) -> Option<WmmAccessCategory> {
+    let link = harness.link();
+    let mut lent_for = None;
+    let laid = harness.port().lay::<Station, ()>(room, |category, octets| {
+        lent_for = Some(category);
+        let front = front(length).get();
+        assert_eq!(octets.len(), front, "the front's octets and no more");
+        octets.copy_from_slice(&mpdu(tag, length)[..front]);
+        Ok(Laying {
+            link: &link,
+            record: Record::laid(tag),
+            length: Length::new(length).expect("the frame fits the buffer"),
+        })
+    });
+    match laid {
+        Ok(()) => assert!(lent_for.is_some(), "a frame is laid as it was written"),
+        Err(refused) => {
+            assert_eq!(refused, NotLaid::Disowned, "the suite refuses no frame");
+            assert_eq!(lent_for, None, "nobody's buffer is not written");
+        }
+    }
+    lent_for
+}
+
+/// Lay the frame of `tag` on `category`, its MPDU `length` octets; `None` when no
+/// buffer is free.
 fn lay<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
     tag: u8,
     length: usize,
-) -> Result<(), NoBuffer> {
-    let link = harness.link();
-    harness
-        .port()
-        .lay::<Station>(category, &link, Record::laid(tag), |buffer| {
-            let bytes = mpdu(tag, length);
-            buffer[..length].copy_from_slice(&bytes);
-            Length::new(length).expect("the frame fits the buffer")
-        })
+) -> Option<()> {
+    let room = filled(harness, category, tag, length)?;
+    assert_eq!(lay_in(harness, room, tag, length), Some(category));
+    Some(())
 }
 
 /// A publication the case decides: the kind, and the tags that join an
@@ -396,6 +450,10 @@ impl Settlement<Record> for Settle {
         }
     }
 
+    fn lost(&mut self, record: &mut Record) {
+        panic!("the frame of tag {} has no buffer", record.tag);
+    }
+
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
         if let Some(octet) = mpdu.get_mut(1) {
             *octet = REWRITTEN;
@@ -491,10 +549,9 @@ pub fn a_frame_goes_as_it_was_laid<
     assert_eq!(now(harness, Ac::BestEffort), (0, 0, HardwareIs::Free));
 }
 
-/// **A lay refuses without a buffer**: the port lays as many frames as it
-/// has buffers; the next lay is refused and its writer is not called; a
-/// settlement's frames free their buffers.
-pub fn a_lay_refuses_without_a_buffer<
+/// **A lending refuses without a buffer**: the port lays as many frames as it
+/// has buffers; the next lending is refused; a settlement's frames free their buffers.
+pub fn a_lending_refuses_without_a_buffer<
     const BYTES: usize,
     const FRAMES: usize,
     H: TxHarness<BYTES, FRAMES>,
@@ -507,16 +564,11 @@ pub fn a_lay_refuses_without_a_buffer<
     for tag in 0..buffers {
         lay(harness, Ac::Background, tag as u8, 24).expect("a buffer is free");
     }
-    let link = harness.link();
-    let mut written = false;
-    let refused = harness
-        .port()
-        .lay::<Station>(Ac::Background, &link, Record::laid(0xff), |_| {
-            written = true;
-            Length::new(1).expect("one octet")
-        });
-    assert_eq!(refused, Err(NoBuffer), "every buffer holds a frame");
-    assert!(!written, "a refused lay writes nothing");
+    assert_eq!(
+        lay(harness, Ac::Background, 0xff, 24),
+        None,
+        "every buffer holds a frame"
+    );
     let single = harness.single();
     let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
     let _ = harness.port().publish(Ac::Background, &mut choice);
@@ -524,6 +576,114 @@ pub fn a_lay_refuses_without_a_buffer<
     assert_eq!(settle_all(harness, &[]).len(), 1);
     lay(harness, Ac::Background, 0xfe, 24).expect("the settled frame's buffer is free again");
     drain(harness, Ac::Background);
+}
+
+/// The buffers lent for `category` and the frames laid in it.
+fn lent<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    category: WmmAccessCategory,
+) -> (usize, usize) {
+    let QueueNow { lent, laid, .. } = harness.port().queue(category);
+    (lent.get(), laid.get())
+}
+
+/// **A buffer lent comes back once**: a buffer lent counts for its queue until it is
+/// laid, given back unused, or its frame refused; a queue's order is that of its lays,
+/// not of its lendings; what waits is published meanwhile; with every buffer out none
+/// is lent, and one that came back is lent again.
+pub fn a_buffer_lent_comes_back_once<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    harness.answer(Ac::Video, Answer::Ack);
+    let first = filled(harness, Ac::Video, 1, 30).expect("a buffer is free");
+    let second = filled(harness, Ac::Video, 2, 31).expect("a buffer is free");
+    let other = filled(harness, Ac::Voice, 3, 32).expect("a buffer is free");
+    assert_eq!(lent(harness, Ac::Video), (2, 0));
+    assert_eq!(lent(harness, Ac::Voice), (1, 0));
+    let single = harness.single();
+    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[], harness.contention());
+    assert_eq!(
+        harness.port().publish(Ac::Video, &mut choice),
+        Published::Nothing,
+        "a buffer lent is no frame"
+    );
+    assert_eq!(lay_in(harness, second, 2, 31), Some(Ac::Video));
+    assert_eq!(lent(harness, Ac::Video), (1, 1));
+    // The one that came back goes; the other's payload is written meanwhile.
+    assert_eq!(
+        harness.port().publish(Ac::Video, &mut choice),
+        Published::Sent
+    );
+    assert_eq!(harness.went(), [[mpdu(2, 31)]]);
+    assert_eq!(lay_in(harness, first, 1, 30), Some(Ac::Video));
+    assert_eq!(lay_in(harness, other, 3, 32), Some(Ac::Voice));
+    assert_eq!(settle_all(harness, &[])[0].asked, [2]);
+    assert_eq!(lent(harness, Ac::Video), (0, 1));
+    drain(harness, Ac::Video);
+    drain(harness, Ac::Voice);
+    // Every buffer lent, by turns for two queues.
+    let queue = |at: usize| [Ac::Video, Ac::Voice][at % 2];
+    let rooms = (0..FRAMES)
+        .map(|at| filled(harness, queue(at), 4, 24).expect("every buffer is free"))
+        .collect::<Vec<_>>();
+    assert!(filled(harness, Ac::Voice, 5, 24).is_none());
+    assert_eq!(lent(harness, Ac::Video), (FRAMES.div_ceil(2), 0));
+    for (at, room) in rooms.into_iter().enumerate() {
+        if at % 4 < 2 {
+            harness.port().unused(room);
+        } else {
+            let refused = harness.port().lay::<Station, u8>(room, |_, _| Err(7));
+            assert_eq!(refused, Err(NotLaid::Refused(7)), "the engine's own word");
+        }
+        lay(harness, queue(at), 6, 24).expect("the buffer that came back is free");
+        assert_eq!(harness.port().withdraw(queue(at)), Some(Record::laid(6)));
+    }
+    assert_eq!(lent(harness, Ac::Video), (0, 0));
+    assert_eq!(lent(harness, Ac::Voice), (0, 0));
+}
+
+/// **A disowned buffer is nobody's**: the buffers lent for a queue are disowned, and
+/// another queue's are not. The queue has nothing lent from then on, and is lent
+/// others. A disowned one is not laid, and is free as it comes back, used or not. The
+/// port's stop changes nothing of a buffer that is lent.
+pub fn a_disowned_buffer_is_nobodys<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    let written = filled(harness, Ac::Voice, 1, 24).expect("a buffer is free");
+    let unused = filled(harness, Ac::Voice, 2, 24).expect("a buffer is free");
+    let other = filled(harness, Ac::Video, 3, 24).expect("a buffer is free");
+    harness.port().disown(Ac::Voice);
+    assert_eq!(lent(harness, Ac::Voice), (0, 0), "it begins anew");
+    assert_eq!(lent(harness, Ac::Video), (1, 0), "another queue's stay");
+    let anew = filled(harness, Ac::Voice, 4, 24).expect("a buffer is free");
+    harness.stop();
+    assert_eq!(lent(harness, Ac::Voice), (1, 0));
+    assert_eq!(
+        lay_in(harness, written, 1, 24),
+        None,
+        "its frame is not laid"
+    );
+    harness.port().unused(unused);
+    assert_eq!(lent(harness, Ac::Voice), (1, 0), "only its own counts");
+    assert_eq!(lay_in(harness, anew, 4, 24), Some(Ac::Voice));
+    assert_eq!(lay_in(harness, other, 3, 24), Some(Ac::Video));
+    assert_eq!(harness.port().withdraw(Ac::Voice), Some(Record::laid(4)));
+    assert_eq!(harness.port().withdraw(Ac::Voice), None);
+    drain(harness, Ac::Video);
+    for tag in 0..FRAMES {
+        lay(harness, Ac::Voice, tag as u8, 24).expect("every buffer is free again");
+    }
+    drain(harness, Ac::Voice);
 }
 
 /// **A publication asks the head, then each next**: an aggregate asks the
@@ -737,6 +897,8 @@ impl<S, A> Settlement<Record> for Back<S, A> {
         Delivery::Leaves
     }
 
+    fn lost(&mut self, _record: &mut Record) {}
+
     fn retry(&mut self, _record: &Record, _mpdu: &mut [u8]) {}
 }
 
@@ -923,7 +1085,10 @@ pub fn a_rewrite_lends_each_frame_that_waits_whatever_is_on_the_air<
     // Rewrite `category`: the frames lent, each marked.
     let rewrite = |harness: &mut H, category| {
         let mut lent = Vec::new();
-        harness.port().rewrite(category, |record, mpdu| {
+        harness.port().rewrite(category, |record, found| {
+            let Waiting::Mpdu(mpdu) = found else {
+                panic!("the frame of tag {} has no buffer", record.tag);
+            };
             lent.push((record.tag, mpdu.len()));
             mpdu[MARKED] = 0xc0 | record.tag;
         });
@@ -996,7 +1161,7 @@ fn now<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
 ) -> (usize, usize, HardwareIs) {
-    let QueueNow { laid, out } = harness.port().queue(category);
+    let QueueNow { laid, out, .. } = harness.port().queue(category);
     let hardware = harness.port().air(category);
     (laid.get(), out.get(), hardware)
 }
@@ -1167,7 +1332,9 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     harness: &mut H,
 ) {
     a_frame_goes_as_it_was_laid(harness);
-    a_lay_refuses_without_a_buffer(harness);
+    a_lending_refuses_without_a_buffer(harness);
+    a_buffer_lent_comes_back_once(harness);
+    a_disowned_buffer_is_nobodys(harness);
     a_publication_asks_the_head_then_each_next(harness);
     a_busy_queue_gives_nothing(harness);
     each_ended_chain_settles_once(harness);
