@@ -19,9 +19,7 @@
 
 use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
-use crate::{
-    __private::Declared, BindFault, BindFaultKind, Binding, Entry, Quarantined, Table, TaskBinding,
-};
+use crate::{__private::Declared, BindFault, Binding, Entry, Quarantined, Table, TaskBinding};
 
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
 
@@ -575,26 +573,12 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
             }
         };
         let sources = <E::Part as InterruptSources>::SOURCES;
-        let proof = E::PROOF;
-        let fault = |kind| BindFault {
-            line: E::LINE,
-            hart: H,
-            kind,
-        };
-        let Some(storage) = E::storage().try_uninit() else {
-            return Err(Quarantined::owned(
-                fault(BindFaultKind::StorageClaimed),
-                token,
-                part,
-            ));
-        };
-        let place = storage.write(part);
-        if let Err(place) = proof.cell().install(place) {
-            return Err(Quarantined::placed(
-                fault(BindFaultKind::HandlerOccupied),
-                token,
-                place,
-            ));
+        if let Err(part) = E::PROOF.cell().install(part) {
+            let fault = BindFault {
+                line: E::LINE,
+                hart: H,
+            };
+            return Err(Quarantined::new(fault, token, part));
         }
         let line = const {
             match nth(C::LINES, E::LINE as usize) {

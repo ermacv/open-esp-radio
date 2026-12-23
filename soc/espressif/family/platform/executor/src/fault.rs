@@ -108,10 +108,7 @@ impl Fault {
                 [executor.into(), comparator.into(), 0, 0],
             ),
             Self::Route { executor, error } => route_diagnostic(executor, error),
-            Self::Binding(fault) => {
-                let (code, words) = fault.diagnostic();
-                (code.into(), words)
-            }
+            Self::Binding(fault) => (FaultReason::BindingHandlerOccupied, fault.observations()),
         }
     }
 

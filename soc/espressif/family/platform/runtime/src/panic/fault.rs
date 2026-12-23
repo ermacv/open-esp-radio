@@ -1,5 +1,4 @@
 //! Numeric retained fault reasons. Text is decoded only by next-boot reporting.
-use oer_soc_espressif_family_interrupt_table::BindFaultCode;
 
 /// Stable software diagnostic code; capture never borrows cached reason text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,12 +56,11 @@ pub enum FaultReason {
     /// Observations: the executor's software interrupt, the executor's hart,
     /// the waking hart and zero.
     WakerCrossedHarts = 40,
-    /// A binding found its entry's storage claimed. Observations
-    /// (`BindFault::diagnostic`): the binding (the line in bits 0..8, the
+    // 257 named a binding that found its entry's storage claimed. An older
+    // image's record may hold it, so no reason takes it again.
+    /// A binding found its entry's cell occupied. Observations
+    /// (`BindFault::observations`): the binding (the line in bits 0..8, the
     /// hart in 8..16), then three zero words.
-    BindingStorageClaimed = 257,
-    /// A binding found its entry's handler cell occupied. Observations as
-    /// [`Self::BindingStorageClaimed`].
     BindingHandlerOccupied = 258,
 }
 
@@ -133,9 +131,6 @@ impl FaultReason {
             Self::WakerCrossedHarts => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::BindingStorageClaimed => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
             Self::BindingHandlerOccupied => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
@@ -174,7 +169,6 @@ impl FaultReason {
             38 => Some(Self::LivenessOverdue),
             39 => Some(Self::LivenessBroken),
             40 => Some(Self::WakerCrossedHarts),
-            257 => Some(Self::BindingStorageClaimed),
             258 => Some(Self::BindingHandlerOccupied),
             _ => None,
         }
@@ -210,17 +204,7 @@ impl FaultReason {
             Self::LivenessOverdue => "LivenessOverdue",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
             Self::LivenessBroken => "LivenessBroken",
-            Self::BindingStorageClaimed => "BindingStorageClaimed",
             Self::BindingHandlerOccupied => "BindingHandlerOccupied",
-        }
-    }
-}
-
-impl From<BindFaultCode> for FaultReason {
-    fn from(code: BindFaultCode) -> Self {
-        match code {
-            BindFaultCode::StorageClaimed => Self::BindingStorageClaimed,
-            BindFaultCode::HandlerOccupied => Self::BindingHandlerOccupied,
         }
     }
 }

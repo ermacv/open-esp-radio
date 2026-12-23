@@ -120,17 +120,9 @@ fn a_level_task_is_laid_out_in_its_own_table_and_never_in_the_source_table() {
 #[test]
 fn a_binding_fault_records_its_line_and_hart_in_its_first_word() {
     for (line, hart) in [(34, 0), (17, 1), (47, 1)] {
-        let fault = crate::BindFault {
-            line,
-            hart,
-            kind: crate::BindFaultKind::HandlerOccupied,
-        };
         assert_eq!(
-            fault.diagnostic(),
-            (
-                crate::BindFaultCode::HandlerOccupied,
-                [u32::from(line) | u32::from(hart) << 8, 0, 0, 0]
-            )
+            crate::BindFault { line, hart }.observations(),
+            [u32::from(line) | u32::from(hart) << 8, 0, 0, 0]
         );
     }
 }
@@ -331,10 +323,11 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     );
 
     // Bypassing the once gate cannot replace a bound part or write a route.
-    let forged = TimerToken(forged());
     let before = zero.controller.writes.len();
-    let fault = zero.bind(forged, TimerIrq::default()).unwrap_err();
-    assert_eq!(fault.fault.kind, crate::BindFaultKind::StorageClaimed);
+    let fault = zero
+        .bind(TimerToken(forged()), TimerIrq::default())
+        .unwrap_err();
+    assert_eq!((fault.fault.line, fault.fault.hart), (16, 0));
     assert_eq!(zero.controller.writes.len(), before);
     enter(timer_handler);
     assert_eq!(TimerToken::PROOF.cell().lend(|part| part.handled), Ok(3));
@@ -366,6 +359,15 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
             .lend(|part| part.handled),
         Ok(2)
     );
+
+    // A second binding of a level task's entry is named as any: by its line
+    // and hart.
+    let before = zero.controller.writes.len();
+    let fault = zero
+        .bind(KeeperToken(forged()), KeeperPart::default())
+        .unwrap_err();
+    assert_eq!((fault.fault.line, fault.fault.hart), (34, 0));
+    assert_eq!(zero.controller.writes.len(), before);
 
     let mut one = fake_router::<1>();
     let _bound = one.bind(token, radio_part).unwrap();
@@ -438,19 +440,23 @@ fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
 
 #[test]
 fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing() {
-    use crate::BindFaultCode;
+    static DROPPED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    let part = || OccupiedIrq {
+        handled: 0,
+        dropped: Some(&DROPPED),
+    };
     let mut router = fake_router::<0>();
     // A part another context installed in the entry's cell before it.
-    let previous = std::boxed::Box::leak(std::boxed::Box::new(OccupiedIrq::default()));
-    assert!(OccupiedToken::PROOF.cell().install(previous).is_ok());
+    assert!(OccupiedToken::PROOF.cell().install(part()).is_ok());
     let token = OccupiedToken(forged());
     let before = router.controller.writes.len();
-    let error = router.bind(token, OccupiedIrq::default()).unwrap_err();
-    assert_eq!((error.fault.line, error.fault.hart), (19, 0));
-    assert_eq!(
-        error.fault.diagnostic(),
-        (BindFaultCode::HandlerOccupied, [19, 0, 0, 0])
-    );
+    // The refused part is kept, also past the failure's own end.
+    {
+        let error = router.bind(token, part()).unwrap_err();
+        assert_eq!((error.fault.line, error.fault.hart), (19, 0));
+        assert_eq!(error.fault.observations(), [19, 0, 0, 0]);
+    }
+    assert_eq!(DROPPED.load(core::sync::atomic::Ordering::Relaxed), 0);
     // Nothing written and nothing routed; the installed part stays.
     assert_eq!(router.controller.writes.len(), before);
     assert_eq!(router.controller.routes[2], None);

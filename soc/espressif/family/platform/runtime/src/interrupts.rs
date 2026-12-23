@@ -55,6 +55,8 @@ pub fn reset_binding<
     held: oer_soc_espressif_family_interrupt_table::Quarantined<E>,
 ) -> ! {
     let held = core::mem::ManuallyDrop::new(held);
-    let (code, observations) = held.fault.diagnostic();
-    crate::panic::reset_fault::<P>(code.into(), observations)
+    crate::panic::reset_fault::<P>(
+        crate::panic::FaultReason::BindingHandlerOccupied,
+        held.fault.observations(),
+    )
 }
