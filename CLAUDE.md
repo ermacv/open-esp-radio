@@ -395,7 +395,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   however many sources feed it; what must react sooner than the
   application is the task of a level below the handlers. A driver's
   handler, its levels' tasks and its port's task are on one hart; only the
-  network stack may be on another. Several tasks on one level between the
+  network stack may be on another. No task of the radio awaits an answer of
+  another hart: it tells, and is asked. What two harts write lies in SRAM, and
+  no hart polls a word of cached memory. Several tasks on one level between the
   handlers and the application, and work cut into steps so that they may
   share it, are debt to remove, never a precedent to repeat. A signal
   names its raisers at compile time; a raising handler sits strictly above
