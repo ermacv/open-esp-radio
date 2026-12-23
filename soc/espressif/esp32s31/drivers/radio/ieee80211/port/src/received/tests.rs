@@ -97,3 +97,32 @@ fn a_header_of_he_tells_its_sole_member_by_the_macs_word() {
     }
     assert!(told.iter().all(|&count| count != 0), "{told:?}");
 }
+
+#[test]
+fn a_header_of_ht_tells_an_aggregate_by_its_ht_sig() {
+    use WifiRxControlPrefixBbFormat as Format;
+    // IEEE Std 802.11-2020, 19.3.9.4.3: bit 3 of HT-SIG2, after HT-SIG1's 24.
+    const AGGREGATION: u32 = 1 << 27;
+    let ht = headers()
+        .find(|header| {
+            WifiRxControlPrefix::new(header).bb_format().bb_format() == Format::BB_FORMAT_HT
+        })
+        .unwrap();
+    let mut told = [0_usize; 2];
+    for other in headers() {
+        let header: [u8; WifiRxControlPrefix::SIZE] = core::array::from_fn(|at| ht[at] | other[at]);
+        let prefix = WifiRxControlPrefix::new(&header);
+        if prefix.bb_format().bb_format() != Format::BB_FORMAT_HT {
+            continue;
+        }
+        let aggregate = prefix.he_siga1().value() & AGGREGATION != 0;
+        told[usize::from(aggregate)] += 1;
+        let expected = if aggregate {
+            Aggregation::Ampdu
+        } else {
+            Aggregation::Single
+        };
+        assert_eq!(aggregation(&header), observed(expected));
+    }
+    assert!(told.iter().all(|&count| count != 0), "{told:?}");
+}
