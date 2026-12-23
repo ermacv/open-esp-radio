@@ -265,7 +265,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     let (token, radio_part) = (tokens.radio, RadioIrq);
 
     // Before its binding the timer's handler finds no part and runs nothing.
-    assert!(<TimerToken as Entry>::PROOF.cell().with(|_| ()).is_none());
+    assert!(<TimerToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
     enter(timer_handler);
 
     let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default()).unwrap();
@@ -287,8 +287,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert_eq!(
         <TimerToken as Entry>::PROOF
             .cell()
-            .with(|part| part.handled),
-        Some(0)
+            .lend(|part| part.handled),
+        Ok(0)
     );
     enter(timer_handler);
     enter(timer_handler);
@@ -297,8 +297,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert_eq!(
         <TimerToken as Entry>::PROOF
             .cell()
-            .with(|part| part.handled),
-        Some(2)
+            .lend(|part| part.handled),
+        Ok(2)
     );
 
     // The pair's entry writes its line once, then routes both sources to
@@ -326,8 +326,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     zero.verify().unwrap();
     enter(pair_handler);
     assert_eq!(
-        <PairToken as Entry>::PROOF.cell().with(|part| part.handled),
-        Some(1)
+        <PairToken as Entry>::PROOF.cell().lend(|part| part.handled),
+        Ok(1)
     );
 
     // Bypassing the once gate cannot replace a bound part or write a route.
@@ -337,13 +337,13 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert_eq!(fault.fault.kind, crate::BindFaultKind::StorageClaimed);
     assert_eq!(zero.controller.writes.len(), before);
     enter(timer_handler);
-    assert_eq!(TimerToken::PROOF.cell().with(|part| part.handled), Some(3));
+    assert_eq!(TimerToken::PROOF.cell().lend(|part| part.handled), Ok(3));
 
     // The keeper's level task: its part placed, its line bound as a task's
     // and nothing routed; before its binding its handler runs nothing.
     let keeper_handler = LEVEL_TASK_TABLE[0].handler.unwrap();
     enter(keeper_handler);
-    assert!(<KeeperToken as Entry>::PROOF.cell().with(|_| ()).is_none());
+    assert!(<KeeperToken as Entry>::PROOF.cell().lend(|_| ()).is_err());
     let before = zero.controller.writes.len();
     let routes = zero.controller.routes;
     let _bound: crate::Bound<KeeperToken> =
@@ -363,8 +363,8 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     assert_eq!(
         <KeeperToken as Entry>::PROOF
             .cell()
-            .with(|part| part.handled),
-        Some(2)
+            .lend(|part| part.handled),
+        Ok(2)
     );
 
     let mut one = fake_router::<1>();
@@ -442,7 +442,7 @@ fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing(
     let mut router = fake_router::<0>();
     // A part another context installed in the entry's cell before it.
     let previous = std::boxed::Box::leak(std::boxed::Box::new(OccupiedIrq::default()));
-    let _installed = OccupiedToken::PROOF.cell().install(previous).ok().unwrap();
+    assert!(OccupiedToken::PROOF.cell().install(previous).is_ok());
     let token = OccupiedToken(forged());
     let before = router.controller.writes.len();
     let error = router.bind(token, OccupiedIrq::default()).unwrap_err();
@@ -456,8 +456,5 @@ fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing(
     assert_eq!(router.controller.routes[2], None);
     let vector = INTERRUPT_TABLE[4].handler.unwrap();
     enter(vector);
-    assert_eq!(
-        OccupiedToken::PROOF.cell().with(|part| part.handled),
-        Some(1)
-    );
+    assert_eq!(OccupiedToken::PROOF.cell().lend(|part| part.handled), Ok(1));
 }

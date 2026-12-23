@@ -455,13 +455,14 @@ pub use chip::{Opened, SamplerTimer, Storage, Timer, Timer0, Timer1};
 #[cfg(target_arch = "riscv32")]
 mod chip {
     use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused};
+    use oer_portable_memory_placement::ClaimCell;
     use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
         Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
         Timg1Timer1Parts, Timg1Timer1Program,
     };
     use oer_soc_espressif_family_interrupt_table::{
-        Bound, Controller, Entry, EventAuthority, HandlerCell, InterruptSources, Router, Table,
+        Bound, Controller, Entry, EventAuthority, InterruptSources, Router, Table,
     };
     use static_cell::StaticCell;
 
@@ -615,8 +616,7 @@ mod chip {
         T: SamplerTimer = Timer0,
     > {
         queues: StaticCell<Queues<Timer<I, T>, N>>,
-        state: StaticCell<ChipHandler<I, T, N>>,
-        handler: HandlerCell<ChipHandler<I, T, N>>,
+        handler: ClaimCell<ChipHandler<I, T, N>>,
     }
 
     impl<I, const N: usize, T> Storage<I, N, T>
@@ -627,8 +627,7 @@ mod chip {
         pub const fn new() -> Self {
             Self {
                 queues: StaticCell::new(),
-                state: StaticCell::new(),
-                handler: HandlerCell::new(),
+                handler: ClaimCell::new(),
             }
         }
 
@@ -653,8 +652,7 @@ mod chip {
             });
             // The timer stands still: no tick comes before a session.
             let (sampler, idle, handler) = queues.split(Timer { program, bound });
-            let state = self.state.try_init_with(|| handler)?;
-            if self.handler.install(state).is_err() {
+            if self.handler.install(handler).is_err() {
                 return None;
             }
             Some((sampler, idle))
@@ -677,9 +675,9 @@ mod chip {
                 level: (oer_portable_machine_riscv::read_mcause() >> 16) as u8,
             };
             if T::acknowledge(part) {
-                match self.handler.with(|handler| handler.tick(at)) {
+                match self.handler.lend(|handler| handler.tick(at)) {
                     // Before the handler is installed no session runs.
-                    Some(()) | None => {}
+                    Ok(()) | Err(_) => {}
                 }
             }
         }
