@@ -162,11 +162,11 @@ reads the line back. Every raise (`raise_interrupt`)
 fences `w, o` after the raiser's published facts and before the device
 write, and every handler round (`serve`) lowers, fences
 `o, rw` and only then takes the facts: a memory fence alone orders no MMIO
-access. Across harts this order is conditional on two hardware
-preconditions the repository does not establish: the core honors the I/O
-bits of FENCE and the two harts' writes of one `HP_CPU_INT_FROM_CPU_n` word
-are serialized (H1), and a level last written 1 eventually pends on the
-receiving hart (H2).
+access. Across harts this order rests on two facts of the hardware: the core
+honors the I/O bits of FENCE and the two harts' writes of one
+`HP_CPU_INT_FROM_CPU_n` word are serialized (H1), and a level last written 1
+eventually pends on the receiving hart (H2). No text of the vendor's states them; a
+million wakes each way at once lost none (`HW_S31_FROM_CPU_ACROSS_HARTS_20261223`).
 
 ## Harts
 

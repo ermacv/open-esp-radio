@@ -9,12 +9,13 @@
 //! against memory accesses only by a fence with the I/O bits, so both sides
 //! fence: the raiser publishes its facts, then `fence w, o`, then raises
 //! ([`raise`]); the handler lowers, then `fence o, rw`, then takes the facts
-//! ([`serve`]). Across harts the order is conditional on two hardware
-//! preconditions the repository does not establish: the core honors the I/O
-//! bits of FENCE and both harts' writes of one `HP_CPU_INT_FROM_CPU_n` word
-//! are serialized (H1), and a level last written 1 eventually pends on the
-//! receiving hart (H2). On one hart the line already orders behind program
-//! order.
+//! ([`serve`]). Across harts the order rests on two facts of the hardware:
+//! the core honors the I/O bits of FENCE and both harts' writes of one
+//! `HP_CPU_INT_FROM_CPU_n` word are serialized (H1), and a level last written
+//! 1 eventually pends on the receiving hart (H2). No text of the vendor's
+//! states them; a million wakes each way at once lost none
+//! (SOURCE: HW_S31_FROM_CPU_ACROSS_HARTS_20261223). On one hart the line
+//! already orders behind program order.
 
 /// One software interrupt line, shared by every context that raises it: the
 /// platform port's contract.
