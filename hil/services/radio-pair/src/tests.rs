@@ -493,27 +493,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
-            "queue bank",
-            encoded_length(&QueueBank::Read {
-                bank: BankWords {
-                    protection: u32::MAX,
-                    queue_control: u32::MAX,
-                    config: u32::MAX,
-                    control: u32::MAX,
-                    plcp1: u32::MAX,
-                    pti: u32::MAX,
-                    power: u32::MAX,
-                    length_control: u32::MAX,
-                    end: END,
-                },
-                shared: SharedWords {
-                    queue_state: u32::MAX,
-                    complete_state: u32::MAX,
-                    interrupt: u32::MAX,
-                },
-            }),
-        ),
-        (
             "queue ran",
             encoded_length(&QueueRan::Ran {
                 lane: LANE_ENDS,
@@ -555,11 +534,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     }
 }
 
-const END: EndWords = EndWords {
-    information: u32::MAX,
-    primary: u32::MAX,
-    alternate: u32::MAX,
-};
 const LANE_ENDS: LaneEnds = LaneEnds {
     completed: u16::MAX,
     collided: u16::MAX,
@@ -569,7 +543,6 @@ const LANE_ENDS: LaneEnds = LaneEnds {
     interrupted: u16::MAX,
     shortest_micros: u32::MAX,
     longest_micros: u32::MAX,
-    end: Some(END),
     otherwise: u16::MAX,
 };
 const ORDER: Order = Order {
@@ -600,7 +573,6 @@ fn every_request_fits_one_frame() {
         backoff: u16::MAX,
     };
     for length in [
-        encoded_length(&QueueWords { queue: u8::MAX }),
         encoded_length(&QueueRun {
             lane: LANE,
             against: Some(LANE),

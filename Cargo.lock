@@ -2011,6 +2011,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
+ "oer-ip-espressif-wifi-mac-block",
  "oer-portable-crypto-software-aes",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",

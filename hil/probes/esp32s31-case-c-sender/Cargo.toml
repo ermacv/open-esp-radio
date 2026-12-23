@@ -35,6 +35,7 @@ oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espres
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
