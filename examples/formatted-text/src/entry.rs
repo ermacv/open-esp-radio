@@ -48,12 +48,8 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
     Ok(boot.run(move || report(console, reset)))
 }
 
-/// A line of `reading`.
-fn line(reading: &Option<Reading>) -> Result<Line, fmt::Error> {
-    let mut line = Line::new();
-    writeln!(line, "{reading:?}")?;
-    Ok(line)
-}
+/// What stands for a reading that is longer than a line.
+const TOO_LONG: &[u8] = b"a reading longer than a line\r\n";
 
 async fn report(mut console: UsbConsole, reset: LastReset) -> Result<Infallible, Error> {
     let sources: [&dyn Source; 2] = [&Uptime, &reset];
@@ -64,13 +60,17 @@ async fn report(mut console: UsbConsole, reset: LastReset) -> Result<Infallible,
             if reading == *written {
                 continue;
             }
+            let mut line = Line::new();
             #[expect(
-                clippy::unwrap_used,
-                reason = "an application's own panic: what this example shows its declared stack allows"
+                clippy::use_debug,
+                reason = "the application's own task, whose stack's size is declared, formats its text"
             )]
-            let line = line(&reading).unwrap();
+            let bytes = match writeln!(line, "{reading:?}") {
+                Ok(()) => line.bytes(),
+                Err(fmt::Error) => TOO_LONG,
+            };
             console
-                .write_all(line.bytes())
+                .write_all(bytes)
                 .await
                 .map_err(|_| Error::Console)?;
             *written = reading;

@@ -937,17 +937,10 @@ fn registry(text: &str) -> Result<Sites, String> {
                 "{id}: hardware impossibility needs a bounded {PROOF_MARKER} proof"
             ));
         }
-        // An example's own panic is the application's choice: no step takes
-        // it away, and the site says why it stands.
-        let application = id.starts_with("examples/")
-            && [":panic-macro:", ":panic-method:"]
-                .iter()
-                .any(|kind| id.contains(kind));
         let software = |class: &&toml::Value| {
-            !application
-                && class
-                    .as_str()
-                    .is_some_and(|class| SOFTWARE.contains(&class))
+            class
+                .as_str()
+                .is_some_and(|class| SOFTWARE.contains(&class))
         };
         for (field, table, needed) in [
             (
@@ -1325,26 +1318,6 @@ fn a_site_says_its_step_and_why_it_stays() {
     ] {
         let error = read(tables, classes, says).expect_err(says);
         assert!(error.contains(why), "{error}");
-    }
-}
-
-#[test]
-fn an_example_s_own_panic_says_why_it_stays_and_no_other_does() {
-    let read = |site: &str, package: &str| {
-        registry(&format!(
-            "version = 1\n[stays]\nexample = 'its reason'\n[sites]\n'{package}/src/main.rs:crate::run:{site}:1' = {{ owner = '{package}', classes = ['rust-panic'], stays = 'example' }}\n"
-        ))
-        .map(|_| ())
-    };
-    let example = "examples/fixture";
-    assert_eq!(read("panic-method:unwrap", example), Ok(()));
-    assert_eq!(read("panic-macro:panic", example), Ok(()));
-    for (site, package) in [
-        ("panic-method:unwrap", "hil/probes/esp32s31-boot-smoke"),
-        ("terminal-binding:entry", example),
-    ] {
-        let error = read(site, package).expect_err(site);
-        assert!(error.contains("`leaves` names no row"), "{error}");
     }
 }
 

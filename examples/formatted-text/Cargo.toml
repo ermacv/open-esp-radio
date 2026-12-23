@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "An application whose own task formats text on the chip, unwraps and calls through a trait object, its stack's size declared"
+description = "An application whose own task formats text on the chip and calls through a trait object, its stack's size declared"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../oer", features = ["console"] }
@@ -16,10 +16,10 @@ embedded-io-async = "0.7.0"
 workspace = true
 
 [package.metadata.open-radio]
-# The application's task formats text, unwraps and calls through a trait
-# object: no analysis bounds its stack, so its size is declared. The
-# interrupt stack and every other task of the image keep their proven bounds,
-# without which the link stops.
+# The application's task formats text and calls through a trait object: no
+# analysis bounds its stack, so its size is declared. The interrupt stack and
+# every other task of the image keep their proven bounds, without which the
+# link stops.
 stack = { boot = 16384 }
 
 [package.metadata.open-radio.panic-budget]

@@ -27,10 +27,10 @@ impl Line {
 impl fmt::Write for Line {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let end = self.length.checked_add(text.len()).ok_or(fmt::Error)?;
-        self.text
-            .get_mut(self.length..end)
-            .ok_or(fmt::Error)?
-            .copy_from_slice(text.as_bytes());
+        let room = self.text.get_mut(self.length..end).ok_or(fmt::Error)?;
+        for (cell, octet) in room.iter_mut().zip(text.bytes()) {
+            *cell = octet;
+        }
         self.length = end;
         Ok(())
     }
