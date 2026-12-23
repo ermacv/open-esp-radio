@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Claim, Context, Elements, Error, ErrorKind, Holder, Index, PartId, PolicyFile, Target,
-    Triggers, lower_snake, upper_camel,
+    Triggers, upper_camel,
 };
 use oer_build_registers_shape::mmio::{FieldClass, ONE_BIT};
 
@@ -206,7 +206,7 @@ pub(super) fn check(
         if !names.insert(entity) {
             return Err(context.error(entity, ErrorKind::Duplicate(format!("partition {entity}"))));
         }
-        if !lower_snake(&partition.member) {
+        if !oer_build_registers_shape::names::method(&partition.member) {
             return Err(context.error(
                 entity,
                 ErrorKind::InvalidName(format!(

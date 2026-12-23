@@ -383,6 +383,51 @@ fn no_row_of_the_policy_describes_a_unit_s_word() {
     }
 }
 
+/// `form` stated in the unit's facts.
+fn with_form(form: &str) -> (&'static str, String) {
+    (
+        "[[divisions]]\nname = \"Counter\"",
+        format!("{form}sources = [\"PULSE_MANUAL\"]\n\n[[divisions]]\nname = \"Counter\""),
+    )
+}
+
+#[test]
+fn a_unit_s_forms_pass_the_policy_s_checks_at_each_instance() {
+    let start =
+        "[[sequences]]\nname = \"start_pulse\"\nsteps = [{ register = \"CONTROL\", value = 1 }]\n";
+    let (from, to) = with_form(start);
+    let rust = with_unit(&[(from, &to)]).expect("a whole word's store is a form");
+    assert!(
+        !rust.contains("start_pulse"),
+        "the method is the unit's crate's"
+    );
+    for (form, reason) in [
+        (
+            "[[zero-writes]]\nname = \"stop_pulse\"\nregister = \"CONTROL\"\n",
+            "publishes zero to a read-observed word",
+        ),
+        (
+            "[[narrowings]]\nname = \"set_go_low_bits\"\nfield = \"CONTROL.GO\"\nvalue = \"u8\"\narithmetic = \"symmetric-saturation\"\ndescription = \"A clamp.\"\n",
+            "does not fit the 1-bit PULSE0.CONTROL.GO",
+        ),
+        (
+            "[[narrowings]]\nname = \"set_ended_low_bits\"\nfield = \"STATUS.ENDED\"\nvalue = \"u8\"\narithmetic = \"low-bits\"\ndescription = \"A cut.\"\n",
+            "STATUS.ENDED",
+        ),
+    ] {
+        let (from, to) = with_form(form);
+        let error = refusal(&[(from, &to)]);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_form_of_a_division_nobody_takes_is_not_checked_there() {
+    let (from, to) = with_form("[[zero-writes]]\nname = \"stop_pulse\"\nregister = \"CONTROL\"\n");
+    let counter = "[[partitions.parts]]\nname = \"Counter0\"\ninstance = \"PULSE0\"\ndivision = \"Counter\"\n\n";
+    with_unit(&[(from, &to), (counter, "")]).expect("the counter is nobody's");
+}
+
 #[test]
 fn a_unit_lies_in_its_vendor_s_directory_and_its_type_is_one() {
     let wrong = try_render(&[(

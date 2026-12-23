@@ -1,6 +1,9 @@
 //! The ownership policy file as written.
 
-use oer_build_registers_shape::mmio::VendorNarrowing;
+use oer_build_registers_shape::mmio::{
+    VendorNarrowing,
+    forms::{FixedRegisterSequence, InterruptSnapshot, ZeroRegisterWrite},
+};
 use serde::Deserialize;
 
 /// The schema of an ownership policy over a chip root.
@@ -8,7 +11,7 @@ pub const POLICY_SCHEMA: u32 = 7;
 
 /// One ownership policy: partitions of parts, unclaimed words and the
 /// transactions the PAC renders over the instances of one chip root.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PolicyFile {
     pub schema: u32,
@@ -162,35 +165,6 @@ pub struct Unclaimed {
     pub reason: String,
 }
 
-/// A status word sampled into an affine token and acknowledged, exactly
-/// as sampled, in its clear word.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct InterruptSnapshot {
-    pub name: String,
-    /// `INSTANCE.REGISTER`: one element.
-    pub status: String,
-    /// `INSTANCE.REGISTER.FIELD`: the status fields the snapshot samples,
-    /// when not every field its clear word acknowledges.
-    #[serde(default)]
-    pub events: Vec<String>,
-    /// `INSTANCE.REGISTER`, not written in the file: the clear element the
-    /// status register's type pairs with it (`[[interrupt-pairs]]`), or
-    /// `status` itself when it holds only write-one-to-clear fields. The
-    /// loader resolves it.
-    #[serde(skip)]
-    pub clear: String,
-    /// The event the caller consumed elsewhere, whose one selected field of
-    /// `consumed-fields` the acknowledgement writes beside the sample.
-    #[serde(default)]
-    pub consumed_event: Option<String>,
-    /// `INSTANCE.REGISTER.FIELD`: one-bit fields of the clear word, one of
-    /// which the caller selects.
-    #[serde(default)]
-    pub consumed_fields: Vec<String>,
-    pub sources: Vec<String>,
-}
-
 /// A register whose observation a diagnostic record keeps as the
 /// hardware has it: its read value gets the whole word, undecoded.
 #[derive(Clone, Debug, Deserialize)]
@@ -236,15 +210,6 @@ pub struct WholeWordBits {
     pub sources: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct ZeroRegisterWrite {
-    pub name: String,
-    /// `INSTANCE.REGISTER`.
-    pub register: String,
-    pub sources: Vec<String>,
-}
-
 /// One reviewed whole-register image. On a snapshot's clear word it names
 /// one proof: `masks` or `consumed-event`.
 #[derive(Clone, Debug, Deserialize)]
@@ -262,30 +227,6 @@ pub struct FixedRegisterImage {
     #[serde(default)]
     pub consumed_event: Option<String>,
     pub sources: Vec<String>,
-}
-
-/// An ordered transaction of fixed whole-register images.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct FixedRegisterSequence {
-    pub name: String,
-    pub steps: Vec<SequenceStep>,
-    pub sources: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct SequenceStep {
-    /// `INSTANCE.REGISTER`: one element, or with `first` and `count` a
-    /// template (`INSTANCE.REGISTER%s`) whose elements the step writes.
-    pub register: String,
-    pub value: u32,
-    /// The first element of a template step.
-    #[serde(default)]
-    pub first: Option<u32>,
-    /// The number of elements of a template step, from `first`.
-    #[serde(default)]
-    pub count: Option<u32>,
 }
 
 /// The vendor's OR of a typed DMA reference's image into a fresh read of

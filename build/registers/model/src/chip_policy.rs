@@ -19,7 +19,10 @@ use crate::{
     RegisterEvidenceSet,
     chip_model::{ChipModel, ExpandedField, ExpandedRegister, Location},
 };
-use oer_build_registers_shape::mmio::{Field, FieldClass, Register, Value, WriteRange, bits};
+use oer_build_registers_shape::mmio::{
+    Field, FieldClass, Register, Value, WriteRange, bits,
+    forms::{InterruptSnapshot, SequenceStep},
+};
 use oer_portable_values_bounded::Length;
 
 mod error;
@@ -29,9 +32,9 @@ mod transactions;
 
 pub use error::{Error, ErrorKind};
 pub use source::{
-    Elements, FieldOrModify, FixedRegisterImage, FixedRegisterSequence, InterruptSnapshot,
-    POLICY_SCHEMA, Part, Partition, PartitionImageRead, PolicyFile, RecordWord, SequenceStep,
-    Triggers, Unclaimed, WholeWordBits, ZeroBasedFieldWrite, ZeroRegisterWrite,
+    Elements, FieldOrModify, FixedRegisterImage, POLICY_SCHEMA, Part, Partition,
+    PartitionImageRead, PolicyFile, RecordWord, Triggers, Unclaimed, WholeWordBits,
+    ZeroBasedFieldWrite,
 };
 
 /// One part: its partition's position in the file and its own in the
@@ -110,6 +113,7 @@ impl ChipPolicy {
         let owners = transactions::check(context, &index, &coverage, &file)?;
         check_interrupts(context, model, &file)?;
         check_unit_rows(context, model, &file, &owners)?;
+        check_unit_forms(context, model, &index, &coverage, &file)?;
         let claims = coverage.claims(&index);
         Ok(Self {
             path: path.to_owned(),
@@ -336,6 +340,96 @@ fn check_unit_rows(
     Ok(())
 }
 
+/// The access forms of each unit's facts, at each instance whose division a
+/// part takes, pass the checks of the policy's own transactions: the classes,
+/// the constraints and the one owner of what they reach. A form of a division
+/// nobody takes is nobody's method there.
+fn check_unit_forms(
+    context: Context<'_>,
+    model: &ChipModel,
+    index: &Index<'_>,
+    coverage: &ownership::Coverage,
+    policy: &PolicyFile,
+) -> Result<(), Error> {
+    for instance in model.instances() {
+        let Some(placed) = model.unit_of(&instance.name) else {
+            continue;
+        };
+        let taken = |name: &str| {
+            placed.unit.holder(name).is_some_and(|division| {
+                policy
+                    .partitions
+                    .iter()
+                    .flat_map(|partition| &partition.parts)
+                    .any(|part| {
+                        part.instance == instance.name
+                            && part.division.as_ref() == Some(&division.name)
+                    })
+            })
+        };
+        let at = |register: &str| format!("{}.{register}", instance.name);
+        let forms = placed.unit.forms();
+        let mut file = PolicyFile {
+            schema: policy.schema,
+            chip: policy.chip.clone(),
+            partitions: policy.partitions.clone(),
+            interrupt_snapshots: forms.snapshots.clone(),
+            fixed_register_sequences: forms.sequences.clone(),
+            zero_register_writes: forms.zero_writes.clone(),
+            vendor_narrowings: forms.narrowings.clone(),
+            ..PolicyFile::default()
+        };
+        file.interrupt_snapshots.retain(|form| taken(&form.name));
+        file.fixed_register_sequences
+            .retain(|form| taken(&form.name));
+        file.zero_register_writes.retain(|form| taken(&form.name));
+        for snapshot in &mut file.interrupt_snapshots {
+            for reference in std::iter::once(&mut snapshot.status)
+                .chain(std::iter::once(&mut snapshot.clear))
+                .chain(&mut snapshot.events)
+                .chain(&mut snapshot.consumed_fields)
+            {
+                *reference = at(reference);
+            }
+        }
+        for step in file
+            .fixed_register_sequences
+            .iter_mut()
+            .flat_map(|sequence| &mut sequence.steps)
+        {
+            step.register = at(&step.register);
+        }
+        for zero in &mut file.zero_register_writes {
+            zero.register = at(&zero.register);
+        }
+        for narrowing in &mut file.vendor_narrowings {
+            narrowing.field = at(&narrowing.field);
+        }
+        // Each source is the unit's own, which its loader checked.
+        let cited = file
+            .interrupt_snapshots
+            .iter()
+            .map(|form| &form.sources)
+            .chain(
+                file.fixed_register_sequences
+                    .iter()
+                    .map(|form| &form.sources),
+            )
+            .chain(file.zero_register_writes.iter().map(|form| &form.sources))
+            .chain(file.vendor_narrowings.iter().map(|form| &form.sources))
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        let evidence = cited.iter().map(String::as_str).collect();
+        let context = Context {
+            path: context.path,
+            evidence: &evidence,
+        };
+        transactions::check(context, index, coverage, &file)?;
+    }
+    Ok(())
+}
+
 /// The clear element of each snapshot: the one its status register's type
 /// pairs with it, at the status element's index, or the status element
 /// itself when it holds only write-one-to-clear fields.
@@ -355,50 +449,13 @@ fn resolve_clears(
             .find(|instance| instance.name == status.instance)
             .and_then(|instance| model.types().get(&instance.block_type))
             .ok_or_else(|| fail(format!("{} is no MMIO instance", status.instance)))?;
-        let elements = |key: &str| {
-            model
-                .registers()
-                .iter()
-                .filter(|register| register.instance == status.instance && register.key == key)
-                .collect::<Vec<_>>()
-        };
-        let clear = match block
-            .file
-            .interrupt_pairs
-            .iter()
-            .find(|pair| pair.status == status.key)
-        {
-            Some(pair) => {
-                let position = elements(&status.key)
-                    .iter()
-                    .position(|element| element.identity == status.identity);
-                position
-                    .and_then(|position| elements(&pair.clear).get(position).copied())
-                    .ok_or_else(|| {
-                        fail(format!(
-                            "{} has no element of {} at its index",
-                            snapshot.status, pair.clear
-                        ))
-                    })?
-                    .identity
-                    .clone()
-            }
-            None if !status.fields.is_empty()
-                && status
-                    .fields
-                    .iter()
-                    .all(|field| field.class == FieldClass::WriteOneToClear) =>
-            {
-                status.identity.clone()
-            }
-            None => {
-                return Err(fail(format!(
-                    "{} has no interrupt pair in its type and holds other fields than write-one-to-clear ones",
-                    snapshot.status
-                )));
-            }
-        };
-        snapshot.clear = clear;
+        let name = status
+            .identity
+            .strip_prefix(status.instance.as_str())
+            .and_then(|name| name.strip_prefix('.'))
+            .unwrap_or_default();
+        let clear = block.clear_of(name).map_err(fail)?;
+        snapshot.clear = format!("{}.{clear}", status.instance);
     }
     Ok(())
 }
@@ -781,53 +838,4 @@ fn upper_camel(name: &str) -> bool {
         .next()
         .is_some_and(|byte| byte.is_ascii_uppercase())
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-fn lower_snake(name: &str) -> bool {
-    name.bytes()
-        .next()
-        .is_some_and(|byte| byte.is_ascii_lowercase())
-        && name
-            .bytes()
-            .all(|byte| byte == b'_' || byte.is_ascii_lowercase() || byte.is_ascii_digit())
-        && !matches!(
-            name,
-            "as" | "async"
-                | "await"
-                | "break"
-                | "const"
-                | "continue"
-                | "crate"
-                | "dyn"
-                | "else"
-                | "enum"
-                | "extern"
-                | "false"
-                | "fn"
-                | "for"
-                | "gen"
-                | "if"
-                | "impl"
-                | "in"
-                | "let"
-                | "loop"
-                | "match"
-                | "mod"
-                | "move"
-                | "mut"
-                | "pub"
-                | "ref"
-                | "return"
-                | "self"
-                | "static"
-                | "struct"
-                | "super"
-                | "trait"
-                | "true"
-                | "type"
-                | "unsafe"
-                | "use"
-                | "where"
-                | "while"
-        )
 }

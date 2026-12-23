@@ -11,6 +11,7 @@
 
 mod block_type;
 mod error;
+pub mod forms;
 pub mod owner;
 pub mod render;
 mod source;

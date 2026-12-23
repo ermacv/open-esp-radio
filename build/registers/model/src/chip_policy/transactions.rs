@@ -6,9 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Context, Error, ErrorKind, Holder, Index, InterruptSnapshot, PartId, PolicyFile, SequenceStep,
-    Target, WholeWordBits, Word, field_mask, lower_snake, ownership::Coverage, stored,
+    Target, WholeWordBits, Word, field_mask, ownership::Coverage, stored,
 };
-use oer_build_registers_shape::mmio::{Arithmetic, FieldClass, ONE_BIT, bits};
+use oer_build_registers_shape::{
+    mmio::{Arithmetic, FieldClass, ONE_BIT, bits},
+    names,
+};
 
 use crate::chip_model::ExpandedField;
 
@@ -172,7 +175,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
     /// A transaction's name is a distinct `lower_snake_case` method name
     /// and its sources are cited.
     fn begin(&mut self, name: &'a str, sources: &[String]) -> Result<(), Error> {
-        if !lower_snake(name) {
+        if !names::method(name) {
             return Err(self.error(
                 name,
                 ErrorKind::InvalidName(format!("transaction {name:?} is not lower_snake_case")),

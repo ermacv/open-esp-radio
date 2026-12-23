@@ -12,6 +12,7 @@ use oer_build_registers_shape::{
     Error,
     mmio::{
         bits,
+        forms::Site,
         owner::{self, Held, Reached},
         render::{Mode, TypePlan, clean},
     },
@@ -525,7 +526,24 @@ fn render_owner(
     }
     let mut body = String::new();
     owner::render_accessors(&mut body, plan, &shape)?;
-    irreducible::render(&mut body, output, plan, owner, model, policy)?;
+    let offset_of = |entity: &str, identity: &str| {
+        let register = model
+            .register(identity)
+            .ok_or_else(|| Error::new(entity, format!("{identity} is no register element")))?;
+        let Location::Mmio { address } = register.location else {
+            return Err(Error::new(
+                entity,
+                format!("{identity} is no MMIO register"),
+            ));
+        };
+        offset_in(address, owner.base, identity)
+    };
+    let site = Site {
+        plan,
+        owner: &shape,
+        offset_of: &offset_of,
+    };
+    irreducible::render(&mut body, output, &site, owner, policy)?;
     if owner.part.hart_proof.is_none() {
         controls::render(
             &mut body,
