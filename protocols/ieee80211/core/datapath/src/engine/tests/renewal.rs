@@ -4,7 +4,7 @@
 
 use super::receive::{
     IPV4, agreed, agreement_writes, ciphered, data, delba_frame, meta, on_protected, qos_data,
-    tags, verified,
+    refusals, tags, verified,
 };
 use super::*;
 use oer_protocols_ieee80211_contracts_lower_mac::FrameSet;
@@ -163,6 +163,30 @@ fn a_frame_of_the_old_key_after_the_asking_is_refused() {
         ends(engine, &mut around, Air::Ack);
         hears(engine, &mut around, &[ciphered(&data(3, IPV4, 3), 1)]);
         assert_eq!(tags(&around), [3]);
+    });
+}
+
+/// A frame that runs as its key is replaced lands after the new one was written, verified
+/// under the old one: it moves no number of the new key, whose first frame is taken.
+/// One that lay in the ring meanwhile is the same.
+#[test]
+fn a_frame_that_ran_at_the_write_moves_no_number_of_the_new_key() {
+    on_protected(|engine, mut around| {
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        renew(engine, &mut around);
+        let old = |tag, number| ciphered(&qos_data(u16::from(tag), tag), number);
+        around.port.land(&old(1, 200), verified());
+        let _ = around.port.begin_protected(&old(2, 201), meta());
+        ends(engine, &mut around, Air::Ack);
+        assert_eq!(key_writes(&around), [true, false, true]);
+        around.port.end_protected();
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), []);
+        hears(engine, &mut around, &[ciphered(&qos_data(3, 3), 1)]);
+        assert_eq!(tags(&around), [3]);
+        assert_eq!(refusals(engine).earlier_key, 2);
+        assert_eq!(refusals(engine).replayed, 0);
     });
 }
 

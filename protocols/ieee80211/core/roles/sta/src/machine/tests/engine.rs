@@ -232,7 +232,8 @@ impl<'m> Meeting<'_, 'm> {
     fn hear(&mut self, now: Instant, frame: &[u8]) {
         let protected = frame[1] & 0x40 != 0;
         if protected {
-            self.port.land_protected(frame, meta());
+            let _ = self.port.begin_protected(frame, meta());
+            self.port.end_protected();
         } else {
             self.port.land(frame, meta());
         }

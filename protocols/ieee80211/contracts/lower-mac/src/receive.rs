@@ -216,7 +216,9 @@ pub trait ReceivePort<'id>: PortBase<'id> {
 
     /// Open a round: take what the network gave back; its count.
     fn round_open(&mut self, seal: &Sealed, now: Instant) -> usize;
-    /// Service the ring once: the places it staged into, in ring order.
+    /// Service the ring once: the places it staged into, in ring order. What a
+    /// unit's metadata says of its key is said of the keys installed now
+    /// ([`RxCryptoStatus`](crate::RxCryptoStatus)).
     fn round_service(&mut self, seal: &Sealed) -> StagedPlaces;
     /// The unit staged at `place`.
     fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> (&Staged<Self::Meta>, &[u8]);

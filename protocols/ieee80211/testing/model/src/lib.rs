@@ -557,6 +557,15 @@ enum BufferIs {
     Astray,
 }
 
+/// A received MPDU as the ring holds it.
+struct Landed {
+    bytes: Vec<u8>,
+    meta: RxMeta,
+    /// The installation of the key it was verified under; `None` for one that no key
+    /// of the model verified, whose metadata says what the test gave.
+    under: Option<Stamp>,
+}
+
 /// One of the model's buffers, lent.
 #[derive(Debug)]
 pub struct ModelRoom {
@@ -662,6 +671,8 @@ pub enum Fault {
     KeptGoesLast,
     /// A disowned buffer is still its queue's.
     DisownForgotten,
+    /// The port says of every unit that the key it was verified under is present.
+    EveryKeyPresent,
     /// A settlement's rewrite of a kept frame is lost: the frame goes again
     /// as it was laid.
     RewriteLost,
@@ -775,7 +786,9 @@ pub struct ModelPort<
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByCategory<Air>,
-    ring: VecDeque<(Vec<u8>, RxMeta)>,
+    ring: VecDeque<Landed>,
+    /// The protected frame that runs, its key taken.
+    running: Option<Landed>,
     places: [Place; PLACES],
     /// The staging places that hold a unit, for who watches without the port.
     held: Rc<Cell<usize>>,
@@ -861,6 +874,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             fault: None,
             airs: ByCategory::from_fn(|_| Air::Ack),
             ring: VecDeque::new(),
+            running: None,
             places: core::array::from_fn(|_| Place {
                 staged: Staged::vacant(RxMeta::unavailable(channel.channel())),
                 bytes: Vec::new(),
@@ -946,25 +960,65 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .map(|place| place.bytes.as_slice())
     }
 
-    /// Land a received MPDU on the ring.
+    /// Land a received MPDU on the ring. One whose `meta` says that it was verified
+    /// was so under the key of its address and key ID installed now, if there is one.
     pub fn land(&mut self, bytes: &[u8], meta: RxMeta) {
+        let verified = RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified);
+        let under = (meta.crypto == verified)
+            .then(|| self.decrypts(bytes))
+            .flatten();
+        self.lands(Landed {
+            bytes: bytes.to_vec(),
+            meta,
+            under,
+        });
+    }
+
+    fn lands(&mut self, landed: Landed) {
         if self.ring.len() < MODEL_RING {
-            self.ring.push_back((bytes.to_vec(), meta));
+            self.ring.push_back(landed);
         }
     }
 
-    /// The protected data MPDU of `bytes` lands as the hardware finds it:
-    /// decrypted, when a key of its address and key ID is installed now, and
-    /// then stamped with that key's installation; else without evidence. The
-    /// engine is told nothing of the stamp, as no hardware tells it.
-    pub fn land_protected(&mut self, bytes: &[u8], meta: RxMeta) -> Option<Stamp> {
-        let stamp = self.decrypts(bytes);
-        let crypto = match stamp {
+    /// What the port says of the key `landed` was verified under, now.
+    fn crypto(&self, landed: &Landed) -> RxEvidence<RxCryptoStatus> {
+        let gone = landed
+            .under
+            .is_some_and(|stamp| !self.installed.iter().any(|key| key.stamp == stamp));
+        if gone && self.fault != Some(Fault::EveryKeyPresent) {
+            RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
+        } else {
+            landed.meta.crypto
+        }
+    }
+
+    /// The protected data MPDU of `bytes` begins on the air: the hardware takes its key
+    /// now, whatever is written while it runs, and it lands at
+    /// [`Self::end_protected`]. It is decrypted when a key of its address and key ID is
+    /// installed now, and stamped with that key's installation; else it lands without
+    /// evidence. The engine is told nothing of the stamp but whether that installation
+    /// is still there, as no hardware tells more.
+    ///
+    /// SOURCE: `HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223`, of the ESP32-S31.
+    pub fn begin_protected(&mut self, bytes: &[u8], meta: RxMeta) -> Option<Stamp> {
+        let under = self.decrypts(bytes);
+        let crypto = match under {
             Some(_) => RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified),
             None => RxEvidence::Unavailable,
         };
-        self.land(bytes, RxMeta { crypto, ..meta });
-        stamp
+        self.running = Some(Landed {
+            bytes: bytes.to_vec(),
+            meta: RxMeta { crypto, ..meta },
+            under,
+        });
+        under
+    }
+
+    /// The frame that runs ends, if one does: it lands.
+    pub fn end_protected(&mut self) {
+        if let Some(landed) = self.running.take() {
+            self.lands(landed);
+        }
     }
 
     /// The last installation of a key.
@@ -1155,12 +1209,18 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     .then_some((place.bytes.as_slice(), place.is == PlaceIs::Lent))
             })
             .collect();
-        let ring: Vec<&[u8]> = self
+        // Which installation is history; whether it is still there is not.
+        let ring: Vec<_> = self
             .ring
             .iter()
-            .map(|(bytes, _)| bytes.as_slice())
+            .chain(&self.running)
+            .map(|landed| (landed.bytes.as_slice(), self.crypto(landed)))
             .collect();
-        std::format!("{ring:?}|{places:?}|{}", self.returns.get())
+        std::format!(
+            "{ring:?}|{}|{places:?}|{}",
+            self.running.is_some(),
+            self.returns.get()
+        )
     }
 
     /// The records of the frames laid on `category`'s lists, each in its
@@ -1330,6 +1390,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 Fault::StopLeavesChains
                 | Fault::KeptGoesLast
                 | Fault::DisownForgotten
+                | Fault::EveryKeyPresent
                 | Fault::RewriteLost
                 | Fault::RecordUnwritten
                 | Fault::RemovalClearsOtherKeys
@@ -2189,13 +2250,19 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             if staged.places().len() >= self.frontier {
                 break;
             }
-            let Some((bytes, meta)) = self.ring.pop_front() else {
+            let Some(landed) = self.ring.pop_front() else {
                 break;
             };
+            let crypto = self.crypto(&landed);
+            let Landed { bytes, meta, .. } = landed;
+            let meta = RxMeta { crypto, ..meta };
             if let (bytes, left @ 1..) = &mut self.traffic {
                 *left = left.saturating_sub(1);
-                let landed = (bytes.clone(), RxMeta::unavailable(meta.channel));
-                self.ring.push_back(landed);
+                self.ring.push_back(Landed {
+                    bytes: bytes.clone(),
+                    meta: RxMeta::unavailable(meta.channel),
+                    under: None,
+                });
             }
             self.counts.decodes = self.counts.decodes.saturating_add(1);
             let Some(head) = RxHead::of(&bytes) else {

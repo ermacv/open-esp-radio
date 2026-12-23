@@ -187,6 +187,12 @@ pub enum RxRefusal {
     /// Protected by a key that is not installed here: none is, or its CCMP
     /// header names another than its address asks for.
     NoKey,
+    /// Verified under a key that has left its place since, removed or replaced: the
+    /// frame ran, or lay in the ring, as the key was written. Its packet number is of
+    /// that key's counters and of no other's: a receiver keeps a set of replay counters
+    /// for each PTKSA and each GTKSA (IEEE Std 802.11-2020, 12.5.3.4.4, a). Counted
+    /// under the present key it would bar every frame of it with a lower number.
+    EarlierKey,
     /// A packet number of its key and lane already taken, or below one.
     Replayed,
     /// A retry of the last frame taken from the peer in its sequence space.
@@ -223,6 +229,7 @@ pub struct RxRefusals {
     pub late: u16,
     pub unverified: u16,
     pub no_key: u16,
+    pub earlier_key: u16,
     pub replayed: u16,
     pub duplicate: u16,
     pub own: u16,
@@ -244,6 +251,7 @@ impl RxRefusals {
             RxRefusal::Late => &mut self.late,
             RxRefusal::Unverified => &mut self.unverified,
             RxRefusal::NoKey => &mut self.no_key,
+            RxRefusal::EarlierKey => &mut self.earlier_key,
             RxRefusal::Replayed => &mut self.replayed,
             RxRefusal::Duplicate => &mut self.duplicate,
             RxRefusal::Own => &mut self.own,
@@ -393,6 +401,7 @@ impl<'id> Receive<'id> {
                     late: 0,
                     unverified: 0,
                     no_key: 0,
+                    earlier_key: 0,
                     replayed: 0,
                     duplicate: 0,
                     own: 0,
@@ -1065,8 +1074,10 @@ where
         return Route::Back;
     }
     let protected = header.control.protected();
-    if protected && !verified(view.meta.common().crypto) {
-        return Route::Refuse(RxRefusal::Unverified);
+    // Before any number of it is looked at: it moves no counter, no window and no
+    // filter.
+    if protected && let Err(reason) = verified(view.meta.common().crypto) {
+        return Route::Refuse(reason);
     }
     let eapol = eapol(view);
     if !protected && from.protection == LinkProtection::Ccmp {
@@ -1273,14 +1284,23 @@ fn eapol<M>(view: &Received<'_, M>) -> bool {
     matches!(only_ether_type(view), Some(EtherType::EAPOL))
 }
 
-/// Whether the port's evidence says the frame was decrypted and its
-/// integrity checked.
-const fn verified(crypto: RxEvidence<RxCryptoStatus>) -> bool {
-    matches!(
-        crypto,
-        RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified)
-            | RxEvidence::ProtocolValidated(RxCryptoStatus::DecryptedAndIntegrityVerified)
-    )
+/// Whether the port's evidence says that a protected frame was decrypted and its
+/// integrity checked, under the key that is installed now.
+///
+/// # Errors
+///
+/// What the evidence says instead, or that there is none.
+const fn verified(crypto: RxEvidence<RxCryptoStatus>) -> Result<(), RxRefusal> {
+    match crypto {
+        RxEvidence::HardwareObserved(status) | RxEvidence::ProtocolValidated(status) => {
+            match status {
+                RxCryptoStatus::DecryptedAndIntegrityVerified => Ok(()),
+                RxCryptoStatus::VerifiedUnderAnEarlierKey => Err(RxRefusal::EarlierKey),
+                RxCryptoStatus::Unprotected => Err(RxRefusal::Unverified),
+            }
+        }
+        RxEvidence::Unavailable => Err(RxRefusal::Unverified),
+    }
 }
 
 /// Where a data frame's payload lies in its bytes: after its MAC header and,

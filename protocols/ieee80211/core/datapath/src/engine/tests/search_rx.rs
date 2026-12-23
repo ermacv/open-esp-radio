@@ -989,6 +989,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 + usize::from(r.late)
                 + usize::from(r.unverified)
                 + usize::from(r.no_key)
+                + usize::from(r.earlier_key)
                 + usize::from(r.replayed)
                 + usize::from(r.duplicate)
                 + usize::from(r.own)
