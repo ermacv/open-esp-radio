@@ -328,7 +328,7 @@ pub enum Pointee {
     Object(&'static str),
     /// A structure the pair gives ([`Pair::structures`]), by its address:
     /// what a part of the firmware outside the image provides.
-    Given(u32),
+    Given(Address<Space>),
 }
 
 /// What of a function's answer a pair compares.
@@ -524,7 +524,7 @@ impl<C: Copy> Pair<C> {
                 Pointee::Object(object) => image
                     .object(object)
                     .ok_or_else(|| format!("the image has no `{object}`"))?,
-                Pointee::Given(address) => Address::new(*address),
+                Pointee::Given(address) => *address,
             };
             image = pointed(image, pointer, to)?;
         }
@@ -620,9 +620,10 @@ pub enum Paired {
     /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
     /// against our quiet.
     MacQuiet,
+    /// `hal_init`, the MAC's cold start in one call, against our preparation.
+    MacStart,
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
-    MacStart,
     MacStop,
 }
 

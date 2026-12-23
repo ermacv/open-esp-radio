@@ -405,7 +405,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
     let scripts: Vec<&str> = scripts.iter().map(String::as_str).collect();
     let assigned = link::assigned(&rom, &scripts).map_err(|error| error.to_string())?;
     let mut script = link::script(
-        link::defined(&rom),
+        // A name given from outside is not the base image's.
+        link::defined(&rom).filter(|(name, _)| !outside.iter().any(|(given, _)| given == name)),
         &assigned,
         outside,
         sram.0,

@@ -193,8 +193,16 @@ names of its stated differences, and its expectation.
   return, the octets it compares; ours gives the same octets of its own.
   They follow the side's other steps.
 - **The pointers** (`Pair::pointers`): a pointer of the vendor's data the
-  function reads through, and the object the vendor's own start leaves it
-  at, both by symbol.
+  function reads through, by its symbol, and what the vendor's own start
+  leaves it at: an object of the image, by its symbol, or a structure the
+  pair gives, by its address (`Pointee`).
+- **A call through a table of functions** (the operating system's,
+  `g_osi_funcs_p`) is answered by giving the table: its memory is a structure
+  of the pair, its members' code another, two or three instructions each, and
+  the machine runs them as the vendor's own. A member the pair does not give
+  is zero, so a call of it stops the run. A name of another library lies at
+  such code by the image's list of outside names, which stands before the
+  ROM's.
 - **The answer** (`Pair::answers`): where the function computes a value and
   touches nothing, its `a0` at the return is its last step, and ours gives
   its own.
@@ -231,12 +239,14 @@ where a pair is refused or the tool could not run.
 | `he-ampdu-length` | the ROM's `rx11AXRate2AMPDULimit`, its table for a TXOP of zero, the thirty entries | `PhyRate::max_psdu_within` of the rate's `max_txtime` | the PPDU lasts up to the PHY's 5.484 ms, not 3.5 ms |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
+| `mac-start` | libpp's `hal_init`, the operating system's table given | `ResetMac::prepare` | the walker is off first; the core is held; the bank, the receive buffers' words and two shared words are their owners'; whole stores keep unnamed bits; reads nothing takes are left out; the interface addresses follow |
 | `mac-stop` | libpp's `hal_deinit` | the stop's mask of the MAC's bank | five words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole |
 
-The MAC's two run in an image of their own: the pinned `libpp.a` linked over
+The MAC's three run in an image of their own: the pinned `libpp.a` linked over
 the ROM, the names only other libraries define at address zero, which no
-segment holds, so that a run that reached one would stop there. Nothing runs
-before their functions.
+segment holds, so that a run that reached one would stop there. `mac-start` runs
+the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
+functions; nothing runs before the other two.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands
