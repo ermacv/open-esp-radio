@@ -4233,6 +4233,7 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-image-build",
  "oer-build-registers-evidence",

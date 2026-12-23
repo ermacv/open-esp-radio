@@ -35,24 +35,30 @@ pub use crate::radio::ieee80211::registers::{
     TxBlockAckPayload,
 };
 
-pub use oer_ip_espressif_wifi_mac_block::registers::control::PowerSaveTxBlock as MacPowerSaveTxBlock;
-pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
-    BfReportDcm as MacHeBeamformingReportDcm, BfReportErsu as MacHeBeamformingReportErsu,
-    ErsuAckRate as MacHeErsuAckRate, TriggerBasedTid as MacHeTriggerBasedTid,
+/// The generated names of the Wi-Fi MAC's registers the HAL's public functions
+/// and fields take, under the HAL's own.
+pub use oer_ip_espressif_wifi_mac_block::registers::{
+    control::PowerSaveTxBlock as MacPowerSaveTxBlock,
+    dictionaries::{
+        BfReportDcm as MacHeBeamformingReportDcm, BfReportErsu as MacHeBeamformingReportErsu,
+        ErsuAckRate as MacHeErsuAckRate, TriggerBasedTid as MacHeTriggerBasedTid,
+    },
+    ersu_and_vht_control::{
+        AutoAckAllowErsu as MacHeAutoAckErsu, TbCareCcaAndNav as MacHeTbCareCcaAndNav,
+    },
+    he_default_control::{
+        UlMuDataDisable as MacHeUplinkMultiUserDataDisable,
+        UlMuDisable as MacHeUplinkMultiUserDisable,
+    },
+    he_su_signal_a1::GiLtf as MacHeGiLtf,
+    length_control::RtsRate as MacRtsRate,
+    multi_bssid_control::{
+        BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
+    },
+    plcp1::Rate as MacPlcpRate,
+    pti::Txop as MacTxop,
 };
-pub use oer_ip_espressif_wifi_mac_block::registers::ersu_and_vht_control::{
-    AutoAckAllowErsu as MacHeAutoAckErsu, TbCareCcaAndNav as MacHeTbCareCcaAndNav,
-};
-pub use oer_ip_espressif_wifi_mac_block::registers::he_default_control::{
-    UlMuDataDisable as MacHeUplinkMultiUserDataDisable, UlMuDisable as MacHeUplinkMultiUserDisable,
-};
-pub use oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::GiLtf as MacHeGiLtf;
-pub use oer_ip_espressif_wifi_mac_block::registers::length_control::RtsRate as MacRtsRate;
-pub use oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::{
-    BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
-};
-pub use oer_ip_espressif_wifi_mac_block::registers::plcp1::Rate as MacPlcpRate;
-pub use oer_ip_espressif_wifi_mac_block::registers::pti::Txop as MacTxop;
+
 /// The generated names the HAL's public functions and fields take, under
 /// the HAL's own names where the PAC's are generic.
 pub use oer_soc_espressif_esp32s31_pac::{
