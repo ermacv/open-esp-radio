@@ -66,7 +66,8 @@ before it copies or clears anything in SRAM. The runtime script includes
 `oer-staged-runtime-vectors.x`, every line's default handler, which the
 staged runtime's build generates from the chip facts into its build
 directory, a library search path of every image that links it. Stage two has
-one placement: code, data and task stacks in PSRAM; interrupt entries,
+one placement: code and data in PSRAM; the task stacks in the region the chip's
+`[memory] stacks` names (the S31's: PSRAM); interrupt entries,
 per-hart interrupt stacks, hot code, critical state and DMA state in
 internal SRAM. The shared panic handler and compiler panic entry helpers
 also stay in SRAM, since an exception or interrupt may reach them with

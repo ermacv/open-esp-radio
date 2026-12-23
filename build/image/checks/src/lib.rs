@@ -6,9 +6,9 @@
 //! The checks an image build runs when its caller requests them are
 //! assembled here.
 //!
-//! [`Gates`] are the checks an image build runs: `cargo fw build` enforces
-//! interrupt bounds and function frames, stand experiments report them, and
-//! HIL enforces them all.
+//! [`Gates`] are the checks an image build runs: `cargo fw build` enforces those
+//! of the interrupt stacks, of the task stacks and of large copies; `cargo fw run`
+//! and the stand's harness report every check.
 //! Every check reads what it needs from the chip profile and the stack
 //! policy, whatever the chip's boot kind. A requested check whose data is
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a

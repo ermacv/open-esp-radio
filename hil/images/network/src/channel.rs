@@ -14,7 +14,8 @@ use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
 
-/// How a wait of an end is told: both run on one hart, by its waker.
+/// How a wait of an end is told: both ends are futures of hart 0's one executor, so an
+/// ordinary waker tells either.
 pub type Notify = AtomicWaker;
 
 /// A channel of `A` to the second end and `B` back, `N` deep each way.

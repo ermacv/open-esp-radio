@@ -1824,7 +1824,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
 
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
-/// The owner's questions of the session.
+/// The owner's questions of the session. Both ends are tasks of the application's
+/// executor, so an ordinary waker tells either.
 static ASKS: static_cell::StaticCell<oer_portable_memory_hand_over::exchange::Exchange<Ask, Told>> =
     static_cell::StaticCell::new();
 

@@ -375,7 +375,7 @@ pub enum RegionName {
     /// The PSRAM after the bootstrap's probe page, where a staged runtime is
     /// linked; it has the attributes of the `psram` it lies in.
     RuntimePsram,
-    /// The module's whole PSRAM.
+    /// The part's whole PSRAM.
     Psram,
 }
 
@@ -475,7 +475,7 @@ pub struct MappedRegion {
 /// crate (`soc/<vendor>/<id>/platform/layout`) generates its `LAYOUT` from.
 ///
 /// The chip names its internal SRAM, its flash window, where PSRAM lies, its
-/// retained memory and the attributes of each region; the module names the
+/// retained memory and the attributes of each region; the part names the
 /// PSRAM's size; `sram` is the whole internal SRAM, which the image owns;
 /// `runtime_psram` is the PSRAM after the family's bootstrap probe page.
 /// The part of the SRAM the bootstrap links in is not the chip's: the
@@ -491,9 +491,9 @@ pub struct Memory {
     pub flash_xip: Region,
     /// The cached external RAM aperture the MMU maps PSRAM into, on a chip
     /// that maps one apart from flash: the whole window, whatever the
-    /// module fits.
+    /// part holds.
     pub psram_window: Option<Region>,
-    /// The module's PSRAM at the start of [`Self::psram_window`].
+    /// The part's PSRAM at the start of [`Self::psram_window`].
     pub psram: Option<Region>,
     /// Where a staged boot's runtime is linked.
     pub runtime_psram: Option<Region>,

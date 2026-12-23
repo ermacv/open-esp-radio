@@ -45,8 +45,7 @@
 //!
 //! The time driver's statics that contexts of different harts touch (the
 //! assignments, the published deadlines, the fired flags and the per-executor
-//! slots, whose neighbours belong to other harts) sit in critical SRAM, like
-//! every other cross-hart static.
+//! slots, whose neighbours belong to other harts) sit in critical SRAM.
 //!
 //! [`init`] owns the running timer's blocks from the reset root without
 //! resetting its counter or clock. The binding's platform port supplies the

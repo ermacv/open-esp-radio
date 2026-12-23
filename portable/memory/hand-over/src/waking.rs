@@ -18,11 +18,18 @@ use oer_portable_memory_waker::AtomicWaker;
 
 /// How one end of a queue waits for its peer and how the peer tells it.
 ///
-/// An end on the same hart as its peer uses an [`AtomicWaker`], the
-/// default. An end whose peer runs on another hart must not be woken by a
-/// waker (no waker crosses harts): the composition gives the queue a notify
-/// that raises the waiting end's executor signal instead. A queue names its
-/// notifies' types, so every call is direct.
+/// Who may interrupt whom decides the notify:
+///
+/// - Told by a task the end never interrupts: an [`AtomicWaker`], the default. Where
+///   neither interrupts the other, [`one_context`](crate::one_context) has a cell
+///   with no atomic.
+/// - Told by a task the end may interrupt: never that cell
+///   ([why](oer_portable_memory_waker)), but a [`PriorityWaker`](crate::PriorityWaker)
+///   or a notify that stores no waker.
+/// - Told from another hart or by an interrupt's handler: a notify that stores no
+///   waker. No waker crosses harts, and a handler calls none.
+///
+/// The composition names the notifies' types, so every call is direct.
 pub trait QueueNotify {
     /// Make the polling task the one [`Self::notify`] wakes. The caller then
     /// checks the queue, so a notify before this registration is found.

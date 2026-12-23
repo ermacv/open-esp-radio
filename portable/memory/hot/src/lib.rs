@@ -4,7 +4,7 @@
 //! more. The attribute says nothing of memory: an image names the highest
 //! level it takes (`[package.metadata.open-radio] hot`), and the link places
 //! the functions of those levels in SRAM and leaves the others with ordinary
-//! code (`docs/memory.md`, Code placement).
+//! code.
 //!
 //! On a bare-metal target (`target_os = "none"`) the attribute writes
 //! `#[inline(never)]`, so the function keeps a place of its own, and

@@ -177,8 +177,8 @@ and `InterruptExecutor::start` binds only an entry whose round is that of the
 tasks it starts, a type check (`tests/chip-ui/executor_round.rs`); an executor
 runs on any hart that has its own router, including a secondary hart's
 interrupt-mode executor on its own `FROM_CPU` line routed to that hart's
-bank. Each executor's running context, ready mask and task slots are its
-own, and its task wakers stay on its hart: a wake on another hart than
+bank. Each executor's ready mask and task slots are its own, as the running
+context is its hart's, and its task wakers stay on its hart: a wake on another hart than
 the task's executor's records `WakerCrossedHarts` (the executor, its hart
 and the waking hart) and resets, before the task is marked. A task on one hart reaches a
 task on another only by raising the other executor's `IrqSignal`, declared
@@ -255,10 +255,17 @@ writer of the SYSTIMER configuration. That executor's timer latency past a
 deadline adds, as stated parts and not measured numbers, the cross-hart
 raise of its publication, the writer's preemption on its hart and the
 writer executor's round in progress, since the writer programs published
-deadlines when it serves its timers at the start of a round. The time
-driver's statics that contexts of different harts touch, the executors'
-`CURRENT` and interrupt-mode flags and the binding's storage sit in critical
-SRAM (`placed_static!`).
+deadlines when it serves its timers at the start of a round.
+
+The writable statics of this package that contexts of two harts reach, the arrays whose
+neighbouring entries they write included, lie in critical SRAM: each executor's claim,
+ready mask, current task and mode, each hart's running context, the binding's storage,
+the time driver's assignments, published deadlines, slots and fired flags
+(`placed_static!`), and the wake flags (`zeroed_static!`). The idle account of a
+`cpu-load` build, an entry a hart, lies in ordinary memory. An image places its own the
+same way, by `placed_static!` in `critical_data`: a signal with a `FromPeerHart` raiser,
+a request slot, the liveness seat. Nothing checks an image's choice.
+
 Software line identities use `SoftwareInterrupt`, and comparator selection uses
 the platform's `Comparator`; fixed source numbers are checked in const contexts.
 

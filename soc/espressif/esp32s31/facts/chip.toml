@@ -61,7 +61,7 @@ ieee802154 = true
 
 # The staged-boot address map: host tools check images against it, and
 # soc/espressif/esp32s31/platform/layout generates its LAYOUT, which the linker scripts read,
-# from it. The PSRAM's size is the module's; stage two lies in it after the
+# from it. The PSRAM's size is the part's; stage two lies in it after the
 # bootstrap's probe page (`runtime-psram`).
 [memory]
 # The internal HP SRAM, the ROM's and the second-stage bootloader's reserves
