@@ -407,11 +407,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Hardware facts.** A fact about the hardware (an address, a memory
   region, a peripheral, an interrupt source, a CPU line count, the number of
   cores, an ISA extension, a ROM function) has one source of truth in the
-  chip facts and the register model, each value with its `SOURCE:`. Code,
-  linker scripts and tables where a person could err (vector tables, the
-  binding of a line to its source and handler, memory layout, stack
-  placement) are generated from that source; only what the facts
-  cannot express is written by hand.
+  chip facts, the register model and a unit's facts, each value with its
+  `SOURCE:`. Code, linker scripts and tables where a person could err (vector
+  tables, memory layout, stack placement) are generated from that source;
+  only what the facts cannot express is written by hand. Which line, level,
+  hart and handler an interrupt source has is no fact but the image's choice:
+  its interrupt table says it once, and the build checks it against the facts.
 - **Hardware access.** MMIO only through typed accessors, the PAC's or a
   unit's. A missing field is added to `soc/<vendor>/<soc>/registers/`, or for a unit
   to its `facts/`, and the next build renders it; it is never written as a
@@ -545,8 +546,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
     a group and has two readers in the build, each using it for its own
     purpose (a crate that only passes on another's types is not a reader),
     named in the pull request. `portable/` knows nothing outside and holds no
-    mechanism of the platform: nothing whose contract names an entry, a level,
-    a line or an executor.
+    mechanism of the platform: nothing whose contract names an entry of an
+    image's table, a level as a deadline, the line an image gives a source, or
+    an executor. What the processor defines (a trap, a hart, a level in a CSR)
+    lies in `machine/riscv`; an interrupt controller is a block like any other.
   - The recipe of a package built for the chip (`build.rs`,
     `[build-dependencies]`) is a thin line that calls a package of `build/`;
     it names no other root and reaches nothing that opens a network or a
