@@ -307,8 +307,10 @@ impl<M: MacPlacement> ResetMac<M> {
     /// installed. The vendor's stop erases no key: ours departs from it by
     /// decision (`mac-stop`, `tools/vendor/run`).
     ///
-    /// 250 words read and written in one stretch, with no wait. An entry's
-    /// control word keeps its two bits that no field names (29:28).
+    /// 250 words read and written in one stretch with no wait: 83 us at 320 MHz,
+    /// on the level of the stop's reset. An entry's control word keeps its two
+    /// bits that no field names, 29:28
+    /// (`HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223`).
     pub fn erase_keys(&mut self) {
         self.access.registers.erase_mac_key_table();
     }
