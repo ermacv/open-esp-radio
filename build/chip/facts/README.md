@@ -14,7 +14,7 @@ tools load.
 | chip | `soc/<vendor>/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, address map (internal SRAM, flash window, retained memory) with each region's attributes, harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
 | ROM | `soc/<vendor>/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, what it uses of the internal SRAM (`[rom] sram`) and how it loads the first image as the first-stage loader (`[rom.boot]`: the flash offset and read mode of the first image, its header, how the chip starts an image written through its download mode) |
 | part | `soc/<vendor>/<id>/facts/parts/<part>.toml` | the part of the chip, by its ordering code (`[part] name`): what its package holds beside the SoC, its PSRAM (`[[part.devices]]`) |
-| module | `soc/<vendor>/<id>/facts/modules/<module>.toml` | the module that carries the part: its flash (`[[module.devices]]`) |
+| module | `soc/<vendor>/<id>/facts/modules/<module>.toml` | the module that carries the part: its flash (`[[module.devices]]`), its antenna's gain (`[module.antenna]`) |
 | board | `soc/<vendor>/<id>/facts/boards/<board>.toml` | the board that carries the module, and the devices it fits beside it (`[[board.devices]]`) |
 
 A device beside the SoC has one form at every layer, an entry of its

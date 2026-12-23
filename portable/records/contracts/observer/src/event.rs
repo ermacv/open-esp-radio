@@ -1,6 +1,8 @@
 //! Event identity: which subsystem defines an event, which one it is, and
 //! which host-controlled channel gates it.
 
+use core::fmt;
+
 /// The subsystem that defines an event's id and encoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -47,10 +49,22 @@ impl Kind {
     }
 
     pub const fn from_raw(raw: u16) -> Option<Self> {
-        match Domain::from_raw((raw >> 8) as u8) {
-            Some(domain) => Some(Self::new(domain, raw as u8)),
+        let [domain, event] = raw.to_be_bytes();
+        match Domain::from_raw(domain) {
+            Some(domain) => Some(Self::new(domain, event)),
             None => None,
         }
+    }
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let domain = match self.domain {
+            Domain::Platform => "platform",
+            Domain::Phy => "phy",
+            Domain::Ieee80211 => "ieee80211",
+        };
+        write!(f, "{domain}.{}", self.event)
     }
 }
 

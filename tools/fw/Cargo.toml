@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics", features = ["render"] }
-oer-portable-records-trace = { path = "../../portable/records/trace" }
+oer-portable-records-contracts-observer = { path = "../../portable/records/contracts/observer" }
 jiff = { workspace = true, features = ["std"] }
 oer-board-identity = { path = "../../board/identity" }
 oer-build-chip-profile = { path = "../../build/chip/profile" }

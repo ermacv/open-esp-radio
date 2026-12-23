@@ -251,7 +251,7 @@ is gone both fail, so every list only shrinks:
 
 `ieee80211_protocol_packages_take_no_trace_serialization_hil_or_network_codec` rejects a
 direct normal edge from any package under `protocols/ieee80211/` to
-`oer-portable-records-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
+`oer-portable-records-contracts-observer`, `oer-portable-records-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
 package, resolving `package =` and including optional and target-specific
 entries. Development and build edges are outside the rule. Protocol owners
 report to a caller-lent `oer-portable-records-contracts-events` sink instead.

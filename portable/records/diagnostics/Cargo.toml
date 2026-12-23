@@ -10,7 +10,7 @@ description = "Typed boot diagnostics over the line console, without target form
 
 [dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
-oer-portable-records-trace = { path = "../trace" }
+oer-portable-records-contracts-observer = { path = "../contracts/observer" }
 
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }

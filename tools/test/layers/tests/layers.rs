@@ -3596,7 +3596,7 @@ embassy-sync = "1"
 }
 
 /// What an IEEE 802.11 protocol package never takes as a direct normal
-/// dependency: trace records, transport serialization, HIL and the network
+/// dependency: the observer of a chip's owner, trace records, transport serialization, HIL and the network
 /// codec. Its owners report to the sink their caller lends a call
 /// (`oer-portable-records-contracts-events`); a composition or an image chooses what an event becomes and how
 /// it leaves the device. Network fields reach it only through the bridge
@@ -3604,7 +3604,8 @@ embassy-sync = "1"
 fn ieee80211_foreign_dependency(dependency: &str) -> bool {
     matches!(
         dependency,
-        "oer-portable-records-trace"
+        "oer-portable-records-contracts-observer"
+            | "oer-portable-records-trace"
             | "serde"
             | "postcard"
             | "postcard-schema"
@@ -3840,6 +3841,7 @@ fn ieee80211_foreign_dependencies_include_aliases_and_spare_other_families() {
         r#"
 [dependencies]
 events = { package = "oer-portable-records-contracts-events", path = "../../../portable/records/contracts/events" }
+observer = { package = "oer-portable-records-contracts-observer", path = "../../../portable/records/contracts/observer" }
 records = { package = "oer-portable-records-trace", path = "../../../portable/records/trace" }
 fields = { package = "oer-protocols-network-wire", path = "../../network/wire" }
 bridge = { package = "oer-protocols-bridges-ieee80211-ethernet", path = "../../bridges/ieee80211-ethernet" }
@@ -3876,6 +3878,7 @@ serde = "1"
         [
             "oer-protocols-hil-agent",
             "oer-protocols-network-wire",
+            "oer-portable-records-contracts-observer",
             "oer-portable-records-trace",
             "postcard-schema"
         ]
@@ -11771,12 +11774,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/time/contracts/settle/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/records/trace/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,

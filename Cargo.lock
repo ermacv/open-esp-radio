@@ -2910,11 +2910,18 @@ name = "oer-portable-records-contracts-events"
 version = "0.1.0"
 
 [[package]]
+name = "oer-portable-records-contracts-observer"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "oer-portable-records-diagnostics"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-portable-records-trace",
+ "oer-portable-records-contracts-observer",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2922,7 +2929,7 @@ dependencies = [
 name = "oer-portable-records-trace"
 version = "0.1.0"
 dependencies = [
- "tempfile",
+ "oer-portable-records-contracts-observer",
 ]
 
 [[package]]
@@ -3960,6 +3967,8 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-platform-board"
 version = "0.1.0"
 dependencies = [
+ "oer-build-chip-facts",
+ "oer-build-chip-render",
  "oer-protocols-radio-regulatory",
 ]
 
@@ -4090,6 +4099,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-records-contracts-observer",
  "oer-portable-records-trace",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -4225,8 +4235,8 @@ dependencies = [
  "oer-os-command-line",
  "oer-os-files",
  "oer-os-process",
+ "oer-portable-records-contracts-observer",
  "oer-portable-records-diagnostics",
- "oer-portable-records-trace",
  "serde_json",
 ]
 

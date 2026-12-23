@@ -2,7 +2,7 @@
 //! with the record tag; callers put these exact bytes in their own frame.
 
 use crate::note::{MAX_NAME, MAX_NAME_BYTES, MAX_NAMES, MAX_WORDS, Note, Topic};
-use oer_portable_records_trace::{Channel, Domain, Event, Kind};
+use oer_portable_records_contracts_observer::{Channel, Domain, Event, Kind};
 
 /// The largest payload after the tag: a previous panic is 16 + 48 + 64, a
 /// note 4 + its words and names with their lengths.

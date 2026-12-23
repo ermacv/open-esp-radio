@@ -137,13 +137,13 @@ macro_rules! bind {
 #[macro_export]
 macro_rules! time_driver {
     ($binding:ty) => {
-        $crate::time_driver!($binding, $crate::__trace::Noop);
+        $crate::time_driver!($binding, $crate::__observer::Noop);
     };
     ($binding:ty, $observer:path) => {
         #[cfg(oer_trace)]
         type ImageTimeDriver = $crate::TimeDriver<$binding, $observer>;
         #[cfg(not(oer_trace))]
-        type ImageTimeDriver = $crate::TimeDriver<$binding, $crate::__trace::Noop>;
+        type ImageTimeDriver = $crate::TimeDriver<$binding, $crate::__observer::Noop>;
         $crate::__bind::placed_static! {
             static EMBASSY_TIME_DRIVER: ImageTimeDriver = {
                 #[cfg(oer_trace)]
