@@ -166,10 +166,11 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 | P2 `radio_executor` | the radio's task: the port, which owns the MAC while it runs |
 | P1 and thread | the application's executor: the owners, the services and the application, which never preempt one another |
 
-The grid is the chip's facts' (`[interrupt-layout]`); a table's entry says its line,
-level, hart and class, and the build refuses what does not fit
+An image's interrupt table gives each entry its line, a level of this grid, its hart
+and its class, and the build refuses what the chip's facts do not allow
 ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). The
-application entry has entries at P1 alone; the levels above it are probes'. Lines,
+application entry has entries at P1 alone, whose numbers lie in the chip's facts
+(`[interrupt-layout]`); the levels above it are probes'. Lines,
 levels and timers are counted against every radio and both harts.
 
 - **A level's task alone holds its machine**, by `&mut`. What commands it is one object
