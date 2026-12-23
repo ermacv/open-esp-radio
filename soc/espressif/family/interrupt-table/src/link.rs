@@ -146,6 +146,25 @@ macro_rules! link_fn {
     (task_table $slot:ty => $($definition:tt)*) => {
         $crate::link_fn! { @static $slot, "__OER_LEVEL_TASK_TABLE" => $($definition)* }
     };
+    (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis unsafe extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
+        $(#[$attribute])*
+        // The export is sound: the unsafe slot owner reserves the exact
+        // name/kind/type; inline const checks reject any name, kind or
+        // signature mismatch.
+        #[unsafe(export_name = $symbol)]
+        $vis unsafe extern $abi fn $name($($argument: $ty),*) $(-> $ret)? {
+            const {
+                if !<$slot as $crate::LinkSlot>::NAME.matches($symbol) {
+                    panic!("definition names another slot");
+                }
+                if !matches!(<$slot as $crate::LinkSlot>::KIND, $crate::SlotKind::Function) {
+                    panic!("a static slot cannot define a function");
+                }
+                let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<unsafe extern $abi fn($($ty),*) $(-> $ret)?>;
+            }
+            $body
+        }
+    };
     (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
         $(#[$attribute])*
         // The export is sound: the unsafe slot owner reserves the exact

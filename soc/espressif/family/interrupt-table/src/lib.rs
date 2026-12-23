@@ -130,6 +130,30 @@ pub enum Class {
     LevelTask = 4,
 }
 
+/// The address of an entry's vector, for the image's tables and the tools that
+/// read them. It has no operation: the processor enters a vector through its
+/// line, and no code calls one. Its function has no name outside the entry's
+/// own proof.
+#[derive(Clone, Copy, Debug)]
+#[repr(transparent)]
+pub struct Vector(unsafe extern "C" fn());
+
+impl Vector {
+    /// Enter the vector as its line would, for a test that stands in for the
+    /// hardware.
+    ///
+    /// # Safety
+    ///
+    /// No other call of this vector runs, and the caller stands in for its
+    /// line on its hart.
+    #[cfg(any(test, feature = "test-support"))]
+    #[expect(unsafe_code, reason = "a test stands in for the line")]
+    pub unsafe fn enter(self) {
+        // SAFETY: the caller's contract is the vector's.
+        unsafe { (self.0)() }
+    }
+}
+
 /// One entry of an image's interrupt table, laid out for the tools that read
 /// it from the image: source `u16` at 0, line at 2, level at 3, class at 4,
 /// hart at 5, the handler's word at 8, 12 bytes in all.
@@ -146,7 +170,7 @@ pub struct Binding {
     pub hart: u8,
     /// The function the line's vector calls; `None` (a zero word) for an
     /// entry a `cfg` leaves out of the image.
-    pub handler: Option<extern "C" fn()>,
+    pub handler: Option<Vector>,
 }
 
 const _: () = {
@@ -192,7 +216,7 @@ pub struct TaskBinding {
     /// The function the line's vector calls; `None` (a zero word) for a
     /// task a `cfg` leaves out of the image, as [`Binding::handler`] is for
     /// an entry.
-    pub handler: Option<extern "C" fn()>,
+    pub handler: Option<Vector>,
 }
 
 const _: () = {
@@ -690,9 +714,10 @@ macro_rules! interrupt_table {
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
                     static CELL: $crate::HandlerCell<$part> = $crate::HandlerCell::new();
-                    #[expect(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
-                    let proof = $crate::__private::EntryProof::new(Self::__handler, &CELL);
-                    proof
+                    $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
+                    // SAFETY: the vector is this entry's, made above for its
+                    // line, and lends its part from this cell alone.
+                    unsafe { $crate::__private::EntryProof::new(vector, &CELL) }
                 };
                 const LINE: u8 = $line;
                 const LEVEL: u8 = contexts::$context;
@@ -708,10 +733,6 @@ macro_rules! interrupt_table {
             $(#[cfg($cfg)])*
             $crate::__executor_entry!($class, $token, $handler);
 
-            $(#[cfg($cfg)])*
-            impl $token {
-                $crate::__interrupt_handler!($handler_attributes, $token, $class, $handler, [$($here)?], $hart, $line);
-            }
         )*
 
         /// Every entry of the table, as its rules and its image layout
@@ -734,7 +755,7 @@ macro_rules! interrupt_table {
                     hart: $hart,
                     handler: {
                         #[cfg(all($($cfg),*))]
-                        let handler = ::core::option::Option::Some($token::__handler as extern "C" fn());
+                        let handler = ::core::option::Option::Some(<$token as $crate::Entry>::PROOF.vector());
                         #[cfg(not(all($($cfg),*)))]
                         let handler = ::core::option::Option::None;
                         handler
@@ -770,14 +791,9 @@ macro_rules! interrupt_table {
                     return ::core::option::Option::None;
                 }
                 ::core::option::Option::Some(Self {
-                    $($(#[cfg($cfg)])* $field: $token({
-                        #[expect(
-                            clippy::disallowed_methods,
-                            reason = "the table's once gate admits one token per entry and image"
-                        )]
-                        let unique = $crate::__private::Unique::new();
-                        unique
-                    }),)*
+                    // SAFETY: the gate above admits one token an entry and
+                    // image.
+                    $($(#[cfg($cfg)])* $field: $token(unsafe { $crate::__private::Unique::new() }),)*
                 })
             }
         }
@@ -876,8 +892,9 @@ macro_rules! __interrupt_handler {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
-            extern "C" fn __handler() {
-                $crate::__private::task_vector::<$token, $handler>();
+            unsafe extern "C" fn vector() {
+                // SAFETY: the vector of the entry's line makes this call.
+                unsafe { $crate::__private::task_vector::<$token, $handler>() };
             }
         }
     };
@@ -885,11 +902,11 @@ macro_rules! __interrupt_handler {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
-            extern "C" fn __handler() {
-                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
-                $crate::__private::vector::<$token>(|part, _here| {
+            unsafe extern "C" fn vector() {
+                // SAFETY: the vector of the entry's line makes this call.
+                unsafe { $crate::__private::vector::<$token>(|part, _here| {
                     <$handler as $crate::ExecutorHandler<<$token as $crate::Entry>::Part>>::handle(part)
-                });
+                }) };
             }
         }
     };
@@ -897,10 +914,10 @@ macro_rules! __interrupt_handler {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
-            extern "C" fn __handler() {
+            unsafe extern "C" fn vector() {
                 let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) = $handler;
-                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
-                $crate::__private::vector::<$token>(handler);
+                // SAFETY: the vector of the entry's line makes this call.
+                unsafe { $crate::__private::vector::<$token>(handler) };
             }
         }
     };
@@ -908,12 +925,12 @@ macro_rules! __interrupt_handler {
         $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
-            extern "C" fn __handler() {
-                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
-                $crate::__private::vector::<$token>(|part, _here| {
+            unsafe extern "C" fn vector() {
+                // SAFETY: the vector of the entry's line makes this call.
+                unsafe { $crate::__private::vector::<$token>(|part, _here| {
                     let handler: fn(&mut <$token as $crate::Entry>::Part) = $handler;
                     handler(part)
-                });
+                }) };
             }
         }
     };
@@ -960,19 +977,33 @@ pub mod __private {
     pub use oer_portable_machine_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
 
-    /// The one entry point of every entry's vector: lend the entry's part
-    /// and the witness of the call ([`Here`](crate::Here)) to `handler`.
-    /// Before the binding placed the part the line is disabled and silent,
-    /// so the cell always holds it; a cell found empty or lent runs nothing
-    /// and never panics. Root Clippy policy forbids every call but the
-    /// table macro's vector (`disallowed-methods`).
+    /// The entry point of a level task's vector: the witness of the call
+    /// ([`Here`](crate::Here)) to its host.
+    ///
+    /// # Safety
+    ///
+    /// The caller is the vector of `E`'s line, on its hart: it is no more than
+    /// one call at a time.
     #[inline(always)]
-    pub fn task_vector<E: crate::TaskEntry, H: crate::TaskHost<E>>() {
+    #[expect(unsafe_code, reason = "the call is its vector's by contract")]
+    pub unsafe fn task_vector<E: crate::TaskEntry, H: crate::TaskHost<E>>() {
         H::enter(crate::Here::new());
     }
 
+    /// The entry point of every other entry's vector: lend the entry's part
+    /// and the witness of the call ([`Here`](crate::Here)) to `handler`.
+    /// Before the binding placed the part the line is disabled and silent,
+    /// so the cell always holds it; a cell found empty or lent runs nothing
+    /// and never panics.
+    ///
+    /// # Safety
+    ///
+    /// The caller is the vector of `E`'s line, on its hart.
     #[inline(always)]
-    pub fn vector<E: crate::Entry>(handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>)) {
+    #[expect(unsafe_code, reason = "the call is its vector's by contract")]
+    pub unsafe fn vector<E: crate::Entry>(
+        handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>),
+    ) {
         let _ = E::PROOF
             .cell()
             .with(|part| handler(part, crate::Here::new()));
@@ -980,21 +1011,31 @@ pub mod __private {
 
     /// A type-specific handler/cell mapping. No conversion between entries.
     pub struct EntryProof<E: crate::Entry> {
-        handler: extern "C" fn(),
+        vector: crate::Vector,
         cell: &'static HandlerCell<E::Part>,
         _entry: core::marker::PhantomData<fn(E) -> E>,
     }
     impl<E: crate::Entry> EntryProof<E> {
-        /// Construction is restricted to the table macro by root Clippy policy.
-        pub const fn new(handler: extern "C" fn(), cell: &'static HandlerCell<E::Part>) -> Self {
+        /// The proof of one entry.
+        ///
+        /// # Safety
+        ///
+        /// `vector` is the function `E`'s line enters, and it lends `E`'s part
+        /// from `cell` alone, which no other entry names.
+        #[expect(unsafe_code, reason = "the mapping is the table's by contract")]
+        pub const unsafe fn new(
+            vector: unsafe extern "C" fn(),
+            cell: &'static HandlerCell<E::Part>,
+        ) -> Self {
             Self {
-                handler,
+                vector: crate::Vector(vector),
                 cell,
                 _entry: core::marker::PhantomData,
             }
         }
-        pub fn handler(&self) -> extern "C" fn() {
-            self.handler
+        /// The entry's vector, for the image's table.
+        pub const fn vector(&self) -> crate::Vector {
+            self.vector
         }
         /// The cell the entry's handler borrows the part from: only this
         /// crate reaches it, the router to place the part and the vector's
@@ -1052,7 +1093,7 @@ pub mod __private {
     // SAFETY: each hart/line names one safe C fn() vector handler. The table
     // macro emits it once, and the export checks both indices and signature.
     unsafe impl<const H: u8, const L: u8> crate::LinkSlot for InterruptHandlerSlot<H, L> {
-        type Value = extern "C" fn();
+        type Value = unsafe extern "C" fn();
         const NAME: crate::SlotName = crate::SlotName(&[
             crate::NamePart::Text("__oer_interrupt_h"),
             crate::NamePart::Decimal(H),
@@ -1390,14 +1431,31 @@ pub mod __private {
     pub struct Unique(());
 
     impl Unique {
-        /// Only [`interrupt_table!`](crate::interrupt_table) creates a token,
-        /// once per entry and image. The root Clippy configuration forbids
-        /// direct calls outside that macro's once gate.
+        /// The private part of one token.
+        ///
+        /// # Safety
+        ///
+        /// The caller is [`interrupt_table!`](crate::interrupt_table)'s once
+        /// gate: one token an entry and image.
         #[doc(hidden)]
-        pub const fn new() -> Self {
+        #[expect(unsafe_code, reason = "a token is unique by contract")]
+        pub const unsafe fn new() -> Self {
             Self(())
         }
     }
+}
+
+/// Enter `$token`'s vector in place of its line, in a test of a crate that
+/// forbids unsafe code: the test stands in for the hardware and enters a line
+/// once at a time. Tests alone reach it (`test-support`).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __enter {
+    ($token:ty) => {
+        // SAFETY: the test stands in for the line, one call at a time.
+        unsafe { <$token as $crate::Entry>::PROOF.vector().enter() }
+    };
 }
 
 /// Four fake interrupt parts and the fake's [`Lines`] (`FAKE_LINES`: lines

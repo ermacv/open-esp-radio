@@ -10554,12 +10554,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
-        "clippy::disallowed_methods",
-        5,
-        "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
-    ),
-    (
-        "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
@@ -10579,8 +10573,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "unsafe_code",
-        2,
-        "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
+        7,
+        "a test stands in for the line / a token is unique by contract / the call is its vector's by contract / the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI / the mapping is the table's by contract",
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
