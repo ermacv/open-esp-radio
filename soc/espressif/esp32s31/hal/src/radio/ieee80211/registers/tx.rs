@@ -1838,4 +1838,6 @@ pub mod queue;
 pub mod statistics;
 
 #[cfg(test)]
+mod start_tests;
+#[cfg(test)]
 mod tests;
