@@ -52,7 +52,7 @@ pub(crate) async fn run<C: Copy + Debug + PartialEq>(
     console: &mut impl Write,
     timer: impl Timer,
     reset: C,
-) {
+) -> ! {
     let uptime = Uptime {
         timer: &timer,
         since: timer.now(),

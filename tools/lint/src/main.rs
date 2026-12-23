@@ -3,8 +3,10 @@
 //! (`[workspace.lints]`) over every target of the packages named; then each
 //! package's code, without its tests, is held by the rules of all code
 //! (`[workspace.metadata.open-radio.code-lints]`), an image's with its own
-//! too (`image-lints`). This program reads the workspace and starts Cargo;
-//! what the passes are is the library beside it.
+//! too (`image-lints`). With `--chip` it is one pass, an image's, for the
+//! chip's target: the code the host's passes do not compile. This program
+//! reads the workspace and starts Cargo; what the passes are is the library
+//! beside it.
 
 #![forbid(unsafe_code)]
 
@@ -12,7 +14,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 use oer_os_process::{Parent, Program};
-use oer_tools_lint::{passes, workspace};
+use oer_tools_lint::{chip_pass, passes, workspace};
 
 #[derive(Parser)]
 #[command(about = "Clippy's passes: the rules of all code and tests, of code alone, of an image's")]
@@ -22,6 +24,28 @@ struct Cli {
     /// A package to check; the whole workspace when none is named.
     #[arg(short, long = "package", value_name = "PACKAGE")]
     packages: Vec<String>,
+    /// Check the packages named for the chip's target instead of the host's.
+    #[arg(long)]
+    chip: bool,
+    /// With `--chip`: features of the packages, Cargo's `--features`.
+    #[arg(long, requires = "chip", value_delimiter = ',')]
+    features: Vec<String>,
+    /// With `--chip`: Cargo's `--no-default-features`.
+    #[arg(long, requires = "chip")]
+    no_default_features: bool,
+    /// With `--chip`: a `cfg` the code is compiled with, as `cargo fw cfgs`
+    /// prints an instrumented image's.
+    #[arg(long = "cfg", requires = "chip", value_name = "NAME")]
+    cfgs: Vec<String>,
+    /// With `--chip`: Cargo's `--target-dir`, for a build with `--cfg`.
+    #[arg(long, requires = "chip")]
+    target_dir: Option<std::path::PathBuf>,
+    /// With `--chip`: Cargo's `--message-format`.
+    #[arg(long, requires = "chip")]
+    message_format: Option<String>,
+    /// With `--chip`: more for Clippy, after an image's rules.
+    #[arg(last = true, requires = "chip")]
+    more: Vec<String>,
     /// Cargo's `--locked`.
     #[arg(long, global = true)]
     locked: bool,
@@ -32,8 +56,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Print what an image's code is given after `--`, one word a line.
-    Flags,
     /// Print the packages that are an image's code, one a line.
     Packages,
 }
@@ -60,6 +82,39 @@ fn cargo(parent: Parent, arguments: &[String], cli: &Cli) -> Program {
     command
 }
 
+/// The pass for the chip: its code is compiled by nothing the host runs.
+fn chip(
+    parent: Parent,
+    workspace: &oer_tools_lint::Workspace,
+    cli: &Cli,
+) -> oer_os_process::Result<()> {
+    let mut pass = chip_pass(workspace, &cli.packages, &cli.features, &cli.more)?;
+    let mut own = Vec::new();
+    if cli.no_default_features {
+        own.push(String::from("--no-default-features"));
+    }
+    if let Some(format) = &cli.message_format {
+        own.push(format!("--message-format={format}"));
+    }
+    pass.splice(1..1, own);
+    let mut command = cargo(parent, &pass, cli);
+    // The bootstrap embeds a packed runtime; an empty one suffices to check
+    // its code.
+    command.env("PSRAM_RUNTIME_BIN", "/dev/null");
+    if let Some(directory) = &cli.target_dir {
+        command.env("CARGO_TARGET_DIR", directory);
+    }
+    if !cli.cfgs.is_empty() {
+        let flags: Vec<String> = cli
+            .cfgs
+            .iter()
+            .flat_map(|name| [String::from("--cfg"), name.clone()])
+            .collect();
+        command.env("RUSTFLAGS", flags.join(" "));
+    }
+    oer_os_process::run(parent, &mut command)
+}
+
 fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
     let metadata = oer_os_process::capture(
         parent,
@@ -71,12 +126,6 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
     )?;
     let workspace = workspace(&metadata.stdout)?;
     match cli.command {
-        Some(Command::Flags) => {
-            for word in workspace.image_flags() {
-                println!("{word}");
-            }
-            return Ok(ExitCode::SUCCESS);
-        }
         Some(Command::Packages) => {
             for name in workspace.image_packages() {
                 println!("{name}");
@@ -84,6 +133,10 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         None => {}
+    }
+    if cli.chip {
+        chip(parent, &workspace, cli)?;
+        return Ok(ExitCode::SUCCESS);
     }
     let passes = passes(&workspace, &cli.packages)?;
     let mut clean = true;

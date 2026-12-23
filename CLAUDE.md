@@ -63,8 +63,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   and until the stop the place that saw it gives nothing. What was observed
   goes to the backend's diagnostic record. A cause is admitted with its
   `SOURCE:`. A port contract and a sans-IO core name no chip's cause.
-  Whether to start again, how often and after what delay is the
-  application's policy value, never a constant of a core or a backend.
+  A level has one stop, the strongest its owner has, made at every end: no
+  code tries a softer one first, and none climbs by itself. The next wider
+  level is ended by the scope that holds it, once everything on it is down,
+  because it failed itself, the lower level's next start failed, or its
+  anomaly came again. Whether to start again, how often and after what delay
+  is the application's policy value, never a constant of a core or a backend.
 - **A quantity has a type.** A value with a unit or a domain (a time, a
   duration, a frequency, a channel, a width, a rate, a power, a
   temperature, an index of a table, a length) crosses a function as its
@@ -179,7 +183,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   back. What an owner does not own it does not take down: it opens it and
   leaves it, and the other user is named at the site with its `SOURCE:`. A
   block has one owner, which alone resets it: when it takes it, and where
-  nothing else ends a use or erases what it left. A reset ends every claim
+  nothing else ends a use or erases what it left. An end goes in one order:
+  the block's interrupts masked and cleared; what runs outside its reset, or
+  must be asked before one, stopped by writes; the reset, its clock on, where
+  it is needed; what the pulse leaves on or spares written; its gate and its
+  power in the reverse of the start. No gate closes over what still runs or
+  over a raised interrupt. A reset ends every claim
   about its block and no right to it: it takes the block by value and gives
   it back as a type that says what the pulse leaves on. What was built over
   the block is released by a borrow of that value, never by a token. A line
@@ -289,9 +298,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   would hand another owner memory or a peripheral the hardware may still use.
   Without such a proof, return a handled typed error and handle it at its own
   level: an error never travels up the stack to end in a panic or reset. One
-  thing ends so, a program's start: until its executor runs there is no level
-  that could handle a failure, so every step refuses with one type, and `main`
-  records it and resets the chip. An
+  thing ends in a reset without it, a program's start: until its executor
+  runs no level could handle a failure, so every step refuses with one type,
+  and `main` records it and resets the chip. How many such boots in a row it
+  allows is the program's policy value, and its start tells it how the last
+  ones ended. A program that runs may reset the chip by its own word, which
+  no library says for it: a peripheral that fails again and again is no reason
+  for one, its level stays down, the cause is reported, and the next ask
+  makes the same full start. An
   impossible state of a peripheral whose owner can take it down is an
   indication to that owner and ends in its stop, not in a reset (**An
   anomaly is an indication**). What no stop can take down (a CPU exception,
@@ -645,8 +659,8 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   to review: `cargo fmt --check`, `cargo lint -p <pkg>` and
   `cargo test -p <pkg>` for the packages changed, and
   `cargo test -p oer-tools-test-layers`. A change that only the chip's target
-  compiles (a probe, an image, the entry, code under that `cfg`) adds Clippy
-  for that target of the packages changed. What passed on a tree is not run on
+  compiles (a probe, an image, the entry, code under that `cfg`) adds
+  `cargo lint --chip -p <pkg>` for the packages changed. What passed on a tree is not run on
   it again, by anybody: a rebase over other packages repeats the format and the
   layer tests alone, and a review runs what nobody ran. Everything else is
   CI's: the workspace, another configuration (a feature set, a `--cfg`), Miri,

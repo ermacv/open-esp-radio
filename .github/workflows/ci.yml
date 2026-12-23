@@ -195,18 +195,15 @@ jobs:
         # table denies every warning. `large_futures`, a report until its own
         # gate, is forced to a warning in every chip package
         # (`--force-warn`), which no denial raises, and the JSON is read for
-        # its list alone.
+        # its list alone. `cargo lint --chip` gives the target, the rules of
+        # an image's code and the chip of the application entry, as a person
+        # checks one package (`tools/lint`).
         run: |
-          : > "$RUNNER_TEMP/empty-runtime.bin"
-          export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           json="$RUNNER_TEMP/chip-clippy.json"
           : > "$json"
           status=0
-          # An image's code and its rules, as `cargo lint` holds them on the
-          # host; `--no-deps` keeps those rules off a build recipe's tools.
           image=$(cargo lint packages --locked | jq -R . | jq -s .)
-          mapfile -t rules < <(cargo lint flags --locked)
           libraries() {
             jq -r --argjson image "$image" '.packages[]
               | select(.name | IN($image[]))
@@ -239,23 +236,16 @@ jobs:
               | select(.manifest_path | contains("/hil/probes/"))
               | .features | keys[] | select(. != "default")' <<<"$meta"
           }
-          # The chip of `oer`, for a package that depends on it.
-          entry() {
-            jq -r --arg package "$1" '.packages[] | select(.name == $package)
-              | if ([.dependencies[].name] | index("oer")) then "--features", "oer/esp32s31" else empty end' <<<"$meta"
-          }
           chip() {
-            cargo clippy --locked --no-deps --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
-              -- --force-warn clippy::large_futures "${rules[@]}" >> "$json" || status=$?
+            cargo lint --chip --locked --message-format=json "$@" \
+              -- --force-warn clippy::large_futures >> "$json" || status=$?
           }
-          # The image pipeline selects the chip of `oer`; a
-          # type-check names it here.
-          chip --features oer/esp32s31 $(libraries)
+          chip $(libraries)
           # `oer` by its features: the images that turn them on are
           # read alone (`--no-deps`), and the run above names the chip only.
-          chip --features oer/esp32s31,oer/console,oer/network \
+          chip --features oer/console,oer/network \
             -p oer -p oer-soc-espressif-esp32s31-entry
-          chip --features oer/esp32s31 $(firmware)
+          chip $(firmware)
           chip $(probes)
           while read -r flag package; do
             while read -r cell; do
@@ -274,15 +264,14 @@ jobs:
                 *) choice=(--features "$build") ;;
               esac
               cfgs=$(cargo fw cfgs "$package" "${choice[@]}")
-              RUSTFLAGS="$cfgs" CARGO_TARGET_DIR="target/instrumented/$package-$build" \
-                chip -p "$package" "${choice[@]}" $(entry "$package")
+              chip $cfgs --target-dir "target/instrumented/$package-$build" \
+                -p "$package" "${choice[@]}"
             done
           done < <(instrumented)
           # The libraries' code under an instrumentation cfg, which an
           # image's own run above does not read (`--no-deps`).
           for cfg in oer_trace oer_debug_control oer_cpu_load oer_profile; do
-            RUSTFLAGS="--cfg $cfg" CARGO_TARGET_DIR="target/instrumented/$cfg" \
-              chip --features oer/esp32s31 $(libraries)
+            chip --cfg "$cfg" --target-dir "target/instrumented/$cfg" $(libraries)
           done
           # Every diagnostic, then the report: the futures above the
           # threshold.
