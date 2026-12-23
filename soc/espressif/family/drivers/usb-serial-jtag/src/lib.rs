@@ -1,7 +1,13 @@
-#![expect(clippy::struct_excessive_bools, reason = "the rows no step rewrites")]
+#![expect(
+    clippy::struct_excessive_bools,
+    reason = "the small peripherals as units"
+)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the small peripherals as units"
+)]
 
 //! The USB Serial/JTAG console of Espressif chips, over the registers the
 //! chip HAL lends ([`EndpointRegisters`], [`InterruptRegisters`]).

@@ -1,4 +1,7 @@
-#![expect(clippy::fn_params_excessive_bools, reason = "a level's task")]
+#![expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the start of every program without a radio"
+)]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
 //! handler class, declared once with [`interrupt_table!`].
@@ -31,7 +34,7 @@
 //! let _ = router.bind(tokens.timer, part);
 //! ```
 //!
-//! ```compile_fail,E0423
+//! ```compile_fail,E0451
 //! # oer_soc_espressif_family_interrupt_table::__fake_table!();
 //! fn enable_timer_interrupt(_bound: &oer_soc_espressif_family_interrupt_table::Bound<TimerToken>) {}
 //! // Only a binding makes the proof the interrupt's enable takes.
@@ -57,7 +60,10 @@
 //! enable_timer_interrupt(&bound);
 //! ```
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the start of every program without a radio"
+)]
 
 mod context_cell;
 mod execution_context;
@@ -520,23 +526,9 @@ pub struct Lines {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; }
-///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     // A hardware handler would wait for the executor's whole poll.
-///     timer: TimerToken = TimerIrq => on_timer, line 16, context radio_executor, hart 0, Hardware;
-/// }
-/// ```
-///
-/// ```compile_fail,E0080
-/// # oer_soc_espressif_family_interrupt_table::__fake_parts!();
-/// # pub fn on_timer(_: &mut TimerIrq) {}
-/// # pub fn on_radio(_: &mut RadioIrq) {}
-/// oer_soc_espressif_family_interrupt_table::interrupt_table! {
-///     lines: FAKE_LINES,
-///     handler_attributes: [];
-///     contexts { radio_executor: 2; }
 ///     // One executor per level and hart.
 ///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     timer: TimerToken = TimerIrq => OnExecutor, line 16, context radio_executor, hart 0, Executor;
+///     timer: TimerToken = TimerIrq => OnExecutor, line 18, context radio_executor, hart 0, Executor;
 /// }
 /// ```
 ///
@@ -549,7 +541,8 @@ pub struct Lines {
 ///     handler_attributes: [];
 ///     contexts { radio_executor: 2; }
 ///     radio: RadioToken = RadioIrq => OnExecutor, line 17, context radio_executor, hart 0, Executor;
-///     // A hardware handler never shares its hart's executor level.
+///     // A hardware handler never shares its hart's executor level: it would
+///     // wait for the executor's whole poll.
 ///     timer: TimerToken = TimerIrq => on_timer, line 18, context radio_executor, hart 0, Hardware;
 /// }
 /// ```
@@ -609,7 +602,7 @@ pub struct Lines {
 /// # pub fn on_twice(_: &mut TwiceIrq) {}
 /// pub struct TwiceIrq;
 /// impl oer_soc_espressif_family_interrupt_table::InterruptSources for TwiceIrq {
-///     const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[4, 4];
+///     const SOURCES: &'static [oer_soc_espressif_family_interrupt_table::SourceNumber] = &[oer_soc_espressif_family_interrupt_table::SourceNumber::new(4), oer_soc_espressif_family_interrupt_table::SourceNumber::new(4)];
 /// }
 /// oer_soc_espressif_family_interrupt_table::interrupt_table! {
 ///     lines: FAKE_LINES,

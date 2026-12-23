@@ -28,6 +28,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |
+| `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |
 | `an_unclassifiable_frame_goes_back_at_its_staging` | A unit that is no data, management or control frame is counted and returned to the ring; the round hands the others |
 | `a_clients_key_goes_alone` | On an access point of two clients each client's key is installed in its own place; the first's removal leaves the second's alone |

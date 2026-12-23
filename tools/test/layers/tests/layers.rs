@@ -927,7 +927,7 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
             let manifest = read_toml(path);
             let named: BTreeSet<String> = ["dependencies", "dev-dependencies"]
                 .into_iter()
-                .flat_map(|table| scoped_dependencies(&manifest, &workspace, table))
+                .flat_map(|table| scoped_dependencies(&manifest, &workspace["workspace"], table))
                 .filter(|name| name == "critical-section" || name == "embassy-sync")
                 .collect();
             let relative = path
@@ -941,6 +941,29 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
         })
         .collect();
     assert!(offending.is_empty(), "{offending:#?}");
+}
+
+/// `static_assertions` says in a package's tests what a type of it must not
+/// have: no product code takes it.
+#[test]
+fn static_assertions_are_the_tests_alone() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let asked = |table: &str| {
+        packages(&root)
+            .into_iter()
+            .filter(|(_, manifest)| {
+                scoped_dependencies(manifest, &workspace["workspace"], table)
+                    .iter()
+                    .any(|name| name == "static_assertions")
+            })
+            .map(|(path, _)| path)
+            .collect::<Vec<_>>()
+    };
+    assert!(!asked("dev-dependencies").is_empty(), "the tests take it");
+    for table in ["dependencies", "build-dependencies"] {
+        assert_eq!(asked(table), Vec::<String>::new(), "{table}");
+    }
 }
 
 /// smoltcp is a second reading of the standards that the network's tests
@@ -6384,15 +6407,15 @@ const HAL_SEQUENCES: &[(&str, usize)] = &[
 const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
     (
         "system/boot",
-        "the rows no step rewrites: the boot block drivers and the cold-start sequence",
+        "tasks/715: the boot's blocks as units, with the cold start's sequence",
     ),
     (
         "radio/ieee80211",
-        "the radio's life: the Wi-Fi hardware engine's life out of the HAL",
+        "tasks/734: the Wi-Fi MAC as a unit, its bring-up out of the HAL",
     ),
     (
         "phy",
-        "the PHY under one owner: the PHY analog bus and delays in the PHY driver",
+        "step 23: the PHY's analog bus and delays with its blocks",
     ),
 ];
 
@@ -6973,17 +6996,10 @@ fn hal_production_code_gains_no_waits_or_sequences() {
     assert!(unassigned.is_empty(), "no removing series: {unassigned:?}");
 }
 
-/// The removal of the Wi-Fi DMA's machines from the HAL.
-const WIFI_DMA: &str = "transmit: the Wi-Fi DMA ownership out of the HAL, with its quarantines";
-/// The receive ring's atoms over the arena: the HAL's custody
-/// of the walker's buffers, which the old receive machines give way to.
-const RX_RING_ATOMS: &str = "the port in the radio's task; receive: the receive ring's atoms over the arena; the old receive machines leave with the walker's registers";
 /// The transmit installation's atoms over its placed buffers: they stay the
 /// HAL's, and their order is the S31 port's transmit device's.
 const TX_INSTALLATION_ATOMS: &str =
     "the transmit installation's atoms, which stay; the S31 port's transmit device has their order";
-/// The removal of the PHY's calibration machines and temperature resource.
-const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the PHY's poison";
 
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
@@ -6992,15 +7008,15 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 236, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 805, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 805, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
         338,
         TX_INSTALLATION_ATOMS,
     ),
-    ("radio/phy/i2c.rs", 206, PHY_DRIVER),
-    ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
+    ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
+    ("radio/phy/i2c/commands.rs", 522, BY_PHY_BLOCKS),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -7834,22 +7850,32 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
     Some((name, variants))
 }
 
-/// S1: the packages of the claims: the entry.
+/// S1: the packages of the claims: the chip's and the probes'.
 fn claims_scope(path: &str) -> bool {
-    ["soc/espressif/esp32s31/entry"].contains(&path)
+    (path.starts_with("soc/") && product_code(path)) || path.starts_with("hil/probes/")
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
-/// called, or an option's `take()` answered by a refusal (`ok_or`,
-/// `ok_or_else`, or a `let … else`).
+/// called, or a `take()`, an option's or a type's one claim, answered by a
+/// refusal (`ok_or`, `ok_or_else`, or a `let … else`), or a cell filled once,
+/// `set(…)` or `install(…)` answered by one (`is_err`, `map_err`).
 fn claim_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
     let called = group_at(tokens, at + 1, Delimiter::Parenthesis).is_some();
     if ["try_take", "try_init", "try_uninit"].contains(&word.as_str()) && called {
         return Some(word);
     }
+    let before = at.checked_sub(1)?;
+    if ["set", "install"].contains(&word.as_str())
+        && called
+        && punct_at(tokens, before, '.')
+        && punct_at(tokens, at + 2, '.')
+        && ident_at(tokens, at + 3).is_some_and(|next| next == "is_err" || next == "map_err")
+    {
+        return Some(std::format!("{word} refused"));
+    }
     if word == "take"
-        && punct_at(tokens, at.checked_sub(1)?, '.')
+        && (punct_at(tokens, before, '.') || punct_at(tokens, before, ':'))
         && group_at(tokens, at + 1, Delimiter::Parenthesis)
             .is_some_and(|args| args.stream().is_empty())
     {
@@ -7959,10 +7985,59 @@ fn status_failure_at(tokens: &[TokenTree], at: usize) -> Option<String> {
         .then(|| format!("{name}: {}", failures.join(" ")))
 }
 
+/// S5: a refusal let go in an arm of nothing, at its `Err`: `Ok(…) | Err(_) => {}`
+/// in either order, `Err(_) => {}` alone, and `if let Err(name) = … { drop(name) }`.
+fn dropped_refusal_at(tokens: &[TokenTree], at: usize) -> Option<String> {
+    if ident_at(tokens, at)? != "Err" {
+        return None;
+    }
+    let refused = group_at(tokens, at + 1, Delimiter::Parenthesis)?;
+    let named = refused.stream().to_string();
+    let arrow = (at + 2..tokens.len())
+        .take_while(|&end| !punct_at(tokens, end, ',') && !punct_at(tokens, end, ';'))
+        .find(|&end| punct_at(tokens, end, '=') && punct_at(tokens, end + 1, '>'));
+    if named == "_"
+        && let Some(arrow) = arrow
+        && group_at(tokens, arrow + 2, Delimiter::Brace)
+            .is_some_and(|body| body.stream().is_empty())
+    {
+        return Some("Err(_) => {}".to_owned());
+    }
+    let bound = at
+        .checked_sub(1)
+        .and_then(|before| ident_at(tokens, before));
+    if bound.as_deref() == Some("let") && punct_at(tokens, at + 2, '=') {
+        let body =
+            (at + 3..tokens.len()).find_map(|end| group_at(tokens, end, Delimiter::Brace))?;
+        let whole = body.stream().to_string();
+        let whole = whole.trim_end_matches(';').trim();
+        return (whole == std::format!("drop ({named})") || whole == std::format!("drop({named})"))
+            .then(|| "if let Err(…) { drop(…) }".to_owned());
+    }
+    None
+}
+
 /// S5: a result dropped or replaced: a statement `.ok();`, an
-/// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`.
+/// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`, and a refusal let go
+/// ([`dropped_refusal_at`], `let (… | Err(_)) = …;`).
 fn dropped_result_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     let word = ident_at(tokens, at)?;
+    if word == "Err" {
+        return dropped_refusal_at(tokens, at);
+    }
+    // `let (Ok(()) | Err(_)) = f();`, a pattern that takes either.
+    if word == "let" && punct_at(tokens, at + 2, '=') {
+        let pattern = group_at(tokens, at + 1, Delimiter::Parenthesis)?
+            .stream()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let either = (0..pattern.len()).any(|at| {
+            ident_at(&pattern, at).as_deref() == Some("Err")
+                && group_at(&pattern, at + 1, Delimiter::Parenthesis)
+                    .is_some_and(|refused| refused.stream().to_string() == "_")
+        });
+        return either.then(|| "let (… | Err(_)) =".to_owned());
+    }
     // `_ = f();`, the assignment that drops what `let _ = f();` may not.
     if word == "_"
         && punct_at(tokens, at + 1, '=')
@@ -8137,129 +8212,106 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
     counts
 }
 
-/// What removes a list's entry: the step of the plan that writes its code
-/// last (`design/plan-2026-11-24.md`, section 4), or why it stays.
-const BY_FINAL_CRATES: &str = "the final crates cleaned";
-const BY_TYPES: &str = "addresses, time and the Wi-Fi dictionaries as types";
-const BY_PHY_OWNER: &str = "the PHY under one owner: its state, its operations, clocks and power";
-const BY_RECEIVE: &str = "the port in the radio's task; receive";
-const BY_TRANSMIT: &str = "transmit";
-const BY_RADIO_LIFE: &str = "the radio's life";
-const BY_CONFORMANCE: &str = "the port type and the conformance suite";
-const BY_CONTROLLER: &str = "the radio's controller and the roles";
-const BY_PUMP: &str = "the pump, the entry and the images";
-const BY_EXCEPTION_PATH: &str = "the CPU exception path as one module";
-const BY_PHY_PROGRAMS: &str = "the PHY's procedures as programs";
-const BY_FIELD_KINDS: &str =
-    "the fields' kinds from their sources (tasks/640); a site no kind reaches has no step";
-const BY_UNOWNED_ROWS: &str = "the rows no step rewrites";
-const BY_PROBE: &str = "the probe's first change: deleted, or moved onto HIL";
-const CORRECT: &str = "correct code: named in the pull request that deletes the scan (`design/name-keyed-lists-2026-11-23.md`)";
+/// What removes a list's entry: the step it leaves at, by its row of the
+/// debts (`design/debts-and-their-steps-2026-12-20.md`), or why it stays.
+const BY_STARTS: &str = "tasks/733, request 1: the start of every program without a radio";
+const BY_IMAGES: &str = "tasks/733, request 2: the images on the start; the entry's facade goes";
+const BY_HART1: &str = "tasks/733, request 3: hart 1";
+const BY_RADIO_PROBES: &str = "tasks/733, request 4: the radio's probes";
+const BY_COMPARATOR: &str = "tasks/733, request 5: a comparator an executor";
+const BY_MAC_UNIT: &str = "tasks/734: the Wi-Fi MAC as a unit";
+const BY_SMALL_BLOCKS: &str = "tasks/734: the small peripherals";
+const BY_BLOCKS: &str = "tasks/715: each block as a unit";
+const BY_PORT: &str = "step 14: the port over the MAC's unit";
+const BY_CONTROLLER: &str = "step 16: the radio's controller and the roles";
+const BY_PUMP: &str = "step 17: the pump, the entry and the images with a radio and a network";
+const BY_EXCEPTION_PATH: &str = "step 18: the CPU exception path as one module";
+const BY_UNOWNED_ROWS: &str = "step 21: the rows no step rewrites";
+const BY_PHY_BLOCKS: &str = "step 23: the PHY's blocks, the modem's clocks, coexistence";
+/// An owner its destructor gives away through `&mut self`, the one use of an
+/// `Option` as a slot that the rule leaves.
+const BY_DROP: &str =
+    "correct: the owner its destructor gives away through `&mut self`, as its site says";
+
+/// An `Option` that is a datum: a diagnostic, or what a run tells the host.
+const RECORD: &str = "correct: a record of what was seen, absent until it is; assigned, never taken, and no transition reads it";
 
 /// The step that writes a file's code last, by its place: the first
 /// match is the printed lists' first assignment, which a pull request
 /// that removes an entry corrects.
 const STEP_BY_PLACE: &[(&str, &str)] = &[
     (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
-        BY_CONTROLLER,
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211",
+        BY_MAC_UNIT,
     ),
-    ("protocols/network/core/src/owner.rs", BY_PUMP),
-    ("portable/memory/hand-over/src/waking", CORRECT),
+    ("soc/espressif/esp32s31/hal/src/radio", BY_PHY_BLOCKS),
     (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive",
-        BY_RECEIVE,
+        "soc/espressif/esp32s31/hal/src/peripherals",
+        BY_SMALL_BLOCKS,
     ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/coex",
-        BY_RECEIVE,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/interrupt",
-        BY_RECEIVE,
-    ),
-    ("soc/espressif/esp32s31/hal/src/radio/coex", BY_RECEIVE),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/",
-        BY_TRANSMIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/",
-        BY_TRANSMIT,
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/init",
-        BY_RADIO_LIFE,
-    ),
-    ("soc/espressif/esp32s31/hal/src/radio/domain", BY_PHY_OWNER),
-    ("soc/espressif/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
-    (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller",
-        BY_PUMP,
-    ),
-    ("soc/espressif/esp32s31/hal/src/system/cores", BY_PUMP),
-    (
-        "soc/espressif/esp32s31/hal/src/system/boot",
-        BY_UNOWNED_ROWS,
-    ),
-    ("soc/espressif/esp32s31/hal", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_PROGRAMS),
-    ("soc/espressif/family/radio/phy", BY_PHY_PROGRAMS),
-    ("protocols/radio/contracts/installation", BY_PHY_OWNER),
-    ("soc/espressif/family/radio/coex", BY_RECEIVE),
-    ("protocols/radio/contracts/coex", BY_RECEIVE),
-    ("soc/espressif/family/interrupt-table", BY_PUMP),
-    ("soc/espressif/family/platform/executor", BY_PUMP),
-    ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
+    ("soc/espressif/esp32s31/hal/src/power", BY_SMALL_BLOCKS),
+    ("soc/espressif/esp32s31/hal/src/system/boot", BY_BLOCKS),
+    ("soc/espressif/esp32s31/hal/src/system/cores", BY_HART1),
+    ("soc/espressif/esp32s31/hal/src/system", BY_STARTS),
+    ("soc/espressif/esp32s31/hal", BY_MAC_UNIT),
+    ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_BLOCKS),
+    ("soc/espressif/esp32s31/drivers/radio", BY_PORT),
+    ("soc/espressif/esp32s31/drivers", BY_BLOCKS),
+    ("soc/espressif/esp32s31/ip/", BY_BLOCKS),
+    ("soc/espressif/esp32s31/knowledge", BY_BLOCKS),
     ("soc/espressif/esp32s31/composition/src/sampler", BY_PUMP),
     ("soc/espressif/esp32s31/composition", BY_EXCEPTION_PATH),
-    ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/entry", BY_IMAGES),
     ("soc/espressif/esp32s31/bootstrap", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/contracts/layout", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/boot", BY_UNOWNED_ROWS),
-    ("soc/espressif/family/drivers/", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/ecc", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/cache", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/drivers/lp-clocks", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/ip/", BY_UNOWNED_ROWS),
-    ("hil/scenarios/aes", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/knowledge", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/entry", BY_PUMP),
-    ("soc/espressif/family/entry", BY_PUMP),
-    ("oer/", BY_PUMP),
-    ("protocols/network/runtime", BY_PUMP),
-    ("protocols/network/testing", BY_PUMP),
-    ("protocols/ieee80211/core/arbiter", BY_CONTROLLER),
-    ("protocols/ieee80211/core/roles", BY_CONTROLLER),
-    ("protocols/ieee80211/core/datapath", BY_CONTROLLER),
-    ("protocols/ieee80211/testing", BY_CONFORMANCE),
-    ("hil/probes/", BY_PROBE),
-    ("portable/memory", BY_TRANSMIT),
-    ("portable/time/values", BY_PUMP),
-    ("portable/machine/riscv", BY_UNOWNED_ROWS),
-    ("portable/records/diagnostics", BY_UNOWNED_ROWS),
-    ("portable/records/trace", BY_UNOWNED_ROWS),
-    ("portable/values/wire", BY_UNOWNED_ROWS),
-    ("portable/memory/waker", BY_UNOWNED_ROWS),
-    ("protocols/radio/regulatory", BY_UNOWNED_ROWS),
-    ("protocols/ieee80211/wire/", BY_FINAL_CRATES),
-    ("protocols/ieee80211/core/upper-mac/", BY_FINAL_CRATES),
-    ("protocols/ieee80211/core/security/rsn/", BY_FINAL_CRATES),
-    ("protocols/ieee80211/contracts/lower-mac/", BY_FINAL_CRATES),
-    ("protocols/network/wire/", BY_FINAL_CRATES),
-    ("protocols/network/core/", BY_FINAL_CRATES),
-    ("protocols/network/contracts/ethernet/", BY_FINAL_CRATES),
-    ("protocols/hil/", BY_FINAL_CRATES),
+    ("soc/espressif/family/radio/ieee80211/policy", BY_CONTROLLER),
+    ("soc/espressif/family/radio/ieee80211", BY_PORT),
+    ("soc/espressif/family/radio", BY_PHY_BLOCKS),
+    ("soc/espressif/family/boot", BY_BLOCKS),
+    ("soc/espressif/family/drivers/pmu", BY_BLOCKS),
     (
-        "soc/espressif/family/radio/ieee80211/policy/",
-        BY_FINAL_CRATES,
+        "soc/espressif/family/drivers/usb-serial-jtag",
+        BY_SMALL_BLOCKS,
     ),
-    ("build/chip/facts/", BY_FINAL_CRATES),
+    ("soc/espressif/family/drivers", BY_BLOCKS),
+    ("soc/espressif/family/entry", BY_IMAGES),
+    ("soc/espressif/family/interrupt-table", BY_STARTS),
+    (
+        "soc/espressif/family/platform/executor/src/lib.rs",
+        BY_COMPARATOR,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/time_driver",
+        BY_COMPARATOR,
+    ),
+    ("soc/espressif/family/platform/executor/src/peer", BY_PUMP),
+    ("soc/espressif/family/platform/executor", BY_STARTS),
+    (
+        "soc/espressif/family/platform/runtime/src/secondary",
+        BY_HART1,
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/interrupts",
+        BY_STARTS,
+    ),
+    ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
+    ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/contracts/layout", BY_UNOWNED_ROWS),
+    ("oer/", BY_IMAGES),
+    ("protocols/network/", BY_PUMP),
+    ("protocols/radio/contracts/installation", BY_PORT),
+    ("protocols/radio/contracts/coex", BY_PHY_BLOCKS),
+    ("protocols/radio/regulatory", BY_UNOWNED_ROWS),
+    ("protocols/ieee80211/runtime", BY_PORT),
+    ("protocols/ieee80211/testing", BY_PORT),
+    ("protocols/ieee80211/", BY_CONTROLLER),
+    ("protocols/hil/", BY_STARTS),
+    ("hil/probes/esp32s31-case-c-sender", BY_RADIO_PROBES),
+    ("hil/probes/esp32s31-rx-ring", BY_RADIO_PROBES),
+    ("hil/probes/esp32s31-boot-smoke", BY_HART1),
+    ("hil/probes/esp32s31-peer-overdue", BY_HART1),
+    ("hil/probes/", BY_STARTS),
+    ("portable/", BY_UNOWNED_ROWS),
 ];
 
 /// The step that removes a list's entry in `file`.
@@ -8273,21 +8325,20 @@ fn remover(file: &str) -> &'static str {
 /// What the printed lists write for `file`'s remover.
 fn remover_name(file: &str) -> &'static str {
     [
-        ("BY_FINAL_CRATES", BY_FINAL_CRATES),
-        ("BY_TYPES", BY_TYPES),
-        ("BY_PHY_OWNER", BY_PHY_OWNER),
-        ("BY_RECEIVE", BY_RECEIVE),
-        ("BY_TRANSMIT", BY_TRANSMIT),
-        ("BY_RADIO_LIFE", BY_RADIO_LIFE),
-        ("BY_CONFORMANCE", BY_CONFORMANCE),
+        ("BY_STARTS", BY_STARTS),
+        ("BY_IMAGES", BY_IMAGES),
+        ("BY_HART1", BY_HART1),
+        ("BY_RADIO_PROBES", BY_RADIO_PROBES),
+        ("BY_COMPARATOR", BY_COMPARATOR),
+        ("BY_MAC_UNIT", BY_MAC_UNIT),
+        ("BY_SMALL_BLOCKS", BY_SMALL_BLOCKS),
+        ("BY_BLOCKS", BY_BLOCKS),
+        ("BY_PORT", BY_PORT),
         ("BY_CONTROLLER", BY_CONTROLLER),
         ("BY_PUMP", BY_PUMP),
         ("BY_EXCEPTION_PATH", BY_EXCEPTION_PATH),
-        ("BY_PHY_PROGRAMS", BY_PHY_PROGRAMS),
-        ("BY_FIELD_KINDS", BY_FIELD_KINDS),
         ("BY_UNOWNED_ROWS", BY_UNOWNED_ROWS),
-        ("BY_PROBE", BY_PROBE),
-        ("CORRECT", CORRECT),
+        ("BY_PHY_BLOCKS", BY_PHY_BLOCKS),
     ]
     .iter()
     .find(|(_, text)| *text == remover(file))
@@ -8297,18 +8348,101 @@ fn remover_name(file: &str) -> &'static str {
 /// A place no step of the plan names: the plan is changed first.
 const NO_STEP: &str = "no step: name it in the plan";
 
-/// S1: places claimed at run time in the entry (`try_take`,
-/// `try_init`, `try_uninit`, an option's `take()` answered by a refusal), by
-/// file with their count. The list only shrinks.
-const CLAIMS: &[(&str, usize, &str)] = &[("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_PUMP)];
+/// S1: what is handed out once and asked for at run time, in the chip's code and
+/// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
+/// refusal, a cell filled once), by file with their count. The list only
+/// shrinks.
+const CLAIMS: &[(&str, usize, &str)] = &[
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_STARTS),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image.rs",
+        6,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
+        4,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/stream.rs",
+        1,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
+        5,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
+        1,
+        BY_RADIO_PROBES,
+    ),
+    ("hil/probes/esp32s31-ecc-facts/src/bench.rs", 1, BY_STARTS),
+    ("hil/probes/esp32s31-ecc-facts/src/clocks.rs", 1, BY_STARTS),
+    ("hil/probes/esp32s31-ecc-facts/src/image.rs", 2, BY_STARTS),
+    ("hil/probes/esp32s31-flash-reset/src/image.rs", 2, BY_STARTS),
+    (
+        "hil/probes/esp32s31-hart-extensions/src/image.rs",
+        2,
+        BY_STARTS,
+    ),
+    (
+        "hil/probes/esp32s31-profile-shares/src/image.rs",
+        2,
+        BY_STARTS,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
+        1,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        8,
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/receive.rs",
+        7,
+        BY_RADIO_PROBES,
+    ),
+    ("hil/probes/esp32s31-timer-facts/src/image.rs", 2, BY_STARTS),
+    (
+        "soc/espressif/esp32s31/composition/src/sampler.rs",
+        1,
+        BY_PUMP,
+    ),
+    ("soc/espressif/family/entry/src/channel.rs", 2, BY_STARTS),
+    (
+        "soc/espressif/family/platform/executor/src/chip.rs",
+        3,
+        BY_STARTS,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/time_driver.rs",
+        3,
+        BY_COMPARATOR,
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
+        2,
+        BY_HART1,
+    ),
+];
 /// S3: error types that name the caller's state (an enum named `…Error`,
 /// `…Refused`, `…Refusal`, `…Failure`, `…Fault` or `…Unavailable` with a
 /// variant `Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_STARTS),
+    (
+        "soc/espressif/esp32s31/hal/src/system/cores.rs",
+        2,
+        BY_HART1,
+    ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs",
         1,
@@ -8330,7 +8464,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/observation/timer.rs",
         1,
-        BY_PUMP,
+        BY_STARTS,
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",
@@ -8344,8 +8478,8 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     ),
 ];
 /// S5: results dropped or replaced (a statement `.ok();`, an
-/// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`), by file with their
-/// count. The list only shrinks; each site is read by the inventory.
+/// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`, a refusal let go in an
+/// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/composition/src/exception.rs",
@@ -8368,6 +8502,23 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     ("protocols/network/runtime/src/service.rs", 1, BY_PUMP),
+    ("portable/memory/hand-over/src/exchange.rs", 1, BY_STARTS),
+    (
+        "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs",
+        1,
+        BY_CONTROLLER,
+    ),
+    ("protocols/network/runtime/src/boundary.rs", 1, BY_PUMP),
+    (
+        "soc/espressif/esp32s31/composition/src/sampler.rs",
+        2,
+        BY_STARTS,
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/lib.rs",
+        1,
+        BY_STARTS,
+    ),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
@@ -8377,9 +8528,13 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::_hart1",
         1,
-        BY_PUMP,
+        BY_HART1,
     ),
-    ("soc/espressif/esp32s31/entry/src/lib.rs::_note", 1, BY_PUMP),
+    (
+        "soc/espressif/esp32s31/entry/src/lib.rs::_note",
+        1,
+        BY_IMAGES,
+    ),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
@@ -8388,12 +8543,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
-        BY_PUMP,
+        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/cores.rs::_held_or_written",
         1,
-        BY_PUMP,
+        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
@@ -8403,12 +8558,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
         1,
-        "correct: the bind is the place's one by its contract, so the end's sender finds its cell empty",
+        BY_STARTS,
     ),
     (
         "soc/espressif/family/platform/executor/src/level/place.rs::_sent",
         1,
-        "correct: the entry alone borrows the end's sender, one entry at a time",
+        BY_STARTS,
     ),
     (
         "soc/espressif/esp32s31/composition/src/exception.rs::_committed",
@@ -8443,7 +8598,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
         1,
-        BY_UNOWNED_ROWS,
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/family/platform/executor/src/peer.rs::_pended",
@@ -8468,7 +8623,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/signal.rs::_registered",
         1,
-        BY_PUMP,
+        BY_STARTS,
     ),
     (
         "soc/espressif/family/platform/runtime/src/fatal.rs::_committed",
@@ -8488,7 +8643,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
         1,
-        BY_EXCEPTION_PATH,
+        BY_HART1,
     ),
     (
         "soc/espressif/family/platform/runtime/src/trap.rs::_committed",
@@ -8513,7 +8668,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "protocols/ieee80211/runtime/src/installation.rs::_released",
         1,
-        BY_RADIO_LIFE,
+        BY_PORT,
     ),
     ("protocols/network/runtime/src/device.rs::_room", 1, BY_PUMP),
     (
@@ -8566,6 +8721,11 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// (`ManuallyDrop`, `mem::forget`, `Box::leak`, a name `Poison…`,
 /// `Quarantin…`, `ResetRequired…`, `Unfinished…`), mentions by file. The
 /// list only shrinks.
+///
+/// It knows words. A quarantine by meaning has none of them and stands here
+/// nowhere: a peer's `Expired`, the arbiter's `FailedArbiter` and
+/// `IncompleteArbiter`, a spent `LaunchPermit`. The debts page holds those
+/// (`design/debts-and-their-steps-2026-12-20.md`, its rows marked Q).
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/given.rs",
@@ -8575,7 +8735,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/signal.rs",
         7,
-        BY_PUMP,
+        BY_STARTS,
     ),
     (
         "soc/espressif/family/platform/runtime/src/retained_fault.rs",
@@ -8587,23 +8747,23 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/entry/src/console.rs", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/entry/src/cpu.rs", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/console.rs", 1, BY_IMAGES),
+    ("soc/espressif/esp32s31/entry/src/cpu.rs", 1, BY_IMAGES),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_IMAGES),
     (
         "soc/espressif/esp32s31/drivers/radio/phy/src/lib.rs",
         1,
-        BY_PHY_PROGRAMS,
+        BY_PHY_BLOCKS,
     ),
     (
         "soc/espressif/esp32s31/drivers/radio/phy/src/tracking.rs",
         1,
-        BY_PHY_PROGRAMS,
+        BY_PHY_BLOCKS,
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         1,
-        BY_PUMP,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -8615,7 +8775,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         1,
         "correct: what the statics' macros name in their caller",
     ),
-    ("oer/src/print.rs", 1, BY_PUMP),
+    ("oer/src/print.rs", 1, BY_IMAGES),
 ];
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an
@@ -8832,6 +8992,15 @@ fn f(cell: &mut Option<u8>, r: Result<u8, ()>) -> Result<u8, ()> {
     let _word = Field::from_bits(value).bits();
     _ = report(value);
     match value { _ => {} }
+    let whole = Root::take().ok_or(())?;
+    if self.cell.set(value).is_err() { stop(); }
+    self.slot.install(value).map_err(|_| ())?;
+    match lane.send(value) { Ok(()) | Err(_) => {} }
+    match lane.send(value) { Ok(_) => note(), Err(_) => {} }
+    match lane.send(value) { Ok(_) => {}, Err(_) => note() }
+    if let Err(refused) = lane.send(value) { drop(refused); }
+    if let Err(refused) = lane.send(value) { keep(refused); }
+    let (Ok(()) | Err(_)) = keys.push(value);
     let _wide = u16::from_le_bytes([payload[0], value]);
     Ok(value)
 }
@@ -8869,12 +9038,30 @@ mod tests {
         }
         Seen::Unreadable => panic!("readable"),
     });
-    assert_eq!(found["claims"], ["try_take", "take refused"]);
+    assert_eq!(
+        found["claims"],
+        [
+            "try_take",
+            "take refused",
+            "take refused",
+            "set refused",
+            "install refused"
+        ]
+    );
     assert_eq!(found["errors"], ["StartError: AlreadyRunning NotStarted"]);
     assert_eq!(found["statuses"], ["PollStep: Failed"]);
     assert_eq!(
         found["dropped"],
-        [".ok();", "unwrap_or_default", "unwrap_or_else(|_|", "_ = "]
+        [
+            ".ok();",
+            "unwrap_or_default",
+            "unwrap_or_else(|_|",
+            "_ = ",
+            "Err(_) => {}",
+            "Err(_) => {}",
+            "if let Err(…) { drop(…) }",
+            "let (… | Err(_)) ="
+        ]
     );
     assert_eq!(found["kept"], ["ManuallyDrop", "leak"]);
     assert_eq!(
@@ -8927,6 +9114,12 @@ fn state_code(path: &str) -> bool {
     (path.starts_with("protocols/") || wifi || entry || path == "oer")
         && !path.split('/').any(|part| part == "testing")
         && !path.ends_with("/model")
+}
+
+/// The packages of the scan of filled-and-taken slots: K0's, and with them all
+/// of the chip's and the probes'.
+fn slot_code(path: &str) -> bool {
+    state_code(path) || claims_scope(path)
 }
 
 /// The parts of `tokens` between top-level commas, the angle brackets of a
@@ -9458,36 +9651,29 @@ fn the_rules_of_the_entries_find_them() {
 /// its package; none is added. The list is emptied after the stand
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
-    ("soc/espressif/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
-    (
-        "soc/espressif/esp32s31/composition",
-        0,
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/phy",
-        6,
-        28,
-        BY_PHY_PROGRAMS,
-    ),
-    ("soc/espressif/family/boot", 0, 12, BY_UNOWNED_ROWS),
-    ("soc/espressif/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/hal", 14, 6, BY_MAC_UNIT),
+    ("soc/espressif/family/boot", 0, 12, BY_BLOCKS),
+    ("soc/espressif/family/drivers/pmu", 1, 1, BY_BLOCKS),
     (
         "soc/espressif/family/drivers/usb-serial-jtag",
         1,
         0,
-        BY_UNOWNED_ROWS,
+        BY_SMALL_BLOCKS,
     ),
-    ("soc/espressif/family/platform/executor", 0, 0, BY_PUMP),
-    ("soc/espressif/family/interrupt-table", 0, 1, BY_PUMP),
+    (
+        "soc/espressif/family/platform/executor",
+        0,
+        0,
+        BY_COMPARATOR,
+    ),
+    ("soc/espressif/family/interrupt-table", 0, 1, BY_STARTS),
     (
         "soc/espressif/family/platform/runtime",
         0,
         1,
         BY_EXCEPTION_PATH,
     ),
-    ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_PROGRAMS),
+    ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_BLOCKS),
 ];
 
 /// The packages whose one `bool` parameter is a bit's value: the PAC and the
@@ -9624,6 +9810,26 @@ fn the_clippy_configuration_holds_the_rules_thresholds() {
     let threshold = |key: &str| config.get(key).and_then(toml::Value::as_integer);
     assert_eq!(threshold("max-struct-bools"), Some(1));
     assert_eq!(threshold("max-fn-params-bools"), Some(0));
+}
+
+/// A row stands as long as its package's root expects one of the two lints:
+/// a row that outlived it would let a new expectation in.
+#[test]
+fn every_deferred_package_still_expects_a_bool_lint() {
+    let root = root();
+    let gone = DEFERRED_BOOL_LINTS
+        .iter()
+        .map(|(path, ..)| *path)
+        .filter(|path| {
+            let source = std::fs::read_to_string(root.join(path).join("src/lib.rs"))
+                .expect("a deferred package's root");
+            !silences_a_bool_lint(&source)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        gone.is_empty(),
+        "drop the row, its root expects neither: {gone:?}"
+    );
 }
 
 #[test]
@@ -9775,7 +9981,7 @@ fn hidden_bool_parameters_are_listed_and_only_shrink() {
 
 #[test]
 fn option_slots_are_listed_and_only_shrink() {
-    assert_paths(&option_slots(&state_code), OPTION_SLOTS);
+    assert_paths(&option_slots(&slot_code), OPTION_SLOTS);
 }
 
 /// The K0 finders on a source of each shape, its tests skipped.
@@ -9841,7 +10047,7 @@ fn k0_print() {
         counted_paths(&state_code, bool_parameters_at),
     );
     std::println!("const OPTION_SLOTS: &[(&str, &str)] = &[");
-    for path in option_slots(&state_code) {
+    for path in option_slots(&slot_code) {
         std::println!("    ({path:?}, {}),", remover_name(&path));
     }
     std::println!("];");
@@ -9874,19 +10080,19 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.app_alarm",
-        BY_PUMP,
+        BY_IMAGES,
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.entropy",
-        BY_PUMP,
+        BY_IMAGES,
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timer",
-        BY_PUMP,
+        BY_IMAGES,
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timers",
-        BY_PUMP,
+        BY_IMAGES,
     ),
     (
         "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs::Walk.anomaly",
@@ -10206,15 +10412,151 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/network/runtime/src/streams/connection.rs::Room.block",
-        CORRECT,
+        BY_DROP,
     ),
     (
         "protocols/network/runtime/src/streams/connection.rs::Text.text",
-        CORRECT,
+        BY_DROP,
     ),
     (
         "protocols/network/runtime/src/streams/seat.rs::Seat.side",
-        CORRECT,
+        BY_DROP,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs::Running.ended",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/stream.rs::Rates.aggregate",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/stream.rs::Told.aggregate",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs::Changes.first",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs::Ended.again",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs::Settling.end",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.first_words",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.sender",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs::Kept.stop_words",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs::Pace.last",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs::Pace.units",
+        BY_RADIO_PROBES,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/phy.rs::PowerRecord.last_down",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/phy.rs::PowerRecord.last_up",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/phy.rs::PowerRecord.woken",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.between",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.brought",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.last_pass",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.powered",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.taken_down",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::Kept.turned",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/session.rs::TakenDown.record",
+        RECORD,
+    ),
+    (
+        "hil/probes/esp32s31-timer-facts/src/trial.rs::Seen.first",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/aes/src/lib.rs::AesBlocks.last_stop",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::EccCurve.last_stop",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::Products.last_stop",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::Running.last_stop",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/phy/src/state.rs::PhyState.tracked_at",
+        "correct: the instant of the last tracking pass, absent before the first; assigned, never taken",
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs::Entropy.last",
+        BY_SMALL_BLOCKS,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
+        RECORD,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs::Frame.last",
+        BY_MAC_UNIT,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs::Standing.last",
+        BY_MAC_UNIT,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/system/cores/launch.rs::Released.interrupts",
+        BY_HART1,
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/signal/cell.rs::Owned.next",
+        BY_STARTS,
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/signal/cell.rs::Owned.task",
+        BY_STARTS,
     ),
 ];
 
@@ -10575,25 +10917,25 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/platform/runtime/src/stacks.rs",
         "clippy::disallowed_macros",
         1,
-        "the platform's step removes it",
+        BY_EXCEPTION_PATH,
     ),
     (
         "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs",
         "clippy::disallowed_methods",
         1,
-        "R2 (tasks/323) removes it",
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/esp32s31/hal/src/peripherals/usb_serial_jtag.rs",
         "clippy::disallowed_methods",
         2,
-        "R2 (tasks/323) removes it",
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/esp32s31/hal/src/power/sleep.rs",
         "clippy::disallowed_methods",
         1,
-        "R2 (tasks/323) removes it",
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/family/platform/executor/src/task.rs",
@@ -10605,7 +10947,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/entry/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
-        BY_PUMP,
+        BY_IMAGES,
     ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs",
@@ -10617,7 +10959,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/entry/src/lib.rs",
         "unused_variables",
         1,
-        "unknown, to read",
+        "the second hart's group reads the mailbox",
     ),
     (
         "soc/espressif/esp32s31/drivers/psram/src/sequence.rs",
@@ -10629,55 +10971,55 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::panic",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_MAC_UNIT,
     ),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
@@ -10761,7 +11103,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/esp32s31/bootstrap/src/main.rs",
         "dead_code",
         1,
-        "unknown, to read",
+        "the chip's entry alone calls it",
     ),
     (
         "soc/espressif/esp32s31/composition/src/exception.rs",
@@ -10803,37 +11145,37 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/boot/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_UNOWNED_ROWS,
+        BY_BLOCKS,
     ),
     (
         "soc/espressif/family/boot/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_BLOCKS,
     ),
     (
         "soc/espressif/family/drivers/pmu/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_BLOCKS,
     ),
     (
         "soc/espressif/family/drivers/pmu/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_BLOCKS,
     ),
     (
         "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_UNOWNED_ROWS,
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
-        BY_UNOWNED_ROWS,
+        BY_SMALL_BLOCKS,
     ),
     (
         "soc/espressif/family/platform/bootstrap/src/app_descriptor.rs",
@@ -10899,25 +11241,25 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_PUMP,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_PUMP,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_PUMP,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        BY_PUMP,
+        BY_COMPARATOR,
     ),
     (
         "soc/espressif/family/platform/executor/src/software_line.rs",
@@ -10983,7 +11325,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_PUMP,
+        BY_STARTS,
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
@@ -11001,7 +11343,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_PUMP,
+        BY_STARTS,
     ),
     (
         "soc/espressif/family/contracts/layout/src/handoff.rs",
@@ -11109,19 +11451,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/radio/phy/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_PHY_PROGRAMS,
+        BY_PHY_BLOCKS,
     ),
     (
         "hil/probes/esp32s31-boot-smoke/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_PROBE,
+        BY_HART1,
     ),
     (
         "hil/probes/esp32s31-boot-smoke/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
-        BY_PROBE,
+        BY_HART1,
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
@@ -11163,13 +11505,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
@@ -11181,7 +11523,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
@@ -11205,13 +11547,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-peer-overdue/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_PROBE,
+        BY_HART1,
     ),
     (
         "hil/probes/esp32s31-peer-overdue/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_PROBE,
+        BY_HART1,
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/session.rs",
@@ -11235,13 +11577,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-rx-ring/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",
@@ -11253,7 +11595,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-rx-ring/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_PROBE,
+        BY_RADIO_PROBES,
     ),
     (
         "hil/probes/esp32s31-timer-facts/src/comparators.rs",
@@ -11277,13 +11619,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "portable/crypto/modes/src/conformance.rs",
         "clippy::disallowed_macros",
         1,
-        "unknown, to read",
+        "the suite's checks are assertions over an engine",
     ),
     (
         "portable/crypto/modes/src/conformance.rs",
         "clippy::expect_used",
         1,
-        "unknown, to read",
+        "the suite's checks are assertions over an engine",
     ),
     (
         "portable/records/diagnostics/src/lib.rs",
@@ -11355,19 +11697,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "portable/memory/dma/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_TRANSMIT,
+        BY_UNOWNED_ROWS,
     ),
     (
         "portable/memory/dma/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_TRANSMIT,
+        BY_UNOWNED_ROWS,
     ),
     (
         "portable/memory/placement/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_TRANSMIT,
+        BY_UNOWNED_ROWS,
     ),
     (
         "soc/espressif/family/interrupt-table/src/link.rs",
@@ -11403,7 +11745,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "portable/memory/placement/src/retained.rs",
         "clippy::new_without_default",
         1,
-        "unknown, to read",
+        "a const initializer of a NOLOAD section, not a default value",
     ),
     (
         "portable/memory/placement/src/retained.rs",
@@ -11577,13 +11919,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "protocols/ieee80211/core/security/rsn/src/frames/transmit.rs",
         "clippy::too_many_arguments",
         1,
-        "unknown, to read",
+        "the fields of the one frame it writes",
     ),
     (
         "protocols/ieee80211/wire/src/data.rs",
         "clippy::too_many_arguments",
         1,
-        "unknown, to read",
+        "each is one field of the encapsulation the plan writes",
     ),
     (
         "protocols/ieee80211/wire/src/ftm.rs",
@@ -12081,7 +12423,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/scenarios/aes/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_UNOWNED_ROWS,
+        "the sites are the host line's debt",
     ),
     (
         "hil/scenarios/aes/src/main.rs",
@@ -12249,7 +12591,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "protocols/ieee80211/testing/conformance/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_CONFORMANCE,
+        BY_PORT,
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",
@@ -12279,7 +12621,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "protocols/ieee80211/testing/model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_CONFORMANCE,
+        BY_PORT,
     ),
     (
         "tools/fw/src/main.rs",

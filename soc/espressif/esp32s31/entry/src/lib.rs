@@ -2,7 +2,7 @@
     target_arch = "riscv32",
     expect(
         clippy::let_underscore_must_use,
-        reason = "the pump, the entry and the images"
+        reason = "the images on the start; the entry's facade goes"
     )
 )]
 #![cfg(target_arch = "riscv32")]

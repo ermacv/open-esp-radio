@@ -14,7 +14,13 @@
 
 /// Proof that stage two runs on CPU0 right after the runtime's entry, with
 /// interrupts disabled and the bootstrap's mapping intact: the moment the
-/// board may adopt the mapping. The staged runtime gives it once per boot.
+/// board may adopt the mapping. The staged runtime gives it once per boot, and
+/// nobody else makes one:
+///
+/// ```compile_fail,E0451
+/// use oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff;
+/// let _made = StageTwoHandoff { _once: () };
+/// ```
 #[derive(Debug)]
 pub struct StageTwoHandoff {
     _once: (),

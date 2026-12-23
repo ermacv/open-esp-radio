@@ -281,6 +281,15 @@ engine carry it and reduce nothing. The port's table is as long as its places
 an entry for each always, `Staged::vacant` where no unit was staged yet. Its read
 of that table is the one site that reduces the index, which changes no value.
 
+**A unit says whether the key it was verified under is still there.** Hardware may
+take a key as a frame begins, so a frame that runs as its key is removed or replaced
+lands afterwards, verified under the key that is gone. The unit's own bytes do not tell:
+two pairwise keys have one Key ID. The port has both halves of the answer, when the frame
+began and when the key was written, and says it as it stages the unit
+(`RxCryptoStatus::VerifiedUnderAnEarlierKey`). Where it cannot tell, it says the earlier
+key: a frame lost at a renewal is one, and one counted under the wrong key bars every
+frame of the present one below its number.
+
 ## Vocabulary
 
 The PHY and channel values come from

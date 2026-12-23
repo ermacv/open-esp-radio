@@ -158,13 +158,14 @@ for. The crate's search of links and keys (`engine/tests/search_keys.rs`)
 holds it: the model port stamps each frame with the installation it was
 decrypted under, and nothing is delivered of another link's.
 
-A frame says nothing of the installation it was decrypted under, so a key's
-removal reads what the ring held as it was removed: such a frame finds no key
-and is refused. What lands meanwhile is not waited for: a round takes one
-unit of the ring at least, and a ring holds `ReceivePolicy::ring`, so the
-removal ends after as many units or rounds, however busy the air. Then an
-empty place is the proof that no frame of an earlier key is left, and a key
-installed in it counts from its beginning.
+A frame of a key may be read after the key has gone: it lay in the ring, or it ran on
+the air as the key was written. The port says so of the unit
+(`RxCryptoStatus::VerifiedUnderAnEarlierKey`), and the engine refuses it
+(`RxRefusal::EarlierKey`) before any number of it is looked at: its packet number is
+of the earlier key's replay counters (IEEE Std 802.11-2020, 12.5.3.4.4, a), and counted
+under the present key it would bar every frame of that key with a lower number. So a key
+installed in an empty place counts from its beginning, and a removal waits for nothing
+received.
 
 **A key put in the place of the link's** (`InstalledKey::renew`) lets the link go
 on, its agreements in both directions with it: no key ends an agreement (IEEE
@@ -175,9 +176,11 @@ key before:
 
 - **received:** as the renewal is asked, the ring is read, the holes of the peer's
   agreements are given up and what waited goes to the network in its order, all
-  under the old key's numbers; the windows begin after it. From then on the old
-  key's frames are refused, and what the ring holds of them is read out between
-  the two writes, as at a removal. A frame lost in a hole, or refused so, is lost:
+  under the old key's numbers; the windows begin after it. What lands meanwhile is not
+  waited for: a round takes one unit of the ring at least, and a ring holds
+  `ReceivePolicy::ring`, so the reading ends after as many units or rounds, however busy
+  the air. From then on the old
+  key's frames are refused, also one that ran as the new key was written. A frame lost in a hole, or refused so, is lost:
   both keys have Key ID 0 (12.6.21);
 - **sent:** the write waits until no chain of the peer is on the air, and nothing
   goes meanwhile, so no aggregate has frames of two keys. What waits in the port

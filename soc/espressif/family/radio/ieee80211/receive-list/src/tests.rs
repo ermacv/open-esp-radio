@@ -2,6 +2,7 @@
 //! ([`crate::model`]).
 
 use oer_portable_values_bounded::Index;
+use static_assertions::assert_not_impl_any;
 use std::vec::Vec;
 
 use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
@@ -999,3 +1000,11 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
         })
     );
 }
+
+// The HAL gives the unit's buffer out for each of these: a second one would
+// give one buffer twice.
+assert_not_impl_any!(crate::Exchangeable<2, ()>: Clone, Copy, Default);
+
+// The HAL gives the walker the unit's buffers for each of these: a second one
+// would give them while the processor holds them.
+assert_not_impl_any!(crate::Rearmable<2>: Clone, Copy, Default);

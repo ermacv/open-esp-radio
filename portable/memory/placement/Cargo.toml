@@ -15,6 +15,7 @@ default = []
 test-support = []
 
 [dev-dependencies]
+static_assertions.workspace = true
 # The examples of what a test's build alone has (`Test`).
 oer-portable-memory-placement = { path = ".", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }

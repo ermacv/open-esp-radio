@@ -112,6 +112,7 @@ impl<T> Drop for RetainedGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use static_assertions::assert_not_impl_any;
     #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
     #[repr(C)]
     struct Record {
@@ -154,4 +155,7 @@ mod tests {
         let mut fault = FAULT.try_lock().unwrap();
         fault.word = 1;
     }
+
+    // A record that stays on its thread is not lent to another hart.
+    assert_not_impl_any!(super::RetainedStorage<*mut ()>: Sync);
 }

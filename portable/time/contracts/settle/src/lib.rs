@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![expect(clippy::cast_possible_truncation, reason = "a level's task")]
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 
 //! The one named settle: a busy-wait of known length, at most
 //! [`SettleLimit::MAX`], counted in the cycles of the caller's counter.

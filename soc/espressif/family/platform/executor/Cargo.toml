@@ -41,6 +41,7 @@ tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
+static_assertions.workspace = true
 # The tests' own hart and signals: the same packages with their `test-support`.
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table", features = ["test-support"] }

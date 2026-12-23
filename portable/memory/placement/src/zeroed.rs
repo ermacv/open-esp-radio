@@ -151,6 +151,7 @@ impl<T> ZeroedStatic<MaybeUninit<T>> {
 #[cfg(test)]
 mod tests {
     use core::sync::atomic::AtomicU32;
+    use static_assertions::assert_not_impl_any;
 
     use super::*;
 
@@ -215,4 +216,9 @@ mod tests {
         assert!(!cell.taken.load(Ordering::Relaxed));
         assert_eq!(cell.value.into_inner(), [0; 16]);
     }
+
+    // It is sent as the value is: a second one would stay behind on the thread the
+    // value left, and a value that stays on its thread stays with it.
+    assert_not_impl_any!(Sole<()>: Clone, Copy);
+    assert_not_impl_any!(Sole<*mut ()>: Send);
 }

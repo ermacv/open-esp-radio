@@ -3,6 +3,7 @@ extern crate std;
 use super::*;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use static_assertions::assert_not_impl_any;
 use std::vec::Vec;
 
 /// Run a scope's body, which awaits nothing but its own work, to its end.
@@ -214,3 +215,10 @@ fn tickets_go_round_between_two_threads() {
         });
     }));
 }
+
+// A second grant would mint a brand's tickets twice.
+assert_not_impl_any!(Grant<'static>: Clone, Copy, Default);
+
+// The queue writes a ticket's cell without a look at the consumer's cursor: a
+// second ticket of one index would write over a value that was not read.
+assert_not_impl_any!(Ticket<'static, 2>: Clone, Copy, Default);

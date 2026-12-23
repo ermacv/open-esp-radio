@@ -291,3 +291,14 @@ pub async fn initialize_wifi_mac<
 
     Ok((outcome, MacPrepared { _private: () }))
 }
+
+#[cfg(test)]
+mod tests {
+    use static_assertions::assert_not_impl_any;
+
+    use super::RxStopReset;
+
+    // The ring's release rests on it: one of an earlier stop would release a
+    // ring the walker writes.
+    assert_not_impl_any!(RxStopReset: Clone, Copy, Default);
+}

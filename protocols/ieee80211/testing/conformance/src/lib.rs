@@ -1,6 +1,6 @@
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "the port type and the conformance suite"
+    reason = "the port over the MAC's unit"
 )]
 #![expect(
     clippy::arithmetic_side_effects,
@@ -36,8 +36,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
     KeyIs, KeyPlace, KeyWritten, Layout, LayoutRights, LinkCommands, LiveRunning, NewPairwise,
     PairwiseSlot, PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs,
-    RuleNow, RulePlace, StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll,
-    StopRight, Stopped, TbttEvent, TransmitGate, TxFacts, ValueCommand,
+    RuleNow, RulePlace, RxCryptoStatus, RxEvidence, RxMetadata, StartPoll, Station, StationHe,
+    StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitGate, TxFacts,
+    ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -65,6 +66,11 @@ pub trait Harness<'id, L: Layout> {
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel;
     /// Land a received MPDU on the ring.
     fn land(&mut self, bytes: &[u8]);
+    /// The protected MPDU of `bytes` begins on the air: it runs until
+    /// [`Self::end_frame`], when it lands.
+    fn begin_frame(&mut self, bytes: &[u8]);
+    /// The frame that runs ends: it lands on the ring.
+    fn end_frame(&mut self);
     /// The anomalies the backend may indicate.
     fn anomalies(&self) -> usize;
     /// The hardware sees the anomaly `index`.
@@ -259,6 +265,25 @@ where
         );
     }
     panic!("the gate closes within its bound");
+}
+
+/// The station's own address, and its access point's.
+const OWN: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
+const PEER: Eui48 = Eui48::new([2, 0, 0, 0, 0, 2]);
+
+/// A protected data MPDU of [`PEER`]'s for `receiver`, from the DS, its CCMP header of
+/// packet number one under the key `key_id`.
+fn protected_mpdu(receiver: Eui48, key_id: u8) -> Vec<u8> {
+    let mut mpdu = std::vec![0; 24];
+    // Data, from the DS, protected.
+    mpdu[..2].copy_from_slice(&[0x08, 0x42]);
+    mpdu[4..10].copy_from_slice(&receiver.octets());
+    mpdu[10..16].copy_from_slice(&PEER.octets());
+    mpdu[16..22].copy_from_slice(&PEER.octets());
+    // CCMP: PN0, PN1, a reserved octet, the key ID with Ext IV, PN2 to PN5.
+    mpdu.extend([1, 0, 0, 0x20 | key_id << 6, 0, 0, 0, 0]);
+    mpdu.extend([0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0x00]);
+    mpdu
 }
 
 /// The suite's key of `byte`.
@@ -1159,6 +1184,96 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     assert_eq!(round.reclaimed(), 1, "the lent unit came home");
     let _ = round.close();
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
+    stop(harness, &mut rights, running);
+}
+
+/// What the port says of the key the ring's one unit was verified under.
+fn key_said<'id, H, L: Layout>(harness: &mut H) -> RxCryptoStatus
+where
+    H: Harness<'id, L>,
+{
+    let mut round = Round::open(harness.port(), NOW);
+    let unit = round.staged().expect("the ring held a unit");
+    let crypto = unit.view().meta.common().crypto;
+    let _ = round.close();
+    match crypto {
+        RxEvidence::HardwareObserved(status) | RxEvidence::ProtocolValidated(status) => status,
+        RxEvidence::Unavailable => panic!("a protected unit without evidence of its key"),
+    }
+}
+
+/// **A unit says whether its key is still there**: a frame that began before its
+/// key was replaced and lands after it, and one that lay in the ring meanwhile, are
+/// told as verified under an earlier key; one that began after the write under the
+/// present one, whatever is written of another key. After a removal alone a frame of
+/// the key is an earlier key's too. The same of a group key put in under the ID it had.
+pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    use RxCryptoStatus::{
+        DecryptedAndIntegrityVerified as Present, VerifiedUnderAnEarlierKey as Earlier,
+    };
+    let (running, _live) = run(harness, &mut rights);
+    let mut data = rights.data.take().expect("the data's rights are home");
+    let [pairwise] = data.pairwise;
+    let mut key = KeyPlace::new(pairwise, ());
+    let mut groups = Vec::from(data.groups);
+    let mut group = GroupPlace::new(groups.remove(0));
+    let peer = IndividualAddress::new(PEER).expect("one station's address");
+    let own = protected_mpdu(OWN, 0);
+    let to_all = protected_mpdu(Eui48::new([0xff; 6]), 1);
+
+    install_key(harness.port(), &mut key, peer, 1);
+    harness.begin_frame(&own);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Present);
+    // It runs as the key is replaced.
+    harness.begin_frame(&own);
+    remove_key(harness.port(), &mut key);
+    install_key(harness.port(), &mut key, peer, 2);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Earlier, "it began before the write");
+    // It lies in the ring as the key is replaced.
+    harness.begin_frame(&own);
+    harness.end_frame();
+    remove_key(harness.port(), &mut key);
+    install_key(harness.port(), &mut key, peer, 3);
+    assert_eq!(key_said(harness), Earlier, "it landed before the write");
+    harness.begin_frame(&own);
+    // Another key's write is nothing to it.
+    install_group(harness.port(), &mut group, 1);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Present, "it began after the write");
+
+    harness.begin_frame(&to_all);
+    remove_group(harness.port(), &mut group);
+    install_group(harness.port(), &mut group, 2);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Earlier, "one key ID, two keys");
+    harness.begin_frame(&to_all);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Present);
+
+    // A removal alone.
+    harness.begin_frame(&to_all);
+    remove_group(harness.port(), &mut group);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Earlier, "no key is there");
+    harness.begin_frame(&own);
+    remove_key(harness.port(), &mut key);
+    harness.end_frame();
+    assert_eq!(key_said(harness), Earlier, "no key is there");
+
+    data.pairwise = [home_slot(key)];
+    groups.insert(
+        0,
+        group.into_slot().expect("the group key's place is empty"),
+    );
+    data.groups = home(groups, "every group slot is back");
+    rights.data = Some(data);
     stop(harness, &mut rights, running);
 }
 

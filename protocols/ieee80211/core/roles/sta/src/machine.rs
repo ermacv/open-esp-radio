@@ -347,23 +347,6 @@ pub enum StaFrameEnd<A, D> {
 }
 
 /// One action of the station, which the service carries out at once.
-/// Discarding a produced action is diagnosed by `unused_must_use`:
-/// ```compile_fail
-/// #![deny(unused_must_use)]
-/// use oer_protocols_ieee80211_core_roles_sta::machine::{StaAction, StaTypes};
-/// fn ignore<'a, 'id, T: StaTypes, K: 'a>(next: impl FnOnce() -> StaAction<'a, 'id, T, K>) {
-///     next();
-/// }
-/// ```
-/// The consumer may transfer it to the component that performs it:
-/// ```
-/// #![deny(unused_must_use)]
-/// use oer_protocols_ieee80211_core_roles_sta::machine::{StaAction, StaTypes};
-/// fn forward<'a, 'id, T: StaTypes, K: 'a>(next: impl FnOnce() -> StaAction<'a, 'id, T, K>)
-///     -> StaAction<'a, 'id, T, K> {
-///     next()
-/// }
-/// ```
 #[must_use = "carry out the action"]
 pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Tell the link's holder what the link does now

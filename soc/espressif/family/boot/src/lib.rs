@@ -1,8 +1,5 @@
-#![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the rows no step rewrites"
-)]
-#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
+#![expect(clippy::fn_params_excessive_bools, reason = "each block as a unit")]
+#![expect(clippy::cast_possible_truncation, reason = "each block as a unit")]
 //! Espressif bootstrap sequences over a chip's typed register traits.
 //!
 //! Before an executor exists there is nothing to yield to: hardware

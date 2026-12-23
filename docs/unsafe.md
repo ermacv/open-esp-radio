@@ -183,6 +183,11 @@ Each block proves its own case at its site. Here is what the blocks of one home
 have in common: the promise they make to safe code, and what safe code cannot do
 for that reason.
 
+What a type must not have for the blocks that rest on it, `Clone` of a proof,
+`Sync` of a queue's end, is asserted in the tests beside the type
+(`assert_not_impl_any!`), each with its reason: a type that has it fails the
+build of its package's tests.
+
 ### Registers: `portable/machine/mmio` and the PAC
 
 Generated register code holds no `unsafe`: every access under a typed block is

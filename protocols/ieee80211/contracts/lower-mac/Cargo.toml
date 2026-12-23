@@ -23,6 +23,7 @@ oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [dev-dependencies]
+static_assertions.workspace = true
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 

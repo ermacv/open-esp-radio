@@ -53,10 +53,12 @@ impl<T: DmaLayout> DmaStatic<T> {
 }
 
 /// The address the hardware reads `value` at: its own, a pointer being as
-/// wide as the hardware's address.
+/// wide as the hardware's address. The hardware reads and writes the memory
+/// behind it, which the compiler does not see, so the pointer's provenance is
+/// exposed with it: a write the hardware alone reads is kept.
 #[cfg(target_pointer_width = "32")]
 fn address<T: DmaLayout>(value: &T) -> u32 {
-    u32::from_ne_bytes(core::ptr::from_ref(value).addr().to_ne_bytes())
+    u32::from_ne_bytes(core::ptr::from_ref(value).expose_provenance().to_ne_bytes())
 }
 
 /// A host's pointer is wider and a host has no window: its hardware is a

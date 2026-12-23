@@ -1,6 +1,7 @@
 extern crate std;
 
 use core::sync::atomic::Ordering;
+use static_assertions::assert_not_impl_any;
 use std::{boxed::Box, sync::Arc, thread};
 
 use super::*;
@@ -202,3 +203,6 @@ fn in_place_post_service_and_take_race_without_loss_or_duplication() {
     }
     assert!(client.reunite(worker.join().unwrap()).is_ok());
 }
+
+// A request that stays on its thread does not cross.
+assert_not_impl_any!(RequestSlot<*mut ()>: Sync);

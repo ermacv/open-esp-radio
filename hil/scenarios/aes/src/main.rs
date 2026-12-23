@@ -6,7 +6,10 @@
     clippy::cast_possible_truncation,
     reason = "the sites are the host line's debt"
 )]
-#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the sites are the host line's debt"
+)]
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
