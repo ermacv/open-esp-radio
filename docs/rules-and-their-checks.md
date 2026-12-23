@@ -108,6 +108,8 @@ fails it, and so does a stale entry.
 | | A handler says what it leaves: its type (`fn(&mut Part) -> Leaves`, the interrupt table's compile-fail cases) | build |
 | | That what it says is so, how often it looks again after its clear, and that it writes no enable of its block | review |
 | | One shared entry for the lines without a row | nothing |
+| | That no task of the radio awaits an answer of another hart | review |
+| | That what two harts write lies in SRAM, and that no hart polls a word of cached memory | nothing |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |
 | | No package of the runtime implements `critical-section`: a crate that enters one names two symbols nobody defines, and the image does not link | build |
 | | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
