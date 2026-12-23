@@ -49,6 +49,9 @@ pub struct RequestSlot<Req> {
 // contexts and must be Send.
 unsafe impl<Req: Send> Sync for RequestSlot<Req> {}
 
+// A request that stays on its thread does not cross.
+oer_portable_values_bounded::lacks!(RequestSlot<*mut ()>: Sync);
+
 impl<Req> RequestSlot<Req> {
     /// Write `request` and publish POSTED. The unique client calls
     /// this only while the slot is `IDLE`.

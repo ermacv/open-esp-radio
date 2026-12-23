@@ -105,7 +105,7 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     /// neither keep the clocks held nor release them, and no caller has a
     /// release to forget.
     ///
-    /// ```compile_fail,E0499
+    /// ```compile_fail,E0500
     /// use oer_soc_espressif_esp32s31_hal::radio::domain::PhyModule;
     /// fn body_keeps_the_clock(module: &mut PhyModule<'_>) {
     ///     module.take_down(|_hardware| {

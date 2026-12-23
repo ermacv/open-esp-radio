@@ -2840,6 +2840,7 @@ name = "oer-portable-memory-placement"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
 ]
 
@@ -4061,6 +4062,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-system-timer",

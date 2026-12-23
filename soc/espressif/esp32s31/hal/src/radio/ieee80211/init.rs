@@ -154,6 +154,10 @@ pub struct RxStopReset {
     pub(crate) _private: (),
 }
 
+// The ring's release rests on it: one of an earlier stop would release a
+// ring the walker writes.
+oer_portable_values_bounded::lacks!(RxStopReset: Clone, Copy, Default);
+
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
 /// The vendor OS adapter obtains this from its `_random` callback. Keeping it

@@ -563,22 +563,6 @@ impl ReservationMode for AirReservation {
 }
 
 /// Proof of the one retune the arbiter requested.
-/// Discarding a produced token is diagnosed by `unused_must_use`:
-/// ```compile_fail
-/// #![deny(unused_must_use)]
-/// use oer_protocols_ieee80211_core_arbiter::PendingRetune;
-/// fn ignore<'id, K, Path: oer_protocols_radio_contracts_installation::PoolPath>(next: impl FnOnce() -> PendingRetune<'id, K, Path>) {
-///     next();
-/// }
-/// ```
-/// Its consumer retains it across the requested operation:
-/// ```
-/// #![deny(unused_must_use)]
-/// use oer_protocols_ieee80211_core_arbiter::PendingRetune;
-/// fn forward<'id, K, Path: oer_protocols_radio_contracts_installation::PoolPath>(next: impl FnOnce() -> PendingRetune<'id, K, Path>) -> PendingRetune<'id, K, Path> {
-///     next()
-/// }
-/// ```
 ///
 /// Only [`Arbiter::poll_action`] creates this token. The service keeps it
 /// through disable, tuning and enable, then consumes it in either

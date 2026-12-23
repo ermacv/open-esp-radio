@@ -760,13 +760,22 @@ impl QosControl {
 /// Frame Control ([`MacHeader`]); its QoS Control carries no Ack Policy
 /// until a response header encodes it.
 ///
-/// Only preparation derives Protected from the operation's protection:
+/// It stays as it was checked: nobody reaches the header in it, whose
+/// Protected Frame bit is the operation's protection.
 ///
-/// ```compile_fail,E0624
+/// ```compile_fail,E0616
 /// use oer_protocols_ieee802_wire::IndividualAddress;
 /// use oer_protocols_ieee80211_contracts_lower_mac::HeaderSpec;
-/// fn flag(header: HeaderSpec<IndividualAddress>) {
-///     let _header = header.with_protection(false);
+/// fn flag(checked: HeaderSpec<IndividualAddress>) {
+///     let _control = checked.header.control();
+/// }
+/// ```
+///
+/// ```
+/// use oer_protocols_ieee802_wire::IndividualAddress;
+/// use oer_protocols_ieee80211_contracts_lower_mac::HeaderSpec;
+/// fn flag(checked: HeaderSpec<IndividualAddress>) {
+///     let _control = checked.frame_control();
 /// }
 /// ```
 ///

@@ -25,6 +25,7 @@
 
 use core::marker::PhantomData;
 
+use oer_portable_values_bounded::lacks;
 use oer_protocols_radio_contracts_installation::{PoolBuilder, PoolPath, PoolSet};
 
 use crate::{AmpduRate, PortRate, TransmitGate};
@@ -40,6 +41,8 @@ macro_rules! right {
         pub struct $name<'id> {
             brand: Brand<'id>,
         }
+
+        lacks!($name<'static>: Clone, Copy, Default);
     };
 }
 

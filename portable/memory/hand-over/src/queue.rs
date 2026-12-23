@@ -13,6 +13,8 @@ use core::{
     sync::atomic::AtomicUsize,
 };
 
+use oer_portable_values_bounded::lacks;
+
 use crate::word::Word;
 
 /// Full value returned when a bounded SPSC publication finds no free slot.
@@ -305,6 +307,11 @@ pub struct AffineSpscSender<'queue, T, const DEPTH: usize, W: Word = AtomicUsize
     _not_sync: PhantomData<Cell<()>>,
 }
 
+// Two producers would write one cell at once; the cell's word is the one whose
+// end a derived copy could copy.
+lacks!(AffineSpscSender<'static, (), 1>: Sync);
+lacks!(AffineSpscSender<'static, (), 1, Cell<usize>>: Clone, Copy);
+
 impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     #[inline]
     pub fn try_send(&self, value: T) -> Result<(), AffineSpscTrySendError<T>> {
@@ -377,6 +384,10 @@ pub struct AffineSpscReceiver<'queue, T, const DEPTH: usize, W: Word = AtomicUsi
     // between concurrent consumers and violate the SPSC cursor proof.
     _not_sync: PhantomData<Cell<()>>,
 }
+
+// Two consumers would read one value twice.
+lacks!(AffineSpscReceiver<'static, (), 1>: Sync);
+lacks!(AffineSpscReceiver<'static, (), 1, Cell<usize>>: Clone, Copy);
 
 impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     #[inline]

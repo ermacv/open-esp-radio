@@ -90,6 +90,8 @@ fails it, and so does a stale entry.
 | | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
 | | That safe code cannot break the blocks of the interrupt table and of the executor, in the ways once found: the compile-fail cases of `interrupt-table/tests/exports.rs` and `executor/tests/trusted_types.rs` | build |
+| | That a type on which the reason of a block rests lacks each trait that reason forbids: `lacks!` (`oer-portable-values-bounded`), a line at the type | build |
+| | That each such type has its line, and names every trait its reason forbids | review |
 | | That no other way is open, that a site lies with the value whose private fields it relies on, and that a mechanism is written once | review |
 | | That a change brings no `unsafe` into the tests of a package that is not listed (the layer test reads the roots of libraries and programs), and that the owner alone adds a package to the list | review |
 | | That a move raises no total, and what new `unsafe` replaces | review |

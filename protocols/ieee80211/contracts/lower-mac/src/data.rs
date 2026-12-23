@@ -14,7 +14,7 @@ use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, Length, lacks};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -180,6 +180,8 @@ macro_rules! interface_right {
             brand: Brand<'id>,
             interface: Of<I>,
         }
+
+        lacks!($name<'static, ()>: Clone, Copy, Default);
 
         impl<I> core::fmt::Debug for $name<'_, I> {
             fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

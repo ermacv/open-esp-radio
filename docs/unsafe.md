@@ -183,6 +183,10 @@ Each block proves its own case at its site. Here is what the blocks of one home
 have in common: the promise they make to safe code, and what safe code cannot do
 for that reason.
 
+What a type must not have for the blocks that rest on it is said at the type, by
+`lacks!` of `portable/values/bounded`: a proof is not `Clone`, a queue's end not
+`Sync`. The build refuses the type that has it.
+
 ### Registers: `portable/machine/mmio` and the PAC
 
 Generated register code holds no `unsafe`: every access under a typed block is

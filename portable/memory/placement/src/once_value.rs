@@ -34,6 +34,9 @@ pub struct OnceValue<T> {
 // shared access, and T: Send permits its cross-context ownership transfer.
 unsafe impl<T: Send> Sync for OnceValue<T> {}
 
+// A value that stays on its thread is not published to another.
+oer_portable_values_bounded::lacks!(OnceValue<*mut ()>: Sync);
+
 impl<T> OnceValue<T> {
     pub const fn new() -> Self {
         Self {

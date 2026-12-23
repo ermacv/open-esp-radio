@@ -614,7 +614,7 @@ impl Asked for DropInstructions {
 /// end ([`Running::ended`]), so nobody reads or writes it while the engine
 /// drops its lines:
 ///
-/// ```compile_fail,E0382
+/// ```compile_fail,E0499
 /// # use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Idle, Line, Placed};
 /// fn hasty(engine: Idle<'_, Placed>, memory: &'static mut [Line], zero: Line) {
 ///     let Ok(given) = Discarded::new(memory) else { return };

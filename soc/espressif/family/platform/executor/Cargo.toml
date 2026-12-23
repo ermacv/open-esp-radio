@@ -19,6 +19,7 @@ chip = [
 ]
 
 [dependencies]
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
