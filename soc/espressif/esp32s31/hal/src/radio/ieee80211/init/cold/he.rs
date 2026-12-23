@@ -1,13 +1,6 @@
-//! Ownership boundary for bounded complete `hal_he_init` transactions.
+//! The power table `hal_he_init` asks the PHY for.
 
-use crate::radio::ieee80211::mac::WifiMacColdHal;
 use crate::types::{MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable};
-
-pub trait MacColdHeHardware {
-    fn initialize_he_prefix(&mut self);
-    fn initialize_tx_power(&mut self, table: &MacTxPowerTable);
-    fn initialize_he_suffix(&mut self);
-}
 
 /// Calibrated two-byte target-power producer owned by the PHY/platform layer.
 ///
@@ -21,18 +14,4 @@ pub trait MacTxPowerSource {
 
 pub fn query_tx_power_table(source: &mut impl MacTxPowerSource) -> MacTxPowerTable {
     MacTxPowerTable::new(MacTxPowerEntry::every().map(|entry| source.mac_tx_power_pair(entry)))
-}
-
-impl MacColdHeHardware for WifiMacColdHal<'_> {
-    fn initialize_he_prefix(&mut self) {
-        WifiMacColdHal::initialize_he_prefix(self);
-    }
-
-    fn initialize_tx_power(&mut self, table: &MacTxPowerTable) {
-        WifiMacColdHal::initialize_tx_power(self, table);
-    }
-
-    fn initialize_he_suffix(&mut self) {
-        WifiMacColdHal::initialize_he_suffix(self);
-    }
 }

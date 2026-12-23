@@ -1,190 +1,132 @@
-//! The rights of the MAC's four ordinary transmit queues.
+//! The right to the MAC's four ordinary transmit queues, and what it does.
 //!
-//! A queue's right is a value of its type: idle ([`TxIdle`]), the proof the
-//! queue holds no chain. The MAC core's opening makes the four idle rights
-//! once ([`TxQueues`]). No queue's state is read to learn whether it is
-//! free: the right is that proof.
+//! The right lies in the open MAC ([`OpenMac`]) and is lent from it
+//! ([`MacTransmit`]): so it ends with the opening, and the next one makes
+//! another. Whether a queue holds a chain is the state of the device that
+//! starts it: no queue's state is read to learn it.
 //!
 //! The MAC's reset after a stop ends every queue's chain
-//! (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): its transmit part
-//! ([`TxStopReset`]) splits into one part a queue ([`TxReset`]), which takes
-//! that queue's idle right back. A queue's right never outlives its opening:
-//! the next opening makes four new ones.
+//! (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`); its proof is the MAC at
+//! its reset ([`ResetMac`]), which lends the queues once more, for the device
+//! to settle those chains.
+//!
+//! A port that sends nothing gives the right up for the opening
+//! ([`OpenMac::without_transmit`]): its MAC has no chain to cut.
+//!
+//! [`OpenMac`]: crate::radio::ieee80211::client::OpenMac
+//! [`OpenMac::without_transmit`]: crate::radio::ieee80211::client::OpenMac::without_transmit
+//! [`ResetMac`]: crate::radio::ieee80211::client::ResetMac
 
-use core::marker::PhantomData;
+use oer_portable_values_bounded::Index;
 
-use crate::types::MacTxQueueIndex;
+use crate::radio::ieee80211::dma::transmit::TxInstallation;
+use crate::radio::ieee80211::registers::{
+    Chip, MacPlacement, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters,
+};
+use crate::types::{
+    MacHtAmpduCompletionObservation, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
+    MacTxEnds, MacTxQueueAborted, MacTxQueueIndex, MacTxTimedOut,
+};
 
-/// One of the four ordinary transmit queues, by its type.
-pub trait TxQueue: sealed::Sealed {
-    /// The queue's index.
-    const INDEX: MacTxQueueIndex;
-}
+/// The right to the four queues, as the type of an open MAC that sends names
+/// it.
+pub enum TxQueues {}
 
-mod sealed {
-    pub trait Sealed {}
-    impl Sealed for super::Queue0 {}
-    impl Sealed for super::Queue1 {}
-    impl Sealed for super::Queue2 {}
-    impl Sealed for super::Queue3 {}
-}
+/// The right given up: the type of an open MAC that starts no chain until its
+/// reset.
+pub enum NoTransmit {}
 
-/// Transmit queue 0.
-#[derive(Debug)]
-pub enum Queue0 {}
-/// Transmit queue 1.
-#[derive(Debug)]
-pub enum Queue1 {}
-/// Transmit queue 2.
-#[derive(Debug)]
-pub enum Queue2 {}
-/// Transmit queue 3.
-#[derive(Debug)]
-pub enum Queue3 {}
-
-impl TxQueue for Queue0 {
-    const INDEX: MacTxQueueIndex = MacTxQueueIndex::Zero;
-}
-impl TxQueue for Queue1 {
-    const INDEX: MacTxQueueIndex = MacTxQueueIndex::One;
-}
-impl TxQueue for Queue2 {
-    const INDEX: MacTxQueueIndex = MacTxQueueIndex::Two;
-}
-impl TxQueue for Queue3 {
-    const INDEX: MacTxQueueIndex = MacTxQueueIndex::Three;
-}
-
-/// The proof that queue `Q` holds no chain: what a chain's start takes.
+/// The four queues, lent from the MAC that has the right to them.
 ///
-/// Only the MAC core's opening and a chain's end make one:
+/// Nothing but a MAC lends them:
 ///
 /// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxIdle};
-/// let _made = TxIdle::<Queue0> { _queue: core::marker::PhantomData };
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, WifiRadioRegisters};
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
+/// fn of(registers: &mut WifiRadioRegisters<Chip>) -> MacTransmit<'_, Chip> {
+///     MacTransmit { registers }
+/// }
 /// ```
-#[must_use = "a queue's right is given back to the reset of its opening"]
-pub struct TxIdle<Q: TxQueue> {
-    pub(crate) _queue: PhantomData<fn() -> Q>,
+///
+/// and one that gave the right up lends none:
+///
+/// ```compile_fail,E0599
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
+/// fn silent(open: OpenMac) {
+///     let mut open = open.without_transmit();
+///     let _queues = open.transmit();
+/// }
+/// ```
+pub struct MacTransmit<'m, M: MacPlacement = Chip> {
+    registers: &'m mut WifiRadioRegisters<M>,
 }
 
-impl<Q: TxQueue> TxIdle<Q> {
-    pub(crate) const fn new() -> Self {
-        Self {
-            _queue: PhantomData,
-        }
+impl<'m, M: MacPlacement> MacTransmit<'m, M> {
+    pub(crate) fn of(registers: &'m mut WifiRadioRegisters<M>) -> Self {
+        Self { registers }
     }
-}
 
-/// The four idle rights one opening of the MAC core makes.
-#[must_use = "every queue's right is given back to the reset of its opening"]
-pub struct TxQueues {
-    pub zero: TxIdle<Queue0>,
-    pub one: TxIdle<Queue1>,
-    pub two: TxIdle<Queue2>,
-    pub three: TxIdle<Queue3>,
-}
-
-impl TxQueues {
-    /// The rights of a host model's opening, which opened no core.
+    /// The queues over `registers` a host test lends, as over the journal of
+    /// register accesses
+    /// ([`with_mac`](crate::radio::ieee80211::registers::journal::with_mac)).
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn for_host_model() -> Self {
-        Self::opened()
+    pub fn over(registers: &'m mut WifiRadioRegisters<M>) -> Self {
+        Self::of(registers)
     }
 
-    pub(crate) const fn opened() -> Self {
-        Self {
-            zero: TxIdle::new(),
-            one: TxIdle::new(),
-            two: TxIdle::new(),
-            three: TxIdle::new(),
-        }
-    }
-}
-
-/// The transmit part of the MAC block's reset after a stop: every queue's
-/// chain ended (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). Only
-/// [`WifiOn::reset_halted`] makes one, beside the
-/// receive's part.
-///
-/// [`WifiOn::reset_halted`]: crate::radio::ieee80211::client::WifiOn::reset_halted
-///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxStopReset;
-/// let _made = TxStopReset { _private: () };
-/// ```
-#[must_use = "each queue's right of the opening is given back to it"]
-pub struct TxStopReset {
-    pub(crate) _private: (),
-}
-
-/// The reset's part for each queue.
-#[must_use = "each queue's right of the opening is given back to it"]
-pub struct TxResets {
-    pub zero: TxReset<Queue0>,
-    pub one: TxReset<Queue1>,
-    pub two: TxReset<Queue2>,
-    pub three: TxReset<Queue3>,
-}
-
-impl TxStopReset {
-    /// One part a queue.
-    pub fn split(self) -> TxResets {
-        let Self { _private: () } = self;
-        TxResets {
-            zero: TxReset::new(),
-            one: TxReset::new(),
-            two: TxReset::new(),
-            three: TxReset::new(),
-        }
+    /// Program `queue` for the chain of `installation` whose first frame lies
+    /// in buffer `head` and start it. The caller's own state is the proof that
+    /// the queue holds no chain: nothing is read.
+    /// [`WifiRadioRegisters::start_chain_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::start_chain_mac_tx).
+    pub fn start_chain_tx<const N: usize, const BYTES: usize>(
+        &mut self,
+        queue: MacTxQueueIndex,
+        installation: &TxInstallation<N, BYTES>,
+        head: Index<N>,
+        program: MacTxProgram,
+    ) {
+        self.registers
+            .start_chain_mac_tx(queue, installation.head(head), program);
     }
 
-    /// Give back the four rights of an opening whose queues hold no chain.
-    pub fn retire(self, queues: TxQueues) {
-        let TxResets {
-            zero,
-            one,
-            two,
-            three,
-        } = self.split();
-        let TxQueues {
-            zero: idle_zero,
-            one: idle_one,
-            two: idle_two,
-            three: idle_three,
-        } = queues;
-        zero.retire(idle_zero);
-        one.retire(idle_one);
-        two.retire(idle_two);
-        three.retire(idle_three);
-    }
-}
-
-/// The reset's part for queue `Q`: the queue's chain, if it held one, ended
-/// at the reset; the queue's idle right comes back here.
-///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxReset};
-/// let _made = TxReset::<Queue0> { _queue: core::marker::PhantomData };
-/// ```
-#[must_use = "the queue's right of the opening is given back to it"]
-pub struct TxReset<Q: TxQueue> {
-    pub(crate) _queue: PhantomData<fn() -> Q>,
-}
-
-impl<Q: TxQueue> TxReset<Q> {
-    const fn new() -> Self {
-        Self {
-            _queue: PhantomData,
-        }
+    /// What ended on the four queues, each of the MAC's two words read once.
+    pub fn tx_ends(&self) -> MacTxEnds {
+        self.registers.mac_tx_ends()
     }
 
-    /// Give back the queue's idle right.
-    pub fn retire(self, idle: TxIdle<Q>) {
-        let Self { _queue } = self;
-        let TxIdle { _queue } = idle;
+    /// The completion of a queue read completed, taken and acknowledged.
+    pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
+        self.registers.take_mac_tx_completion(completed)
+    }
+
+    /// The completion of a queue read completed with the BlockAck it
+    /// captured, taken and acknowledged.
+    /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
+    pub fn take_block_ack_completion(
+        &mut self,
+        completed: MacTxCompleted,
+    ) -> MacHtAmpduCompletionObservation {
+        self.registers.take_mac_block_ack_completion(completed)
+    }
+
+    /// Detach `queue` after its completion was taken.
+    /// [`WifiRadioRegisters::detach_completed_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::detach_completed_mac_tx).
+    ///
+    /// # Errors
+    ///
+    /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
+    /// which the hardware must not do; the queue keeps its chain.
+    pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
+        self.registers.detach_completed_mac_tx(queue)
+    }
+
+    /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
+    pub fn abort_tx_queue<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized, R>(
+        &mut self,
+        timed_out: MacTxTimedOut,
+        counter: &K,
+        aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
+    ) -> MacTxAbortOutcome<R> {
+        self.registers.abort_mac_tx(timed_out, counter, aborted)
     }
 }
-
-#[cfg(test)]
-mod tests;

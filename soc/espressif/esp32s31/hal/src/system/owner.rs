@@ -473,7 +473,7 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 /// Opaque task-side owner of the running Wi-Fi MAC partition.
 ///
 /// A prepared MAC becomes this owner as its core opens
-/// ([`PreparedMac::open_core`](crate::radio::ieee80211::client::PreparedMac::open_core)). It holds the Wi-Fi MAC registers only:
+/// ([`PreparedMac::open`](crate::radio::ieee80211::client::PreparedMac::open)). It holds the Wi-Fi MAC registers only:
 /// the Wi-Fi hot path needs no radio domain, and every operation that
 /// touches shared radio registers borrows them from the radio domain. It can move
 /// between lifecycle owners and the driver, but exposes no PAC owner,

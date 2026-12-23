@@ -25,9 +25,11 @@ use oer_protocols_ieee80211_wire::phy::{
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPlace;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacStopReset;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
+    MacParts, with_mac, with_mac_parts,
+};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx::model::{
     MacTransmitQueues, QueueIs,
 };
@@ -186,10 +188,12 @@ struct Bench<'a, 'm, 'id, M: MacPlacement> {
     port: &'a RatePort<'id>,
     log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
     queues: &'a MacTransmitQueues<AsWritten>,
-    mac: &'a mut WifiMacHal<'m, M>,
+    mac: &'a mut MacTransmit<'m, M>,
+    /// The MAC at its reset, over the same registers.
+    reset: &'a ResetMac<M>,
     installation: &'a mut TxInstallation<COUNT, BYTES>,
     /// Each buffer's room, at its index.
-    rooms: std::vec::Vec<&'static mut TxRoom<BYTES>>,
+    rooms: std::vec::Vec<TxRoom<COUNT, BYTES>>,
     air: &'a mut TxAir<'id, ModelCaps, Chain>,
     powers: &'a MacTxPowerTable,
     counter: &'a Ticking,
@@ -384,17 +388,20 @@ fn bench_over<'id, R>(
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
-        let rights = TxQueues::for_host_model();
+        let mut mac = MacTransmit::over(registers);
+        let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
+            ResetMac::for_journal(access)
+        })
+        .expect("the first lending took the same memories");
         let place: &'static ZeroedStatic<TxPlace<COUNT, BYTES>> =
             Box::leak(Box::new(ZeroedStatic::new()));
         let place = Placed::host(place.try_take().expect("the first take"));
         let into: &'static mut MaybeUninit<TxInstallation<COUNT, BYTES>> =
             Box::leak(Box::new(MaybeUninit::uninit()));
         let mut rooms = std::vec::Vec::new();
-        let mut installation = TxInstallation::claim(into, place, |_, room| rooms.push(room));
+        let mut installation = TxInstallation::claim(into, place, |room| rooms.push(room));
         let mut place = MaybeUninit::uninit();
-        let mut air = TxAir::build(&mut place, rights);
+        let mut air = TxAir::build(&mut place);
         let powers = MacTxPowerTable::new(
             [oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTxPowerPair {
                 primary: 0,
@@ -409,6 +416,7 @@ fn bench_over<'id, R>(
             log,
             queues: log.answers(),
             mac: &mut mac,
+            reset: &reset,
             installation: &mut installation,
             rooms,
             air: &mut air,
@@ -416,7 +424,7 @@ fn bench_over<'id, R>(
             counter: &counter,
             raised: &mut raised,
         });
-        TxAir::retire(air, MacStopReset::for_host_model().transmit);
+        TxAir::retire(air, &reset);
         result
     })
     .expect("each memory holds its block's window")
@@ -636,9 +644,7 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
             assert_eq!(bench.end(), Ending::Nothing, "{name}: still nothing");
             assert_eq!(bench.raised.0, 1, "{name}: raised once");
             // The MAC's reset ends it aborted.
-            bench
-                .air
-                .ended_by_reset(&MacStopReset::for_host_model().transmit);
+            bench.air.ended_by_reset(bench.reset);
             let Ending::Settled(9, outcome) = bench.end() else {
                 panic!("{name}: the reset's end settles")
             };
@@ -794,9 +800,7 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
         );
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(6));
         assert!(bench.air.nothing_out().is_err(), "until the reset");
-        bench
-            .air
-            .ended_by_reset(&MacStopReset::for_host_model().transmit);
+        bench.air.ended_by_reset(bench.reset);
         assert!(bench.air.nothing_out().is_ok(), "the reset ended it");
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(6));
         let Ending::Settled(6, outcome) = bench.end() else {
@@ -845,9 +849,7 @@ fn the_reset_ends_every_chain_not_settled_aborted() {
             let mut device = bench.device();
             assert!(device.ended().is_some());
         }
-        bench
-            .air
-            .ended_by_reset(&MacStopReset::for_host_model().transmit);
+        bench.air.ended_by_reset(bench.reset);
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(1));
         assert_eq!(bench.air_is(second), AirIs::Ended(2));
         let Ending::Settled(1, first) = bench.end() else {
@@ -910,8 +912,9 @@ fn a_start_programs_the_heads_interface_key_entry_zero_and_the_publications_valu
             let psdu = TxPsdu::<BYTES>::of(Length::constant::<24>(), mic);
             let program = program::single(&ppdu, psdu, settings(interface), bench.powers);
             bench.written(|bench| {
-                let head = bench.installation.head(FIRST);
-                bench.mac.start_chain_tx(MODEL_QUEUE, head, program);
+                bench
+                    .mac
+                    .start_chain_tx(MODEL_QUEUE, bench.installation, FIRST, program);
             })
         });
         assert_eq!(written, expected);
@@ -998,8 +1001,9 @@ fn assert_programmed<'id, M: MacPlacement>(
         bench.powers,
     );
     let expected = bench.written(|bench| {
-        let head = bench.installation.head(head);
-        bench.mac.start_chain_tx(MODEL_QUEUE, head, program);
+        bench
+            .mac
+            .start_chain_tx(MODEL_QUEUE, bench.installation, head, program);
     });
     assert_eq!(written, expected);
 }
@@ -1044,10 +1048,10 @@ fn a_waiting_frame_is_lent_at_its_length_while_a_chain_is_on_the_air() {
             bench.rooms = rooms;
         });
         assert!(written.is_empty());
-        let rewritten = &bench.rooms[1].mpdu;
+        let rewritten = &bench.rooms[1].bytes().mpdu;
         assert_eq!(rewritten[..30], [0xa5; 30]);
         assert!(!rewritten[30..].contains(&0xa5));
-        assert_eq!(bench.rooms[0].mpdu[..24], [0x5a; 24]);
+        assert_eq!(bench.rooms[0].bytes().mpdu[..24], [0x5a; 24]);
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
     });
 }
@@ -1126,9 +1130,7 @@ fn an_aggregate_ends_as_its_queue_says() {
         bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
         assert_eq!(bench.end(), Ending::Unsettled);
         assert_eq!(bench.raised.0, 1);
-        bench
-            .air
-            .ended_by_reset(&MacStopReset::for_host_model().transmit);
+        bench.air.ended_by_reset(bench.reset);
         assert_eq!(
             bench.end(),
             Ending::Aggregate(3, TxOutcome::Indeterminate(IndeterminateCause::Aborted))

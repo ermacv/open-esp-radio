@@ -4,8 +4,6 @@
 //! physical registers belong to the 802.11 MAC and are not reusable by
 //! Bluetooth, BLE or IEEE 802.15.4 PHY paths.
 
-use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
-
 pub use crate::types::{
     MacCoexPrioritySnapshot, MacInterface, MacItwtClearIndex, MacKeyInstallOutcome, MacPti,
     MacRoleReceivePolicy, MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta,
@@ -20,17 +18,13 @@ pub use crate::radio::ieee80211::registers::channel::MacActivity;
 use crate::types::{
     MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-    MacHeTriggerTxQueueSnapshot, MacHtAmpduCompletionObservation, MacKeyEntryIndex,
-    MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
-    MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortOutcome, MacTxCompleted,
-    MacTxCompletionObservation, MacTxEnds, MacTxQueueAborted, MacTxTimedOut,
+    MacHeTriggerTxQueueSnapshot, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot,
+    MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow,
 };
 
 use oer_portable_time_contracts_settle::SettleLimit;
 
-use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters, WifiRxDmaRegisters,
-};
+use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 
 /// Complete identity of one hardware MAC interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,144 +34,6 @@ pub struct MacInterfaceIdentity {
     pub bssid: [u8; 6],
 }
 
-/// The owners one cold MAC transaction borrows: a clocked Wi-Fi client's MAC
-/// and RX walker, the Wi-Fi partition alone. The words of the `WIFI_MAC`
-/// block that are the PHY's and the shared radio's are the radio system's
-/// MAC reset's (`RadioDomain::reset_wifi_mac_block`). The MAC's interrupt
-/// banks are the radio interrupt handler's and stay masked through the cold
-/// transition.
-struct ColdRegisters<'registers> {
-    mac: &'registers mut WifiRadioRegisters,
-    rx_dma: &'registers mut WifiRxDmaRegisters,
-}
-
-/// Closed HAL authority for the one-way cold Wi-Fi MAC transition.
-///
-/// The capability is borrowed from a clocked Wi-Fi client and cannot be
-/// stored beyond it; the preparation it serves takes the proof of the MAC's
-/// reset (`MacBlockReset`). It exposes reviewed cold transactions only;
-/// neither the PAC owner nor arbitrary register access is available.
-pub struct WifiMacColdHal<'registers> {
-    registers: ColdRegisters<'registers>,
-}
-
-impl<'registers> WifiMacColdHal<'registers> {
-    pub(crate) fn from_partition(
-        mac: &'registers mut WifiRadioRegisters,
-        rx_dma: &'registers mut WifiRxDmaRegisters,
-    ) -> Self {
-        Self {
-            registers: ColdRegisters { mac, rx_dma },
-        }
-    }
-
-    fn mac(&mut self) -> &mut WifiRadioRegisters {
-        self.registers.mac
-    }
-
-    pub fn initialize_antenna(&mut self) {
-        self.mac().initialize_mac_antenna();
-    }
-
-    pub fn initialize_coex(
-        &mut self,
-        rx_ack: MacPti,
-        wifi_default: MacPti,
-        tb: [MacPti; 7],
-        beamforming: [MacPti; 3],
-        multi_target_0: u8,
-        multi_target_1: MacPti,
-    ) {
-        self.mac().initialize_mac_coex(
-            rx_ack,
-            wifi_default,
-            tb,
-            beamforming,
-            multi_target_0,
-            multi_target_1,
-        );
-    }
-
-    pub fn initialize_crypto_bypass(&mut self) {
-        self.mac().initialize_mac_crypto_bypass();
-    }
-
-    pub fn hold_mac_runtime(&mut self) {
-        self.mac().hold_mac_runtime();
-    }
-
-    pub fn initialize_hal_tail(&mut self, slow_clock_calibration: crate::types::MacRtcCalibration) {
-        let ColdRegisters { mac, rx_dma } = &mut self.registers;
-        mac.initialize_mac_hal_tail(rx_dma, slow_clock_calibration)
-    }
-
-    /// Request the cold MAC start.
-    ///
-    /// SOURCE: complete pinned `libpp[hal_mac.o]::hal_init`, offsets
-    /// `0x00..0x3a`. The vendor then waits forever for the ready edge; the
-    /// caller samples it with [`Self::sample_handshake_ready`] under its own
-    /// deadline.
-    pub fn request_handshake(&mut self) {
-        self.mac().request_mac_cold_start();
-    }
-
-    /// Sample whether the cold MAC start is ready.
-    pub fn sample_handshake_ready(&mut self) -> bool {
-        self.mac().sample_mac_cold_start_ready()
-    }
-
-    pub fn initialize_he_prefix(&mut self) {
-        self.mac().initialize_mac_he_prefix();
-    }
-
-    pub fn initialize_tx_power(&mut self, table: &MacTxPowerTable) {
-        self.mac().initialize_mac_tx_power(table);
-    }
-
-    pub fn initialize_he_suffix(&mut self) {
-        self.mac().initialize_mac_he_suffix();
-    }
-
-    pub fn initialize_last_rx_buffer_table(&mut self) {
-        self.mac().initialize_mac_last_rx_buffer();
-    }
-
-    pub fn initialize_receive_policy(&mut self) {
-        self.mac().initialize_cold_receive_policy();
-    }
-
-    pub fn initialize_txrx_prefix(&mut self) {
-        self.mac().initialize_mac_txrx_prefix();
-    }
-
-    pub fn initialize_txrx_callbacks(&mut self, delay_slot: crate::types::MacDelaySlot) {
-        self.mac().initialize_mac_txrx_callbacks(delay_slot)
-    }
-
-    pub fn initialize_txrx_suffix(&mut self) {
-        let ColdRegisters { mac, rx_dma } = &mut self.registers;
-        mac.initialize_mac_txrx_suffix(rx_dma);
-    }
-
-    pub fn program_interface_address(&mut self, interface: MacInterface, address: [u8; 6]) {
-        self.mac()
-            .program_receive_interface_address(interface, address);
-    }
-
-    pub fn disable_phy_low_rate(&mut self) {
-        self.mac()
-            .configure_phy_low_rate(crate::types::PhyLowRate::Disabled);
-    }
-
-    pub fn configure_open_promiscuous_receive(&mut self) {
-        self.mac().configure_open_mac_promiscuous_receive();
-    }
-
-    pub fn disable_open_mac_promiscuous_receive(&mut self) {
-        self.mac().disable_open_mac_promiscuous_receive();
-    }
-}
-
 /// How long the MAC's stop request is held before the block's reset, or
 /// before its activity is read.
 ///
@@ -185,20 +41,6 @@ impl<'registers> WifiMacColdHal<'registers> {
 /// after the stop request; run 230/3a (the vendor's order: the walker's
 /// edge, the stop request and 20 µs, then `RST_WIFIMAC`).
 pub const MAC_STOP_HOLD: SettleLimit = SettleLimit::constant::<20>();
-
-/// The proof that [`WifiMacHal::open_core`] was called: the core clocked
-/// with its runtime stop held at that call. The receive ring's cold
-/// publication takes it before its one BASE. It is not one a cold
-/// preparation: a proof made before a reset opens a publication after it.
-///
-/// ```compile_fail,E0451
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacCoreOpen;
-/// let _made = MacCoreOpen { _private: () };
-/// ```
-#[must_use = "the receive ring's cold publication takes it"]
-pub struct MacCoreOpen {
-    pub(crate) _private: (),
-}
 
 /// How long the MAC's activity is read for the MAC to go idle, after the
 /// request's own hold: several times the longest seen.
@@ -221,7 +63,10 @@ pub struct MacBusy {
 ///
 /// It borrows the Wi-Fi MAC registers alone and exposes neither them nor
 /// `Deref`. LMAC code can request only the finite operations defined here;
-/// shared radio registers are reached through the radio domain instead.
+/// shared radio registers are reached through the radio domain instead. What
+/// needs the MAC open is the open MAC's own
+/// ([`OpenMac`](crate::radio::ieee80211::client::OpenMac)): its receive, its
+/// quiet and its queues.
 pub struct WifiMacHal<'registers, M: MacPlacement = Chip> {
     registers: &'registers mut WifiRadioRegisters<M>,
 }
@@ -237,31 +82,6 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn over(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
         Self { registers }
-    }
-
-    /// Clock the MAC core with its runtime stop held, after a completed cold
-    /// preparation (`prepared`, one an opening) and before the receive ring's
-    /// cold publication writes BASE. The opening makes the four transmit
-    /// queues' idle rights, which the reset after its stop takes back.
-    pub fn open_core(
-        &mut self,
-        prepared: crate::radio::ieee80211::init::MacPrepared,
-    ) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
-        let crate::radio::ieee80211::init::MacPrepared { _private: () } = prepared;
-        self.registers.prepare_mac_runtime();
-        (
-            MacCoreOpen { _private: () },
-            crate::radio::ieee80211::tx_queue::TxQueues::opened(),
-        )
-    }
-
-    /// Release the MAC's receive with the walker started on a published
-    /// ring: [`Self::resume`]'s writes.
-    pub fn start_receive(
-        &mut self,
-        _walker: &crate::radio::ieee80211::dma::receive::WalkerEnabled,
-    ) {
-        self.resume();
     }
 
     /// Ask the MAC to stop and wait until it is idle: the request, the
@@ -284,7 +104,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// # Errors
     ///
     /// [`MacBusy`]: the MAC did not go idle, which the hardware must not do.
-    pub fn quiet<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
+    pub(crate) fn quiet<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
         &mut self,
         counter: &K,
     ) -> Result<(), MacBusy> {
@@ -309,7 +129,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// SOURCE: complete pinned `libpp[if_hwctrl.o]::ic_mac_init`:
     /// `hal_mac_init`, then `pwr_hal_select_wifimac_regdma_link`
     /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
-    pub fn resume(&mut self) {
+    pub(crate) fn resume(&mut self) {
         self.registers.resume_mac_channel_without_power_save();
         self.registers.select_wifi_no_power_save_regdma_link();
     }
@@ -340,60 +160,6 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// [`WifiRadioRegisters::stop_softap_tsf`](crate::radio::ieee80211::registers::WifiRadioRegisters::stop_softap_tsf).
     pub fn stop_access_point_tsf(&mut self) {
         self.registers.stop_softap_tsf();
-    }
-
-    /// Program `queue` for the chain whose first descriptor is `head` and
-    /// start it. The caller's own state is the proof that the queue holds no
-    /// chain: nothing is read.
-    /// [`WifiRadioRegisters::start_chain_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::start_chain_mac_tx).
-    pub fn start_chain_tx(
-        &mut self,
-        queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
-        program: MacTxProgram,
-    ) {
-        self.registers.start_chain_mac_tx(queue, head, program);
-    }
-
-    /// What ended on the four queues, each of the MAC's two words read once.
-    pub fn tx_ends(&self) -> MacTxEnds {
-        self.registers.mac_tx_ends()
-    }
-
-    /// The completion of a queue read completed, taken and acknowledged.
-    pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
-        self.registers.take_mac_tx_completion(completed)
-    }
-
-    /// The completion of a queue read completed with the BlockAck it
-    /// captured, taken and acknowledged.
-    /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
-    pub fn take_block_ack_completion(
-        &mut self,
-        completed: MacTxCompleted,
-    ) -> MacHtAmpduCompletionObservation {
-        self.registers.take_mac_block_ack_completion(completed)
-    }
-
-    /// Detach `queue` after its completion was taken.
-    /// [`WifiRadioRegisters::detach_completed_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::detach_completed_mac_tx).
-    ///
-    /// # Errors
-    ///
-    /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
-    /// which the hardware must not do; the queue keeps its chain.
-    pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
-        self.registers.detach_completed_mac_tx(queue)
-    }
-
-    /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
-    pub fn abort_tx_queue<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized, R>(
-        &mut self,
-        timed_out: MacTxTimedOut,
-        counter: &K,
-        aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
-    ) -> MacTxAbortOutcome<R> {
-        self.registers.abort_mac_tx(timed_out, counter, aborted)
     }
 }
 

@@ -150,7 +150,7 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
         }
     }
     let mut port = Port(std::vec::Vec::new());
-    let crate::radio::ieee80211::init::MacBlockReset { .. } = super::reset_wifi_mac_block(
+    super::reset_wifi_mac_block(
         &mut port,
         crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryBelow,
     );

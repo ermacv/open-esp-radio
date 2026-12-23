@@ -32,12 +32,11 @@ use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TX_ENTRY_BYTES, TxInstallation, TxPlace,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
@@ -335,10 +334,10 @@ fn link<'c, 'id>(
     let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
         Box::leak(Box::new(MaybeUninit::uninit()));
     let mut rooms = Vec::new();
-    let mut installation = TxInstallation::claim(into, place, |_, room| rooms.push(room));
+    let mut installation = TxInstallation::claim(into, place, |room| rooms.push(room));
     let mut rooms = <[_; FRAMES]>::try_from(rooms).map_err(|_| "a room a buffer")?;
     let mut air = MaybeUninit::uninit();
-    let mut air = TxAir::<'id, Minted, u8>::build(&mut air, TxQueues::for_host_model());
+    let mut air = TxAir::<'id, Minted, u8>::build(&mut air);
     let powers = MacTxPowerTable::new(
         [MacTxPowerPair {
             primary: 0,
@@ -350,7 +349,7 @@ fn link<'c, 'id>(
         .and_then(|octets| Length::<ROOM>::new(octets).ok())
         .ok_or("the case's PSDU is no frame of the buffer")?;
     with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
+        let mut mac = MacTransmit::over(registers);
         let mut device = TxDevice {
             mac: &mut mac,
             installation: &mut installation,

@@ -5,7 +5,7 @@
 //! ([`TxInstallation::claim`]). Each buffer has its descriptor, at its index, whose
 //! buffer word is written once, at the claim. The claim takes the buffers apart: the
 //! installation keeps each one's entry, and gives its room out ([`TxRoom`]), an ordinary
-//! `&'static mut`, which its owner hands to the atoms that write it. The MAC only reads a
+//! `&'static mut` that knows its buffer, which its owner hands to the atoms that write it. The MAC only reads a
 //! transmit buffer (HW_WIFIMAC_TX_BUFFER_UNCHANGED_20261223) and its descriptor
 //! (HW_WIFIMAC_TX_DESCRIPTOR_CONTROL_KEPT_20261221,
 //! HW_WIFIMAC_TX_DETACH_RELEASES_20261218); which frames it reads, and that no borrow
@@ -78,30 +78,55 @@ pub const TX_CCMP_MIC_BYTES: usize = 8;
 #[derive(bytemuck::Zeroable)]
 pub struct TxBuffer<const BYTES: usize> {
     entry: [u8; TX_ENTRY_BYTES],
-    room: TxRoom<BYTES>,
+    room: TxRoomBytes<BYTES>,
 }
 
-/// A buffer's room, its owner's.
+/// The octets of a buffer's room.
 #[repr(C)]
 #[derive(bytemuck::Zeroable)]
-pub struct TxRoom<const BYTES: usize> {
+pub struct TxRoomBytes<const BYTES: usize> {
     /// The MPDU's octets.
     pub mpdu: [u8; BYTES],
     /// The MIC and FCS room after them, which a lay zeroes.
     pub tail: [u8; TX_TAIL_BYTES],
 }
 
-impl<const BYTES: usize> TxRoom<BYTES> {
+/// A buffer's room, its owner's. It knows its buffer, so a frame written in it
+/// is laid under no other buffer's descriptor:
+///
+/// ```compile_fail,E0451
+/// use oer_portable_values_bounded::Index;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{TxRoom, TxRoomBytes};
+/// fn moved(bytes: &'static mut TxRoomBytes<64>) -> TxRoom<2, 64> {
+///     TxRoom { buffer: Index::FIRST, bytes }
+/// }
+/// ```
+pub struct TxRoom<const N: usize, const BYTES: usize> {
+    buffer: Index<N>,
+    bytes: &'static mut TxRoomBytes<BYTES>,
+}
+
+impl<const N: usize, const BYTES: usize> TxRoom<N, BYTES> {
+    /// The buffer whose room this is.
+    pub const fn buffer(&self) -> Index<N> {
+        self.buffer
+    }
+
+    /// The room's octets as they lie.
+    pub const fn bytes(&self) -> &TxRoomBytes<BYTES> {
+        self.bytes
+    }
+
     /// The MPDU of the frame laid here, which no chain holds, for its
     /// writer to change: as long as it was laid, by its lay's answer `psdu`.
     pub fn laid(&mut self, TxPsdu(length, _): TxPsdu<BYTES>) -> &mut [u8] {
-        length.prefix_mut(&mut self.mpdu)
+        length.prefix_mut(&mut self.bytes.mpdu)
     }
 }
 
-impl<const BYTES: usize> AsMut<[u8]> for TxRoom<BYTES> {
+impl<const N: usize, const BYTES: usize> AsMut<[u8]> for TxRoom<N, BYTES> {
     fn as_mut(&mut self) -> &mut [u8] {
-        &mut self.mpdu
+        &mut self.bytes.mpdu
     }
 }
 
@@ -199,7 +224,7 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     pub fn claim(
         into: &mut MaybeUninit<Self>,
         place: Placed<TxPlace<N, BYTES>>,
-        mut rooms: impl FnMut(Index<N>, &'static mut TxRoom<BYTES>),
+        mut rooms: impl FnMut(TxRoom<N, BYTES>),
     ) -> Occupied<'_, Self> {
         const {
             if !BYTES.is_multiple_of(4) {
@@ -225,7 +250,10 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         let mut next = 0_usize;
         let entries = buffers.each_mut().map(|TxBuffer { entry, room }| {
             // The buffers in their order: each its own index.
-            rooms(Index::<N>::residue(next), room);
+            rooms(TxRoom {
+                buffer: Index::residue(next),
+                bytes: room,
+            });
             next = next.wrapping_add(1);
             entry
         });
@@ -239,18 +267,18 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         )
     }
 
-    /// Lay the frame whose MPDU of `length` octets is written in `room`, that of
-    /// `buffer`, which no chain holds; the MAC appends `mic` and the FCS.
+    /// Lay the frame whose MPDU of `length` octets is written in `room`, whose
+    /// buffer no chain holds; the MAC appends `mic` and the FCS.
     /// Answers the PSDU, which a program's length is made of.
     pub fn lay(
         &mut self,
-        buffer: Index<N>,
-        room: &mut TxRoom<BYTES>,
+        room: &mut TxRoom<N, BYTES>,
         mic: TxMic,
         length: Length<BYTES>,
     ) -> TxPsdu<BYTES> {
+        let TxRoom { buffer, bytes } = room;
+        let TxRoomBytes { mpdu, tail } = &mut **bytes;
         let entry = buffer.slot(&mut self.entries);
-        let TxRoom { mpdu, tail } = room;
         // The MPDU with its MIC and FCS, and the transfer with the entry
         // before it, lie within the fields: checked when the constants are
         // chosen.

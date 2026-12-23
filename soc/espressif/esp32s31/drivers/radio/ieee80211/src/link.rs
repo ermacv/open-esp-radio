@@ -10,13 +10,13 @@
 //! |---|---|---|
 //! | the MAC ([`NeedsMac`]) | the MAC, its block reset, RF open; or [`NoRadio`] | a start |
 //! | a channel | tuned; or [`TuneFailed`] | the first channel, and each move |
-//! | the halted MAC's reset | the MAC reset, and the reset's proof | every stop of a MAC whose core was open |
+//! | the halted MAC's reset | the MAC at its reset, which is the reset's proof | every stop of a MAC whose core was open |
 //! | the MAC is home | noted | the end of every run |
 //!
 //! Each question has a place of its own, an exchange, so neither side has an
 //! arm for an answer or a question of another kind; and asking spends the
 //! asking end until the answer. What crosses is a datum: the MAC as a part at
-//! rest, a channel, a proof of a reset that is over.
+//! rest, a channel.
 //!
 //! **A stop needed** ([`SessionAsks::Stop`]) is an indication without a
 //! payload: the PHY failed under a MAC that runs. The port empties it when it
@@ -28,7 +28,6 @@ use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, MacAtRest, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacStopReset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 
 /// The port's question for its MAC: a run is to begin.
@@ -57,7 +56,7 @@ pub type Lent<M = Chip> = Result<ResetMac<M>, NoRadio>;
 /// The answer to a channel.
 pub type Tuned = Result<(), TuneFailed>;
 /// The answer to a halted MAC.
-pub type Reset<M = Chip> = (ResetMac<M>, MacStopReset);
+pub type Reset<M = Chip> = ResetMac<M>;
 
 oer_portable_values_bounded::members! {
     /// What the session tells the port unasked.

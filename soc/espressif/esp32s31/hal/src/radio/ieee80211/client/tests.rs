@@ -86,7 +86,7 @@ fn the_level_is_power_then_clocks_and_back() {
             over(log, |_, mut domain, _| {
                 domain.power_up_wifi();
                 domain.enable_wifi_clocks();
-                let _reset = domain.reset_wifi_mac_block(WIDTH);
+                domain.reset_wifi_mac_block(WIDTH);
                 domain.release_wifi_clocks();
                 domain.power_down_wifi();
             });

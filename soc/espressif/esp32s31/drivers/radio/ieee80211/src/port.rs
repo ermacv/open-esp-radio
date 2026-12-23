@@ -10,7 +10,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 
 use crate::{
     BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart,
-    Masked, Order, Orders, PortEnds, Unmasked,
+    MacSeen, Masked, Order, Orders, PortEnds, Unmasked,
 };
 
 /// What the keeper's start takes beside the ring, while it is at rest.
@@ -160,8 +160,10 @@ impl<
     }
 
     /// The port's start over the published ring, its walker enabled: the
-    /// keeper started with it (the acceptance point), then the bank's mask
-    /// published. Refuses nothing.
+    /// keeper started with it (the acceptance point), what the handler latched
+    /// in an ended run let go (`seen`), then the bank's mask published. The
+    /// bank is masked since before the MAC's cold preparation: the handler has
+    /// no keeper to pend until here. Refuses nothing.
     pub fn start<
         'e,
         E: BankEnable<Mask = MacInterruptMask>,
@@ -173,7 +175,7 @@ impl<
         at: AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
         ring: R,
         walker: R::Enabled,
-        bank: Masked<'e, E>,
+        (bank, seen): (Masked<'e, E>, &mut MacSeen),
         mask: MacInterruptMask,
         hart: &K::Hart,
     ) -> Running<'e, E>
@@ -205,6 +207,7 @@ impl<
             },
             hart,
         );
+        seen.begin();
         let unmasked = bank.publish(mask);
         Running { unmasked, ask }
     }

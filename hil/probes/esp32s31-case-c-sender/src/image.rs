@@ -38,10 +38,10 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
+        client::OpenMac,
         dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
         registers::WifiRxDmaRegisters,
     },
-    system::owner::RadioAccess,
     system::root::Root,
 };
 use oer_soc_espressif_esp32s31_platform_board as board;
@@ -1001,6 +1001,8 @@ async fn serving<'e, 'id>(
         msdu,
         mut frames,
     } = claims;
+    // Masked before the MAC's cold preparation, until the walker runs.
+    mac_irq.mask_all_mac_interrupts();
     let started = questions
         .start(&mut walker, &mut cold, timer, |_mac| {})
         .await;
@@ -1014,9 +1016,9 @@ async fn serving<'e, 'id>(
         arena,
         ring,
     };
-    mac_irq.mask_all_mac_interrupts();
-    let (mut run, mut ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
+    let (mut run, mut ring, enabled) = begin::<_, BYTES, RING, SERVED, _>(
         prepared,
+        |open| open,
         oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut power_irq),
         place,
         parts,
@@ -1026,7 +1028,7 @@ async fn serving<'e, 'id>(
     mac_irq.publish_mac_interrupt_mask(
         oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
     );
-    let mut sender = transmit::begin(claimed, queues, port, air);
+    let mut sender = transmit::begin(claimed, port, air);
     let mut inbox = answer(bring, || service::BroughtUp::Up {
         station,
         ap,
@@ -1060,7 +1062,7 @@ async fn serving<'e, 'id>(
         let (request, id) = inbox.next().await;
         match request {
             SenderCommand::SnapshotUp(request) => {
-                let power = transmit::queue_power(run.access());
+                let power = transmit::queue_power(run.open());
                 inbox = answer(id, || pair::page(&power, request.page));
             }
             SenderCommand::BringUp(_) => {
@@ -1132,13 +1134,8 @@ async fn serving<'e, 'id>(
                         continue;
                     }
                 };
-                let ran = apart!(frames.run(
-                    run.access(),
-                    timer,
-                    &mut sender,
-                    station,
-                    (&request, lanes),
-                ));
+                let ran =
+                    apart!(frames.run(run.open(), timer, &mut sender, station, (&request, lanes),));
                 match ran {
                     Ok(ran) => {
                         if matches!(ran, service::QueueRan::Ran { hung: Some(_), .. }) {
@@ -1174,7 +1171,7 @@ async fn serving<'e, 'id>(
                     bssid: peer,
                 };
                 apart!(sender.stream(
-                    run.access(),
+                    run.open(),
                     timer,
                     (&data, &request, &mut *msdu),
                     &open_gate,
@@ -1198,7 +1195,7 @@ async fn serving<'e, 'id>(
                     continue;
                 }
                 let sent = apart!(sender.keyed(
-                    run.access(),
+                    run.open(),
                     timer,
                     transmit::Data {
                         addresses: transmit::Addresses {
@@ -1247,7 +1244,7 @@ async fn serving<'e, 'id>(
                         service::To::Receiver { length } => {
                             sender
                                 .single(
-                                    run.access(),
+                                    run.open(),
                                     transmit::Data {
                                         addresses: transmit::Addresses {
                                             receiver: peer,
@@ -1265,7 +1262,7 @@ async fn serving<'e, 'id>(
                         service::To::ProbeRequest { length } => {
                             sender
                                 .probe_request(
-                                    run.access(),
+                                    run.open(),
                                     station,
                                     usize::from(length),
                                     next(&mut sequence),
@@ -1329,7 +1326,7 @@ async fn serving<'e, 'id>(
                 }
                 match sender
                     .single(
-                        run.access(),
+                        run.open(),
                         transmit::Data {
                             addresses: transmit::Addresses {
                                 receiver: peer,
@@ -1374,7 +1371,7 @@ async fn serving<'e, 'id>(
                         peer,
                         rounds: request.rounds,
                     },
-                    run.access(),
+                    run.open(),
                     timer,
                     &mut cases,
                 ));
@@ -1401,7 +1398,7 @@ async fn serving<'e, 'id>(
                                 tag: stop.tag,
                                 micros,
                                 bound_millis: transmit::BOUND_MS,
-                                queue: transmit::queue_state(run.access()),
+                                queue: transmit::queue_state(run.open()),
                             })
                         });
                         // The frame may still be the hardware's: no round
@@ -1417,7 +1414,7 @@ async fn serving<'e, 'id>(
     let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut mac_irq);
     let edge = ring.stop_walker(enabled);
     let mut down = stop_after_edge(questions, run, &bank, ring, edge, cycles).await;
-    sender.retire(down.mac.access(), timer, down.transmit);
+    sender.retire(&mut down.mac, timer);
     // Both banks' guards end while the MAC's block is clocked: Wi-Fi goes off
     // once the MAC is home.
     drop((bank, down.power));
