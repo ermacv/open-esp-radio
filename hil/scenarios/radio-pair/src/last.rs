@@ -59,7 +59,7 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let posted = if turn % 2 == 0 {
             Some(cx.device(SENDER)?.post(service::Burst {
                 to: service::To::Receiver { length: 1_000 },
-                frames: 250,
+                frames: 1_500,
                 gap_micros: 0,
                 rate: service::Rate::Ofdm6M,
             })?)
@@ -71,7 +71,7 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 millis: 20,
                 kind: service::TurnKind::Restart,
             },
-            Duration::from_secs(5),
+            Duration::from_secs(12),
         )?;
         if !matches!(turned, service::Turned::Turned { .. }) {
             return Err(Failure::Fail(format!("turn {turn}: {turned:?}")));
@@ -79,7 +79,7 @@ pub(crate) fn erased(cx: &mut Cx<'_>) -> Result<(), Failure> {
         if let Some(posted) = posted {
             let _sent: service::Bursted = cx
                 .device(SENDER)?
-                .wait(posted, crate::ring_full::burst_bound(250))?;
+                .wait(posted, crate::ring_full::burst_bound(1_500))?;
         }
         words.push(cx.device(RECEIVER)?.call(service::ResetWords, STEP)?);
     }

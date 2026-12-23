@@ -321,61 +321,58 @@ pub fn measure_watchdog() {
             cell.store(value, Relaxed);
         }
     };
-    // The watchdog's word, 20 ms a phase: as armed; its period at the
-    // least and its reset off; the timeout cleared, the period again as
-    // armed; the least period with the reset on; as armed again.
+    // Its enable word's low bits, sampled each microsecond until they
+    // rise, or for the phase's length.
     const STATUS: u32 = 0x2010_7c08;
     const CONTROL: u32 = 0x2010_7c3c;
     const ARMED: u32 = 0x2010_7c40;
+    const LOW: u32 = 0x1fff_ffff;
     let (control, armed) = (measure_word(CONTROL), measure_word(ARMED));
-    let least = control & !0xffff | 1;
-    for at in 0..60 {
-        put(at + 60, 0);
-    }
-    let phase = |at: usize| {
-        let (mut ever, mut always, mut changes) = (0, u32::MAX, 0);
-        let mut last = measure_word(STATUS);
-        let first = last;
-        for _ in 0..20_000 {
-            let word = measure_word(STATUS);
-            ever |= word;
-            always &= word;
-            changes += u32::from(word != last);
-            last = word;
-            let began = measure_cycles();
-            while measure_cycles().wrapping_sub(began) < 320 {}
+    put(100, armed);
+    for (phase, (reset, period, micros)) in [
+        (0_u32, 1_u32, 100_000_u32),
+        (0, 0x10, 200_000),
+        (0, 0xaa, 1_500_000),
+        (0x8000_0000, 1, 100_000),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // With the reset on the low bits read zero: each phase begins so.
+        measure_write(CONTROL, control);
+        measure_write(ARMED, 0xa000_0000);
+        measure_write(CONTROL, control & !0xffff | period);
+        measure_write(ARMED, reset);
+        let begin = measure_word(ARMED);
+        let (mut at, mut word, mut status) = (u32::MAX, 0, 0);
+        let (mut ever, mut rises, mut was) = (0, 0_u32, 0);
+        let mut last = measure_cycles();
+        let (mut now, mut spent) = (0_u32, 0_u32);
+        while now < micros {
+            let read = measure_word(ARMED) & LOW;
+            if read != 0 && at == u32::MAX {
+                at = now;
+                word = read;
+                status = measure_word(STATUS);
+            }
+            rises += u32::from(read != 0 && was == 0);
+            was = read;
+            ever |= read;
+            let cycles = measure_cycles();
+            spent += cycles.wrapping_sub(last);
+            last = cycles;
+            now += spent / 320;
+            spent %= 320;
         }
-        for (offset, value) in [
-            first,
-            ever,
-            always,
-            changes,
-            last,
-            measure_word(CONTROL),
-            measure_word(ARMED),
-            measure_word(0x2010_7c00),
-            measure_word(0x2010_7018),
-            measure_word(0x2010_704c),
-        ]
-        .into_iter()
-        .enumerate()
+        for (offset, value) in [begin, at, word, status, ever, rises, measure_word(ARMED)]
+            .into_iter()
+            .enumerate()
         {
-            put(60 + at * 10 + offset, value);
+            put(60 + phase * 10 + offset, value);
         }
-    };
-    phase(0);
-    measure_write(ARMED, 0);
-    measure_write(CONTROL, least);
-    phase(1);
-    measure_write(CONTROL, control);
-    measure_write(ARMED, 0x2000_0000);
-    phase(2);
-    measure_write(CONTROL, least);
-    measure_write(ARMED, armed);
-    phase(3);
+    }
     measure_write(CONTROL, control);
     measure_write(ARMED, armed | 0x2000_0000);
-    phase(4);
     measure_write(ARMED, armed);
 }
 
