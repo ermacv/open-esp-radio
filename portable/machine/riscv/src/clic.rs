@@ -1,4 +1,6 @@
-//! Architectural CLIC values, independent of any chip's line count or chosen MNLBITS.
+//! The values of RISC-V's CLIC in a hart, as its draft gives them: no ratified
+//! text has them, and the task group replaced that draft in 2025. They are
+//! independent of any chip's line count or chosen MNLBITS.
 //!
 //! SOURCE: [RISC-V CLIC specification](https://github.com/pulp-platform/clic/blob/master/doc/clic.adoc),
 //! §4.2.2 "Specifying Interrupt Level", §4.5 "CLIC Interrupt Enable",
