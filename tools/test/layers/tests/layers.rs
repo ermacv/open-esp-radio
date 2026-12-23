@@ -10545,12 +10545,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a level task's place is a static that its line's entry and its owner enter at disjoint times",
     ),
     (
-        "soc/espressif/family/platform/executor/src/static_ref.rs",
-        "unsafe_code",
-        1,
-        "an atomic pointer is the lock-free form of a static reference",
-    ),
-    (
         "soc/espressif/family/interrupt-table/src/binding.rs",
         "clippy::disallowed_types",
         4,
@@ -11117,8 +11111,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/placement/src/zeroed.rs",
         "unsafe_code",
-        6,
-        "a ready cell owns its value / the cell hands its value to one claimant / the first claimant receives the only reference / the value is read only after its publication / the value is shared only once written / the winning exchange is the only writer",
+        2,
+        "the cell hands its value to one claimant / the first claimant receives the only reference",
     ),
     (
         "portable/machine/mmio/src/lib.rs",

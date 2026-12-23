@@ -28,8 +28,8 @@ pub struct OnceValue<T> {
     reason = "one immutable value follows Release publication"
 )]
 // SAFETY: only the winning EMPTY -> WRITING CAS writes the value. Readers
-// copy a Copy + Sync payload only after Acquire observes READY. Non-Copy
-// owners remain opaque until exclusive destruction or reset. No shared
+// borrow a Sync payload only after Acquire observes READY. An owner that is
+// not Sync remains opaque until exclusive destruction or reset. No shared
 // operation mutates a published payload. Exclusive reset cannot overlap any
 // shared access, and T: Send permits its cross-context ownership transfer.
 unsafe impl<T: Send> Sync for OnceValue<T> {}
@@ -79,13 +79,15 @@ impl<T> OnceValue<T> {
         Ok(())
     }
 
-    /// Copy the published value, or return immediately before it is ready.
-    pub fn get(&self) -> Option<T>
+    /// The published value, or `None` at once before it is ready; never
+    /// waits, so an interrupt may call it.
+    #[inline(always)]
+    pub fn get(&self) -> Option<&T>
     where
-        T: Copy + Sync,
+        T: Sync,
     {
         // ORDERING: Acquire: pairs with the writer's `Release` store of READY,
-        // so the copy below reads the written value.
+        // so the reference below reads the written value.
         if self.state.load(Ordering::Acquire) != READY {
             return None;
         }
@@ -98,8 +100,8 @@ impl<T> OnceValue<T> {
             reason = "Acquire observed the immutable initialized payload"
         )]
         // SAFETY: READY follows initialization by the unique writer's Release
-        // store, observed here; T is Copy, so the read leaves the value.
-        Some(unsafe { place.assume_init_read() })
+        // store, observed here.
+        Some(unsafe { place.assume_init_ref() })
     }
 
     /// Begin a new epoch only after every old endpoint stopped borrowing it.
@@ -143,7 +145,7 @@ mod tests {
         assert_eq!(cell.get(), None);
         assert!(!cell.is_requested());
         assert_eq!(cell.set("urgent"), Ok(()));
-        assert_eq!(cell.get(), Some("urgent"));
+        assert_eq!(cell.get(), Some(&"urgent"));
         assert_eq!(cell.set("other"), Err("other"));
     }
 
@@ -162,9 +164,9 @@ mod tests {
                 })
                 .is_ok()
         );
-        assert_eq!(value.get(), Some(7));
+        assert_eq!(value.get(), Some(&7));
         assert_eq!(value.set(8), Err(8));
-        assert_eq!(value.get(), Some(7));
+        assert_eq!(value.get(), Some(&7));
     }
 
     #[test]
@@ -175,7 +177,7 @@ mod tests {
         assert!(!value.is_requested());
         assert_eq!(value.get(), None);
         assert_eq!(value.set(8), Ok(()));
-        assert_eq!(value.get(), Some(8));
+        assert_eq!(value.get(), Some(&8));
     }
 
     #[test]

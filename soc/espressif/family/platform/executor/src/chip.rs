@@ -79,18 +79,12 @@ pub(crate) fn interrupt_level() -> u8 {
 /// # Errors
 /// A latch that does not settle returns the complete timer to its caller.
 pub(crate) fn install_counter<B: Binding>(systimer: SystemTimer<B>) -> CounterSetup<B> {
-    let storage = B::storage();
-    if storage.counter.get().is_some() {
-        Fault::CounterPublished.reset::<PortOf<B>>();
-    }
     if system_timer::check(&systimer.counter).is_err() {
         return Err(Failure::new(Fault::CounterLatchStuck, systimer));
     }
-    let cell = match storage.counter_storage.try_uninit() {
-        Some(cell) => cell,
-        None => Fault::CounterPublished.reset::<PortOf<B>>(),
-    };
-    storage.counter.set(cell.write(systimer.counter));
+    if B::storage().counter.set(systimer.counter).is_err() {
+        Fault::CounterPublished.reset::<PortOf<B>>();
+    }
     Ok(systimer.comparators)
 }
 
@@ -251,7 +245,7 @@ pub(crate) fn install_line<B: Binding>(swi: SoftwareInterrupt, line: Line<PortOf
 /// Software interrupt `swi`'s installed line: none before its executor
 /// took it, when there is nothing it could wake.
 fn line<B: Binding>(swi: SoftwareInterrupt) -> Option<Line<PortOf<B>>> {
-    swi.at(&B::storage().lines).get()
+    swi.at(&B::storage().lines).get().copied()
 }
 
 /// Raise software interrupt `swi` after the caller's published facts
