@@ -22,8 +22,8 @@ use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_MAX_MPDU, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
 };
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
-use oer_protocols_ieee80211_wire::ccmp::{CCMP_PACKET_NUMBER_MAX, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::{
@@ -1408,11 +1408,9 @@ fn shared_spaces(model: Installed<'_>) {
 
 fn spent_key(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
-    let last = CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX).unwrap();
-    world.key = Some(CcmpTxPacketNumber::continuing_after(
-        CcmpPacketNumberStep::ONE,
-        last,
-    ));
+    let mut spent = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE);
+    spent.exhaust();
+    world.key = Some(spent);
     assert_eq!(
         world.take(7, BE),
         Intake::Refused(IntakeRefusal::PacketNumberExhausted)

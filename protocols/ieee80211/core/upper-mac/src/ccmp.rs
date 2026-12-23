@@ -76,9 +76,21 @@ impl CcmpTxPacketNumber {
     /// An allocator whose last handed-out PN is `last`: the next MPDU
     /// carries `last + step`. A key whose counter lives on across an owner
     /// change continues from its last PN this way.
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn continuing_after(step: CcmpPacketNumberStep, last: CcmpPacketNumber) -> Self {
+    #[cfg(test)]
+    const fn continuing_after(step: CcmpPacketNumberStep, last: CcmpPacketNumber) -> Self {
         Self { last, step }
+    }
+
+    /// Every number is spent, for the suite of a crate above that asks what a
+    /// key does then. Nothing can be drawn after it, so it repeats no number.
+    #[cfg(feature = "test-support")]
+    pub const fn exhaust(&mut self) {
+        use oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX;
+        const LAST: CcmpPacketNumber = match CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX) {
+            Some(last) => last,
+            None => panic!("the largest packet number fits its field"),
+        };
+        self.last = LAST;
     }
 
     /// The last PN handed out; zero before the first.

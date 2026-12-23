@@ -9,8 +9,8 @@ description = "Portable IEEE 802.11 frame-exchange state, replay, reassembly and
 readme = "README.md"
 
 [features]
-# What the suites of the crates above it build: a key's packet numbers near
-# their end.
+# What the suites of the crates above it ask for: a key whose packet numbers
+# are spent.
 test-support = []
 
 [dependencies]
