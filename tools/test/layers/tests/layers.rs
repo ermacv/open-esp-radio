@@ -10305,6 +10305,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a host-test root claims the typed blocks of its fictitious chip",
     ),
     (
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+        "unsafe_code",
+        2,
+        "a task line's stores are its trait's contract",
+    ),
+    (
         "soc/espressif/esp32s31/pac/src/lib.rs",
         "clippy::disallowed_methods",
         1,
@@ -10369,6 +10375,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         2,
         "the one home of a table's read by its index: reduced below the table's length",
+    ),
+    (
+        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "an address and a size of the chip have 32 bits",
+    ),
+    (
+        "soc/espressif/esp32s31/ip/cache/block/src/lib.rs",
+        "clippy::disallowed_macros",
+        1,
+        "bytemuck's derive asserts the layout at build time",
     ),
     (
         "soc/espressif/family/boot/src/lib.rs",
@@ -10441,6 +10459,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "publishes and enters the stage-two image",
+    ),
+    (
+        "soc/espressif/family/platform/bootstrap/src/startup.rs",
+        "unsafe_code",
+        1,
+        "enters the stage-two image",
     ),
     (
         "soc/espressif/family/platform/executor/src/binding.rs",
@@ -11029,6 +11053,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/task.rs",
+        "unsafe_code",
+        2,
+        "a level's task rests on its line being disabled",
     ),
     (
         "portable/memory/placement/src/occupied.rs",

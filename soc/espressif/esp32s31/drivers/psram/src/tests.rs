@@ -17,7 +17,7 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
+use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -58,7 +58,7 @@ use oer_soc_espressif_family_boot::{
     wait::{BootBudget, BootDeadline, BootWait, WaitFailure},
 };
 
-use crate::sequence::{Mapped, Mmu, WINDOW, start};
+use crate::sequence::{Mmu, WINDOW, start, whole_lines};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
 const MIB: u32 = 1024 * 1024;
@@ -227,8 +227,11 @@ fn mmu<'a>(log: &'a Log, memories: &Memories) -> PsramMmu<Hooked<'a, Log>> {
 
 /// What one bring-up answered.
 struct Run {
-    answered: Result<MappedRange, PsramStartFailure>,
-    /// The owner given back (with the mapping or the failure) wrote its
+    /// The memory given out: its first byte's address and its bytes.
+    answered: Result<(usize, usize), PsramStartFailure>,
+    /// The range the memory was made of, once it was asked for.
+    mapped: Option<MappedRange>,
+    /// The owner given back with the failure wrote its
     /// entry to the PSRAM MMU's words: it is the owner over them.
     owner_returned: bool,
 }
@@ -248,6 +251,15 @@ fn on_the_bus(log: &Log) -> Vec<(usize, AnalogCommand)> {
             Entry::Mark(OnTheBus::Command(command)) => Some((at.get(), command)),
         })
         .collect()
+}
+
+/// Memory of `range`'s lines for good, zeroed and never touched, so that the
+/// host gives it no pages.
+fn lent(range: MappedRange) -> &'static mut [Line] {
+    let lines = whole_lines(range);
+    let bytes = std::vec![0_u8; (lines + 1) * size_of::<Line>()].leak();
+    let (_, aligned, _) = bytemuck::pod_align_to_mut::<u8, Line>(bytes);
+    &mut aligned[..lines]
 }
 
 /// Bring the PSRAM up over `log`.
@@ -279,6 +291,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     let mut pads = PsramPads::new(IomuxMspiPsramPins::new(
         Block::hooked(log, memories.pins).unwrap(),
     ));
+    let mut mapped = None;
     let result = start(
         PsramDevices {
             clocks: &mut clocks,
@@ -295,22 +308,29 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
         profile,
         WAITS,
         &deadline,
+        |range| {
+            mapped = Some(range);
+            lent(range)
+        },
     );
-    let (answered, mut owner) = match result {
-        Ok(Mapped { mmu, range }) => (Ok(range), mmu),
+    let (answered, owner) = match result {
+        Ok(memory) => (Ok((memory.as_ptr().addr(), size_of_val(memory))), None),
         Err(not_mapped) => {
             let failure = not_mapped.failure();
             let (owner, _) = not_mapped.into_parts();
-            (Err(failure), owner)
+            (Err(failure), Some(owner))
         }
     };
-    let before = log.accesses().len();
-    owner.write_entry(EntryIndex::constant::<1023>(), U32::constant::<0>());
-    let owner_returned = log.accesses()[before..].iter().any(|access| {
-        access.region == regions::memspi2::REGION && access.direction == Direction::Write
+    let owner_returned = owner.is_some_and(|mut owner| {
+        let before = log.accesses().len();
+        owner.write_entry(EntryIndex::constant::<1023>(), U32::constant::<0>());
+        log.accesses()[before..].iter().any(|access| {
+            access.region == regions::memspi2::REGION && access.direction == Direction::Write
+        })
     });
     Run {
         answered,
+        mapped,
         owner_returned,
     }
 }
@@ -346,13 +366,17 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(2));
     let run = run(&log, &memories, profile(16 * MIB));
     assert_eq!(
-        run.answered,
-        Ok(MappedRange {
+        run.mapped,
+        Some(MappedRange {
             virtual_start: oer_soc_espressif_esp32s31_ip_memspi2_block::WINDOW_BASE,
             len: 16 * MIB,
         })
     );
-    assert!(run.owner_returned, "the mapping holds the MMU's owner");
+    let Ok((first, bytes)) = run.answered else {
+        panic!("the memory is given out: {:?}", run.answered);
+    };
+    assert_eq!(bytes, 16 * MIB as usize);
+    assert!(!run.owner_returned, "the owner ended before the loan");
 
     // The mode registers: MR0 read latency 6, fixed, drive strength 0;
     // MR4 write latency 3; MR8 burst length 3, row-boundary crossing,
@@ -426,7 +450,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
 
     // The family's map selects the size's entries from the first twice (each
     // found free, then each written and read back, which its `Ok` says
-    // matched), then the run's own write of entry 1023.
+    // matched); nothing maps after them.
     let mut selected: Vec<u32> = writes_at(
         &log,
         regions::memspi2::REGION,
@@ -436,10 +460,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     .map(|(_, index)| index)
     .collect();
     selected.dedup();
-    assert_eq!(
-        selected,
-        (0..256).chain(0..256).chain([1023]).collect::<Vec<_>>()
-    );
+    assert_eq!(selected, (0..256).chain(0..256).collect::<Vec<_>>());
     let dropped: Vec<_> = synced(&log)
         .iter()
         .map(|one| (one.command, one.map, one.start, one.bytes))
@@ -449,16 +470,17 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         [(
             cache::Command::Invalidate,
             L1CacheMap::EMPTY.with(oer_soc_espressif_esp32s31_pac::dictionaries::L1Cache::Data),
-            oer_soc_espressif_esp32s31_ip_memspi2_block::WINDOW_BASE,
+            // The memory given out, by the host's address of it.
+            u32::try_from(first & 0xffff_ffff).unwrap(),
             16 * MIB,
         )]
     );
-    // The lines are dropped after the last entry's write: past it the
-    // journal holds the run's own write alone.
+    // The lines are dropped after the last entry's write, and nothing is
+    // mapped after it.
     let contents = writes_at(&log, regions::memspi2::REGION, CONTENT);
     let after = writes_at(&log, regions::cache::REGION, offset!(sync_ctrl::OFFSET))[0].0;
     assert_eq!(contents.iter().filter(|(at, _)| *at < after).count(), 256);
-    assert_eq!(contents.len(), 257);
+    assert_eq!(contents.len(), 256);
 }
 
 #[test]
@@ -694,7 +716,10 @@ fn every_density_the_model_names_is_its_size() {
         registers[2] = mr2::DENSITY.place(density.code()).apply(REGISTERS[2]);
         let (log, memories) = journal(registers, Completion::AfterBusyReads(0));
         let run = run(&log, &memories, profile(mib * MIB));
-        assert_eq!(run.answered.map(|range| range.len), Ok(mib * MIB));
+        assert_eq!(
+            run.answered.map(|(_, bytes)| bytes),
+            Ok((mib * MIB) as usize)
+        );
     }
 }
 
@@ -721,6 +746,7 @@ fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
         run.answered,
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut("cache-sync")))
     );
+    assert!(run.mapped.is_some(), "the engine had the memory");
     assert!(run.owner_returned, "the failure gives the owner back");
 }
 

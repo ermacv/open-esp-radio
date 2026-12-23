@@ -9,6 +9,8 @@ use oer_soc_espressif_esp32s31_ip_cache_model::{
 use oer_soc_espressif_esp32s31_pac::cache::cache_divide;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use oer_soc_espressif_esp32s31_knowledge::memory::PSRAM_WINDOW;
+
 use super::*;
 
 struct Stand {
@@ -174,55 +176,150 @@ fn autoload_on_in_any_cache_is_seen_and_turned_off_in_all() {
     });
 }
 
+/// `count` lines of memory for good.
+fn memory(count: usize) -> &'static mut [Line] {
+    std::vec![<Line as bytemuck::Zeroable>::zeroed(); count].leak()
+}
+
+/// Do `work` over caches whose command runs for one read: what the hardware
+/// started, and the work given back at its end.
+fn done<W: Work>(work: W) -> (model::Started, W) {
+    on_caches(model::Completion::AfterBusyReads(1), |log, block| {
+        let mut device = device(log, block);
+        let Ok(idle) = device.sync_engine().idle() else {
+            panic!("no command runs");
+        };
+        let ready = idle.over(work);
+        assert_eq!(
+            *log.answers().started.borrow(),
+            [],
+            "nothing before its start"
+        );
+        let Ok(running) = ready.start() else {
+            panic!("an idle engine starts");
+        };
+        let Err(running) = running.ended() else {
+            panic!("the command runs for one read");
+        };
+        let Ok(work) = running.ended() else {
+            panic!("the command ended");
+        };
+        let started = log.answers().started.borrow();
+        let [started] = started.as_slice() else {
+            panic!("one command");
+        };
+        (*started, work)
+    })
+}
+
 #[test]
-fn a_command_runs_alone_over_its_caches_and_its_lines() {
+fn each_work_runs_its_command_alone_over_its_caches_and_its_lines() {
     let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
-    for (command, caches, started, map) in [
+    let data = L1CacheMap::EMPTY.with(Cache::Data);
+    assert_eq!(
+        done(WriteBack(lines)),
         (
-            Command::Writeback,
-            Caches::Data,
-            model::Command::Writeback,
-            L1CacheMap::EMPTY.with(Cache::Data),
-        ),
+            model::Started {
+                command: model::Command::Writeback,
+                map: data,
+                start: 0x4000_0000,
+                bytes: 0x140,
+            },
+            WriteBack(lines)
+        )
+    );
+    assert_eq!(
+        done(DropInstructions(lines)),
         (
-            Command::Invalidate,
-            Caches::Instruction,
-            model::Command::Invalidate,
-            L1CacheMap::EMPTY
-                .with(Cache::Instruction0)
-                .with(Cache::Instruction1),
-        ),
+            model::Started {
+                command: model::Command::Invalidate,
+                map: L1CacheMap::EMPTY
+                    .with(Cache::Instruction0)
+                    .with(Cache::Instruction1),
+                start: 0x4000_0000,
+                bytes: 0x140,
+            },
+            DropInstructions(lines)
+        )
+    );
+    let page = FLASH_XIP.start + 0x100;
+    let flash = FlashLines::cover(page, 0x100).expect("a page of the flash");
+    assert_eq!(
+        done(flash),
+        (
+            model::Started {
+                command: model::Command::Invalidate,
+                map: data,
+                start: page,
+                bytes: 0x100,
+            },
+            flash
+        )
+    );
+}
+
+#[test]
+fn memory_given_up_is_dropped_whole_and_comes_back_at_the_end() {
+    let given = memory(5);
+    let place = given.as_ptr();
+    let Ok(work) = Discarded::new(given) else {
+        panic!("five lines are a command's");
+    };
+    let (started, work) = done(work);
+    assert_eq!(
+        started,
+        model::Started {
+            command: model::Command::Invalidate,
+            map: L1CacheMap::EMPTY.with(Cache::Data),
+            // The model's word holds the host address's low half.
+            start: u32::try_from(place.addr() & 0xffff_ffff).expect("the low half"),
+            bytes: 5 * LINE_BYTES,
+        }
+    );
+    let back = work.into_memory();
+    assert_eq!((back.as_ptr(), back.len()), (place, 5));
+}
+
+#[test]
+fn memory_no_command_takes_is_given_back() {
+    for (lines, refused) in [
+        (0, LinesRefused::Empty),
+        ((1 << 28) / LINE_BYTES as usize, LinesRefused::TooLarge),
     ] {
-        on_caches(model::Completion::AfterBusyReads(1), |log, block| {
-            let mut device = device(log, block);
-            let running = match device.sync_engine().idle() {
-                Ok(idle) => idle.start(command, caches, lines),
-                Err(_) => panic!("no command runs"),
-            };
-            let Ok(running) = running else {
-                panic!("an idle engine starts");
-            };
-            let Err(running) = running.ended() else {
-                panic!("the command runs for one read");
-            };
-            let Ok(synced) = running.ended() else {
-                panic!("the command ended");
-            };
-            assert_eq!(
-                (synced.command(), synced.caches(), synced.lines()),
-                (command, caches, lines)
-            );
-            assert_eq!(
-                *log.answers().started.borrow(),
-                [model::Started {
-                    command: started,
-                    map,
-                    start: 0x4000_0000,
-                    bytes: 0x140,
-                }]
-            );
-        });
+        let given = memory(lines);
+        let place = given.as_ptr();
+        let Err(back) = Discarded::new(given) else {
+            panic!("{lines} lines are no command's");
+        };
+        assert_eq!(back.refused, refused);
+        assert_eq!((back.memory.as_ptr(), back.memory.len()), (place, lines));
     }
+}
+
+#[test]
+fn lines_of_the_flash_lie_inside_its_window() {
+    let (start, end) = (FLASH_XIP.start, FLASH_XIP.end);
+    for (from, len, taken) in [
+        (start, 1, true),
+        (end - 1, 1, true),
+        (start, end - start, true),
+        (start - 1, 1, false),
+        (start - 1, 2, false),
+        (end - 1, 2, false),
+        (end, 1, false),
+        (PSRAM_WINDOW.start, 64, false),
+    ] {
+        let lines = FlashLines::cover(from, len);
+        assert_eq!(
+            lines.err(),
+            (!taken).then_some(FlashLinesRefused::OutsideFlash),
+            "{from:#x} + {len:#x}"
+        );
+    }
+    assert_eq!(
+        FlashLines::cover(start, 0),
+        Err(FlashLinesRefused::Lines(LinesRefused::Empty))
+    );
 }
 
 #[test]
@@ -231,7 +328,7 @@ fn an_engine_with_a_command_running_is_given_back() {
         let lines = Lines::cover(0, 1).expect("one line");
         let mut device = device(log, block);
         if let Ok(idle) = device.sync_engine().idle() {
-            assert!(idle.start(Command::Writeback, Caches::Data, lines).is_ok());
+            assert!(idle.over(WriteBack(lines)).start().is_ok());
         }
         let writes = log.accesses().len();
         assert!(device.sync_engine().idle().is_err());

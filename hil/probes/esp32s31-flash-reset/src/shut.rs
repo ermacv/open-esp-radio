@@ -20,11 +20,11 @@ use oer_hil_services_flash_reset::{
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
+use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
 use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
-use oer_soc_espressif_esp32s31_ip_cache_block::{Caches, Command, IbusAccess};
+use oer_soc_espressif_esp32s31_ip_cache_block::{FlashLines, IbusAccess};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
@@ -376,17 +376,9 @@ fn drop_lines(
     address: u32,
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<()> {
-    let lines = Lines::cover(address, PAGE_BYTES).ok()?;
-    let idle = deadline
-        .carry(cache::SYNC, caches.sync_engine(), |engine| engine.idle())
-        .ok()?;
-    let running = deadline
-        .carry(cache::SYNC, idle, |idle| {
-            idle.start(Command::Invalidate, Caches::Data, lines)
-        })
-        .ok()?;
-    deadline
-        .carry(cache::SYNC, running, |running| running.ended().map(drop))
+    let lines = FlashLines::cover(address, PAGE_BYTES).ok()?;
+    cache::sync(caches.sync_engine(), lines, cache::SYNC, deadline)
+        .map(drop)
         .ok()
 }
 

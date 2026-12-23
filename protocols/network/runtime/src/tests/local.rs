@@ -40,8 +40,8 @@ use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 
 use super::{
-    BLOCKS, Count, DEPTH, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter, dhcp_messages,
-    dhcp_reply, udp_frame,
+    Awaited, BLOCKS, Count, DEPTH, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter,
+    dhcp_messages, dhcp_reply, udp_frame,
 };
 use oer_protocols_network_wire::dhcp::MessageType;
 
@@ -646,10 +646,12 @@ fn blocks<'n, B: 'n, F: Future, const C: usize>(
     let mut blocks = Vec::new();
     for _ in 0..count {
         let mut reserve = pin!(socket.reserve());
+        let mut awaited = Awaited::new("block");
         blocks.push(loop {
             if let Poll::Ready(block) = reserve.as_mut().poll(cx) {
                 break block.unwrap();
             }
+            awaited.turn();
             assert!(run.as_mut().poll(cx).is_pending());
         });
     }
@@ -2087,7 +2089,9 @@ fn frames_always_ready_take_packet_turns_until_control_work_comes() {
         {
             let mut run = pin!(service.run(clock, &mut events));
             let cx = &mut Context::from_waker(Waker::noop());
+            let mut awaited = Awaited::new("200 frames");
             while line.sent() < 200 {
+                awaited.turn();
                 assert!(poll(&mut run, cx).is_pending());
             }
         }
@@ -2174,7 +2178,9 @@ fn a_socket_owed_a_block_keeps_every_turn_whole() {
             script.push(tag(0, index), broadcast(), 40);
         }
         let before = turn_kinds(&tape.0.borrow()).len();
+        let mut awaited = Awaited::new("64 frames");
         while line.sent() < 64 {
+            awaited.turn();
             assert!(poll(&mut run, cx).is_pending());
         }
         let turns = turn_kinds(&tape.0.borrow());

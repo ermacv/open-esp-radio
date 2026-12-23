@@ -64,7 +64,29 @@ pub trait TaskLinePend<const H: u8>: Clone + Sync + 'static {
 /// stores of its enable and pending bytes the line's one holder makes. The
 /// router gives it once, as the bind's result; it is neither `Clone` nor
 /// shared, and its stores take it by `&mut`.
-pub trait TaskLineControl<const H: u8> {
+///
+/// # Safety
+///
+/// Each operation stores its line's own byte on `H`, in order. From
+/// `disable` until this control's next `enable` the line's vector enters `H`
+/// no more, but for an entry the controller took before the store reached it:
+/// it comes within a few instructions of `disable`. Nothing else writes the
+/// line's enable byte. A level's task is moved and dropped on that promise.
+///
+/// ```compile_fail,E0200
+/// # use oer_portable_machine_riscv::OnHart;
+/// struct Deaf;
+/// impl oer_soc_espressif_family_interrupt_table::TaskLineControl<0> for Deaf {
+///     fn enable(&mut self, _: &OnHart<0>) {}
+///     fn disable(&mut self, _: &OnHart<0>) {} // the line stays enabled
+///     fn clear(&mut self, _: &OnHart<0>) {}
+/// }
+/// ```
+#[expect(
+    unsafe_code,
+    reason = "a level's task rests on its line being disabled"
+)]
+pub unsafe trait TaskLineControl<const H: u8> {
     /// Store the enable byte enabled.
     fn enable(&mut self, hart: &OnHart<H>);
     /// Store the enable byte disabled.
@@ -75,7 +97,16 @@ pub trait TaskLineControl<const H: u8> {
 
 /// A controller of hart `H` that binds a task line and gives its pend and
 /// its control.
-pub trait TaskController<const H: u8>: Controller {
+///
+/// # Safety
+///
+/// `bind_task_line` leaves the line disabled on `H`, and gives a control of
+/// that line: no other control or line binding writes its bytes after it.
+#[expect(
+    unsafe_code,
+    reason = "a level's task rests on its line being disabled"
+)]
+pub unsafe trait TaskController<const H: u8>: Controller {
     /// A task line's pend.
     type TaskPend: TaskLinePend<H>;
     /// A task line's control.
