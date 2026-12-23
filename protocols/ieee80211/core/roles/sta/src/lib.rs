@@ -2,43 +2,9 @@
     clippy::cast_possible_truncation,
     reason = "the radio's controller and the roles"
 )]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_wrap,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_sign_loss,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::unwrap_in_result,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! Executor- and chip-independent Wi-Fi station MLME and policy.
 //!

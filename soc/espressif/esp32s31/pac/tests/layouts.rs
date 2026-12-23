@@ -1,15 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::multiple_unsafe_ops_per_block,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The generated memory layouts as values and cells: the builders and
 //! getters agree, a field takes a number of its width, cells keep what
 //! they were given, and typed addresses round-trip. Field positions are the

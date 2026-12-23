@@ -8,13 +8,6 @@
 //! The committed model is the subject: the test reads the checkout through
 //! `Host`, as `oer_build_registers_model::Chip::load` reads it for the
 //! generator.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::expect_used,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::path::{Path, PathBuf};
 

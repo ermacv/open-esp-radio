@@ -1,15 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::unwrap_in_result,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
 //! Each injected fault owns its own entry, allocation and counter. An
 //! occupied handler cell, which only the crate reaches, is its own test
 //! (`src/tests.rs`).

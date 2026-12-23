@@ -22,29 +22,7 @@
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![cfg_attr(
-    test,
-    expect(
-        let_underscore_drop,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::panic,
-    clippy::expect_used,
-    reason = "a test runner reports a broken case by panicking with its name"
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::{
     env, fs,

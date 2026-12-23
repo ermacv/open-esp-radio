@@ -26,55 +26,10 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::panic_in_result_fn,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![expect(
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    clippy::large_types_passed_by_value,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::unreachable,
-    clippy::unwrap_used,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 use oer_analysis_riscv_model::*;
 use oer_portable_values_address_space::Offset;
 mod dispatch;

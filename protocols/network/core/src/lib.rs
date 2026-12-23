@@ -1,26 +1,5 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        clippy::let_underscore_must_use,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::panic_in_result_fn,
-        clippy::unwrap_in_result,
-        clippy::unused_result_ok,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! A sans-IO network core with one owner (see the crate's README).
 //!

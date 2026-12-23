@@ -1,17 +1,4 @@
 //! The conformance suite over the model port.
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test: its harness polls with a no-op waker and fails by panicking"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;

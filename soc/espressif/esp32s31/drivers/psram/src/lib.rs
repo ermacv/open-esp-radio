@@ -1,15 +1,4 @@
 #![no_std]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The board's octal PSRAM, brought up cold once by the bootstrap, mapped
 //! into its MMU window from its first page and lent as one byte slice.

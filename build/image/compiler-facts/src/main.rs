@@ -1,15 +1,6 @@
 //! A workspace compiler wrapper. Reporting never changes the compiler verdict.
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 extern crate rustc_public;
 

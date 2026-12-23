@@ -6,30 +6,7 @@
 //! (`lab/fixture-helpers`) parse and answer with the same types as
 //! their callers. The helper and its programs run from the checkout under
 //! the operator (`lab/linux-net/README.md`).
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 pub mod hostapd;
 pub mod linux_net;

@@ -3,12 +3,6 @@
 //! runs on virtual time ([`VirtualTime`]), which moves only when the device
 //! lets a wait of the link go unanswered.
 
-#![allow(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test support: a test may panic"
-)]
-
 use std::{
     collections::VecDeque,
     io::{Read, Write},

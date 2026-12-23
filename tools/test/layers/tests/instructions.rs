@@ -1,8 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! Architectural instructions have one owner; entry/trap ABI assembly is separate.
 use std::{
     io,

@@ -1,16 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The PSRAM's command port, `MEMSPI3` (the vendor's `PSRAM_MSPI1`): the
 //! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its

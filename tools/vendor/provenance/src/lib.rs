@@ -14,32 +14,10 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    clippy::float_arithmetic,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 pub mod markers;
 

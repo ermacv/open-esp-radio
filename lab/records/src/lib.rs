@@ -11,17 +11,6 @@
 //! them. What a record's writer decides with it (the queue, a journal's
 //! file, a driver) stays with the writer.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::use_debug,
-        clippy::get_unwrap,
-        clippy::large_types_passed_by_value,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 pub mod claims;
 pub mod health;

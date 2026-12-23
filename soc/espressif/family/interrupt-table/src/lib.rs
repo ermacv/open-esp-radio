@@ -1,11 +1,4 @@
 #![expect(clippy::fn_params_excessive_bools, reason = "a level's task")]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
 //! handler class, declared once with [`interrupt_table!`].
@@ -65,18 +58,6 @@
 //! ```
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::disallowed_types,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;

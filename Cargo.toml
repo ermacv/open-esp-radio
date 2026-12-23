@@ -524,18 +524,14 @@ trivial_numeric_casts = "deny"
 debug_assert_with_mut_call = "deny"
 # `clippy.toml` lists methods radio code must not call, such as busy waiting
 # instead of yielding; an intentional use carries a local `allow` with a reason.
-disallowed_methods = "deny"
 # `clippy.toml` lists the types product code does not name: `ManuallyDrop`
 # (a guard is never forgotten) and `RefCell` (one owner); a site the rules
 # allow expects the lint with its reason at its unsafe home.
-disallowed_types = "deny"
 # A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
 # that selects behaviour are errors. The root `clippy.toml` sets the
 # thresholds for every product crate (the tools' file sets none that fire);
 # a package with sites left expects the lint at its crate root, naming the
 # step that cleans it, and no source allows it (the layer tests).
-struct_excessive_bools = "deny"
-fn_params_excessive_bools = "deny"
 # A state is a sum: an `Option` has one meaning, so an `Option` of an
 # `Option` is an enum that names its cases.
 option_option = "deny"
@@ -544,9 +540,6 @@ option_option = "deny"
 # handled, or a type whose range makes the conversion lossless. A package
 # with existing sites expects the lint at its crate root, naming the step
 # that cleans it (tasks/312).
-cast_possible_truncation = "deny"
-cast_sign_loss = "deny"
-cast_possible_wrap = "deny"
 let_underscore_must_use = "deny"
 # The same input, the same bytes: no result is made by walking a hashed
 # container, whose order is the hasher's and not the program's. An ordered
@@ -560,15 +553,8 @@ iter_over_hash_type = "deny"
 # `expect`, `panic!`, indexing and printing in a test, and a crate root carries one
 # `cfg_attr(test, allow(…))` line for the rest. `disallowed_macros` refuses
 # what the root `clippy.toml` lists, or a crate's local one.
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-unreachable = "deny"
-indexing_slicing = "deny"
 todo = "deny"
 unimplemented = "deny"
-arithmetic_side_effects = "deny"
-disallowed_macros = "deny"
 # Unsafe (CLAUDE.md): every `unsafe` block carries its `// SAFETY:` proof,
 # of one operation, and `SAFETY:` names nothing that is not unsafe.
 undocumented_unsafe_blocks = "deny"
@@ -593,8 +579,6 @@ fn_to_numeric_cast_any = "deny"
 # cannot hold it, a lossless conversion is `From`, and a cast names its type.
 float_cmp = "deny"
 lossy_float_literal = "deny"
-float_arithmetic = "deny"
-cast_precision_loss = "deny"
 cast_lossless = "deny"
 as_underscore = "deny"
 # Air formats: a byte order is named; no value is read or written in the
@@ -608,19 +592,13 @@ allow_attributes_without_reason = "deny"
 # Static call graph: no `core::fmt` call outside tests and host tools: no
 # `Debug` formatting, and no printing but a host program's own output.
 dbg_macro = "deny"
-use_debug = "deny"
-print_stdout = "deny"
-print_stderr = "deny"
 # Where code goes: an item is imported by its name, never by a glob.
 wildcard_imports = "deny"
 enum_glob_use = "deny"
 # Terminal decisions: no process end; a reset is the hardware level's.
-exit = "deny"
 # Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.
-get_unwrap = "deny"
 # State stays in its place: an argument of a `Copy` type larger than 256 bytes
 # crosses by reference, and a small one by value.
-large_types_passed_by_value = "deny"
 trivially_copy_pass_by_ref = "deny"
 # Decisions are values: every case is named; an `else if` chain ends in its
 # `else`, and a wildcard never stands for one variant.
@@ -628,13 +606,9 @@ else_if_without_else = "deny"
 match_wildcard_for_single_variants = "deny"
 # Errors stay errors: a function that returns `Result` returns its failures
 # and does not panic, and an error is not discarded by `.ok()`.
-unwrap_in_result = "deny"
-panic_in_result_fn = "deny"
 unused_result_ok = "deny"
 # Runtime panics: a string is not sliced by byte offsets.
-string_slice = "deny"
 # Terminal decisions: a loop that never ends says so at its function.
-infinite_loop = "deny"
 # Compile time first: no expression's value depends on the order in which
 # its parts are evaluated.
 mixed_read_write_in_expression = "deny"
@@ -645,6 +619,37 @@ await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 # Execution: no wait in a critical section (`clippy.toml` names its guards).
 await_holding_invalid_type = "deny"
+disallowed_macros = "allow"
+disallowed_methods = "allow"
+disallowed_types = "allow"
+
+[workspace.metadata.open-radio.image-lints.clippy]
+arithmetic_side_effects = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+get_unwrap = "deny"
+unwrap_in_result = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+unreachable = "deny"
+disallowed_macros = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+use_debug = "deny"
+float_arithmetic = "deny"
+cast_precision_loss = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+large_types_passed_by_value = "deny"
+infinite_loop = "deny"
+exit = "deny"
+struct_excessive_bools = "deny"
+fn_params_excessive_bools = "deny"
 
 [profile.release]
 opt-level = 3

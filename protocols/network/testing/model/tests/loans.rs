@@ -1,19 +1,3 @@
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 //! Receive loans over a radio with a finite pool, before the service lends:
 //! a slow consumer deprives neither others nor control traffic of buffers, and
 //! a full stop handles a buffer held for ever. The pool, the arrivals and the

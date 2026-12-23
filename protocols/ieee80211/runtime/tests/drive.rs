@@ -1,14 +1,5 @@
 //! `drive` over the model port: a release's memory step waits for the
 //! network's units.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::indexing_slicing,
-        reason = "a test: it polls with a no-op waker and fails by panicking"
-    )
-)]
 
 use core::mem::MaybeUninit;
 use core::task::{Context, Waker};

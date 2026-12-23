@@ -24,10 +24,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::string_slice,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -35,34 +31,7 @@
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 use oer_analysis_blobray_artifacts::inspect_source;
 use oer_analysis_blobray_domain::*;

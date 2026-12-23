@@ -8,25 +8,7 @@
 //! the grace of a tool that ends a stand session
 //! ([`oer_lab_client::grace::ENDS_A_SESSION`]), and the group
 //! dies with the tool however it ends ([`oer_hil_host_cli::owned`]).
-#![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::process::ExitCode;
 

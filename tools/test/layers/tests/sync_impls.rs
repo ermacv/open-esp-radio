@@ -1,12 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "test code: a test may panic"
-)]
 //! Unsafe Sync/Send implementations belong to memory's two homes.
 use std::{
     collections::BTreeMap,

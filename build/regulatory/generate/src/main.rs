@@ -1,14 +1,6 @@
 //! `cargo regdb <db.txt> <revision>`: compares the regulatory domains' data
 //! (`protocols/radio/regulatory/facts/domains.toml`) with a wireless-regdb
 //! `db.txt`, or with `--write` takes it from there.
-#![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
 
 use clap::Parser as _;

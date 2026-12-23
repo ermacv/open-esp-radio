@@ -5,10 +5,6 @@
 //! client library never builds against the service: the dependency rule
 //! `tools/test/layers/tests/lab_service_boundary.rs` names this package as
 //! its one exception.
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};

@@ -6,16 +6,6 @@
 //! a calculation does not end, and when a product after an operation that was
 //! let go is wrong. The borders pass when answered: their table is the result.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 mod reference;
 

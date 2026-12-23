@@ -5,16 +5,6 @@
 //! The bound is from before the run: of 4 000 samples a share of 60 per cent has
 //! a standard error of 0.8 points, and a case asks for 3.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use std::time::Duration;
 

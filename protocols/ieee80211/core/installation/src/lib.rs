@@ -7,29 +7,6 @@
     clippy::fn_params_excessive_bools,
     clippy::wildcard_enum_match_arm
 )]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        clippy::wildcard_enum_match_arm,
-        clippy::type_complexity,
-        clippy::else_if_without_else,
-        clippy::allow_attributes,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::iter_over_hash_type,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The installation machine: one sans-IO machine a port, which decides
 //! every transition of the port's installation for every role, over the

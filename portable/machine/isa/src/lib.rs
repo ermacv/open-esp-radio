@@ -1,13 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The names of a RISC-V ISA, read once from the standard's string
 //! (`rv32imafc_zicsr_zifencei`, `rv32i2p1_m2p0_a2p1_c2p0_zmmul1p0`) into a

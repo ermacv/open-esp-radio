@@ -1,26 +1,5 @@
 //! In-process export of exact captured data, named by content.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![cfg(target_os = "linux")]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 #[allow(dead_code)]
 mod support;
 use object::{

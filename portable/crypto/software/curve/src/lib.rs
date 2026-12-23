@@ -1,14 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! The RustCrypto P-256 arithmetic as an engine of
 //! `oer_portable_crypto_contracts_engine::curve`: [`run`]. A composition that has no curve

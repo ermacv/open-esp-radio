@@ -1,28 +1,6 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the port type and the conformance suite"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! A model of hardware behind the port's contract
 //! (`design/port-contract-2026-11-16.md` of the notes repository), the
 //! subject of the conformance suite (`oer-protocols-ieee80211-testing-conformance`).

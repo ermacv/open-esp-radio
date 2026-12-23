@@ -1,24 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::let_underscore_must_use,
-        clippy::let_underscore_untyped,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! Wi-Fi virtual-interface topology and shared-channel arbitration.
 //!

@@ -2,10 +2,6 @@
 //! names, `ROLE=PATH` ([`oer_analysis_cli::door`]). It knows no
 //! project: the repository's own command, `cargo blobray`, which also reads
 //! pinned artifacts, is `oer-tools-vendor-blobray`.
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
 
 use oer_analysis_cli::door::{Files, Input, Inputs, PathBinding};

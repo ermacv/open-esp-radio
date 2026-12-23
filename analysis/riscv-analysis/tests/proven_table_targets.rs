@@ -1,16 +1,3 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unreachable,
-    reason = "test code: a test may panic"
-)]
 use oer_analysis_riscv_analysis::*;
 use oer_analysis_riscv_decode::{Comparison, IntegerOp};
 use oer_analysis_riscv_model::*;

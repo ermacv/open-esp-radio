@@ -6,25 +6,7 @@
 //! model's (`oer_lab_model::rom`). Only the LAB service
 //! (`oer-lab-service`), the one owner of the stand's hardware, runs
 //! these operations.
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 pub mod hub;
 pub mod power;

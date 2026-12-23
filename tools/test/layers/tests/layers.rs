@@ -1,17 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    elided_lifetimes_in_paths,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test code: a test may panic"
-)]
 //! Structural rules read from package manifests and sources: names, the
 //! unsafe boundary, layer roles and their dependencies, protocol core/runtime
 //! isolation from backends, and the HAL's atoms (`README.md`).

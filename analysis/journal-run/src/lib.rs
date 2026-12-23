@@ -14,13 +14,6 @@
 //! What is run, against what and on which models is the caller's.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 pub mod image;
 pub mod link;
