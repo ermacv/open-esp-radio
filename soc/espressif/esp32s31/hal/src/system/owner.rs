@@ -756,7 +756,7 @@ pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
 
 impl oer_portable_machine_mmio::InterruptSource for MacPowerInterruptRegisters {
     const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt as oer_portable_machine_mmio::InterruptSource>::SOURCE;
+        <oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents as oer_portable_machine_mmio::InterruptSource>::SOURCE;
 }
 
 impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
@@ -765,10 +765,10 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
         self.inner.mask_all_power_interrupts();
     }
 
-    /// Acknowledge every latched WDEVPWR cause through the generated image,
-    /// which masks the bank first.
-    pub fn clear_all_power_interrupts(&mut self) {
-        self.inner.clear_all_power_interrupts();
+    /// Mask the bank and acknowledge what stands in it, by one sample of its
+    /// raw word.
+    pub fn clear_standing_power_interrupts(&mut self) {
+        self.inner.clear_standing_power_interrupts();
     }
 
     /// Enable the station TBTT event.

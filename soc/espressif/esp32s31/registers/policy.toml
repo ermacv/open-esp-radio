@@ -717,12 +717,20 @@ instance = "WIFI_MAC"
 division = "InterruptEvents"
 
 [[partitions.parts]]
-name = "WifiMacPowerInterrupt"
+name = "WifiMacPowerInterruptEnable"
 instance = "MODEM_PWR"
-registers = ["ENABLE", "RAW", "POWER_INTERRUPT_STATUS", "CLEAR"]
-isr-side = true
+registers = ["ENABLE"]
+description = "The WDEVPWR interrupt bank's enable word, its owner's alone."
+sources = ["BLOB_LIBPP_HAL_TSF_TIMER"]
+
+[[partitions.parts]]
+name = "WifiMacPowerInterruptEvents"
+instance = "MODEM_PWR"
+registers = ["RAW", "POWER_INTERRUPT_STATUS", "CLEAR"]
 interrupt = "MODEM_WIFI_PWR"
-description = "The WDEVPWR interrupt bank: cold setup masks it, then the power handler samples, acknowledges and masks its events."
+shared = true
+copy = true
+description = "The WDEVPWR interrupt bank's raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it sampled."
 sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
 
 [[partitions]]
@@ -1563,6 +1571,12 @@ status = "USB_DEVICE.INT_ST"
 events = ["USB_DEVICE.INT_ST.SERIAL_OUT_RECV_PKT_INT_ST", "USB_DEVICE.INT_ST.SERIAL_IN_EMPTY_INT_ST"]
 sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
+# What stands in RAW, a masked cause among it (STATUS hides those).
+[[interrupt-snapshots]]
+name = "mac_power_interrupt_raw"
+status = "MODEM_PWR.RAW"
+sources = ["BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027", "HW8_S31_WIFI_TSF_MASK_20261026"]
+
 [[interrupt-snapshots]]
 name = "mac_power_interrupt"
 status = "MODEM_PWR.POWER_INTERRUPT_STATUS"
@@ -1686,18 +1700,6 @@ register = "HP_SYS_CLKRST.MODEM_CONF"
 value = 0x00000025
 whole-word = true
 sources = ["ESP_IDF_4D59230D_S31_MODEM_PLL_GATE"]
-
-[[fixed-register-images]]
-name = "clear_all_mac_power_interrupts"
-register = "MODEM_PWR.CLEAR"
-value = 0xffffffff
-masks = "MODEM_PWR.ENABLE"
-sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT", "HW8_S31_WIFI_TSF_MASK_20261026", "POLICY_S31_PWR_BANK_CLEAR_SCOPE_20261027", "HW30_S31_TBTT_PERIODIC_POLICY_20261027"]
-# Whole-bank values are project policy; HW8 qualifies timer0/1 masking
-# and timer0 masked all-clear only, not all-producer shutdown.
-
-# SOURCE: HW30_S31_TBTT_PERIODIC_POLICY_20261027. This masks/clears
-# the bank, but a running local TBTT domain produces RAW at its next interval.
 
 [[fixed-register-images]]
 name = "clear_bluetooth_primary_baseline_bank_0"

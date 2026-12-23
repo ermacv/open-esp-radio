@@ -136,7 +136,8 @@ macro_rules! mac_blocks {
             pub(crate) rx_dma: std::vec::Vec<u32>,
             pub(crate) interrupt_enable: std::vec::Vec<u32>,
             pub(crate) interrupt_events: std::vec::Vec<u32>,
-            pub(crate) power_interrupt: std::vec::Vec<u32>,
+            pub(crate) power_interrupt_enable: std::vec::Vec<u32>,
+            pub(crate) power_interrupt_events: std::vec::Vec<u32>,
         }
 
         #[cfg(test)]
@@ -150,7 +151,8 @@ macro_rules! mac_blocks {
                     rx_dma: host_words(instances::wifi_mac::SIZE, fill),
                     interrupt_enable: host_words(instances::wifi_mac::SIZE, fill),
                     interrupt_events: host_words(instances::wifi_mac::SIZE, fill),
-                    power_interrupt: host_words(instances::modem_pwr::SIZE, fill),
+                    power_interrupt_enable: host_words(instances::modem_pwr::SIZE, fill),
+                    power_interrupt_events: host_words(instances::modem_pwr::SIZE, fill),
                 }
             }
 
@@ -164,7 +166,8 @@ macro_rules! mac_blocks {
                 host_changes("rx_dma", &self.rx_dma, &after.rx_dma, &mut changes);
                 host_changes("interrupt_enable", &self.interrupt_enable, &after.interrupt_enable, &mut changes);
                 host_changes("interrupt_events", &self.interrupt_events, &after.interrupt_events, &mut changes);
-                host_changes("power_interrupt", &self.power_interrupt, &after.power_interrupt, &mut changes);
+                host_changes("power_interrupt_enable", &self.power_interrupt_enable, &after.power_interrupt_enable, &mut changes);
+                host_changes("power_interrupt_events", &self.power_interrupt_events, &after.power_interrupt_events, &mut changes);
                 changes
             }
 
@@ -200,8 +203,12 @@ macro_rules! mac_blocks {
                             .expect("the part's host words"),
                     ),
                     power_interrupt: MacPowerInterruptRegisters::new(
-                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt::host(
-                            &mut self.power_interrupt,
+                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::host(
+                            &mut self.power_interrupt_enable,
+                        )
+                            .expect("the part's host words"),
+                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::host(
+                            &mut self.power_interrupt_events,
                         )
                             .expect("the part's host words"),
                     ),
@@ -485,12 +492,16 @@ pub(crate) fn interrupt_banks(
     let WifiInterruptPeripherals {
         wifi_mac_interrupt_enable,
         wifi_mac_interrupt_events,
-        wifi_mac_power_interrupt,
+        wifi_mac_power_interrupt_enable,
+        wifi_mac_power_interrupt_events,
     } = partition;
     (
         MacInterruptEnableRegisters::new(wifi_mac_interrupt_enable),
         MacInterruptEventRegisters::new(wifi_mac_interrupt_events),
-        MacPowerInterruptRegisters::new(wifi_mac_power_interrupt),
+        MacPowerInterruptRegisters::new(
+            wifi_mac_power_interrupt_enable,
+            wifi_mac_power_interrupt_events,
+        ),
     )
 }
 
