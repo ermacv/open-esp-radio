@@ -221,7 +221,11 @@ none, each packet number the last one's next. The engine adds that they are of
 one key and one link: what a peer began goes on with nothing after its link's
 end and its key's removal. The whole MSDU is offered to the network as one
 frame to copy; it waits in its context, in the order of the pressure rule, and
-holds no place of the port. A fragment is refused (`RxRefusal::Fragment`) when
+holds no place of the port. What waits for the network has a slot of its own, a
+unit its place's and an MSDU its context's, so none is refused for want of one.
+An MSDU found where the port does not write or read its unit is lost under its
+own name (`RxRefusal::OutsideTheUnit`): the offsets are the engine's, the bounds
+the port's. A fragment is refused (`RxRefusal::Fragment`) when
 it is a group's or an A-MSDU's, when an agreement orders its TID, since its
 packet number would bar the frames the reorder holds, and when its MSDU is
 EAPOL, which the controller reads from the ring.
