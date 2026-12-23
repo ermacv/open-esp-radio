@@ -1714,6 +1714,82 @@ fn a_new_link_knows_no_retry_of_the_last() {
     });
 }
 
+/// Two frames of one packet number wait behind a hole: a frame heard may be sent
+/// again under another Sequence Number, which the CCMP AAD masks (IEEE Std
+/// 802.11-2020, 12.5.3.3.3). Both pass the check before the reorder, since neither
+/// was taken yet; the second is refused as they are taken in order.
+#[test]
+fn a_frame_sent_again_under_another_sequence_number_is_delivered_once() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        for (sequence, tag) in [(101, 2), (102, 3)] {
+            around
+                .port
+                .land(&ciphered(&qos_data(sequence, tag), 2), verified());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty(), "both wait behind 100");
+        around
+            .port
+            .land(&ciphered(&qos_data(100, 1), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+        let expected = RxRefusals {
+            replayed: 1,
+            ..RxRefusals::default()
+        };
+        assert_eq!(refusals(&mut *engine), expected);
+        assert_eq!(
+            around.port.places_held(),
+            2,
+            "the network has the two, and the third went back"
+        );
+    });
+}
+
+/// Land a frame that waits behind a hole, its retry twice and the frame of the
+/// hole, each as `land` makes it of its plain frame and packet number: each MSDU
+/// is delivered once, and the window refused both retries.
+fn a_retry_beside_its_waiting_frame<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    mut around: Around<'id, StationModel>,
+    land: impl Fn(Vec<u8>, u8) -> (Vec<u8>, RxMeta),
+) {
+    agreed(&mut *engine, &mut around, 100);
+    let waits = qos_data(101, 2);
+    for (frame, number) in [
+        (waits.clone(), 2),
+        (retry(waits.clone()), 2),
+        (retry(waits), 3),
+        (qos_data(100, 1), 1),
+    ] {
+        let (frame, meta) = land(frame, number);
+        around.port.land(&frame, meta);
+        let _ = engine.received(&mut around.turn());
+    }
+    assert_eq!(tags(&around), [1, 2]);
+    let expected = RxRefusals {
+        reorder: 2,
+        ..RxRefusals::default()
+    };
+    assert_eq!(refusals(&mut *engine), expected);
+}
+
+/// A retry heard before the first of it is taken, both behind a hole, passes the
+/// duplicate filter, which knows what was taken alone: the window refuses it, by
+/// its Sequence Number, on a protected link and on an open one.
+#[test]
+fn a_retry_of_a_frame_that_waits_is_delivered_once() {
+    on_protected(|engine, around| {
+        a_retry_beside_its_waiting_frame(engine, around, |frame, number| {
+            (ciphered(&frame, number), verified())
+        });
+    });
+    on_open(|engine, around| {
+        a_retry_beside_its_waiting_frame(engine, around, |frame, _| (frame, meta()));
+    });
+}
+
 /// A Sequence Number is not authenticated: a frame recorded from the air
 /// and sent again as a far later one is refused before the reorder, and the
 /// frames after it are delivered.

@@ -792,6 +792,52 @@ fn what_waits_aside_leaves_its_places_to_units() {
     assert_eq!(core.retain_room(places), RetainRoom::Full);
 }
 
+/// One of each kind waits: the bound is the moment of the one that began first,
+/// whichever kind it is, and at it that one alone is late.
+#[test]
+fn the_bound_is_that_of_the_first_to_wait_of_either_kind() {
+    for aside_first in [false, true] {
+        let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
+        let mut room = Room::new(0, 0);
+        let places = Places {
+            outside: 0,
+            staging: 4,
+        };
+        let since = |turn: u64| Instant::from_micros(1 + turn);
+        for turn in 0..2 {
+            let kept = if (turn == 0) == aside_first {
+                core.offer_aside::<(), ()>(0, Link::Carrying, since(turn), &mut room)
+            } else {
+                let unit = (Need::Lendable((), &()), Link::Carrying);
+                core.offer(1, unit, places, since(turn), &mut room)
+            };
+            assert!(matches!(kept, Decision::Kept));
+        }
+        for turn in 0..2 {
+            let bound = since(turn).checked_add(LATE);
+            assert_eq!(core.bound(), bound);
+            let mut next = |now| {
+                core.next(
+                    |_| (Need::Lendable((), &()), Link::Carrying),
+                    |_| Link::Carrying,
+                    Flow::Flowing,
+                    now,
+                    &mut room,
+                )
+            };
+            let late = next(bound.unwrap());
+            let aside = (turn == 0) == aside_first;
+            assert!(match late {
+                Decision::Refused(Kind::Aside(0), RxRefusal::Late) => aside,
+                Decision::Refused(Kind::Unit(1), RxRefusal::Late) => !aside,
+                _ => false,
+            });
+            assert!(matches!(next(bound.unwrap()), Decision::Kept));
+        }
+        assert_eq!(core.bound(), None);
+    }
+}
+
 /// A copy of several frames spends room for each, or none at all.
 #[test]
 fn a_copy_spends_the_room_of_each_of_its_frames() {
