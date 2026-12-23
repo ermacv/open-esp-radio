@@ -596,7 +596,7 @@ impl RingWords<RING, REPORT> for RingState {
 /// The ring's standing, its descriptors' control words and their seats,
 /// from the keeper's answer.
 pub(crate) fn ring_report(
-    words: [u32; REPORT],
+    words: &[u32; REPORT],
 ) -> (
     Standing,
     [u32; RING],

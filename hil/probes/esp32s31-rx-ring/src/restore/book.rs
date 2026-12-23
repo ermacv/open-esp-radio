@@ -4,8 +4,8 @@ use super::Restore;
 use crate::phy::{Phy, Place};
 use crate::radio::Radio;
 use oer_hil_services_radio_pair::{
-    self as service, BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues,
-    RestorePoint, RestoreTable, ToneArm, ToneControl,
+    BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues, RestorePoint,
+    RestoreTable, ToneArm, ToneControl,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::Rf;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};

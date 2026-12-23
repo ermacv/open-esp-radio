@@ -2471,7 +2471,7 @@ async fn running<'x>(
                     .report(up.running, kept.own.hart(), kept.own)
                     .await;
                 up.running = running;
-                let (standing, controls, seats) = crate::receive::ring_report(words);
+                let (standing, controls, seats) = crate::receive::ring_report(&words);
                 let ring = pair::ring_state(standing, controls, seats);
                 answer(id, || pair::counters(up.run.readings(), Some(ring)))
             }
@@ -2556,7 +2556,7 @@ async fn running<'x>(
                     .report(up.running, kept.own.hart(), kept.own)
                     .await;
                 up.running = running;
-                let (standing, _, _) = crate::receive::ring_report(words);
+                let (standing, _, _) = crate::receive::ring_report(&words);
                 answer(id, || service::Stood::Standing(pair::standing_of(standing)))
             }
             // The session's, and what is asked at rest.
