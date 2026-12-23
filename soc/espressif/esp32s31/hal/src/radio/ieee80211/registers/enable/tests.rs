@@ -1,36 +1,70 @@
-//! Cold MAC preparation over host memory.
+//! The hold of the MAC through its configuration and its core's opening,
+//! against the generated accessors with literal values, over words of zeros and
+//! of ones.
 
-use crate::radio::ieee80211::registers::HostWords;
-use oer_ip_espressif_wifi_mac_block::registers::core_enable_control::Bits4_7Opaque;
+use oer_ip_espressif_wifi_mac_block::registers::{
+    control::{PowerSaveTxBlock, TxBlockStopRequestHigh},
+    core_enable_control::Bits4_7Opaque,
+};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 
-#[test]
-fn hold_closes_the_gates_and_prepare_opens_them() {
-    let mut memory = HostWords::filled(0);
-    let mut owners = memory.owners();
-    owners.registers.hold_mac_runtime();
-    let gates = |owners: &crate::radio::ieee80211::registers::HostOwners<'_>| {
-        owners
-            .registers
-            .mac
-            .wifi_mac_core_enable
-            .read_core_enable_control()
-            .bits_4_7_opaque_variant()
-    };
-    assert_eq!(gates(&owners), Some(Bits4_7Opaque::Disabled));
-    // The cold control image keeps the no-power-save stop requested.
-    let control = owners.registers.mac.wifi_mac_control.read_control();
-    assert!(control.no_retention_stop_request());
-    owners.registers.prepare_mac_runtime();
-    assert_eq!(gates(&owners), Some(Bits4_7Opaque::Enabled));
+use crate::radio::ieee80211::registers::WifiRadioRegisters;
+use crate::radio::ieee80211::registers::journal::with_mac;
+use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
+
+type Log = JournalLog<AsWritten, Unmarked>;
+type Registers<'l> = WifiRadioRegisters<JournalPlacement<'l, AsWritten, Unmarked>>;
+
+/// `operation` makes the accesses `expected` makes, in its order.
+fn same(operation: fn(&mut Registers<'_>), expected: fn(&mut Registers<'_>)) {
+    for fill in [0, u32::MAX] {
+        let over = |log: &mut Log, run: fn(&mut Registers<'_>)| {
+            let memories = RadioMemories::new(log, fill);
+            with_mac(&*log, memories, |registers| run(registers))
+                .expect("each memory holds its block's window");
+        };
+        let parted = compare_runs(
+            || AsWritten,
+            |log| over(log, operation),
+            |log| over(log, expected),
+        );
+        assert_eq!(parted, None, "over {fill:#x}");
+    }
 }
 
 #[test]
-fn the_cold_control_image_clears_every_writable_lane_before_the_stop() {
-    let mut memory = HostWords::filled(u32::MAX);
-    let mut owners = memory.owners();
-    owners.registers.hold_mac_runtime();
-    let control = owners.registers.mac.wifi_mac_control.read_control();
-    assert_eq!(control.bits_0_11_opaque().get(), 0);
-    assert_eq!(control.bits_24_31_opaque(), 0);
-    assert!(control.no_retention_stop_request());
+fn the_hold_closes_the_gates_then_asks_for_the_stop() {
+    same(
+        |registers| registers.hold_mac_runtime(),
+        |registers| {
+            registers
+                .mac
+                .wifi_mac_core_enable
+                .modify_core_enable_control(|w| {
+                    w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
+                });
+            registers.mac.wifi_mac_control.modify_control(|w| {
+                w.set_no_retention_stop_request()
+                    .set_tx_block_stop_request_low()
+                    .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
+                    .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());
+            });
+        },
+    );
+}
+
+/// The opening is of the core alone: the stop stands until the MAC's release.
+#[test]
+fn the_opening_opens_the_gates_alone() {
+    same(
+        |registers| registers.prepare_mac_runtime(),
+        |registers| {
+            registers
+                .mac
+                .wifi_mac_core_enable
+                .modify_core_enable_control(|w| {
+                    w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
+                });
+        },
+    );
 }
