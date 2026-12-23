@@ -235,6 +235,28 @@ fn a_snapshot_s_clear_word_is_written_by_its_acknowledgement_alone() {
     );
 }
 
+/// The owner and the handler of a bank reach one part: it samples and
+/// acknowledges through `&self`, by one store that reads nothing back, and
+/// has no other form.
+#[test]
+fn a_shared_division_samples_and_acknowledges_and_has_no_other_form() {
+    let shared = (
+        "interrupt = \"END\"\n",
+        "interrupt = \"END\"\nshared = true\n",
+    );
+    let zero =
+        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+    let unit = load(&[shared, (zero, "")]).expect("a sample with its acknowledgement is shared");
+    let events = methods(&unit.render().expect("the unit renders"), "Events");
+    assert!(
+        events.contains("pub fn acknowledge_pulse_end(&self, snapshot: PulseEndSnapshot)"),
+        "{events}"
+    );
+    assert!(events.contains("self.0.write_shared::<"), "{events}");
+    assert!(!events.contains("&mut self"), "{events}");
+    refused(&[shared], "a word of a shared division");
+}
+
 #[test]
 fn a_form_whose_words_no_one_division_holds_is_refused() {
     refused(

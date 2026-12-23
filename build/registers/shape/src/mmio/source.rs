@@ -265,8 +265,9 @@ impl Register {
     /// Whether every execution context may reach the register at once
     /// through `&self`: its read has no side effect, and what software writes
     /// of it reads nothing back. That is nothing, strobes alone (beside them a
-    /// write-one-to-clear field takes zero, no acknowledgement), or one field
-    /// stored whole. A register its type names a command is none; the caller
+    /// write-one-to-clear field takes zero, no acknowledgement),
+    /// write-one-to-clear fields alone, each cleared by a one with zero in
+    /// every other bit, or one field stored whole. A register its type names a command is none; the caller
     /// knows which are.
     pub fn shares(&self) -> bool {
         let written = || self.fields.iter().filter(|field| field.class.written());
@@ -278,14 +279,19 @@ impl Register {
                     FieldClass::WriteTrigger | FieldClass::WriteOneToClear
                 )
             });
+        let clears = !self.fields.is_empty()
+            && self
+                .fields
+                .iter()
+                .all(|field| field.class == FieldClass::WriteOneToClear);
         let stored = matches!(self.fields.as_slice(), [field]
             if matches!(field.class, FieldClass::Plain | FieldClass::WriteOnly));
         let side_effects = self.fifo.is_some()
             || self.read_side_effect.is_some()
             || self.data_port.is_some()
             || any(FieldClass::ReadClears)
-            || (any(FieldClass::WriteOneToClear) && !strobes);
-        !side_effects && (written().next().is_none() || strobes || stored)
+            || (any(FieldClass::WriteOneToClear) && !strobes && !clears);
+        !side_effects && (written().next().is_none() || strobes || clears || stored)
     }
 }
 

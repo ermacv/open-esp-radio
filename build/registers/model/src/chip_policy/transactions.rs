@@ -425,8 +425,18 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
         }
     }
 
+    /// Whether the part `owner` is reached from every context.
+    fn shared(&self, owner: PartId) -> bool {
+        self.file
+            .partitions
+            .get(owner.partition)
+            .and_then(|partition| partition.parts.get(owner.part))
+            .is_some_and(|part| part.shared)
+    }
+
     /// Record the one part `owners` name; a shared part takes no
-    /// transaction and a read-only part no write.
+    /// transaction but a sample with its acknowledgement
+    /// ([`Self::snapshots`]), and a read-only part no write.
     fn take(&mut self, entity: &str, owners: &[PartId], writes: bool) -> Result<(), Error> {
         let Some(owner) = owners.first().copied() else {
             return Ok(());
@@ -442,11 +452,12 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
             .partitions
             .get(owner.partition)
             .and_then(|partition| partition.parts.get(owner.part));
-        if part.is_some_and(|part| part.shared) {
+        if self.shared(owner) {
             return Err(self.error(
                 entity,
                 ErrorKind::Shared(
-                    "takes no transaction: it only reads, strobes and stores".to_owned(),
+                    "takes no transaction but a sample with its acknowledgement: it only reads, strobes and stores"
+                        .to_owned(),
                 ),
             ));
         }
@@ -651,7 +662,14 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                     )),
                 ));
             }
-            self.take(entity, &[owner], true)?;
+            if !self.shared(owner) {
+                self.take(entity, &[owner], true)?;
+            } else {
+                // The one transaction of a shared part: the sample reads
+                // without an effect, and the acknowledgement is a store of
+                // ones, which the renderer refuses where it reads back.
+                self.owners.insert(entity.to_owned(), owner);
+            }
             self.clears.insert(clear);
             if let Some(Some(template)) = self.index.template_of.get(clear) {
                 self.clear_templates.insert(*template);

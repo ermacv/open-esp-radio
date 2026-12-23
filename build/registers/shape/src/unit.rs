@@ -566,6 +566,26 @@ impl Unit {
                 .to_owned();
         }
         let holders = hold(&block, &forms, &reached, &cite)?;
+        // A shared division reads, strobes, stores one field whole and
+        // acknowledges a sample: another form writes a word others write.
+        for form in forms
+            .zero_writes
+            .iter()
+            .map(|zero| &zero.name)
+            .chain(forms.sequences.iter().map(|sequence| &sequence.name))
+        {
+            if holders
+                .get(form)
+                .and_then(|position| file.divisions.get(*position))
+                .is_some_and(|division| division.shared)
+            {
+                return Err(Error::new(
+                    form,
+                    "it writes a word of a shared division, whose one form is a sample with \
+                     its acknowledgement",
+                ));
+            }
+        }
         Ok(Self {
             block,
             file,
@@ -955,7 +975,7 @@ fn check_shared(block: &BlockType, entity: &str, words: &Reached) -> Result<(), 
             return Err(Error::new(
                 entity,
                 format!(
-                    "{} is no side-effect-free read, strobe or one field stored whole, so no \
+                    "{} is no side-effect-free read, strobe, clear by ones or one field stored whole, so no \
                      shared division holds it",
                     element.name
                 ),

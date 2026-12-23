@@ -20,8 +20,8 @@ come from its own facts.
 - **The gate and the reset**, bound by role in the chip's register model. What
   else holds or feeds the block there, a parent's reset, a common gate, a
   source of the clock, is the chip's.
-- **The owners.** `Engine` is the driver's, `Interrupt` its interrupt
-  handler's. An owner that polls keeps `Interrupt` unbound: the interrupt tells
+- **The owners.** `Engine` is the driver's, with the interrupt's enable;
+  `Interrupt`, the clear, is the driver's and the handler's (`shared`). An owner that polls keeps `Interrupt` unbound: the interrupt tells
   the end of a transfer by DMA, and the Typical mode raises none.
 
 The words of the modes a DMA channel feeds are in the facts and in no

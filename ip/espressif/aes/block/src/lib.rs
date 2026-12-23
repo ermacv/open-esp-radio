@@ -10,16 +10,17 @@
 //!   register's fields and each division's type with its accessors.
 //! - [`Accelerator`] has the atoms of a calculation. Their order, the wait
 //!   for its end and what to do when it does not come are a driver's.
-//! - The interrupt's part, [`registers::Interrupt`], is its handler's. The
+//! - The interrupt's clear, [`registers::Interrupt`], is the owner's and its
+//!   handler's, reached through `&self`; its enable is the engine's. The
 //!   Typical mode raises none.
 //!
 //! The interrupt's part cannot start a calculation, and the driver's cannot
-//! acknowledge what the handler serves:
+//! acknowledge without the interrupt's:
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_aes_block::registers::Interrupt;
 //! # use oer_portable_machine_mmio::Host;
-//! fn start(mut interrupt: Interrupt<Host<'_>>) {
+//! fn start(interrupt: &Interrupt<Host<'_>>) {
 //!     interrupt.trigger_trigger_trigger();
 //! }
 //! ```

@@ -350,6 +350,41 @@ fn a_shared_division_is_reached_through_a_shared_borrow() {
     assert!(!rust.contains("FirstInterruptWords {\ntype Sharing"));
 }
 
+/// A word of write-one-to-clear fields alone: each one-bit field clears by a
+/// one with zero in every other bit, nothing read back.
+#[test]
+fn a_shared_division_clears_by_ones() {
+    let counter = "registers = [\"CONTROL\", \"RESTART\"]\n";
+    let fs = files(&[(counter, &format!("{counter}shared = true\n"))]);
+    let restart = |bit: &str, class: &str| {
+        let name = if bit == "0" { "A_RST" } else { "B_RST" };
+        format!("name = \"{name}\"\nbits = \"{bit}\"\nclass = \"{class}\"")
+    };
+    let mut clears = TYPE.to_owned();
+    for bit in ["0", "1"] {
+        let strobe = restart(bit, "write-trigger");
+        assert!(clears.contains(&strobe), "{strobe}");
+        clears = clears.replace(&strobe, &restart(bit, "write-one-to-clear"));
+    }
+    fs.put(
+        &Path::new(DIRECTORY).join("facts/type.toml"),
+        clears.as_bytes(),
+    )
+    .expect("the file system in memory takes it");
+    let rust = Unit::load(&fs, Path::new(DIRECTORY))
+        .expect("clears by ones may be shared")
+        .render()
+        .expect("the unit renders");
+    let method = rust
+        .split_once("pub fn trigger_restart_a_rst(&self) {")
+        .expect("the clear of one bit")
+        .1;
+    assert!(
+        method.trim_start().starts_with("self.0.write_shared::<"),
+        "{method}"
+    );
+}
+
 #[test]
 fn a_shared_division_holds_no_word_whose_write_reads_and_splits_none() {
     let counter = "registers = [\"CONTROL\", \"RESTART\"]\n";

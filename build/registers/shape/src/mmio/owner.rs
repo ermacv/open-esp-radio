@@ -111,6 +111,11 @@ impl Owner<'_> {
         self.held == Held::Shared { hart_proof: true }
     }
 
+    /// Whether every execution context reaches it at once, through `&self`.
+    pub fn shared(&self) -> bool {
+        matches!(self.held, Held::Shared { .. })
+    }
+
     fn mode(&self) -> Mode {
         match self.held {
             Held::Owned | Held::Lent => Mode::Owned,

@@ -101,7 +101,7 @@ sources = ["BLOB_LIBPP_HAL_RX_DEBUG_COUNTERS", "HIL_OPEN_RX_STATISTICS_BASELINE_
 [[divisions]]
 name = "HeInitPrefix"
 description = "The words the vendor's HE initialization writes before the transmit power."
-registers = ["RX_FIELD_CONTROL", "BF_MODE_CONTROL", "BF_REPORT_RATE", "BF_VECTOR_CONTROL", "BF_ENABLE", "INTERRUPT_1_ENABLE", "INTERRUPT_1_RAW", "INTERRUPT_1_STATUS", "INTERRUPT_1_CLEAR", "BF_TIMING_CONTROL", "BF_HIGH_IMAGE", "TB_TX_CONTROL"]
+registers = ["RX_FIELD_CONTROL", "BF_MODE_CONTROL", "BF_REPORT_RATE", "BF_VECTOR_CONTROL", "BF_ENABLE", "BF_TIMING_CONTROL", "BF_HIGH_IMAGE", "TB_TX_CONTROL"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_BF_CONFIG", "BLOB_LIBPP_HAL_BF_DEBUG_CONTROL", "BLOB_LIBPP_TEST_HAL_CSI"]
 
 [[divisions]]
@@ -292,16 +292,30 @@ sources = ["HIL_OPEN_RX_LIVE_APPEND_2026_07_27", "BLOB_LIBPP_MAC_RXBUF_INIT_PREF
 
 [[divisions]]
 name = "InterruptEnable"
-description = "The MAC interrupt bank's enable word: the receive port's, which unmasks the bank at its start and masks it at its stop. The events part holds the status, raw and clear words."
+description = "The MAC interrupt bank's enable word, its owner's alone: it unmasks the bank at its start and masks it at its stop. Its handler never writes it."
 registers = ["ENABLE"]
 sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
 
 [[divisions]]
 name = "InterruptEvents"
-description = "The MAC interrupt bank's events: the MAC handler samples the raw and status words and acknowledges what it sampled. The enable part holds the enable word."
+description = "The MAC interrupt bank's raw, status and clear words, the owner's and the handler's: either samples and acknowledges exactly what it sampled."
 registers = ["RAW", "STATUS", "CLEAR"]
 interrupt = "PRIMARY"
+shared = true
 sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
+
+[[divisions]]
+name = "SecondInterruptEnable"
+description = "The second interrupt bank's enable word, its owner's alone. The vendor's HE initialization sets the BSS color's collision in it."
+registers = ["INTERRUPT_1_ENABLE"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX"]
+
+[[divisions]]
+name = "SecondInterruptEvents"
+description = "The second interrupt bank's raw, status and clear words, an owner's and a handler's. Which source the bank raises is not established, so the division serves no output. The vendor clears by a read of the clear word and a write with bit 12 set; that a store of the bit alone clears as well is not established either."
+registers = ["INTERRUPT_1_RAW", "INTERRUPT_1_STATUS", "INTERRUPT_1_CLEAR"]
+shared = true
+sources = ["BLOB_LIBPP_HAL_HE_INIT_PREFIX", "BLOB_LIBPP_HAL_DISABLE_MAC"]
 
 [[divisions]]
 name = "I2cTxRate"
@@ -341,11 +355,6 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX"]
 name = "mac_interrupt_raw"
 status = "RAW"
 sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_WIFI_IRQ_FACTS_20261026"]
-
-[[zero-writes]]
-name = "disable_mac_interrupt_raw"
-register = "RAW"
-sources = ["BLOB_LIBPP_HAL_DISABLE_MAC", "BLOB_WIFI_MAC_RAW_ZERO_STORE_20261027"]
 
 [[sequences]]
 name = "clear_he_mpdu_length_links"

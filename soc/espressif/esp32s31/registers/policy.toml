@@ -52,16 +52,15 @@ description = "The USB Serial/JTAG console: its data FIFO, interrupts and pads, 
 [[partitions.parts]]
 name = "UsbSerialJtagTask"
 instance = "USB_DEVICE"
-registers = ["EP1", "EP1_CONF", "INT_RAW", "INT_ST", "INT_ENA"]
+registers = ["EP1", "EP1_CONF", "INT_ENA"]
 
 [[partitions.parts]]
 name = "UsbSerialJtagIrq"
 instance = "USB_DEVICE"
 interrupt = "USB_SERIAL_JTAG"
-registers = ["INT_CLR"]
-observes = ["INT_ST"]
-isr-side = true
-description = "The interrupt handler reads INT_ST and acknowledges exactly what it read in INT_CLR; the task owns the FIFO, its configuration and the interrupt enables, which the handler never touches."
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
+shared = true
+description = "The raw, status and clear words, the owner's and the handler's: either acknowledges exactly what it read of INT_ST in INT_CLR. The enables lie with the FIFO, whose task alone writes them."
 sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
 [[partitions.parts]]
@@ -510,6 +509,11 @@ division = "HeColorCollision"
 name = "WifiMacHeInitPrefix"
 instance = "WIFI_MAC"
 division = "HeInitPrefix"
+
+[[partitions.parts]]
+name = "WifiMacSecondInterruptEnable"
+instance = "WIFI_MAC"
+division = "SecondInterruptEnable"
 
 [[partitions.parts]]
 name = "WifiMacHeInitSuffix"

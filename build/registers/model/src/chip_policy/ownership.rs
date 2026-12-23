@@ -551,7 +551,7 @@ fn check_parts(
                 return Err(context.error(
                     &entity,
                     ErrorKind::Shared(format!(
-                        "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes or one field stored whole",
+                        "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes, word of write-one-to-clear fields alone or one field stored whole",
                         word.identity()
                     )),
                 ));

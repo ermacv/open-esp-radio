@@ -119,9 +119,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         init.modify_rx_field_control(|w| {
             w.set_timeout_seconds(U32::constant::<0x3c>());
         });
-        init.modify_interrupt_1_enable(|w| {
-            w.set_bss_color_collision_enable();
-        });
+        self.mac
+            .wifi_mac_second_interrupt_enable
+            .modify_interrupt_1_enable(|w| {
+                w.set_bss_color_collision_enable();
+            });
+        let init = &mut self.mac.wifi_mac_he_init_prefix;
         init.modify_tb_tx_control(|w| {
             w.clear_clear_15();
         });

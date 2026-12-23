@@ -204,7 +204,12 @@ impl Target<'_, '_> {
             return Err(Error::new(entity, "a read-only part writes nothing"));
         }
         if owner.words.owned.contains(&self.offset) {
-            return Ok(format!("self.0.write::<0x{:x}>({value})", self.offset));
+            let store = if owner.shared() {
+                "write_shared"
+            } else {
+                "write"
+            };
+            return Ok(format!("self.0.{store}::<0x{:x}>({value})", self.offset));
         }
         let mask = owner.words.trigger_mask(self.template, self.offset);
         if mask != 0 && bits & !mask == 0 {
@@ -404,7 +409,8 @@ fn render_element_range(
 /// # Errors
 ///
 /// A name that is no element or no field, a word the owner does not reach,
-/// or a clear lane that admits no zero.
+/// a clear lane that admits no zero, or a shared part's clear word whose
+/// undeclared bits keep what is read.
 pub fn render_snapshot(
     body: &mut String,
     output: &mut String,
@@ -569,6 +575,16 @@ pub fn render_snapshot(
             .fields
             .iter()
             .all(|field| field.class.readable());
+    if replayable && site.owner.shared() {
+        return Err(Error::new(
+            entity,
+            format!(
+                "its acknowledgement keeps the undeclared bits of {} as read, and another \
+                 context's store may fall between: no shared part has it",
+                snapshot.clear
+            ),
+        ));
+    }
     let (kept, keep) = if replayable {
         (
             format!(
@@ -601,13 +617,14 @@ pub fn render_snapshot(
         &snapshot.sources,
     );
     let method = names::snake(&snapshot.name);
+    let reached = if site.owner.shared() { "" } else { "mut " };
     line(
         body,
         format_args!(
             "#[inline]\npub fn sample_{method}(&self) -> {token} {{\n{token}({read} & {token}::EVENTS)\n}}\n\n\
          /// Acknowledge exactly the sampled events{}: one to each such bit of\n\
          /// `{}`, zero to every other bit.\n\
-         #[inline]\npub fn acknowledge_{method}(&mut self, snapshot: {token}{consumed_parameter}) {{\n{kept}{write};\n}}\n",
+         #[inline]\npub fn acknowledge_{method}(&{reached}self, snapshot: {token}{consumed_parameter}) {{\n{kept}{write};\n}}\n",
             if consumed.is_empty() {
                 ""
             } else {
