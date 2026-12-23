@@ -71,8 +71,8 @@ pub(in crate::target_port) enum RfState {
 }
 
 /// The PHY's one place in its owner's frame. [`PhyPlace::place`] makes it
-/// where it lives, the PHY's take and the one reset of its block; a
-/// registration borrows it for the guard's life.
+/// where it lives, the PHY's take; a registration borrows it for the guard's
+/// life.
 pub struct PhyPlace<'a, T, P = ChipPlacement>
 where
     T: oer_portable_time_contracts_clock::Clock
@@ -117,8 +117,9 @@ where
     /// production state. It
     /// writes no register: the grant-protect request is a guard that
     /// lives inside a tracking pass alone, so none is programmed at the
-    /// take. No registration resets the block: each begins from what the
-    /// take or the last guard's take-down left.
+    /// take. A registration resets the baseband before its writes, by the
+    /// first hold of its clock (the calibration's module); the rest of the
+    /// PHY begins from what the take or the last guard's take-down left.
     pub fn over<'s>(
         slot: &'s mut MaybeUninit<Self>,
         module: PhyModule<'a, P>,

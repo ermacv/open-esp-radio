@@ -131,7 +131,10 @@ radio's domain, the one right the radio's split hands out,
 PHY's state, the timer and RF's state. `PhyPlace::place` makes it where it lives: the
 PHY's take, which writes no register: the grant-protect request is a guard
 that lives inside a tracking pass alone, so none is programmed at the take.
-No registration resets the block.
+A registration resets the PHY's baseband before its writes: it holds the
+calibration's clocks, whose first hold pulses `RST_WIFIBB`. Wi-Fi's start pulses
+it again under the registered PHY, whose words keep their values
+(`HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218`).
 
 A registration borrows the place and gives the guard, `Phy`: that borrow,
 one word, whose destructor is the take-down. So the borrow is the
