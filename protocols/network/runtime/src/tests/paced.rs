@@ -85,7 +85,7 @@ fn paced<'n, B: Brand + 'n>(
     bursts: &[usize],
 ) -> (Paced, Vec<u8>, usize, Vec<TurnEnd>) {
     let memory = Box::leak(Box::new(
-        [const { BlockPlace::<SIZE>::new() }; PACED_BLOCKS],
+        [const { BlockPlace::<SIZE>::uninit() }; PACED_BLOCKS],
     ));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();

@@ -414,7 +414,7 @@ mod tests {
     }
 
     fn ends<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Ends<'n, B> {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; 1]));
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 1]));
         let (mut pool, _brand) = claim(right, memory);
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();

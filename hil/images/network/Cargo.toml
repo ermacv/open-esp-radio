@@ -13,6 +13,7 @@ oer-hil-services-ethernet = { path = "../../services/ethernet" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 embassy-futures = "0.1.2"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -25,6 +26,7 @@ oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 static_cell.workspace = true
 
 [dev-dependencies]
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-hil-scenarios-network = { path = "../../scenarios/network" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-protocols-hil-protocol = { workspace = true }

@@ -2,6 +2,7 @@
 
 use core::mem::MaybeUninit;
 
+use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
     BlockPlace, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
@@ -98,7 +99,10 @@ pub type Net<B, P, C> = Service<
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
 pub type Tcp<B> = Server<'static, 'static, B, SIZE, UP, DOWN, READ>;
 
-/// All that the network has.
+/// All that the network has. Places alone, so the boot's zeroes are the whole of
+/// it, and nothing is moved in.
+#[derive(Zeroable)]
+#[zeroable(bound = "")]
 pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: 'static> {
     blocks: [BlockPlace<'static, SIZE>; POOL],
     table: MaybeUninit<Storage<B>>,
@@ -128,27 +132,18 @@ pub struct Made<B: 'static, P: FramePort + FrameSource + 'static, C: 'static> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NotPlaced;
 
-/// Make the network of `right` in `place`: its service, for its task, and its
+/// Make the network of `right` in `places`: its service, for its task, and its
 /// users' ends. It leases its address by DHCP, asking from `seed` on.
 ///
 /// # Errors
 /// [`NotPlaced`].
 pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
     right: NetworkClaim<B>,
-    place: &'static mut MaybeUninit<Places<B, P, C>>,
+    places: &'static mut Places<B, P, C>,
     port: P,
     clock: C,
     seed: u64,
 ) -> Result<Made<B, P, C>, NotPlaced> {
-    let places = place.write(Places {
-        blocks: [const { BlockPlace::new() }; POOL],
-        table: MaybeUninit::uninit(),
-        seats: MaybeUninit::uninit(),
-        lanes: MaybeUninit::uninit(),
-        stop: MaybeUninit::uninit(),
-        counters: MaybeUninit::uninit(),
-        service: MaybeUninit::uninit(),
-    });
     let terms =
         TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)).map_err(|_| NotPlaced)?;
     let table = ConnectionStorage::place(&mut places.table);

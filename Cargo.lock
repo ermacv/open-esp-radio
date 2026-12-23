@@ -1955,6 +1955,7 @@ dependencies = [
 name = "oer-hil-images-network"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "embassy-futures",
  "oer",
  "oer-hil-agent",
@@ -3237,6 +3238,7 @@ dependencies = [
 name = "oer-protocols-network-runtime"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "embassy-futures",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",

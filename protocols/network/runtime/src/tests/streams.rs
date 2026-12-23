@@ -140,7 +140,7 @@ pub fn owner_at<'n, B: Brand + 'n>(
     station: [u8; 6],
     address: [u8; 4],
 ) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
     let wire = WirePort::default();
     let interface = Interface::new(
         Eui48::new(station),

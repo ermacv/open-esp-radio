@@ -255,7 +255,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
     medium.batch(AGGREGATE);
     let clock = clock();
     let memory = Box::leak(Box::new(
-        [const { BlockPlace::<LOAD_SIZE>::new() }; LOAD_BLOCKS],
+        [const { BlockPlace::<LOAD_SIZE>::uninit() }; LOAD_BLOCKS],
     ));
     let (pool, brand) = claim(right, memory);
     let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());

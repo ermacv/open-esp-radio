@@ -1,8 +1,6 @@
 // The network's boot: the console and the wire's end in the application, the
 // network and its echoes in the group.
 
-use core::mem::MaybeUninit;
-
 use embassy_futures::join::join3;
 use oer::network::core::ImageNetwork;
 use oer::{
@@ -27,8 +25,7 @@ static COUNTED: Channel<Work, Worked, 1> = Channel::new();
 
 type Port = HostPort<GroupNotify, AppNotify>;
 /// The network, in memory the boot zeroes.
-static PLACE: ZeroedStatic<MaybeUninit<Places<ImageNetwork<TheImage>, Port, Cycles>>> =
-    ZeroedStatic::new();
+static PLACE: ZeroedStatic<Places<ImageNetwork<TheImage>, Port, Cycles>> = ZeroedStatic::new();
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.

@@ -127,7 +127,7 @@ pub fn with_host<D: Device, C: Case<D>>(
 ) -> Result<C::Measured, D::Failure> {
     with_local_network(|right| {
         let mut table = LeaseTable::<[LeasePlace; 1]>::new(terms());
-        let mut blocks = [const { BlockPlace::<SIZE>::new() }; POOL];
+        let mut blocks = [const { BlockPlace::<SIZE>::uninit() }; POOL];
         let mut storage = MaybeUninit::uninit();
         let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 2, 1> =
             ConnectionStorage::place(&mut storage);

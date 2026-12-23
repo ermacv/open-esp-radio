@@ -15,7 +15,7 @@ const FREE: u16 = 9;
 /// smoltcp's socket received.
 fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<Vec<u8>>) {
     with_local_network(|right| {
-        let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
+        let mut storage = [const { BlockPlace::<SIZE>::uninit() }; POOL];
         let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
             ConnectionStorage::place(Box::leak(Box::new_uninit()));
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));

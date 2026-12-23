@@ -94,7 +94,7 @@ fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
     right: NetworkClaim<B>,
 ) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
     let blocks = std::boxed::Box::leak(std::boxed::Box::new(
-        [const { BlockPlace::<SIZE>::new() }; POOL],
+        [const { BlockPlace::<SIZE>::uninit() }; POOL],
     ));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
         ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));

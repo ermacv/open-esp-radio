@@ -2,7 +2,6 @@
 //! end of its wire: what the board runs, without the board.
 
 use core::future::Future;
-use core::mem::MaybeUninit;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
@@ -16,6 +15,7 @@ use oer_hil_scenarios_network::{Case, Device, with_host};
 use oer_hil_services_ethernet::{
     Carrier, Commander as _, Frame, Give, Given, Observer as _, Take, Taken, Work, Worked,
 };
+use oer_portable_memory_placement::zeroed::zeroed;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
@@ -125,9 +125,9 @@ fn in_memory_with<R>(
     let carrier = Carrier::new(Host(wire.take_application().unwrap()));
     let asks = Asks(counted.take_application().unwrap());
 
-    let place: &'static mut MaybeUninit<
-        Places<ImageNetwork<ThisImage>, HostPort<Notify, Notify>, Ticking>,
-    > = Box::leak(Box::new_uninit());
+    // The boot's zeroes, as the image has them.
+    let place: &'static mut Places<ImageNetwork<ThisImage>, HostPort<Notify, Notify>, Ticking> =
+        Box::leak(Box::new(zeroed()));
     let (right, _) = ImageNetworks::of(ThisImage).next();
     let port = HostPort::new(wire.take_second().unwrap());
     let Made { service, ends } = network(right, place, port, Ticking(0), 7).unwrap();
