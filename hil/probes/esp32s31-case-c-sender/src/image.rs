@@ -809,8 +809,7 @@ type Reply<'e> = crate::radio::Done<'e, SenderCommand, Outcome, RadioNotify>;
 ///
 /// The body is made by `body` inside this function's own frame, never
 /// inlined into its caller's: a command's answer and the outcome around it
-/// lie here, once, not in a slot of each arm of the caller's `match`
-/// (tasks/676).
+/// lie here, once, not in a slot of each arm of the caller's `match`.
 #[inline(never)]
 fn answer<'e, B: Into<Answer>>(done: Reply<'e>, body: impl FnOnce() -> B) -> &'e mut RadioWork {
     done.answer(Outcome::Answer(body().into()))
@@ -1371,7 +1370,7 @@ async fn serving<'e, 'id>(
                 };
                 let began = EmbassyClock.now();
                 // The rounds polled in a frame of their own; their ends
-                // written into the task's place (tasks/676).
+                // written into the task's place.
                 let sent = apart!(amsdu::series(
                     amsdu::AmsduParts {
                         sender: &mut sender,

@@ -127,8 +127,8 @@ impl<P: Placement> FlashCommandPort<P> {
     /// ESP-IDF 4d80c1b2
     /// `components/soc/esp32s31/register/soc/spi1_mem_c_reg.h:271-275`
     /// (`RESANDRES` joins `FLASH_RES`) and `:347-350` (the wait after
-    /// those commands, in 128 clocks); stand run of tasks/711, Q-E1 (both
-    /// fields before and after the reset).
+    /// those commands, in 128 clocks); HW_S31_FLASH_RECORD_WORDS_20261221
+    /// (both fields before and after the reset).
     pub fn set_up(&mut self) {
         self.clock_undivided();
         self.set_timing(U32::constant::<0>());

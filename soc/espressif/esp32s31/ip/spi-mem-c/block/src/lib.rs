@@ -363,7 +363,7 @@ impl<P: Placement> Drained<'_, P> {
     /// the words at 0x24 and 0x28 (the stores at 0x2f80ec12 and
     /// 0x2f80ec06) and bit 1 of `MISC` (0x2f80eb94). The vendor's header
     /// names none of them for this controller, and each reads 0 after the
-    /// ROM's store as after the reset (stand run of tasks/711, Q-E1).
+    /// ROM's store as after the reset (S31_FLASH_RESET_RUN_WORDS_24_28).
     pub fn set_up(&mut self, set_up: &SetUp) {
         let access = &set_up.access;
         let (qio, quad, dio, dual) = lines(access.mode);

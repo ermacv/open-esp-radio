@@ -223,7 +223,7 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     ///
     /// On every start today the clock reads otherwise, for the vendor's
     /// loader leaves the CPLL divided by four; the difference ends when the
-    /// ROM loads the bootstrap itself (tasks/709, PR 7, H and 8).
+    /// ROM loads the bootstrap itself.
     pub fn compare<'a, K: Placement>(
         &'a mut self,
         keeper: &'a mut BootClocks<K>,

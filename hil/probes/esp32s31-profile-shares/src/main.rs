@@ -2,7 +2,7 @@
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 #![forbid(unsafe_code)]
 
-//! The profile's own check on the stand (`tasks/729`): a hart that spends known
+//! The profile's own check on the stand: a hart that spends known
 //! shares of its time in two functions, one at an interrupt's level. See the
 //! README.
 

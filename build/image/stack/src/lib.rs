@@ -340,7 +340,7 @@ pub enum Reason {
     /// prove it returns with `sp` at its entry value.
     UnpreservedCall,
     /// An indirect site whose function's MIR closure names no class with a
-    /// member in the image (`tasks/628`): the compiler's classes found no
+    /// member in the image: the compiler's classes found no
     /// target for it, whatever another fact gives it.
     NoClassMember,
     /// An indirect site the compiler's classes resolve to a function that
@@ -353,8 +353,8 @@ pub enum Reason {
     ClassBeyondWaker,
     /// An indirect site, an unread offset or a return through `t0` that is
     /// no return by rule 3, in a function of the toolchain's archive that a
-    /// function's closure reaches or that the image holds (`tasks/628`,
-    /// rules 2 and 3).
+    /// function's closure reaches or that the image holds (rules 2
+    /// and 3).
     PrebuiltSite,
     /// A code address the image holds that is no member of a class, no
     /// declared root or bound and made by no archive function: the census

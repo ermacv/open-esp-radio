@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! The HIL ECC facts service (`tasks/718`): one calculation of the S31's ECC
+//! The HIL ECC facts service: one calculation of the S31's ECC
 //! accelerator at a time, with the operands the host sends, and beside it
 //! the software curve and one AES block, so that their times come from one
 //! session.

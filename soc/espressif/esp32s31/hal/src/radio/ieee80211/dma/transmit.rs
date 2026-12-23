@@ -6,9 +6,9 @@
 //! buffer word is written once, at the claim. The claim takes the buffers apart: the
 //! installation keeps each one's entry, and gives its room out ([`TxRoom`]), an ordinary
 //! `&'static mut`, which its owner hands to the atoms that write it. The MAC only reads a
-//! transmit buffer (SOURCE: tasks/701, the singles' run of 2026-12-21: no byte of 320
-//! open frames changed through their completions) and its descriptor
-//! (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); which frames it reads, and that no borrow
+//! transmit buffer (HW_WIFIMAC_TX_BUFFER_UNCHANGED_20261223) and its descriptor
+//! (HW_WIFIMAC_TX_DESCRIPTOR_CONTROL_KEPT_20261221,
+//! HW_WIFIMAC_TX_DETACH_RELEASES_20261218); which frames it reads, and that no borrow
 //! of them is held then, is the order of the device that owns the installation.
 //!
 //! What each atom writes:

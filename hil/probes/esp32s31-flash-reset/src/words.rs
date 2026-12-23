@@ -1,5 +1,5 @@
 //! The words the probe keeps, each whole as the hardware has it
-//! (`record-words` in the register model's policy, tasks/711 Q-C3), the
+//! (`record-words` in the register model's policy), the
 //! reset's pulse and the flash driver's take.
 
 use oer_hil_services_flash_reset::{

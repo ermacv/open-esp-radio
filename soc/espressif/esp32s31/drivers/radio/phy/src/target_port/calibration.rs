@@ -14,7 +14,7 @@ use crate::scope::{Level, within};
 /// The vendor's `phy_txdc_cal_pwdet_init` reads the two fields first to
 /// write them back; ours writes the values the registration's
 /// `phy_pwdet_reg_init` left there, which they hold whenever this level is
-/// made (no writer between; tasks/681).
+/// made (no writer between).
 pub struct TxDcPwdetFields<'r, R> {
     registers: &'r mut R,
 }

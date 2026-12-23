@@ -67,8 +67,7 @@ pub struct ModemBusOpen<'a>(PhantomData<&'a ()>);
 /// ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429 to _L483 (the
 /// `CLK_WIFIBB_*_EN` gates); ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK: every module
 /// that reaches the baseband's words holds the Wi-Fi APB gate with them.
-/// Stand, 2026-12-11 (tasks/632, s31-a and s31-b, the boot after a
-/// power-on boot that wrote no modem word): `CLK_CONF1` = 0x0 and
+/// HW_S31_BASEBAND_GATES_OFF_AT_BRING_UP_20261211: `CLK_CONF1` = 0x0 and
 /// `MODEM_RST_CONF` = 0x0 at the bring-up's start, every gate off; an
 /// image that read `AGC_ANTENNA_CONTROL` there with the modem register bus
 /// open stopped at the read on every boot, no hart left examinable.

@@ -1974,8 +1974,7 @@ type Reply<'e> = crate::radio::Done<'e, ReceiverCommand, Outcome, RadioNotify>;
 ///
 /// The body is made by `body` inside this function's own frame, never
 /// inlined into its caller's: a command's answer and the outcome around it
-/// lie here, once, not in a slot of each arm of the caller's `match`
-/// (tasks/676).
+/// lie here, once, not in a slot of each arm of the caller's `match`.
 #[inline(never)]
 fn answer<'e, B: Into<Answer>>(done: Reply<'e>, body: impl FnOnce() -> B) -> &'e mut RadioWork {
     done.answer(Outcome::Answer(body().into()))

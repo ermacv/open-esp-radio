@@ -1,6 +1,6 @@
-//! The sender's transmit half: frames of case C (`tasks/154`, `159`), of
-//! cell E (`tasks/161`), the host's singles and bursts, and the keyed
-//! check of `tasks/712` (Q4), each laid in the book (`Book`) and sent
+//! The sender's transmit half: frames of case C, of cell E, the host's
+//! singles and bursts, and the keyed check, each laid in the book (`Book`)
+//! and sent
 //! through the port's device (`TxDevice`) on hardware queue zero, one
 //! frame at a time, its end awaited and settled through the port.
 //!
@@ -55,7 +55,7 @@ use oer_soc_espressif_esp32s31_hal::types::{
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
 
-/// Case C's longest frame (`tasks/154`, `159`): the provenance series' 1 500.
+/// Case C's longest frame: the provenance series' 1 500.
 pub(super) const FRAME: usize = 1_500;
 /// A buffer's octets: a protected QoS Data MPDU of Ethernet's 1 500 octets
 /// before its MIC (a header of 26, the CCMP header's 8, LLC/SNAP's 8, the
@@ -800,7 +800,7 @@ impl<'id> Sender<'_, 'id> {
         Ok(ended.first)
     }
 
-    /// The keyed check (`tasks/712`, Q4 and K): the peer's pairwise key in
+    /// The keyed check: the peer's pairwise key in
     /// key entry zero, then `frames` open frames of `data`'s shape and
     /// `frames` protected ones, each sealed by the MAC, alternately, the
     /// open first; every second protected frame kept once and sent again

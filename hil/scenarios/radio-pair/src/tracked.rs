@@ -1,4 +1,4 @@
-//! `tracked` (`tasks/717`): the PHY's tracking passes under a MAC that runs. The
+//! `tracked`: the PHY's tracking passes under a MAC that runs. The
 //! PHY is on the application's level and the port above it, so a pass is entered
 //! by the port and runs while frames come. The light pass must lose nothing; the
 //! one that recalibrates turns the air off for a time, so frames may go

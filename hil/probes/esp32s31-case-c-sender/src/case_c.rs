@@ -1,4 +1,4 @@
-//! Case C's frames (`tasks/154`, with `159`'s provenance series): one layout
+//! Case C's frames (with the provenance series): one layout
 //! for the sender (`esp32s31-case-c-sender`) and the receiver
 //! (`esp32s31-rx-ring`, which includes this file).
 //!
@@ -52,8 +52,8 @@ pub const CASES: [Case; 6] = [
 ];
 
 /// The order of round `round`'s cases: a permutation drawn from the round,
-/// so that every case follows every other (`tasks/160`: the bit or the
-/// place after a long frame).
+/// so that every case follows every other (the bit or the place after a
+/// long frame).
 pub fn order(round: u32) -> [Case; 6] {
     let mut cases = CASES;
     let mut state = round.wrapping_add(1).wrapping_mul(0x9e37_79b9) | 1;
@@ -234,7 +234,7 @@ pub fn byte(case: Case, sender: [u8; 6], receiver: [u8; 6], counter: u32, offset
     }
 }
 
-/// Cell E of `tasks/161`: the same QoS cases protected under CCMP. The
+/// Cell E: the same QoS cases protected under CCMP. The
 /// sender seals them in software (`CcmpAssociation`, SPP not negotiated, as
 /// the access point of 2026-11-01); the receiver's MAC decrypts them under
 /// the same pairwise key installed through the HAL.

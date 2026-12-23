@@ -1,7 +1,7 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
-//! What the flash controller's reset clears (tasks/711, Q-C3). The host
+//! What the flash controller's reset clears. The host
 //! asks over HIL for the flash controllers' words, the flash MMU's
 //! entries, the reset's pulse and a word read through the flash's window,
 //! and for a flash page read by loads while core 0's instruction bus to

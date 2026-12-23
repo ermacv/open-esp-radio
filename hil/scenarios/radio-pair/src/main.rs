@@ -255,7 +255,7 @@ const TURN_OVERHEAD_MS: u32 = 120;
 const RECEIVER_SCHEDULE_MS: u32 =
     WINDOW_MS + STALL_MS + EXIT_MS + (TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
 
-/// The receiver's windows (`tasks/277`, `281`).
+/// The receiver's windows.
 const WINDOW_MS: u32 = 2_000;
 const STALL_MS: u32 = 100;
 /// R0's window before the rounds.
@@ -263,7 +263,7 @@ const DRAIN_MS: u32 = 100;
 const EXIT_MS: u32 = 1_000;
 const TURNS: u32 = 50;
 const TURN_MS: u32 = 200;
-/// The pass thresholds of `tasks/277` and `281`.
+/// The pass thresholds.
 const R1_UNITS: u32 = 1_000;
 const R2_CHAINS: u32 = 200;
 const R3_UNITS: u32 = 100;
@@ -290,9 +290,9 @@ fn differ(of: &[service::Reading], against: &[service::Reading]) -> Vec<serde_js
         .collect()
 }
 
-/// The receiver's power and clock words at each point, kept, and what
-/// `tasks/450` and `tasks/454` compare: the last power-down against the
-/// cold snapshot, and the last power-up against the bring-up's powered words.
+/// The receiver's power and clock words at each point, kept, and
+/// compared: the last power-down against the cold
+/// snapshot, and the last power-up against the bring-up's powered words.
 /// Each turn's words against its kind's first are the turns' own verdict.
 fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use service::PowerPoint;
@@ -332,7 +332,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 
 /// The receiver's cold snapshot of the run's first boot, which the
 /// `take-down` case keeps its image beside: a true cold one only when the
-/// run began after a power cycle (`tasks/473`).
+/// run began after a power cycle.
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod figures;

@@ -1,4 +1,4 @@
-//! The profile's own check on the stand (`tasks/729`), over the probe
+//! The profile's own check on the stand, over the probe
 //! `esp32s31-profile-shares`: the image spends known shares of its hart's
 //! time in two functions, and the profile has to say them.
 //!

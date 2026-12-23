@@ -1,4 +1,4 @@
-//! The pressure rule (`design/engine-model-rx.py`, `tasks/205`): what waits
+//! The pressure rule: what waits
 //! for the network, in the order of the moment each unit began to wait.
 //!
 //! Two kinds wait: a unit in one of the port's staging places, by its handle `U`,

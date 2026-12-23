@@ -81,7 +81,7 @@ fn configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order_unread() {
     // its six-bit field replaced. The vendor reads the first low and high
     // bytes to write them back; ours writes the registration's value
     // (0xa5 here: the low bytes whole, its field 0x25 into the high bytes)
-    // and reads nothing to write back (tasks/681).
+    // and reads nothing to write back.
     let mut log = JournalLog::new(quiet());
     let outcomes = run(
         &mut log,

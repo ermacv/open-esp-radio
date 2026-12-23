@@ -197,7 +197,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     let current = if dac == RESET_DAC {
         // The vendor reads its table past its end here; ours primes the
         // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
-        // 2026-12-13: the departure is accepted (tasks/671); its pair is
+        // 2026-12-13: the departure is accepted; its pair is
         // `cargo vendor-run pair tsens-temp-read`.
         registers
             .write_temperature_dac(TemperatureRange::Dac5.dac_value(), wait())

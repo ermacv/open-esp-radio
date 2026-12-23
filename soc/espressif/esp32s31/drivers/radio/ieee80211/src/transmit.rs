@@ -85,7 +85,7 @@ pub const TX_QUEUES: usize = 4;
 ///
 /// A protected frame is sealed by the key in entry 0 of the MAC's key
 /// table, and an open frame names entry 0 too: the MAC seals a frame whose
-/// header's Protected bit is set (tasks/712, answer K of `c1c24de4`).
+/// header's Protected bit is set.
 pub struct TxLink<I> {
     mic: TxMic,
     role: PhantomData<fn() -> I>,
@@ -584,8 +584,7 @@ where
     ) {
         // The descriptor's control word and the entry stay as the lay wrote
         // them: the MAC leaves them unchanged through a completion
-        // (tasks/701, the singles' run of 2026-12-21: 0 of 320 completed
-        // frames changed).
+        // (HW_WIFIMAC_TX_DESCRIPTOR_CONTROL_KEPT_20261221).
         write(room.laid(laid.psdu));
     }
 }
@@ -717,7 +716,7 @@ fn settings<K: Ieee80211Capabilities>(
         timeout: MacTxTimeout::time_units(lifetime.time_units()),
         // SOURCE: the earlier backend's direct-MPDU profile (scheduler
         // priority, packet priority and count 1), which every transmit run
-        // on the stand used (tasks/158, tasks/701); the fields are those of
+        // on the stand used; the fields are those of
         // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's value a
         // category is not read.
         scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
@@ -808,7 +807,7 @@ enum Read {
 /// dictionaries); `TX_ERROR_DETAIL`'s `REFUSED_BEFORE_AIR_16` and `_24`,
 /// which the vendor's branches send to the ACK timeout, are what the stand
 /// saw for a frame the MAC refused before the air
-/// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`, tasks/158 runs 12 to 18):
+/// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`):
 /// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
 /// the stop cut (`HW_WIFIMAC_STOP_CUTS_TX_20261118`).
 fn read(tx: &MacTxCompletionObservation) -> Read {
