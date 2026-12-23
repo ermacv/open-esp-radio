@@ -39,6 +39,28 @@ const ACCESS_POINT_VERSION: EapolProtocolVersion = EapolProtocolVersion::V2004;
 /// esp_supplicant/src/esp_wpas_glue.c:35.
 const STATION_VERSION: EapolProtocolVersion = EapolProtocolVersion::V2001;
 
+/// The Secure bit of a Message 2: its Message 1's.
+///
+/// SOURCE: IEEE Std 802.11-2020, 12.7.6.3 (Message 2 repeats Message 1's) and
+/// 12.7.2, field b), 7) (it is set once the first key exchange is complete, so
+/// an authenticator that renews a key may set it in Message 1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SecureBit {
+    Clear,
+    Set,
+}
+
+impl SecureBit {
+    /// The bit of `information`.
+    pub const fn of(information: KeyInformation) -> Self {
+        if information.secure() {
+            Self::Set
+        } else {
+            Self::Clear
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
     interface: RsnInterface,
@@ -120,11 +142,13 @@ impl<const N: usize> RsnTxFrame<N> {
             peer,
             replay_counter,
             supplicant_nonce,
+            SecureBit::Clear,
             &security_ies,
         ))
     }
 
-    /// Message 2 echoing the association's security IEs. It cannot refuse:
+    /// Message 2 echoing the association's security IEs, its Secure bit
+    /// `secure`. It cannot refuse:
     /// the IEs' bound is their type, and their room in `N` is checked when
     /// `N` and `R` are chosen.
     pub fn message2_with_security_ies<const R: usize>(
@@ -132,6 +156,7 @@ impl<const N: usize> RsnTxFrame<N> {
         peer: Eui48,
         replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
         supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+        secure: SecureBit,
         security_ies: &OwnedAssociationSecurityIes<R>,
     ) -> Self {
         let (bytes, length) = security_ies.bounded();
@@ -142,7 +167,8 @@ impl<const N: usize> RsnTxFrame<N> {
                     key_information: KeyInformation::EMPTY
                         .with_descriptor_version(akm.key_descriptor_version())
                         .with_pairwise(true)
-                        .with_mic(true),
+                        .with_mic(true)
+                        .with_secure(secure == SecureBit::Set),
                     key_length: 0,
                     replay_counter,
                     nonce: supplicant_nonce,

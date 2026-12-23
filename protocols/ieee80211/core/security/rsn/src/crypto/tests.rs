@@ -94,6 +94,7 @@ fn derives_known_ptk_and_builds_message_2() {
         context.authenticator_address,
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7),
         context.supplicant_nonce,
+        crate::frames::SecureBit::Clear,
         &security_ies,
     )
     .authenticate(&ptk, &mut SoftwareAes128)
@@ -152,7 +153,7 @@ fn a_ptk_and_its_connected_keys_erase_every_key_they_hold() {
 
     let kck = *ptk.kck().as_bytes();
     let kek = *ptk.kek().as_bytes();
-    let (mut confirmation, mut encryption) = ptk.into_connected_keys();
+    let (mut confirmation, mut encryption) = ptk.connected_keys();
     assert_eq!(confirmation.kck().as_bytes(), &kck);
     assert_eq!(encryption.as_bytes(), &kek);
     confirmation.zeroize();

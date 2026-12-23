@@ -64,6 +64,11 @@ fn wire(hex: &str) -> Vec<u8> {
         .collect()
 }
 
+/// The access point's Deauthentication under the first handshake's key.
+pub(super) fn protected_deauthentication() -> Vec<u8> {
+    wire(DEAUTH)
+}
+
 fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
     let mut frame = std::vec![0; 26];
     frame[0] = subtype;

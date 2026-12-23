@@ -100,16 +100,17 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::computation::SaeCredential,
     sae::station::{SaeComputing, StationAsker},
     supplicant::{
-        RsnConnectedAction, RsnConnectedProcessError, RsnConnectedSupplicant,
+        RsnConnectedAction, RsnConnectedMessage3, RsnConnectedProcessError, RsnConnectedSupplicant,
         RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
-        RsnStaDeadlineEvent, RsnStaEapol, RsnStaError, RsnStaGroupInstall, RsnStaHandshake,
-        RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
+        RsnPairwiseRenewal, RsnStaDeadlineEvent, RsnStaEapol, RsnStaError, RsnStaGroupInstall,
+        RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::PeerQos;
+use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use {
     crate::{
@@ -405,7 +406,9 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// again at the leave of an HE BSS; the port's stop ends the
     /// association without it. No input follows.
     SetHe(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
-    /// Install the pairwise key ([`StaInput::PairwiseKeyEnded`]).
+    /// Install the pairwise key ([`StaInput::PairwiseKeyEnded`]): into its
+    /// empty place, or, when the access point renewed it, in the place of the
+    /// installed one, whose removal is told as no end of its own.
     InstallPairwiseKey {
         /// The access point.
         peer: IndividualAddress,
@@ -1214,6 +1217,7 @@ impl<T: StaTypes, K> State<T, K> {
             return;
         };
         let management = handshake.management.take();
+        let (pmk, spp) = (handshake.pmk.duplicate(), handshake.spp);
         let new = NewConnection {
             bssid: handshake.bssid,
             channel: handshake.channel,
@@ -1228,7 +1232,9 @@ impl<T: StaTypes, K> State<T, K> {
             connected.rsn = Some(ConnectedRsn {
                 management,
                 supplicant,
-                message4: DuplicateMessage4::Send(response),
+                pmk,
+                spp,
+                pairwise: PairwiseResponse::Send(response),
                 rekey: Rekey::None,
                 deferred: DeferredEapol::Empty,
                 fault: None,
@@ -1616,12 +1622,14 @@ enum Owing {
 
 /// The connected station's one control transmission at a time: none, one,
 /// or a Null with PM=0, whose outstanding transition beacons need not
-/// request again.
+/// request again; or none while the pairwise key is being replaced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Transmission {
     Free,
     Busy,
     Waking,
+    /// None is out and none goes: the pairwise key is being replaced.
+    Keying,
 }
 
 /// Whether the transmit Block Ack originator started the association's
@@ -1651,8 +1659,11 @@ enum Sending {
     Probe,
     /// Group Message 2.
     GroupResponse,
-    /// Message 4 answering the exact completed Message 3.
-    DuplicateMessage4,
+    /// Message 4 answering the exact completed Message 3, or Message 2 of a
+    /// renewal of the pairwise key.
+    PairwiseResponse,
+    /// Message 4 of a renewal: its delivery is what the new key waits for.
+    RenewalMessage4,
     /// A protected SA Query Request or Response.
     SaQuery,
     /// A response to the AP's receive Block Ack negotiation.
@@ -1817,8 +1828,12 @@ struct ConnectedRsn {
     fault: Option<StaDisconnectReason>,
     management: Option<ManagementProtection>,
     supplicant: RsnConnectedSupplicant,
+    /// What a renewed pairwise key is derived from.
+    pmk: Pmk,
+    /// The association's, as each pairwise key is installed with it.
+    spp: oer_protocols_ieee80211_wire::security::Spp,
     rekey: Rekey,
-    message4: DuplicateMessage4,
+    pairwise: PairwiseResponse,
     deferred: DeferredEapol,
 }
 
@@ -1839,16 +1854,17 @@ impl ConnectedRsn {
     }
 
     #[inline(never)]
-    fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
+    fn receive<C: StaCallbacks>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-        engine: &mut E,
-    ) -> Result<(), StaRxError<E::Stop>> {
+        now: Instant,
+        callbacks: &mut C,
+    ) -> Result<(), StaRxError<AesStop<C>>> {
         if self.fault.is_some() {
             return Ok(());
         }
-        match self.receive_eapol(eapol, protection, engine) {
+        match self.receive_eapol(eapol, protection, now, callbacks) {
             Err(error) => match connected_rsn_fault(error) {
                 Some(reason) => {
                     self.fault = Some(reason);
@@ -1860,22 +1876,46 @@ impl ConnectedRsn {
         }
     }
 
-    fn receive_eapol<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
+    fn receive_eapol<C: StaCallbacks>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-        engine: &mut E,
-    ) -> Result<(), RsnConnectedSupplicantError<E::Stop>> {
+        now: Instant,
+        callbacks: &mut C,
+    ) -> Result<(), RsnConnectedSupplicantError<AesStop<C>>> {
         use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
         let message = eapol
             .key_frame()
             .map_err(RsnConnectedSupplicantError::from)?
             .message();
         let action = match (message, protection) {
-            (EapolKeyMessage::PairwiseMessage3, _) => self.supplicant.on_message3(eapol, engine),
-            (EapolKeyMessage::GroupMessage1, EapolProtection::Pairwise) => {
-                self.supplicant.on_group_message1(eapol, engine)
+            // It carries no MIC: one that came open may be anybody's.
+            (EapolKeyMessage::PairwiseMessage1, EapolProtection::Pairwise) => {
+                let nonce = Nonce::new(callbacks.nonce());
+                let frame = self.supplicant.on_message1(
+                    &eapol,
+                    &self.pmk,
+                    nonce,
+                    callbacks.aes_engine(),
+                )?;
+                // A Message 4 still to be sent again is of a handshake the
+                // access point has left.
+                self.pairwise = PairwiseResponse::Send(EapolResponse { frame, protection });
+                return Ok(());
             }
+            (EapolKeyMessage::PairwiseMessage3, _) => {
+                match self.supplicant.on_message3(eapol, callbacks.aes_engine()) {
+                    Ok(RsnConnectedMessage3::Renewed(keys)) => {
+                        self.renewed(keys, now);
+                        return Ok(());
+                    }
+                    Ok(RsnConnectedMessage3::Repeat(action)) => Ok(action),
+                    Err(error) => Err(error),
+                }
+            }
+            (EapolKeyMessage::GroupMessage1, EapolProtection::Pairwise) => self
+                .supplicant
+                .on_group_message1(eapol, callbacks.aes_engine()),
             _ => Err(RsnConnectedSupplicantError::UnsupportedMessage),
         };
         let result = match action {
@@ -1893,12 +1933,18 @@ impl ConnectedRsn {
                     &self.rekey,
                     Rekey::Install(current, _) if current.replay_counter() == repeated
                 );
-                if installing || self.deferred.has_newer_message3(repeated.get()) {
+                if let Rekey::Renewal(Renewal {
+                    step: RenewalStep::Message4 { answer, .. },
+                    ..
+                }) = &mut self.rekey
+                {
+                    *answer = answer.asked_again();
+                    Ok(())
+                } else if installing || self.deferred.has_newer_message3(repeated.get()) {
                     Err(RsnConnectedSupplicantError::StaleReplayCounter)
                 } else {
-                    if matches!(self.message4, DuplicateMessage4::None) {
-                        self.message4 =
-                            DuplicateMessage4::Send(EapolResponse { frame, protection });
+                    if matches!(self.pairwise, PairwiseResponse::None) {
+                        self.pairwise = PairwiseResponse::Send(EapolResponse { frame, protection });
                     }
                     Ok(())
                 }
@@ -1942,10 +1988,10 @@ impl ConnectedRsn {
                     self.deferred = deferred;
                     if result.is_ok()
                         && message == EapolKeyMessage::PairwiseMessage3
-                        && matches!(self.message4, DuplicateMessage4::Send(_))
+                        && matches!(self.pairwise, PairwiseResponse::Send(_))
                     {
                         // The AP has advanced; an unsent older M4 is obsolete.
-                        self.message4 = DuplicateMessage4::None;
+                        self.pairwise = PairwiseResponse::None;
                     }
                     result
                 }
@@ -1962,12 +2008,66 @@ impl ConnectedRsn {
         result
     }
 
+    /// The keys of a renewal's Message 3, verified at `now`: what the station
+    /// still owed of an earlier handshake is obsolete, since the access point
+    /// now takes what the new PTK authenticates.
+    fn renewed(&mut self, keys: RsnPairwiseRenewal<DEFAULT_EAPOL_FRAME_CAPACITY>, now: Instant) {
+        let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
+        else {
+            self.fault = Some(StaDisconnectReason::DeadlineOverflow);
+            return;
+        };
+        self.deferred = DeferredEapol::Empty;
+        if matches!(self.pairwise, PairwiseResponse::Send(_)) {
+            self.pairwise = PairwiseResponse::None;
+        }
+        self.rekey = Rekey::Renewal(Renewal {
+            keys,
+            step: RenewalStep::Message4 {
+                answer: RenewalAnswer::Owed,
+                deadline,
+            },
+        });
+    }
+
+    /// The time by which the renewal's Message 4 is to be delivered.
+    fn renewal_deadline(&self) -> Option<&RsnStaResponseDeadline> {
+        match &self.rekey {
+            Rekey::Renewal(Renewal {
+                step: RenewalStep::Message4 { deadline, .. },
+                ..
+            }) => Some(deadline),
+            _ => None,
+        }
+    }
+
+    /// The renewal's Message 4 ended as `outcome` says. One of a renewal that
+    /// a newer one replaced changes nothing.
+    fn renewal_answered(&mut self, outcome: NullOutcome) {
+        if let Rekey::Renewal(Renewal { step, .. }) = &mut self.rekey
+            && let RenewalStep::Message4 { answer, .. } = step
+        {
+            match (outcome, *answer) {
+                (_, RenewalAnswer::Owed) => {}
+                // The access point has it and changes its key: so does the
+                // station.
+                (NullOutcome::Delivered, _) => *step = RenewalStep::Replace,
+                (NullOutcome::Unconfirmed, RenewalAnswer::OutAndOwed) => {
+                    *answer = RenewalAnswer::Owed;
+                }
+                (NullOutcome::Unconfirmed, RenewalAnswer::Out | RenewalAnswer::Unheard) => {
+                    *answer = RenewalAnswer::Unheard;
+                }
+            }
+        }
+    }
+
     /// Move the smallest verified replay counter into unwrap work.
     /// M3 and GM1 advance the same frontier; their kind grants no priority.
     #[inline(never)]
     fn advance_deferred(&mut self) {
         if !matches!(self.rekey, Rekey::None)
-            || matches!(self.message4, DuplicateMessage4::AwaitSent)
+            || matches!(self.pairwise, PairwiseResponse::AwaitSent)
         {
             return;
         }
@@ -2003,9 +2103,8 @@ impl ConnectedRsn {
     }
 
     /// Unwrap the key data of an authenticated frame over `engine` and
-    /// prepare its installation. Key data that is too long, does not unwrap
-    /// or does not parse is a counted protocol drop; the next deferred frame
-    /// follows.
+    /// prepare its installation; the next deferred frame follows one that
+    /// gives no keys.
     fn prepare_install(
         &mut self,
         frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
@@ -2013,25 +2112,58 @@ impl ConnectedRsn {
         engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<(), StaDisconnectReason> {
-        match self.supplicant.prepare_group_key_install(frame, engine) {
-            Ok(install) => {
-                self.rekey = Rekey::Install(install, protection);
-                return Ok(());
-            }
+        match self.unwrap(frame, engine, events)? {
+            Some(install) => self.rekey = Rekey::Install(install, protection),
+            None => self.advance_deferred(),
+        }
+        Ok(())
+    }
+
+    /// The group keys of an authenticated frame, unwrapped over `engine`. Key
+    /// data that is too long, does not unwrap or does not parse is a counted
+    /// protocol drop, and gives none.
+    fn unwrap(
+        &mut self,
+        frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
+        engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
+        events: &mut impl EventSink<StaEvent>,
+    ) -> Result<Option<RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>>, StaDisconnectReason>
+    {
+        let dropped = match self.supplicant.prepare_group_key_install(frame, engine) {
+            Ok(install) => return Ok(Some(install)),
             Err(RsnConnectedProcessError::Supplicant(error)) => {
                 if let Some(reason) = connected_rsn_fault(error) {
                     return Err(reason);
                 }
-                report(events, || StaEvent::RsnInputDropped(RsnDrop::EapolRefused));
+                RsnDrop::EapolRefused
             }
-            Err(RsnConnectedProcessError::KeyUnwrap(_)) => report(events, || {
-                StaEvent::RsnInputDropped(RsnDrop::KeyUnwrapFailed)
-            }),
-            Err(RsnConnectedProcessError::KeyDataTooLong) => report(events, || {
-                StaEvent::RsnInputDropped(RsnDrop::KeyDataTooLong)
-            }),
+            Err(RsnConnectedProcessError::KeyUnwrap(_)) => RsnDrop::KeyUnwrapFailed,
+            Err(RsnConnectedProcessError::KeyDataTooLong) => RsnDrop::KeyDataTooLong,
+        };
+        report(events, || StaEvent::RsnInputDropped(dropped));
+        Ok(None)
+    }
+
+    /// The renewal's Message 3 came again under a larger counter: its Message 4
+    /// is owed under that counter.
+    fn repeat_renewal(
+        &mut self,
+        engine: &mut impl oer_portable_crypto_contracts_engine::block::Aes128Engine,
+        events: &mut impl EventSink<StaEvent>,
+    ) -> Result<(), StaDisconnectReason> {
+        if self.renewal_deadline().is_none() {
+            return Ok(());
         }
-        self.advance_deferred();
+        if let Some(PendingM3 { request, .. }) = self.deferred.take_message3()
+            && let Some(group) = self.unwrap(request, engine, events)?
+            && let Rekey::Renewal(Renewal {
+                keys,
+                step: RenewalStep::Message4 { answer, .. },
+            }) = &mut self.rekey
+        {
+            keys.group = group;
+            *answer = answer.asked_again();
+        }
         Ok(())
     }
 }
@@ -2070,18 +2202,30 @@ fn connected_rsn_fault<S>(error: RsnConnectedSupplicantError<S>) -> Option<StaDi
         RsnConnectedSupplicantError::RetainedSecurityIes(error) => {
             Some(StaDisconnectReason::RetainedSecurityIes(error))
         }
+        RsnConnectedSupplicantError::RenewalEnded(_) => Some(StaDisconnectReason::HandshakeFailed),
         _ => None,
     }
 }
 
-/// At most one response to the completed M3 is retained. Further exact
-/// duplicates coalesce while it waits or is in flight. A pending response
-/// precedes the next group-handshake TX, after any current control TX ends.
+/// What the access point is told of a protected link that ends by `reason`: a
+/// renewal it can no longer finish. Every other reason says nothing.
+const fn fault_code(reason: StaDisconnectReason) -> Option<ReasonCode> {
+    match reason {
+        StaDisconnectReason::HandshakeFailed => Some(ReasonCode::UNSPECIFIED),
+        _ => None,
+    }
+}
+
+/// At most one response of the pairwise handshake is retained: to the
+/// completed M3, whose further exact duplicates coalesce while it waits or is in
+/// flight, or, once the access point renews the key, to the renewal's M1. A
+/// pending response precedes the next group-handshake TX, after any current
+/// control TX ends.
 #[expect(
     clippy::large_enum_variant,
     reason = "one bounded EAPOL response is owned in place; the station has no allocator"
 )]
-enum DuplicateMessage4 {
+enum PairwiseResponse {
     None,
     Send(EapolResponse),
     AwaitSent,
@@ -2101,7 +2245,53 @@ struct EapolResponse {
     protection: EapolProtection,
 }
 
-/// A group key's handshake.
+/// The pairwise key's renewal, from its verified Message 3 to the group key
+/// that came with it.
+struct Renewal {
+    keys: RsnPairwiseRenewal<DEFAULT_EAPOL_FRAME_CAPACITY>,
+    step: RenewalStep,
+}
+
+enum RenewalStep {
+    /// Message 4 is to be delivered, under the key in use, by `deadline`, or
+    /// the station leaves.
+    Message4 {
+        answer: RenewalAnswer,
+        deadline: RsnStaResponseDeadline,
+    },
+    /// It was: the new pairwise key is to be put in the old one's place.
+    Replace,
+    /// The pairwise key is being replaced: the group key follows it.
+    Replacing,
+}
+
+/// Where a renewal's Message 4 is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RenewalAnswer {
+    /// To be sent.
+    Owed,
+    /// Out.
+    Out,
+    /// Out, and Message 3 came again meanwhile: sent again unless the one that
+    /// is out is delivered.
+    OutAndOwed,
+    /// It ended undelivered: the access point, whose key is probably still
+    /// the old one, sends Message 3 again.
+    Unheard,
+}
+
+impl RenewalAnswer {
+    /// Message 3 came again.
+    const fn asked_again(self) -> Self {
+        match self {
+            Self::Owed | Self::Unheard => Self::Owed,
+            Self::Out | Self::OutAndOwed => Self::OutAndOwed,
+        }
+    }
+}
+
+/// The group key's handshake, or the pairwise key's renewal from its Message 3
+/// on, which brings a group key too.
 enum Rekey {
     None,
     /// An authenticated M3 or GM1 whose key data the station unwraps in its
@@ -2118,6 +2308,8 @@ enum Rekey {
     /// Group Message 2.
     Send(EapolResponse),
     AwaitSent,
+    /// The pairwise key's renewal.
+    Renewal(Renewal),
 }
 
 /// A connected station's background scan: one visit per channel.
@@ -3005,7 +3197,15 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     .as_ref()
                     .filter(|_| connected.tx_block_ack == TxAgreements::Started)
                     .and_then(|tx| tx.deadline(room));
-                crate::time::earliest(crate::time::earliest(background, management), tx_block_ack)
+                let renewal = connected
+                    .rsn
+                    .as_ref()
+                    .and_then(ConnectedRsn::renewal_deadline)
+                    .map(RsnStaResponseDeadline::deadline);
+                crate::time::earliest(
+                    crate::time::earliest(background, management),
+                    crate::time::earliest(tx_block_ack, renewal),
+                )
             }
             _ => None,
         }
@@ -3295,6 +3495,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     // The link ended as its key was being written.
                     (now, _) => now,
                 };
+                if let State::Connected(connected) = state
+                    && connected.transmission == Transmission::Keying
+                {
+                    connected.transmission = Transmission::Free;
+                }
                 return;
             }
             StaInput::Arbiter(notice) => {
@@ -3739,7 +3944,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     connected,
                     now,
                     Done::Tx {
-                        purpose: TxPurpose::Connected(Sending::DuplicateMessage4),
+                        purpose: TxPurpose::Connected(Sending::PairwiseResponse),
                         completion,
                     },
                 );
@@ -3792,9 +3997,20 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 None,
             );
         }
+        if matches!(done, Done::Tick)
+            && let Some(rsn) = &connected.rsn
+            && let Some(deadline) = rsn.renewal_deadline()
+            && matches!(deadline.poll(now), RsnStaDeadlineEvent::Expired { .. })
+        {
+            return leave_connected(
+                connected,
+                StaDisconnectReason::HandshakeFailed,
+                Some(ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT),
+            );
+        }
         match self.update_connected(connected, now, done) {
             Ok(()) => Change::Keep,
-            Err(reason) => leave_connected(connected, reason, None),
+            Err(reason) => leave_connected(connected, reason, fault_code(reason)),
         }
     }
 
@@ -3854,15 +4070,20 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         };
                     }
                 }
-                Sending::GroupResponse | Sending::DuplicateMessage4 => {
+                Sending::GroupResponse | Sending::PairwiseResponse => {
                     if let Some(rsn) = connected.rsn.as_mut() {
                         if matches!(rsn.rekey, Rekey::AwaitSent) {
                             rsn.rekey = Rekey::None;
                         }
-                        if matches!(rsn.message4, DuplicateMessage4::AwaitSent) {
-                            rsn.message4 = DuplicateMessage4::None;
+                        if matches!(rsn.pairwise, PairwiseResponse::AwaitSent) {
+                            rsn.pairwise = PairwiseResponse::None;
                         }
                         rsn.advance_deferred();
+                    }
+                }
+                Sending::RenewalMessage4 => {
+                    if let Some(rsn) = connected.rsn.as_mut() {
+                        rsn.renewal_answered(outcome);
                     }
                 }
                 Sending::AddbaRequest { tid } => {
@@ -4267,7 +4488,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 State::Connected(connected) => match connected.rsn.as_mut() {
                     Some(rsn) => {
-                        rsn.receive(packet, protection, self.config.callbacks.aes_engine())?;
+                        rsn.receive(packet, protection, now, &mut self.config.callbacks)?;
                     }
                     None => return Err(RxDropReason::Protection.into()),
                 },
@@ -4679,7 +4900,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 let purpose = if connected.confirmation.is_some() {
                     TxPurpose::HandshakeLast
                 } else {
-                    TxPurpose::Connected(Sending::DuplicateMessage4)
+                    TxPurpose::Connected(Sending::PairwiseResponse)
                 };
                 self.owe_connected(connected, now, purpose, events)
             }
@@ -4960,7 +5181,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     ) -> ActionStep<'id, T, K> {
         if let Some(reason) = connected.rsn.as_ref().and_then(|rsn| rsn.fault) {
             return (
-                leave_connected(connected, reason, None),
+                leave_connected(connected, reason, fault_code(reason)),
                 ActionProgress::Transition,
             );
         }
@@ -5029,10 +5250,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         if let Some(action) = self.owe_tx_block_ack(connected, now, events) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_duplicate_message4(connected, pairwise_purpose) {
+        if let Some(action) = self.owe_pairwise_response(connected, pairwise_purpose) {
             return owed(connected, action);
         }
         if let Some(action) = self.owe_rekey(connected, pairwise_purpose, events) {
+            return owed(connected, action);
+        }
+        if let Some(action) = self.owe_renewal(connected, events) {
             return owed(connected, action);
         }
         // Without a background scan and an owed wake, the background owes
@@ -5232,7 +5456,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         })))
     }
 
-    fn owe_duplicate_message4(
+    fn owe_pairwise_response(
         &mut self,
         connected: &mut Connected<T, K>,
         purpose: TxPurpose,
@@ -5241,7 +5465,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             return None;
         }
         let rsn = connected.rsn.as_mut()?;
-        let DuplicateMessage4::Send(message) = &rsn.message4 else {
+        let PairwiseResponse::Send(message) = &rsn.pairwise else {
             return None;
         };
         let admission = AcAdmission::from_edca(connected.peer.associated.edca);
@@ -5249,11 +5473,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             connected.bssid,
             connected.qos,
             admission,
-            message,
+            message.protection,
+            &message.frame,
             purpose,
         ) {
             Ok(owed) => {
-                rsn.message4 = DuplicateMessage4::AwaitSent;
+                rsn.pairwise = PairwiseResponse::AwaitSent;
                 connected.transmission = Transmission::Busy;
                 Some(Ok(owed))
             }
@@ -5266,20 +5491,15 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         bssid: Bssid,
         qos: PeerQos,
         admission: AcAdmission,
-        response: &EapolResponse,
+        protection: EapolProtection,
+        frame: &RsnTxFrame,
         purpose: TxPurpose,
     ) -> Result<Owed<'id, T, K>, EapolUnsent> {
-        match response.protection {
-            EapolProtection::Open => {
-                self.encode_eapol(bssid, admission, response.frame.as_bytes(), purpose)
+        match protection {
+            EapolProtection::Open => self.encode_eapol(bssid, admission, frame.as_bytes(), purpose),
+            EapolProtection::Pairwise => {
+                self.encode_protected_eapol(bssid, qos, admission, frame.as_bytes(), purpose)
             }
-            EapolProtection::Pairwise => self.encode_protected_eapol(
-                bssid,
-                qos,
-                admission,
-                response.frame.as_bytes(),
-                purpose,
-            ),
         }
         .map(Owed::Transmit)
     }
@@ -5373,7 +5593,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         connected.bssid,
                         connected.qos,
                         admission,
-                        &message,
+                        message.protection,
+                        &message.frame,
                         if message_kind
                             == oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage::PairwiseMessage4
                         {
@@ -5396,6 +5617,81 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             };
             rsn.rekey = rekey;
             return owed.map(Ok);
+        }
+    }
+
+    /// The next step of the pairwise key's renewal: its Message 4, under the
+    /// key in use; the new key, once that was delivered; the group key, once
+    /// the new one is installed.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, e) to g).
+    #[inline(never)]
+    fn owe_renewal(
+        &mut self,
+        connected: &mut Connected<T, K>,
+        events: &mut impl EventSink<StaEvent>,
+    ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
+        let rsn = connected.rsn.as_mut()?;
+        if let Err(reason) = rsn.repeat_renewal(self.config.callbacks.aes_engine(), events) {
+            return Some(Err(reason));
+        }
+        let Rekey::Renewal(Renewal { keys, step }) = &mut rsn.rekey else {
+            return None;
+        };
+        let free = connected.transmission == Transmission::Free;
+        match step {
+            RenewalStep::Message4 { answer, .. }
+                if *answer == RenewalAnswer::Owed && free && self.link_up(connected.power) =>
+            {
+                match self.encode_eapol_response(
+                    connected.bssid,
+                    connected.qos,
+                    AcAdmission::from_edca(connected.peer.associated.edca),
+                    EapolProtection::Pairwise,
+                    keys.group.response(),
+                    TxPurpose::Connected(Sending::RenewalMessage4),
+                ) {
+                    Ok(owed) => {
+                        *answer = RenewalAnswer::Out;
+                        connected.transmission = Transmission::Busy;
+                        Some(Ok(owed))
+                    }
+                    Err(unsent) => unsent.disconnect_reason().map(Err),
+                }
+            }
+            // Nothing of the station's is on the air under the old key, and
+            // nothing goes until the new one is written.
+            RenewalStep::Replace if free && self.keys.keyed() => {
+                *step = RenewalStep::Replacing;
+                let key = keys.pairwise.key().as_bytes();
+                if let Some(management) = &mut rsn.management {
+                    management.renew(Ccmp128Key::new(key));
+                }
+                self.keys.pairwise = PairwiseKey::Installing;
+                connected.transmission = Transmission::Keying;
+                Some(Ok(Owed::InstallPairwise {
+                    peer: connected.bssid.individual(),
+                    key: Ccmp128Key::new(key),
+                    spp: rsn.spp,
+                }))
+            }
+            RenewalStep::Replacing if self.keys.keyed() => {
+                match self.group_change(keys.group.group()) {
+                    Ok(Some(owed)) => Some(Ok(owed)),
+                    Ok(None) => {
+                        if let (Some(management), Some(igtk)) =
+                            (&mut rsn.management, keys.group.igtk())
+                        {
+                            management.install_igtk(igtk);
+                        }
+                        rsn.rekey = Rekey::None;
+                        rsn.advance_deferred();
+                        None
+                    }
+                    Err(NoGroupKey) => Some(Err(StaDisconnectReason::HandshakeFailed)),
+                }
+            }
+            RenewalStep::Message4 { .. } | RenewalStep::Replace | RenewalStep::Replacing => None,
         }
     }
 
@@ -6012,7 +6308,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let supplicant = RsnStaHandshake::new(
             self.config.address.get(),
             bssid.get(),
-            oer_protocols_ieee80211_wire::eapol::Nonce::new(self.config.callbacks.nonce()),
+            Nonce::new(self.config.callbacks.nonce()),
             join.rsn.as_bytes(),
             join.access_point.rsn_ie_bytes(),
             join.access_point.rsnxe_bytes(),

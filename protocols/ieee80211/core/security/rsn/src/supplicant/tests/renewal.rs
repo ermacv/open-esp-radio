@@ -1,0 +1,278 @@
+//! The pairwise key renewed by a second four-way handshake.
+use super::*;
+
+const NEW_ANONCE: Nonce = Nonce::new([14; 32]);
+const NEW_SNONCE: Nonce = Nonce::new([13; 32]);
+const OTHER: Nonce = Nonce::new([15; 32]);
+
+/// The PTK of a handshake of these nonces.
+fn ptk_of(authenticator_nonce: Nonce, supplicant_nonce: Nonce) -> Ptk {
+    let context = PtkContext {
+        authenticator_nonce,
+        supplicant_nonce,
+        ..context()
+    };
+    test_pmk().derive_ptk(crate::Akm::Psk, context)
+}
+
+/// Message 1 of `nonce` under `replay`, its Secure bit as `secure`.
+fn message1(
+    replay: u64,
+    nonce: Nonce,
+    secure: crate::frames::SecureBit,
+) -> crate::OwnedEapolFrame<512> {
+    let frame = RsnTxFrame::<512>::message1(
+        crate::Akm::Psk,
+        Eui48::new(LOCAL),
+        ReplayCounter::new(replay),
+        NEW_ANONCE,
+    )
+    .unwrap();
+    let mut bytes = frame.as_bytes().to_vec();
+    // The Key Nonce field, which the builder takes nonzero alone.
+    bytes[17..49].copy_from_slice(nonce.octets());
+    if secure == crate::frames::SecureBit::Set {
+        bytes[5] |= 0x02;
+    }
+    crate::OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), &bytes).unwrap()
+}
+
+/// Message 3 of `nonce` under `replay`, authenticated under `ptk`, with the
+/// tests' group key and the RSN element `rsn`.
+fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> crate::OwnedEapolFrame<512> {
+    let rsn = OwnedRsnIe::<64>::try_copy(rsn).unwrap();
+    let gtk = RsnGtk::new(
+        oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
+        GtkTx::ReceiveOnly,
+        &[0x5a; 16],
+    );
+    let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
+    let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
+    let frame = RsnTxFrame::<512>::message3(
+        crate::Akm::Psk,
+        Eui48::new(LOCAL),
+        ReplayCounter::new(replay),
+        nonce,
+        [0; 8],
+        wrapped.as_bytes(),
+    )
+    .unwrap()
+    .authenticate(ptk, &mut SoftwareAes128)
+    .unwrap();
+    owned(&frame)
+}
+
+fn message3(replay: u64, nonce: Nonce, ptk: &Ptk) -> crate::OwnedEapolFrame<512> {
+    message3_with(replay, nonce, ptk, &RSN)
+}
+
+fn begin(
+    connected: &mut RsnConnectedSupplicant,
+    frame: &crate::OwnedEapolFrame<512>,
+    supplicant_nonce: Nonce,
+) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
+    connected.on_message1(frame, &test_pmk(), supplicant_nonce, &mut SoftwareAes128)
+}
+
+/// The renewal a Message 3 gives, or why it gives none.
+fn renew(
+    connected: &mut RsnConnectedSupplicant,
+    frame: crate::OwnedEapolFrame<512>,
+) -> Result<RsnPairwiseRenewal<512>, RsnConnectedSupplicantError<Infallible>> {
+    match connected.on_message3(frame, &mut SoftwareAes128)? {
+        RsnConnectedMessage3::Renewed(renewal) => Ok(renewal),
+        RsnConnectedMessage3::Repeat(_) => panic!("a repeat gives no pairwise key"),
+    }
+}
+
+fn refused<T>(
+    result: Result<T, RsnConnectedSupplicantError<Infallible>>,
+) -> RsnConnectedSupplicantError<Infallible> {
+    match result {
+        Ok(_) => panic!("it is refused"),
+        Err(error) => error,
+    }
+}
+
+const CLEAR: crate::frames::SecureBit = crate::frames::SecureBit::Clear;
+
+/// The second handshake gives a key of the new nonces, its Message 4 under the
+/// new KCK; from its Message 3 on the supplicant takes what the new PTK
+/// authenticates, and nothing of the old one's.
+#[test]
+fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
+    let (mut connected, _, old) = completed_connected();
+    let message2 = begin(&mut connected, &message1(3, NEW_ANONCE, CLEAR), NEW_SNONCE).unwrap();
+    let key = message2.key_frame().unwrap();
+    assert_eq!(key.message(), crate::EapolKeyMessage::PairwiseMessage2);
+    assert_eq!(key.replay_counter(), ReplayCounter::new(3));
+    assert_eq!(key.nonce(), NEW_SNONCE);
+    let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
+    assert!(key.check_mic(&new, &mut SoftwareAes128).is_ok());
+
+    let renewal = renew(&mut connected, message3(4, NEW_ANONCE, &new)).unwrap();
+    assert_eq!(renewal.pairwise.kind(), RsnKeyKind::Pairwise);
+    assert_eq!(
+        renewal.pairwise.key().as_bytes(),
+        new.temporal_key().as_bytes()
+    );
+    assert_ne!(
+        renewal.pairwise.key().as_bytes(),
+        old.temporal_key().as_bytes()
+    );
+    assert_eq!(renewal.group.group().key().as_bytes(), &[0x5a; 16]);
+    let message4 = renewal.group.response().key_frame().unwrap();
+    assert_eq!(message4.message(), crate::EapolKeyMessage::PairwiseMessage4);
+    assert_eq!(message4.replay_counter(), ReplayCounter::new(4));
+    assert!(message4.check_mic(&new, &mut SoftwareAes128).is_ok());
+
+    // The same Message 3 again: the same Message 4, and no key.
+    let again = connected.on_message3(message3(4, NEW_ANONCE, &new), &mut SoftwareAes128);
+    let Ok(RsnConnectedMessage3::Repeat(RsnConnectedAction::Retransmit(response))) = again else {
+        panic!("a repeat of the completed Message 3 is answered again");
+    };
+    assert_eq!(&response, renewal.group.response());
+
+    let group = |ptk: &Ptk, replay| {
+        let data = group_key_data(ptk);
+        let frame = RsnTxFrame::<512>::group_message1(
+            crate::Akm::Psk,
+            Eui48::new(LOCAL),
+            ReplayCounter::new(replay),
+            [0; 8],
+            data.as_bytes(),
+        )
+        .unwrap()
+        .authenticate(ptk, &mut SoftwareAes128)
+        .unwrap();
+        owned(&frame)
+    };
+    assert!(matches!(
+        group_message1(&mut connected, group(&old, 5)),
+        Err(RsnConnectedProcessError::Supplicant(
+            RsnConnectedSupplicantError::InvalidMic
+        ))
+    ));
+    assert!(matches!(
+        group_message1(&mut connected, group(&new, 5)),
+        Ok(GroupStep::Install(_))
+    ));
+}
+
+/// Until the new Message 3 the keys in use stay in use: the completed Message 3
+/// again and a Group Message 1 are answered under the old PTK, and a forged
+/// Message 3 changes nothing.
+#[test]
+fn a_renewal_begun_leaves_the_old_keys_in_use() {
+    let (mut connected, completed, old) = completed_connected();
+    begin(&mut connected, &message1(3, NEW_ANONCE, CLEAR), NEW_SNONCE).unwrap();
+    let Ok(RsnConnectedMessage3::Repeat(RsnConnectedAction::Retransmit(response))) =
+        connected.on_message3(completed, &mut SoftwareAes128)
+    else {
+        panic!("the completed Message 3 is still the one completed");
+    };
+    let key = response.key_frame().unwrap();
+    assert!(key.check_mic(&old, &mut SoftwareAes128).is_ok());
+
+    // Forged: under the PTK of another SNonce.
+    let forged = message3(4, NEW_ANONCE, &ptk_of(NEW_ANONCE, OTHER));
+    assert_eq!(
+        refused(renew(&mut connected, forged)),
+        RsnConnectedSupplicantError::Renewal(RsnStateError::InvalidMic)
+    );
+    assert_eq!(connected.replay_counter(), ReplayCounter::new(2));
+    let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
+    assert!(renew(&mut connected, message3(4, NEW_ANONCE, &new)).is_ok());
+    assert_eq!(connected.replay_counter(), ReplayCounter::new(4));
+}
+
+/// A repeat of Message 1 is answered by the same Message 2, whatever nonce the
+/// caller has ready; another nonce begins anew, and its handshake alone goes on.
+#[test]
+fn a_repeated_message_1_keeps_its_nonce_and_a_new_one_takes_another() {
+    let (mut connected, _, _) = completed_connected();
+    let first = begin(&mut connected, &message1(3, NEW_ANONCE, CLEAR), NEW_SNONCE).unwrap();
+    let again = begin(&mut connected, &message1(3, NEW_ANONCE, CLEAR), OTHER).unwrap();
+    assert_eq!(first, again);
+    let anew = begin(&mut connected, &message1(4, OTHER, CLEAR), OTHER).unwrap();
+    assert_eq!(anew.key_frame().unwrap().nonce(), OTHER);
+    assert_eq!(
+        refused(begin(
+            &mut connected,
+            &message1(3, NEW_ANONCE, CLEAR),
+            NEW_SNONCE
+        )),
+        RsnConnectedSupplicantError::Renewal(RsnStateError::StaleReplayCounter)
+    );
+    // The abandoned handshake's Message 3 is nobody's.
+    let abandoned = message3(5, NEW_ANONCE, &ptk_of(NEW_ANONCE, NEW_SNONCE));
+    assert_eq!(
+        refused(renew(&mut connected, abandoned)),
+        RsnConnectedSupplicantError::AuthenticatorNonceMismatch
+    );
+    assert!(renew(&mut connected, message3(5, OTHER, &ptk_of(OTHER, OTHER))).is_ok());
+}
+
+/// A Message 1 is refused under a counter used before, without a nonce on
+/// either side, and of another peer; none of them begins a renewal.
+#[test]
+fn a_message_1_of_a_used_counter_or_without_a_nonce_begins_nothing() {
+    let (mut connected, _, _) = completed_connected();
+    let zero = Nonce::new([0; 32]);
+    for (replay, anonce, snonce, reason) in [
+        (1, NEW_ANONCE, NEW_SNONCE, RsnStateError::StaleReplayCounter),
+        (2, NEW_ANONCE, NEW_SNONCE, RsnStateError::StaleReplayCounter),
+        (3, zero, NEW_SNONCE, RsnStateError::ZeroNonce),
+        (3, NEW_ANONCE, zero, RsnStateError::ZeroNonce),
+    ] {
+        assert_eq!(
+            refused(begin(
+                &mut connected,
+                &message1(replay, anonce, CLEAR),
+                snonce
+            )),
+            RsnConnectedSupplicantError::Renewal(reason)
+        );
+    }
+    let stranger = crate::OwnedEapolFrame::try_copy(
+        RsnInterface::Station,
+        Eui48::new([9; 6]),
+        message1(3, NEW_ANONCE, CLEAR).as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        refused(begin(&mut connected, &stranger, NEW_SNONCE)),
+        RsnConnectedSupplicantError::Renewal(RsnStateError::WrongPeer)
+    );
+    assert!(matches!(connected.renewal, Renewal::None));
+}
+
+/// A renewal's Message 1 may have the Secure bit set; Message 2 repeats it.
+#[test]
+fn message_2_repeats_the_secure_bit_of_message_1() {
+    for secure in [CLEAR, crate::frames::SecureBit::Set] {
+        let (mut connected, _, _) = completed_connected();
+        let message2 = begin(&mut connected, &message1(3, NEW_ANONCE, secure), NEW_SNONCE).unwrap();
+        let information = message2.key_frame().unwrap().key_info();
+        assert_eq!(crate::frames::SecureBit::of(information), secure);
+        assert!(information.mic());
+    }
+}
+
+/// An authentic Message 3 whose elements are not the access point's ends the
+/// association (IEEE Std 802.11-2020, 12.7.6.4, a)).
+#[test]
+fn a_renewal_with_other_elements_ends() {
+    let (mut connected, _, _) = completed_connected();
+    begin(&mut connected, &message1(3, NEW_ANONCE, CLEAR), NEW_SNONCE).unwrap();
+    let mut rsn = RSN;
+    rsn[20] ^= 0x01;
+    let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
+    assert_eq!(
+        refused(renew(
+            &mut connected,
+            message3_with(4, NEW_ANONCE, &new, &rsn)
+        )),
+        RsnConnectedSupplicantError::RenewalEnded(RsnStaEnd::KeyData(RsnFrameError::RsnIeMismatch))
+    );
+}

@@ -446,6 +446,31 @@ their delivery outcomes. An exact completed M3 still
 coalesces a cached M4 without reinstalling PTK. Every M4 mirrors the received
 M3's MAC protection; an open M3 produces an open M4 even with an installed PTK.
 
+**The access point may renew the pairwise key inside the connection** by a
+second four-way handshake (`Rekey::Renewal`). The order differs from the first
+one's: Messages 2 and 4 go under the key in use, and the new key is asked for
+(`StaAction::InstallPairwiseKey`, over the installed one) once Message 4 was
+delivered, since the access point changes its own key at Message 4 (IEEE Std
+802.11-2020, 12.7.6.4, e) to g), and 12.7.6.5). The group key follows it, and one
+the station has already is not installed again.
+
+- A Message 1 is taken under the pairwise key alone: it has no MIC, and one that
+  came open may be anybody's.
+- A Message 4 that was not delivered leaves the old key, which the access point
+  probably still has: its Message 3 comes again, under the same counter or a
+  larger one, and is answered. Six seconds after the first
+  (`RSN_STA_MESSAGE3_TIMEOUT`) the station leaves.
+- While the key is being replaced (`Transmission::Keying`) the station sends
+  nothing of its own; protected management frames are taken under the new key
+  from the asking on, as data is.
+- A Message 3 with other elements than the access point's beacon ends the
+  connection with a Deauthentication.
+- What reaches the station under the new key before it is installed is lost: both
+  sides use Key ID 0 (12.6.21).
+
+The station keeps the association's PMK for this (`ConnectedRsn::pmk`) and asks
+for no renewal itself.
+
 Every AES operation of the station runs in the step over the synchronous
 AES-128 engine the composition supplies through its callbacks
 (`StaCallbacks::AesEngine`, lent by `aes_engine`): the key-data unwrap
@@ -466,7 +491,7 @@ inputs.
 The installed-key phase before connection uses the same group-only exchange,
 under the original D4 M1/M3 deadline. Only a delivered M4 opens application
 data. Replacing a deferred frame never extends that deadline. Connected has
-no rekey or repeated-M3 timeout: the port guarantees a finite TX terminal,
+no group rekey or repeated-M3 timeout, the renewal's apart: the port guarantees a finite TX terminal,
 including watchdog Indeterminate. The AP ends an unsuccessful exchange by
 deauthentication. Disabled enters Leave; once the station finishes, it gives
 both deferred owners back (`Station::take_deferred`), and no cleanup
@@ -622,12 +647,6 @@ keys' places.
 - **`Moved` and `Exchanged(Err)` are ignored in `Confirming`**
   (`machine.rs`, `StationNotice::Moved` and `StaInput::Exchanged`): only
   `Connected` reacts.
-- **An access point cannot renew the pairwise key inside a connection**
-  (`machine.rs::ConnectedRsn::receive` refuses its Message 1,
-  `UnsupportedMessage`): its handshake times out and it ends the association.
-  The engine installs a pairwise key into an empty place alone. Both go with
-  the step that gives the engine an access point's clients' keys, which
-  replaces a key in place.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.

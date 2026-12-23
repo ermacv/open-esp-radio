@@ -10,7 +10,7 @@
 //! await a terminal, the smaller counter is processed first. Advancing that
 //! common frontier past a valid older frame would incorrectly discard it.
 //!
-//! In Connected there is no station rekey timer. The vendor's
+//! In Connected there is no station timer of a group rekey. The vendor's
 //! [`group exchange`] processes GM1 immediately, its [`TX callback`] only
 //! clears the group flag, and [`wpa_sm_cancel_auth_timeout`] is empty.
 //! Waiting is bounded by the port's terminal contract: its watchdog must
@@ -102,6 +102,21 @@ impl DeferredEapol {
                 held.replay_counter() >= counter
             }
             _ => false,
+        }
+    }
+
+    /// The Message 3 that waits, taken out.
+    pub(super) fn take_message3(&mut self) -> Option<PendingM3> {
+        match core::mem::replace(self, Self::Empty) {
+            Self::Message3(message3) => Some(message3),
+            Self::Both { message3, group } => {
+                *self = Self::GroupMessage1(group);
+                Some(message3)
+            }
+            rest @ (Self::Empty | Self::GroupMessage1(_)) => {
+                *self = rest;
+                None
+            }
         }
     }
 
