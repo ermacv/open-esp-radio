@@ -1,0 +1,425 @@
+//! The pair of `hal_init`: the MAC's cold start in its one call, against ours
+//! (`ResetMac::prepare`), which the port runs on the MAC at its reset.
+//!
+//! **The operating system.** The vendor's start calls its system through a
+//! table of functions, `g_osi_funcs_p`. The pair gives the table as memory and
+//! its members as code, two or three instructions each, and the machine runs
+//! them as it runs the vendor's. A member the pair does not give is zero, so a
+//! call of it stops the run. Ours is answered the same by the platform its
+//! preparation asks. Every answer is another number, so that an exchange shows.
+//!
+//! The library's installer of the ROM's table runs first
+//! ([`super::MAC_INSTALLER`]).
+
+use core::future::Future as _;
+use core::task::{Context, Poll, Waker};
+
+use oer_analysis_journal_run::planes::Mark;
+use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
+use oer_portable_time_values::Duration;
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
+    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerEntry, MacTxPowerPair,
+    MacTxPowerSource,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+
+use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
+
+/// The pair's one case: the MAC at its reset, ready at its first question.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cold;
+
+const CASES: [Cold; 1] = [Cold];
+
+/// What each word reads first: every other bit, the ready bit among them, so
+/// that a set and a clear both show.
+const FILL: u32 = 0x5555_5555;
+
+/// The system's random number: the third of eleven delay slots.
+const RANDOM: u8 = 14;
+/// The slow clock's calibration.
+const CALIBRATION: u8 = 21;
+/// A rate's two powers: its number and these. The table's fields hold six bits,
+/// in which no two of the fifty-two are the same.
+const PRIMARY: u8 = 1;
+const ALTERNATE: u8 = 33;
+
+/// The addresses ours publishes at its end.
+const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+const ACCESS_POINT: [u8; 6] = [0x02, 0x66, 0x77, 0x88, 0x99, 0xaa];
+
+/// The pair.
+pub const PAIR: Pair<Cold> = Pair {
+    name: "mac-start",
+    vendor: "hal_init",
+    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac::prepare",
+    start: Start::MacInstalled,
+    arguments: |_| Vec::new(),
+    structures: Some(Structures {
+        given: |_| operating_system(),
+        left: |_| Vec::new(),
+    }),
+    pointers: &[
+        ("g_osi_funcs_p", Pointee::Given(TABLE)),
+        ("ptr_beacon_offset_funcs", Pointee::Given(EMPTY)),
+    ],
+    answers: super::Answers::Left,
+    cases: &CASES,
+    fill: FILL,
+    models: super::mac_quiet::models,
+    run_ours,
+    answered: &[],
+    differences: &[
+        "the walker is off before the MAC is asked",
+        "the core is held through the configuration, where the vendor masks and clears the bank",
+        "the bank's mask is its owner's",
+        "the receive buffers' words are the ring's cold publication's",
+        "two words shared with the PHY are written by the block's reset",
+        "whole stores keep the bits no field names",
+        "reads whose value nothing takes are left out",
+        "the two interface addresses follow",
+    ],
+    expected: super::Expected::Call(expected),
+};
+
+/// The system's table, its members' code, sixteen octets each, the memory its
+/// allocator gives (the ROM's table of the MAC's functions), and a table of
+/// another library, of which the installer copies entries: empty, so that a
+/// call of one stops the run.
+const TABLE: Address<Space> = Address::new(0xfffc_0000);
+const MEMBERS: Address<Space> = Address::new(0xfffb_0000);
+const ALLOCATED: Address<Space> = Address::new(0xfffa_0000);
+const EMPTY: Address<Space> = Address::new(0xfff9_0000);
+const MEMBER_BYTES: u32 = 16;
+
+/// The code the pair gives, each piece at its place after [`MEMBERS`].
+#[derive(Clone, Copy)]
+enum Member {
+    Returns,
+    EnvIsChip,
+    Random,
+    SlowclkCalGet,
+    CallocInternal,
+    CoexPtiGet,
+    PhyGetMaxPwr,
+}
+
+impl Member {
+    const ALL: [Self; 7] = [
+        Self::Returns,
+        Self::EnvIsChip,
+        Self::Random,
+        Self::SlowclkCalGet,
+        Self::CallocInternal,
+        Self::CoexPtiGet,
+        Self::PhyGetMaxPwr,
+    ];
+
+    const fn at(self) -> Address<Space> {
+        Address::new(
+            MEMBERS
+                .get()
+                .wrapping_add((self as u32).wrapping_mul(MEMBER_BYTES)),
+        )
+    }
+
+    fn code(self) -> [u8; MEMBER_BYTES as usize] {
+        const RETURN: [u8; 2] = 0x8082_u16.to_le_bytes();
+        // `c.li a0, value`.
+        let answer = |value: u8| (0x4501_u16 | u16::from(value & 0x1f) << 2).to_le_bytes();
+        let instructions: Vec<u8> = match self {
+            Self::Returns => RETURN.to_vec(),
+            Self::EnvIsChip => [answer(1), RETURN].concat(),
+            Self::Random => [answer(RANDOM), RETURN].concat(),
+            Self::SlowclkCalGet => [answer(CALIBRATION), RETURN].concat(),
+            // `lui a0, ALLOCATED`.
+            Self::CallocInternal => {
+                [&(ALLOCATED.get() | 0x537).to_le_bytes()[..], &RETURN].concat()
+            }
+            // `sb a0, 0(a1)`: a priority is its event's number, stored where
+            // the caller points; `c.li a0, 0`.
+            Self::CoexPtiGet => [&0x00a5_8023_u32.to_le_bytes()[..], &answer(0), &RETURN].concat(),
+            // `c.addi a0, 1; sb a0, 0(a1); addi a0, a0, 32; sb a0, 1(a1)`.
+            Self::PhyGetMaxPwr => [
+                &0x0505_u16.to_le_bytes()[..],
+                &0x00a5_8023_u32.to_le_bytes(),
+                &0x0205_0513_u32.to_le_bytes(),
+                &0x00a5_80a3_u32.to_le_bytes(),
+                &RETURN,
+            ]
+            .concat(),
+        };
+        core::array::from_fn(|at| instructions.get(at).copied().unwrap_or(0))
+    }
+}
+
+/// The names the vendor's calls reach outside the MAC library, each at the
+/// pair's own code: the log's, which return, and the PHY's power of a rate, in
+/// place of the ROM's, which reads a PHY that no start here registered.
+pub const OUTSIDE: [(&str, Address<Space>); 4] = [
+    ("pp_printf", Member::Returns.at()),
+    ("wifi_log", Member::Returns.at()),
+    ("sprintf", Member::Returns.at()),
+    ("phy_get_max_pwr", Member::PhyGetMaxPwr.at()),
+];
+
+/// The members of the system's table that the start calls, by their offsets.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_wifi/include/esp_private/wifi_os_adapter.h`,
+/// `wifi_osi_funcs_t` for this chip: 0x200 octets.
+const TABLE_BYTES: usize = 0x200;
+const CALLED: [(usize, Member); 5] = [
+    (0x4, Member::EnvIsChip),
+    (0x144, Member::Random),
+    (0x148, Member::SlowclkCalGet),
+    (0x160, Member::CallocInternal),
+    (0x1a8, Member::CoexPtiGet),
+];
+
+/// The structures: the table, the members' code, and the two memories.
+fn operating_system() -> Vec<Segment> {
+    let mut table = vec![0_u8; TABLE_BYTES];
+    for (offset, member) in CALLED {
+        if let Some(word) = table.get_mut(offset..offset.saturating_add(4)) {
+            word.copy_from_slice(&member.at().get().to_le_bytes());
+        }
+    }
+    let code = Member::ALL.into_iter().flat_map(Member::code).collect();
+    vec![
+        Segment::new(TABLE, Contents::Data(table)),
+        Segment::new(MEMBERS, Contents::Code(code)),
+        Segment::new(ALLOCATED, Contents::Data(vec![0; 0x800])),
+        Segment::new(EMPTY, Contents::ReadOnly(vec![0; 0x100])),
+    ]
+}
+
+/// The priority `EVENT`: an event's own number.
+const fn priority<const EVENT: u8>() -> CoexPti {
+    const {
+        match CoexPti::new(EVENT) {
+            Some(priority) => priority,
+            None => panic!("a priority has four bits"),
+        }
+    }
+}
+
+/// Ours with the same answers.
+struct Platform;
+
+impl MacCoexPtiSource for Platform {
+    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
+        MacCoexPti::from(match event {
+            MacCoexEvent::Event1 => priority::<1>(),
+            MacCoexEvent::Event3 => priority::<3>(),
+            MacCoexEvent::Event10 => priority::<10>(),
+            MacCoexEvent::Event15 => priority::<15>(),
+        })
+    }
+}
+impl MacDelayEntropy for Platform {
+    fn mac_delay_random(&mut self) -> u32 {
+        RANDOM.into()
+    }
+}
+impl MacSlowClockCalibrationSource for Platform {
+    fn mac_slow_clock_calibration(&mut self) -> MacSlowClockCalibration {
+        MacSlowClockCalibration::from_osi_value(CALIBRATION.into())
+    }
+}
+impl MacTxPowerSource for Platform {
+    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+        let rate = entry.index().to_u8();
+        MacTxPowerPair {
+            primary: rate.wrapping_add(PRIMARY).cast_signed(),
+            alternate: rate.wrapping_add(ALTERNATE).cast_signed(),
+        }
+    }
+}
+
+fn run_ours<'c>(
+    _case: Cold,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    memories: RadioMemories,
+) -> Result<Made, String> {
+    with_mac_parts(log, memories, |mut parts| {
+        let config = MacColdStartConfig {
+            handshake_deadline: Duration::from_millis(1),
+            station_address: STATION,
+            access_point_address: ACCESS_POINT,
+        };
+        let mut platform = Platform;
+        let mut preparing = core::pin::pin!(ResetMac::for_journal(parts.access).prepare(
+            &mut parts.walker,
+            &mut platform,
+            counter,
+            config,
+        ));
+        match preparing
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            Poll::Ready(Ok(_prepared)) => Ok(()),
+            Poll::Ready(Err((_at_rest, error))) => Err(format!("{error:?}")),
+            Poll::Pending => Err("a MAC that is ready is waited for".to_owned()),
+        }
+    })
+    .map_err(|error| format!("{error:?}"))??;
+    Ok(Made::accesses(log))
+}
+
+/// The words of the MAC's block the expectation names, by their offsets.
+mod word {
+    use super::Offset;
+
+    /// The two interface addresses, two words each.
+    pub const ADDRESSES: Offset = Offset::new(0x5c);
+    /// `mac_rxbuf_init`'s.
+    pub const RECEIVE_BUFFERS: [Offset; 5] = [
+        Offset::new(0xc68),
+        Offset::new(0xc6c),
+        Offset::new(0xc70),
+        Offset::new(0x07c),
+        Offset::new(0x084),
+    ];
+    /// The radio's shared initialization word and the PHY's rate on the analog
+    /// bus.
+    pub const SHARED: [Offset; 2] = [Offset::new(0xc24), Offset::new(0x400)];
+    /// The words the vendor stores whole, each with its bits no field names.
+    pub const WHOLE: [(Offset, u32); 9] = [
+        (Offset::new(0x44c), 0),
+        (Offset::new(0x458), 0),
+        (Offset::new(0x450), 0xb000_0000),
+        (Offset::new(0x45c), 0xff00_0000),
+        (Offset::new(0x800), 0x2ffc_fcfc),
+        (Offset::new(0x804), 0x2ffc_fcfc),
+        (Offset::new(0x808), 0x2ffc_fcfc),
+        (Offset::new(0x80c), 0),
+        (Offset::new(0x810), 0xffc0_003f),
+    ];
+    /// The word both sides read twice before two of its writes.
+    pub const READ_TWICE: Offset = Offset::new(0x020);
+    /// The core's gates and the MAC's control.
+    pub const GATES: Offset = Offset::new(0xc00);
+    pub const CONTROL: Offset = Offset::new(0xcac);
+}
+
+/// The walker's enable in its control word; the core's four gates; the stop
+/// request of the control word; a receive address valid.
+const WALKER_ENABLE: u32 = 0x8000_0000;
+const GATES_CLOSED: u32 = 0x0000_00f0;
+const STOP_REQUEST: u32 = 0x00ff_1000;
+const ADDRESS_VALID: u32 = 0x0001_0000;
+
+/// How ours differs from the vendor's `hal_init`, computed from the vendor's
+/// steps:
+///
+/// 1. **The walker is off before the MAC is asked.** The vendor clears its enable
+///    in `wifi_reset_mac`, before `hal_init`; ours has the reset of its own state.
+///    SOURCE: `HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`.
+/// 2. **The core is held through the configuration**, its gates closed and its
+///    stop asked for right after the ready bit, where the vendor writes the bank's
+///    mask zero and clears its causes. A decision of ours; `hold_mac_runtime` says
+///    why. SOURCE: the architect's word, 2026-12-23;
+///    `HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`: nothing stands in the bank.
+/// 3. **The bank's mask is its owner's**: the station's mask at the end is
+///    published by the port that opens the bank.
+/// 4. **The receive buffers' words** ([`word::RECEIVE_BUFFERS`]), all of
+///    `mac_rxbuf_init`, are written by the ring's cold publication, whose BASE is a
+///    descriptor and not zero.
+/// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
+///    block's reset (`RadioDomain::reset_wifi_mac_block`), which clears them. SOURCE:
+///    `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`.
+/// 6. **Whole stores keep the bits no field names** ([`word::WHOLE`]): ours reads
+///    the word and writes its fields alone. From the reset's zeros the words are the
+///    vendor's.
+/// 7. **Reads whose value nothing takes are left out**: the log's, which print
+///    the word just written, and `hal_init_bf`'s of the baseband's `0x128`, whose
+///    value it drops, and the last of [`word::READ_TWICE`], after its last write.
+///    SOURCE: the pinned `libpp.a`.
+/// 8. **The two interface addresses follow.** The vendor's `chip_enable` publishes
+///    them after `hal_init` (`wifi_set_rx_policy(0)`).
+fn expected(vendor: &[Step]) -> Vec<Step> {
+    let access = |step: &Step| match step {
+        Step::Access(access) => Some(*access),
+        _ => None,
+    };
+    let mac = |access: &Access| (access.region == words::REGION).then_some(access.offset);
+    let last_ready = vendor.iter().position(|step| {
+        access(step).is_some_and(|access| {
+            mac(&access) == Some(words::INTERRUPT_ENABLE) && access.direction == Direction::Write
+        })
+    });
+    let mut steps: Vec<Step> = changed(words::RX_CONTROL, FILL, FILL & !WALKER_ENABLE).into();
+    for (at, step) in vendor.iter().enumerate() {
+        if Some(at) == last_ready {
+            steps.extend(changed(word::GATES, FILL, FILL | GATES_CLOSED));
+            steps.extend(changed(word::CONTROL, FILL, FILL | STOP_REQUEST));
+        }
+        let Some(made) = access(step) else {
+            steps.push(*step);
+            continue;
+        };
+        let next = vendor.get(at.saturating_add(1)).and_then(access);
+        // A read is taken by the write of its word after it; the handshake's
+        // decides.
+        let taken = mac(&made) == Some(words::COLD_HANDSHAKE)
+            || next.is_some_and(|next| {
+                (next.region, next.offset) == (made.region, made.offset)
+                    && (next.direction == Direction::Write || mac(&made) == Some(word::READ_TWICE))
+            });
+        match (mac(&made), made.direction) {
+            (Some(words::INTERRUPT_ENABLE | words::INTERRUPT_CLEAR), _) => {}
+            (Some(offset), _)
+                if word::RECEIVE_BUFFERS.contains(&offset) || word::SHARED.contains(&offset) => {}
+            (_, Direction::Read) if !taken => {}
+            (Some(offset), Direction::Write) => {
+                match word::WHOLE.iter().find(|(whole, _)| *whole == offset) {
+                    Some((_, kept)) => {
+                        steps.extend(changed(offset, FILL, made.value | FILL & kept));
+                    }
+                    None => steps.push(*step),
+                }
+            }
+            _ => steps.push(*step),
+        }
+    }
+    // Interface `n`'s high word stands with its policy's bit withdrawn; the
+    // address goes low, high, then valid.
+    for (interface, address) in [(0_u32, STATION), (1, ACCESS_POINT)] {
+        let low = Offset::new(
+            word::ADDRESSES
+                .get()
+                .saturating_add(interface.saturating_mul(8)),
+        );
+        let high = Offset::new(low.get().saturating_add(4));
+        let [a, b, c, d, e, f] = address;
+        let octets = u32::from_le_bytes([e, f, 0, 0]);
+        steps.extend(changed(low, FILL, u32::from_le_bytes([a, b, c, d])));
+        steps.extend(changed(high, FILL & !ADDRESS_VALID, octets));
+        steps.extend(changed(high, octets, octets | ADDRESS_VALID));
+    }
+    steps
+}
+
+/// The two accesses that change the MAC's word at `offset` from `read` to
+/// `written`.
+fn changed(offset: Offset, read: u32, written: u32) -> [Step; 2] {
+    const REGION: Region = words::REGION;
+    [(Direction::Read, read), (Direction::Write, written)].map(|(direction, value)| {
+        Step::Access(Access {
+            region: REGION,
+            offset,
+            width: Width::Word,
+            direction,
+            value,
+        })
+    })
+}

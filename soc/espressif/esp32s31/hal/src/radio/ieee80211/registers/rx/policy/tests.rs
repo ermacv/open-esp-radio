@@ -7,7 +7,7 @@ use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{
     ACCESS_POINT, COLD_RECEIVE_QUEUE_INTERFACES, MacRoleReceivePolicy, MacStaPolicyMode, SNIFFER,
-    STATION, clear_cold_interface_address,
+    STATION, withdraw_cold_interface_address,
 };
 use crate::radio::ieee80211::registers::{
     HostWords, MacInterface, MacPlacement, WifiRadioRegisters,
@@ -16,34 +16,26 @@ use crate::radio::ieee80211::registers::{
 const BSSID: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 
 #[test]
-fn the_cold_policy_clears_the_first_three_interfaces_and_keeps_their_high_bits() {
+fn the_cold_policy_withdraws_the_first_three_interfaces_and_keeps_their_addresses() {
     let mut words = std::vec![u32::MAX; instances::wifi_mac::SIZE.div_ceil(4)];
     let mut block = InterfaceAddress::host(&mut words).expect("memory holds the part");
     for interface in COLD_RECEIVE_QUEUE_INTERFACES.into_iter().flatten() {
-        clear_cold_interface_address(&mut block, interface);
+        withdraw_cold_interface_address(&mut block, interface);
     }
-    for interface in [
-        MacInterface::Station,
-        MacInterface::AccessPoint,
-        MacInterface::Context2,
+    use oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable;
+    for (interface, enable) in [
+        (MacInterface::Station, RxPolicyEnable::Disabled),
+        (MacInterface::AccessPoint, RxPolicyEnable::Disabled),
+        (MacInterface::Context2, RxPolicyEnable::Disabled),
+        // Queue three has no context.
+        (MacInterface::Context3, RxPolicyEnable::Enabled),
     ] {
         let high = block.read_address_high(interface_index(interface));
-        assert_eq!(high.bytes_4_5(), 0, "{interface:?} address bytes cleared");
-        assert!(
-            (high.rx_policy_enable()
-                == oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled),
-            "{interface:?} enable kept"
-        );
-        assert_ne!(
-            high.bits_17_31_opaque().get(),
-            0,
-            "{interface:?} opaque bits kept"
-        );
+        assert_eq!(high.rx_policy_enable(), enable, "{interface:?}");
+        assert_eq!(high.bytes_4_5(), u16::MAX, "{interface:?} octets kept");
+        assert_ne!(high.bits_17_31_opaque().get(), 0, "{interface:?} rest kept");
     }
-    let fourth = block.read_address_high(interface_index(MacInterface::Context3));
-    assert_eq!(fourth.bytes_4_5(), u16::MAX, "queue three has no context");
     drop(block);
-    // Each of the first three high words lost only its address bytes.
     assert_eq!(words.iter().filter(|word| **word != u32::MAX).count(), 3);
 }
 

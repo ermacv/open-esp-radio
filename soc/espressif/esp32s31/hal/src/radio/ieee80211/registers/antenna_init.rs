@@ -1,5 +1,7 @@
 //! The complete cold MAC antenna transaction.
 
+use oer_portable_values_bounded::bits::U32;
+
 use super::{MacPlacement, WifiRadioRegisters, element};
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -17,14 +19,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             self.mac
                 .wifi_mac_tx_queue_vector
                 .modify_length_control(element(bank), |w| {
-                    w.clear_txrx_queue_antenna_enable();
+                    w.clear_txrx_queue_antenna_last()
+                        .clear_txrx_queue_antenna_value()
+                        .clear_txrx_queue_antenna_enable();
                 });
         }
         for bank in (0..4).rev() {
             self.mac
                 .wifi_mac_antenna_init
                 .modify_bank_control(element(bank), |w| {
-                    w.clear_bit_2_opaque();
+                    w.set_bits_0_1_opaque(U32::constant::<0>())
+                        .clear_bit_2_opaque();
                 });
         }
 
@@ -57,7 +62,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let init = &mut self.mac.wifi_mac_antenna_init;
         init.modify_common_control(|w| {
-            w.clear_bit_2_opaque();
+            w.set_bits_0_1_opaque(U32::constant::<0>())
+                .clear_bit_2_opaque();
         });
         init.modify_common_control(|w| {
             w.set_bit_5_opaque();

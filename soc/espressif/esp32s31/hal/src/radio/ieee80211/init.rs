@@ -150,6 +150,12 @@ impl<M: MacPlacement> ResetMac<M> {
 
         // `phy_disable_low_rate`, invoked by `hal_mac_disable_low_rate`.
         mac.configure_phy_low_rate(PhyLowRate::Disabled);
+        // REDUNDANT: the baseband's hang time again: the three callbacks above
+        // wrote this value, and nothing between changes it. SOURCE: the pinned
+        // `libpp.a`, whose `hal_mac_disable_low_rate` ends in
+        // `hal_he_set_bbrxhung_time(0)`; the pair `mac-start`. Not known: an
+        // effect of the write beyond its value. So it stays.
+        mac.set_mac_bb_rx_hang_time();
 
         // `hal_crypto_init`: even unencrypted promiscuous frames traverse the
         // common RX crypto bypass block.

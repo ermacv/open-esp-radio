@@ -186,9 +186,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 oer_ip_espressif_wifi_mac_block::registers::cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
             );
         });
-        callbacks.modify_bb_rx_hang_control(|w| {
-            w.set_hang_time(U32::constant::<0x00f>());
-        });
+        self.set_mac_bb_rx_hang_time();
+    }
+
+    /// `hal_he_set_bbrxhung_time(0)`: the baseband's receive hang time.
+    ///
+    /// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bbrxhung_time`.
+    pub(crate) fn set_mac_bb_rx_hang_time(&mut self) {
+        self.mac
+            .wifi_mac_txrx_callbacks
+            .modify_bb_rx_hang_control(|w| {
+                w.set_hang_time(U32::constant::<0x00f>());
+            });
     }
 
     /// Apply all nine direct RMW edges after the three HE callbacks.

@@ -35,6 +35,7 @@ pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod he_ampdu_length;
 pub mod mac_quiet;
+pub mod mac_start;
 pub mod mac_stop;
 pub mod open_i2c;
 mod rates;
@@ -185,6 +186,20 @@ pub enum Start {
     /// A function of the MAC library, in an image of its own: the pinned
     /// `libpp.a` over the ROM. Nothing runs before it.
     Mac,
+    /// The same, the library's installer of its leaves into the ROM's table of
+    /// the MAC's functions ([`MAC_INSTALLER`]) run first.
+    MacInstalled,
+}
+
+impl Start {
+    /// The installer's arguments: the MAC's takes the features the image was
+    /// built with, none here, so the entries of a feature stay empty.
+    const fn installing(self) -> &'static [(Reg, u32)] {
+        match self {
+            Self::MacInstalled => &[(Reg::A0, 0)],
+            Self::RomInLibrary | Self::InLibrary | Self::Mac => &[],
+        }
+    }
 }
 
 /// The library's installer of its leaves into the ROM's function table
@@ -196,6 +211,12 @@ pub enum Start {
 /// the ROM's own leaves program the host map `0x1a00`/`0xfffffdff` where
 /// the library's and ours program `0x3fa00`/`0xfffff7ff`.
 pub const INSTALLER: &str = "phy_get_romfunc_addr";
+
+/// The MAC library's installer: it asks the operating system's interface for
+/// the ROM's table (`pp_wdev_funcs`) and fills it, the library's leaves where
+/// they replace the ROM's. The firmware's start runs it before the MAC's.
+/// SOURCE: the pinned `libpp.a`, `wdev_funcs_init`.
+pub const MAC_INSTALLER: &str = "wdev_funcs_init";
 
 /// The ROM's pointer to its PHY state (`phy_param_rom`, `.bss`): zero until
 /// the library's init points it at `phy_param`.
@@ -300,6 +321,16 @@ pub struct Structures<C> {
     pub left: fn(&Memory) -> Vec<Step>,
 }
 
+/// What a pointer of the vendor's data points to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Pointee {
+    /// An object of the image, by its symbol.
+    Object(&'static str),
+    /// A structure the pair gives ([`Pair::structures`]), by its address:
+    /// what a part of the firmware outside the image provides.
+    Given(Address<Space>),
+}
+
 /// What of a function's answer a pair compares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Answers {
@@ -343,10 +374,10 @@ pub struct Pair<C: Copy + 'static> {
     /// The structures of memory the vendor's function works over; `None`
     /// for a pair of accesses alone.
     pub structures: Option<Structures<C>>,
-    /// Each pointer of the vendor's data the function reads through, with
-    /// the object the vendor's own start leaves it at, both by symbol; the
-    /// `SOURCE:` is the pair's module's.
-    pub pointers: &'static [(&'static str, &'static str)],
+    /// Each pointer of the vendor's data the function reads through, by its
+    /// symbol, with what the vendor's own start leaves it at; the `SOURCE:` is
+    /// the pair's module's.
+    pub pointers: &'static [(&'static str, Pointee)],
     /// Whether what the function answers is compared, after its other steps.
     pub answers: Answers,
     pub cases: &'static [C],
@@ -488,10 +519,13 @@ impl<C: Copy> Pair<C> {
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
         let answered = answers(self.answered, |name| image.function(name))?;
         let mut image = image.clone();
-        for (pointer, object) in self.pointers {
-            let to = image
-                .object(object)
-                .ok_or_else(|| format!("the image has no `{object}`"))?;
+        for (pointer, pointee) in self.pointers {
+            let to = match pointee {
+                Pointee::Object(object) => image
+                    .object(object)
+                    .ok_or_else(|| format!("the image has no `{object}`"))?,
+                Pointee::Given(address) => *address,
+            };
             image = pointed(image, pointer, to)?;
         }
         if let Some(structures) = &self.structures {
@@ -514,7 +548,7 @@ impl<C: Copy> Pair<C> {
             Some(installer) => {
                 let (installed, read) = run::run_after(
                     &image,
-                    (installer, &[]),
+                    (installer, self.start.installing()),
                     &[],
                     (entry, |_: &Memory| (self.arguments)(case)),
                     calls,
@@ -586,6 +620,8 @@ pub enum Paired {
     /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
     /// against our quiet.
     MacQuiet,
+    /// `hal_init`, the MAC's cold start in one call, against our preparation.
+    MacStart,
     /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
     /// block, against what our stop writes of them.
     MacStop,
@@ -593,7 +629,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::TsensReadInit,
@@ -602,6 +638,7 @@ impl Paired {
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
         Self::MacQuiet,
+        Self::MacStart,
         Self::MacStop,
     ];
 
@@ -616,6 +653,7 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
+            Self::MacStart => mac_start::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
         }
     }
@@ -631,6 +669,7 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
+            Self::MacStart => mac_start::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
         }
     }
@@ -646,6 +685,7 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
+            Self::MacStart => mac_start::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
         }
     }
@@ -661,6 +701,7 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
+            Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
         }
     }
@@ -676,6 +717,7 @@ impl Paired {
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
+            Self::MacStart => mac_start::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
         }
     }
@@ -717,6 +759,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacQuiet => report(&mac_quiet::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {
