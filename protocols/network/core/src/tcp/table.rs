@@ -4,7 +4,6 @@
 //! SOURCE: RFC 9293, 3.5.3 (Reset Processing), 3.6.1 (TIME-WAIT) and 3.10;
 //! RFC 6056, 3.3.3 for a connection's port.
 
-use core::array::from_fn;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
@@ -145,11 +144,13 @@ impl<
             }
         }
         place.write(Self {
-            rings: from_fn(|_| Rings {
-                given: Deque::new(),
-                flight: Flight::new(),
-                cells: Deque::new(),
-            }),
+            rings: [const {
+                Rings {
+                    given: Deque::new(),
+                    flight: Flight::new(),
+                    cells: Deque::new(),
+                }
+            }; PLACES],
             row: None,
             waits: Vec::new(),
             answers: Vec::new(),
