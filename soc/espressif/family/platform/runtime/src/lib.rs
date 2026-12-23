@@ -44,7 +44,7 @@
 //!
 //! The runtime owns the traps ([`stacks`]: the vector tables, every entry
 //! and the checked exit; the common entry and exit are `vectors.s`), the
-//! image's `critical-section` (`critical`), the panic record ([`panic`]) and
+//! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
@@ -52,11 +52,6 @@
 pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
-#[cfg_attr(
-    target_arch = "riscv32",
-    expect(unsafe_code, reason = "the critical-section implementation contract")
-)]
-mod critical;
 #[cfg(target_arch = "riscv32")]
 #[expect(
     unsafe_code,
@@ -357,7 +352,7 @@ impl<
         self.router.verify()?;
         #[expect(unsafe_code, reason = "the boot path admits the hart's interrupts")]
         // SAFETY: the boot path of this hart, which took its one admission:
-        // no critical section is held across its end.
+        // nothing relies on the mask.
         unsafe {
             oer_portable_machine_riscv::enable_interrupts();
         }

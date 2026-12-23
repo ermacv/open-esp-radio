@@ -51,7 +51,6 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run flash-reset`'s.
 console = "hil"
-critical-section-hart = "boot"
 harts = ["boot"]
 # The reset's pulse and the reads after it (`#[hot(1)]`) run from SRAM.
 hot = 1

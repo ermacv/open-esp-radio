@@ -39,7 +39,6 @@ pub(crate) struct CompileInput<'a> {
     policy: &'a StackPolicy,
     /// The chip's frame coverage reviews, rendered from its facts.
     reviews: &'a oer_build_image_checks::stack::CoveragePolicy,
-    critical_section_hart: u32,
     harts: &'a [u32],
     stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
@@ -93,7 +92,6 @@ pub(crate) fn link_steps(
 /// What the image's manifest declares for its build.
 pub(crate) struct Declared<'a> {
     pub(crate) instrumentation: &'a Instrumentation,
-    pub(crate) critical_section_hart: u32,
     pub(crate) harts: &'a [u32],
     pub(crate) stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
@@ -123,7 +121,6 @@ pub(crate) fn build<H: Hold>(
 ) -> Result<crate::Built> {
     let Declared {
         instrumentation,
-        critical_section_hart,
         harts,
         stacks,
         installed,
@@ -183,7 +180,6 @@ pub(crate) fn build<H: Hold>(
             instrumentation,
             policy: &policy,
             reviews: &reviews,
-            critical_section_hart,
             harts,
             stacks,
             installed,
@@ -241,7 +237,6 @@ pub(crate) fn build<H: Hold>(
                     elf: &bootstrap_elf,
                     flat: None,
                     output: &output,
-                    critical_section_hart,
                     stage_two_elf: Some(&runtime_elf),
                     panics: Some(panics),
                     taken: values.taken("bootstrap", None)?,

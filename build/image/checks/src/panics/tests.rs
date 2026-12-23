@@ -396,7 +396,6 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         elf: Path::new("unused.elf"),
         flat: None,
         output: directory,
-        critical_section_hart: 0,
         stage_two_elf: None,
         panics: Some(&contract),
         taken: &oer_build_image_stack::taken::Fact::default(),

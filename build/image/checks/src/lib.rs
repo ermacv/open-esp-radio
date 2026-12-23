@@ -39,7 +39,6 @@
 
 pub mod codegen;
 pub mod copies;
-pub mod critical_section;
 mod futures;
 pub mod hot_reach;
 pub mod interrupt_masks;
@@ -90,8 +89,6 @@ pub struct CheckInput<'a> {
     pub flat: Option<&'a Path>,
     /// The bundle's directory, where reports go.
     pub output: &'a Path,
-    /// The only hart whose reachable code may enter the critical section.
-    pub critical_section_hart: u32,
     /// The stage-two ELF the bootstrap enters, for the bootstrap's `handoff`.
     pub stage_two_elf: Option<&'a Path>,
     /// The crate layers and the image's panic budget, for the panic check.
@@ -406,7 +403,6 @@ struct Context<'a> {
     shared: &'a Shared,
     policy: &'a StackPolicy,
     profile: &'a Profile,
-    critical_section_hart: u32,
     clock: oer_build_image_report::steps::Clock<'a>,
 }
 
@@ -436,17 +432,9 @@ impl Context<'_> {
     }
 }
 
-/// The cores and the critical section's confinement: memory-safety
-/// prerequisites, independent of the optional checks.
-fn cores_and_critical_section(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
+/// The cores: a memory-safety prerequisite, independent of the optional checks.
+fn cores(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     let cores = crate::stack::cores::audit_runtime(context.image, context.policy, context.profile)?;
-    let section = crate::critical_section::audit_runtime(
-        context.image,
-        context.policy,
-        &context.shared.interrupts,
-        context.critical_section_hart,
-    )?;
-    piece.add(Part::CriticalSection { section });
     piece.add(Part::Cores { cores });
     Ok(())
 }
@@ -767,9 +755,7 @@ impl Gates {
             image.hold_isr_stacks_to(input.policy)?;
             Ok(image)
         })
-        .map_err(|error| {
-            format!("critical-section prerequisite: image analysis failed: {error}")
-        })?;
+        .map_err(|error| format!("image analysis failed: {error}"))?;
         laps.lap("runtime: image analysis");
         outcome
             .warnings
@@ -794,17 +780,11 @@ impl Gates {
             shared: &shared,
             policy: input.policy,
             profile,
-            critical_section_hart: input.critical_section_hart,
             clock: input.clock,
         };
         let pieces: Vec<Result<Piece>> = std::thread::scope(|scope| {
             let mut threads = Vec::new();
-            threads.push(scope.spawn(|| {
-                context.timed(
-                    "runtime: cores and critical section",
-                    cores_and_critical_section,
-                )
-            }));
+            threads.push(scope.spawn(|| context.timed("runtime: cores", cores)));
             threads.push(scope.spawn(|| {
                 context.timed(
                     "runtime: interrupt masks and stretches",

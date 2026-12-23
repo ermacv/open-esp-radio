@@ -94,7 +94,8 @@ fails it, and so does a stale entry.
 | | That a change brings no `unsafe` into the tests of a package that is not listed (the layer test reads the roots of libraries and programs), and that the owner alone adds a package to the list | review |
 | | That a move raises no total, and what new `unsafe` replaces | review |
 | Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level | build |
-| | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |
+| | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM | build |
+| | No package of the runtime implements `critical-section`: a crate that enters one names two symbols nobody defines, and the image does not link | build |
 | | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
 | | Lint `await_holding_invalid_type`: `clippy.toml` names the critical section's guards (`critical_section::CriticalSection`, `critical_section::RestoreState`), and no `.await` holds one | build |
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |

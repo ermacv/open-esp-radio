@@ -819,8 +819,8 @@ fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// "Portable protocols take no `critical-section` and no blocking mutex"
-/// (`CLAUDE.md`, Execution), read from the manifests: no crate under
+/// "Portable protocols take no blocking mutex" and "Nothing on the chip enters a
+/// critical section" (`CLAUDE.md`, Execution), read from the manifests: no crate under
 /// `protocols/`, in the workspace or outside it, names `critical-section`
 /// or `embassy-sync` among its direct dependencies or dev-dependencies,
 /// target-specific ones included. A dependency's own dependencies are not
@@ -7088,10 +7088,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "MacColdHandshakeHardware::sample_cold_handshake_ready",
         SAMPLED_BIT,
     ),
-    (
-        "Mask::take_interrupts",
-        "predicate: interrupts were enabled before the mask",
-    ),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
@@ -10773,8 +10769,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        7,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        6,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",

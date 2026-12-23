@@ -4077,7 +4077,6 @@ name = "oer-soc-espressif-family-platform-runtime"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "critical-section",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",

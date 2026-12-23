@@ -1,34 +1,6 @@
 use super::*;
 
 #[test]
-fn the_critical_section_prints_each_root_and_its_callers() {
-    let mut section = CriticalSection {
-        hart: 0,
-        roots: vec![
-            CriticalRoot {
-                label: "hart0-entry:main".into(),
-                verdict: Confinement::DeclaredHart,
-            },
-            CriticalRoot {
-                label: "hart1-exception".into(),
-                verdict: Confinement::ProvenUnreachable,
-            },
-        ],
-        callers: vec![Caller {
-            name: "acquire".into(),
-            address: 0x4000_0010,
-        }],
-    };
-    assert_eq!(
-        section.render(),
-        "critical-section-hart=0\nroot\tverdict\nhart0-entry:main\tdeclared hart\n\
-         hart1-exception\tproven unreachable\ncaller\taddress\nacquire\t0x40000010\n"
-    );
-    section.callers.clear();
-    assert!(section.render().ends_with("caller\taddress\nnone\n"));
-}
-
-#[test]
 fn the_cores_print_each_stack_and_the_starters() {
     let mut cores = Cores {
         cores: vec![

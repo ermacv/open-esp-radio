@@ -499,8 +499,8 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
         // (`mstatus.MIE`) until `enable_interrupts`.
         #[cfg(target_arch = "riscv32")]
         #[expect(unsafe_code, reason = "the hart's start admits every level")]
-        // SAFETY: the hart's start, before any code of the image ran on it: no
-        // critical section is held.
+        // SAFETY: the hart's start, before any code of the image ran on it:
+        // nothing relies on the mask.
         unsafe {
             oer_portable_machine_riscv::restore_interrupt_threshold(0);
         }

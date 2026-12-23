@@ -1,72 +1,7 @@
-//! The harts of an image as its record holds them: the confinement of the
-//! critical section to one hart, and each core's stacks. Each part prints
-//! its text report ([`CriticalSection::render`], [`Cores::render`]).
+//! The harts of an image as its record holds them: each core's stacks
+//! ([`Cores::render`] prints the text report).
 
 use serde::{Deserialize, Serialize};
-
-/// The critical section confined to one hart: each root's verdict, and the
-/// functions that hold an entry of the section.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CriticalSection {
-    /// The hart the image declares the critical section's.
-    pub hart: u32,
-    /// Each root (an entry, a handler, an exception) by its label.
-    pub roots: Vec<CriticalRoot>,
-    /// The functions that hold an entry of the section, out of line or
-    /// inlined.
-    pub callers: Vec<Caller>,
-}
-
-/// One root and why it does not enter the section from another hart.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CriticalRoot {
-    pub label: String,
-    pub verdict: Confinement,
-}
-
-/// Why a root keeps the critical section on its hart.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Confinement {
-    /// It runs on the declared hart.
-    DeclaredHart,
-    /// Its bound reaches no entry of the section.
-    ProvenUnreachable,
-}
-
-/// A function that holds an entry of the critical section.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Caller {
-    pub name: String,
-    pub address: u32,
-}
-
-impl CriticalSection {
-    /// The text report.
-    pub fn render(&self) -> String {
-        let mut out = String::new();
-        push_line!(out, "critical-section-hart={}", self.hart);
-        out.push_str("root\tverdict\n");
-        for root in &self.roots {
-            let verdict = match root.verdict {
-                Confinement::DeclaredHart => "declared hart",
-                Confinement::ProvenUnreachable => "proven unreachable",
-            };
-            push_line!(out, "{}\t{verdict}", root.label);
-        }
-        out.push_str("caller\taddress\n");
-        if self.callers.is_empty() {
-            out.push_str("none\n");
-        }
-        for caller in &self.callers {
-            push_line!(out, "{}\t{:#010x}", caller.name, caller.address);
-        }
-        out
-    }
-}
 
 /// Each core's task and interrupt stacks, and the starters of a core the
 /// image links.

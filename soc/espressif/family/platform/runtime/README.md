@@ -1,7 +1,7 @@
 # Espressif staged runtime
 
 `oer-soc-espressif-family-platform-runtime` owns stage-two entry, SRAM initialization,
-traps, vector tables, hart-local critical sections, interrupt stacks and
+traps, vector tables, interrupt stacks and
 retained panic/fatal reporting. Chip access uses the platform port selected
 by the image's `entry!` parameter. Build-time chip facts generate the
 vectors, stack symbols and default handlers. The line entries, the vector
@@ -202,9 +202,8 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 
 No task raises its threshold. In the pair's probes the threshold is written by an
 interrupt's exit, which gives back the interrupted context's own, and by the panic and the
-fatal path, which raise it to the maximum and do not return. The critical section raises it
-to the maximum too, but no code of the tree enters one: an image's `critical-section.txt`
-would name the caller. There `mstatus.MIE` is cleared by the vectors, by the thread-mode
+fatal path, which raise it to the maximum and do not return. The runtime gives no critical section:
+a crate that enters one does not link. There `mstatus.MIE` is cleared by the vectors, by the thread-mode
 executor's check before it waits for an interrupt, by the painting of the interrupt stack at
 boot, before interrupts are enabled, and by the panic and the fatal path. The start of the
 program counter's sampler, the scan of an interrupt stack's free part and some probes clear

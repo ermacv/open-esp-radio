@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 publish = false
-description = "Stage-two entry, relocation, traps, per-hart interrupt stacks, critical-section, panic record and fatal paths of the Espressif staged boot"
+description = "Stage-two entry, relocation, traps, per-hart interrupt stacks, panic record and fatal paths of the Espressif staged boot"
 
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
@@ -22,9 +22,6 @@ oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
 # The chip the HAL selects reaches the build script as this package's
 # `chip` metadata; the fatal path's primitives are its `Platform`.
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
-
-[target.'cfg(target_arch = "riscv32")'.dependencies]
-critical-section = { workspace = true, features = ["restore-state-u32"] }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../../build/chip/facts" }

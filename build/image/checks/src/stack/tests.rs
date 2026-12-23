@@ -690,7 +690,6 @@ flash-xip = { access = "rx", kind = "mapped", cached = true }
         elf: &directory.join("bootstrap.elf"),
         flat: None,
         output: directory,
-        critical_section_hart: 0,
         stage_two_elf: None,
         panics: None,
         taken: &oer_build_image_stack::taken::Fact::default(),

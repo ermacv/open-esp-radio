@@ -179,7 +179,6 @@ fn the_parts_stand_in_the_records_order() {
     assert_eq!(
         files,
         [
-            "critical-section.txt",
             "cores.txt",
             "interrupt-masks.txt",
             "runtime-stretches.txt",

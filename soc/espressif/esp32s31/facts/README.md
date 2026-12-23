@@ -84,8 +84,7 @@ ms launch deadline; any failure after the release records its stage and
 observations and resets.
 SOURCE: `hal/src/system/cores/launch.rs`, `platform-runtime/src/secondary.rs` and
 `entry.rs`, HW E1 of 2026-10-31 (oer-notes research/hw-hart1-entry-e1.md)
-for the ROM entry state, and the image checks' cores, critical-section and
-stack gates.
+for the ROM entry state, and the image checks' cores and stack gates.
 
 The local CLIC is context-relative; indexed matrix/boot-word families do not
 grant another hart's execution authority. The model marks the CLIC instance

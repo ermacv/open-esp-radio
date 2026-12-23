@@ -293,7 +293,6 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         &profile,
         Declared {
             instrumentation: &Instrumentation::default(),
-            critical_section_hart: profile.facts.interrupts.as_ref().unwrap().boot_hart,
             harts: &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
             stacks: &crate::stacks::StackChoices::default(),
             installed: &[],
@@ -371,7 +370,6 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             &profile,
             Declared {
                 instrumentation: &Instrumentation::default(),
-                critical_section_hart: profile.facts.interrupts.as_ref().unwrap().boot_hart,
                 harts: &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
                 stacks: &crate::stacks::StackChoices::default(),
                 installed: &[],
