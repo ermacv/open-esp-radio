@@ -4572,15 +4572,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     JoinStep::Associate(runtime, key) => {
                         match runtime.observe_management_frame(frame, now) {
                             StaAssociationEvent::Associated { response, .. } => {
-                                let channel = join.channel.channel();
                                 match StaAssociatedPeer::derive(
                                     &join.access_point,
                                     join.erp,
                                     &response,
                                     join.phy.mode(),
-                                    |rate| {
-                                        K::CAPS.supports_rate(oer_protocols_ieee80211_contracts_lower_mac::PhyRate::Legacy(rate), channel)
-                                    },
+                                    join.channel,
                                 ) {
                                     Ok(associated) => {
                                         // The access point's EDCA set enters
