@@ -107,6 +107,7 @@ mod target_port;
 pub mod wait;
 
 mod analog;
+pub use analog::pbus::measure_start;
 mod calibration;
 mod channel;
 mod hardware;

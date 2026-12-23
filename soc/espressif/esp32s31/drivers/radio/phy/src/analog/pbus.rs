@@ -143,6 +143,69 @@ pub fn pbus_clear<K: SettleCounter + WaitTally + ?Sized>(
     Ok(())
 }
 
+/// MEASURE: does PBUS start by its bit's rise or by its level?
+pub fn measure_start<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyContext,
+) {
+    use core::sync::atomic::Ordering::Relaxed;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{measure, port, read_result};
+    if measure::START[0].load(Relaxed) != 0 {
+        return;
+    }
+    let point = PbusPoint::new(Selector::Bb, PbusPath::First);
+    let mut at = 1;
+    let mut put = |value: u32| {
+        if let Some(cell) = measure::START.get(at) {
+            cell.store(value, Relaxed);
+        }
+        at += 1;
+    };
+    let mut record = PhyRecord::CLEAN;
+    let mut wait = || {
+        for _ in 0..10 {
+            crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
+        }
+    };
+    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut port(registers));
+    put(u32::from(read_result(registers, point)));
+    for (a, b) in [(0x055, 0x1aa), (0x0f0, 0x10f), (0x001, 0x0fe)] {
+        let (a, b) = (ForceTest::new(point, a), ForceTest::new(point, b));
+        // The control: the result follows a closed command.
+        let mut closed = |registers: &mut _, command| {
+            let _ = force(counter, registers, command, &mut record, WaitSite::TxIq);
+        };
+        closed(registers, a);
+        put(u32::from(read_result(registers, point)));
+        closed(registers, b);
+        put(u32::from(read_result(registers, point)));
+        // A command by the bit's rise, left open: its busy bit, its result.
+        measure::publish(registers, a);
+        let busy = measure::busy(registers);
+        wait();
+        put(busy);
+        put(u32::from(read_result(registers, point)));
+        // Another over the set bit.
+        measure::publish(registers, b);
+        let busy = measure::busy(registers);
+        wait();
+        put(busy);
+        put(u32::from(read_result(registers, point)));
+        // The bit's fall.
+        measure::clear(registers);
+        wait();
+        put(u32::from(read_result(registers, point)));
+        closed(registers, b);
+        put(u32::from(read_result(registers, point)));
+    }
+    let rest = ForceTest::new(point, 0x189);
+    let _ = force(counter, registers, rest, &mut record, WaitSite::TxIq);
+    put(u32::from(read_result(registers, point)));
+    put(u32::from(record.count()));
+    work_mode::<K>(counter, registers);
+    measure::START[0].store(1, Relaxed);
+}
+
 /// PBUS back in its work mode, and when the Wi-Fi baseband is enabled the
 /// work mode's pulse between its one- and two-microsecond settles: the
 /// tail of rev0 ROM `phy_pbus_clear_reg` and of libphy

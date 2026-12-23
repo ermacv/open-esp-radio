@@ -189,5 +189,50 @@ impl<T: SharedPhyContext + ?Sized> oer_soc_espressif_family_radio_phy::pbus::Pbu
     }
 }
 
+/// MEASURE: the two questions of tasks/743's session.
+pub mod measure {
+    use super::{ForceTest, SharedPhyAccess, ops, phy_blocks, phy_blocks_mut};
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// Word 0: the front end's updates so far; then before, after of each.
+    pub static DAC: [AtomicU32; 17] = [const { AtomicU32::new(0) }; 17];
+    /// The start's words.
+    pub static START: [AtomicU32; 40] = [const { AtomicU32::new(0) }; 40];
+
+    pub fn dac() -> u32 {
+        #[cfg(target_arch = "riscv32")]
+        #[expect(unsafe_code, reason = "measure")]
+        // SAFETY: measure: a word of the clocked front end.
+        unsafe {
+            (0x2010_0c04 as *const u32).read_volatile()
+        }
+        #[cfg(not(target_arch = "riscv32"))]
+        0
+    }
+
+    /// The word before (`0`) and after (`1`) the update that runs.
+    pub fn told(after: usize) {
+        let update = DAC[0].load(Relaxed) as usize;
+        if let Some(cell) = DAC.get(1 + update * 2 + after) {
+            cell.store(dac(), Relaxed);
+        }
+        if after == 1 {
+            DAC[0].store(update as u32 + 1, Relaxed);
+        }
+    }
+
+    pub fn publish(registers: &mut impl SharedPhyAccess, command: ForceTest) {
+        ops::publish_command(&mut phy_blocks_mut(registers).phy_pbus, command);
+    }
+    pub fn clear(registers: &mut impl SharedPhyAccess) {
+        ops::clear_transaction(&mut phy_blocks_mut(registers).phy_pbus);
+    }
+    /// The first 32 samples of the busy bit, the first the highest.
+    pub fn busy(registers: &impl SharedPhyAccess) -> u32 {
+        (0..32).fold(0, |bits, _| {
+            bits << 1 | u32::from(ops::is_busy(&phy_blocks(registers).phy_pbus))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests;
