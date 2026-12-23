@@ -3,6 +3,8 @@
 
 extern crate std;
 
+use std::vec::Vec;
+
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
 
@@ -148,6 +150,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                         ..
                     } = parts;
                     walker.clear_mac_rx_walker_enable();
+                    walker.order_device_accesses();
                     access
                         .registers
                         .request_mac_channel_stop_without_power_save();
@@ -158,4 +161,61 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
         );
         assert_eq!(parted, None, "{busy:?}");
     }
+}
+
+/// A chain's start over the journal: the queue's words, a fence, the store of
+/// ENABLE and VALID alone, and a fence. Everything the chain's descriptors and
+/// the queue's words say is written before the MAC is let at them.
+#[test]
+fn a_chain_is_published_between_two_fences() {
+    use oer_portable_machine_mmio::Fence;
+    use oer_portable_machine_model::Entry;
+
+    let mut log = Log::new(busy_for(0));
+    let entries = over(&mut log, 0, |log, mac| {
+        crate::radio::ieee80211::registers::tx::tests::start_legacy(mac.registers);
+        log.entries()
+    });
+    let fence = |entry: &Entry<Unmarked>| *entry == Entry::Fence(Fence::All);
+    let runs: Vec<_> = entries.split(fence).collect();
+    let [program, publication, after] = runs.as_slice() else {
+        panic!("two fences: {entries:?}");
+    };
+    assert!(!program.is_empty() && !publication.is_empty() && after.is_empty());
+    let words: Vec<_> = publication
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Access(access) => Some(access.offset),
+            _ => None,
+        })
+        .collect();
+    assert!(words.windows(2).all(|pair| pair.first() == pair.last()));
+}
+
+/// The walker's cursor over the journal: LAST, a fence, NEXT, a fence.
+#[test]
+fn the_cursor_reads_its_two_words_in_order() {
+    use crate::radio::ieee80211::registers::rx::walker::{held::Operations, of};
+    use oer_portable_machine_mmio::Fence;
+    use oer_portable_machine_model::Entry;
+
+    let mut log = Log::new(busy_for(0));
+    let memories = RadioMemories::new(&mut log, 0);
+    let words = with_mac_parts(&log, memories, |mut parts| {
+        let _ = parts.walker.mac_rx_last_descriptor_low();
+        let _ = parts.walker.mac_rx_next_descriptor();
+        let alone = log.entries();
+        let _ = of(&mut parts.walker).cursor();
+        (alone, log.entries())
+    })
+    .expect("each memory holds its block's window");
+    let (alone, whole) = words;
+    let fence = Entry::Fence(Fence::All);
+    let [last, next] = alone.as_slice() else {
+        panic!("two reads: {alone:?}");
+    };
+    assert_eq!(
+        whole.get(2..),
+        Some([*last, fence, *next, fence].as_slice())
+    );
 }

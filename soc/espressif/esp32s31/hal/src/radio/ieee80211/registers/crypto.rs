@@ -1,7 +1,7 @@
 //! The finite Wi-Fi CCMP key-table transactions.
 
 use oer_ip_espressif_wifi_mac_block::registers::{CryptoControl, KeyTable};
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::Index;
 
 use super::{MacInterface, MacKeyEntryIndex, MacPlacement, WifiRadioRegisters, element};
@@ -375,7 +375,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             interface_control(interface),
             mode,
         );
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_crypto_control.order(Fence::All);
     }
 
     /// Encode and install one semantic STA CCMP key into an invalid entry.
@@ -515,7 +515,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let control = &mut self.mac.wifi_mac_crypto_control;
         publish_key_entry_validity(control, validity);
         enable_ccmp(control, control_index, spp);
-        oer_portable_machine_riscv::fence();
+        control.order(Fence::All);
 
         if key_entry_validity(control)
             .get(position)
@@ -540,7 +540,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         publish_key_entry_validity(control, validity);
         clear_key_entry_words(&mut self.mac.wifi_mac_key_table, key_entry(index));
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_key_table.order(Fence::All);
     }
 }
 

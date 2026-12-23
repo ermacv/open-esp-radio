@@ -8,7 +8,7 @@
 
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_ip_espressif_wifi_mac_block::registers::{InterruptEnable, InterruptEvents};
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     modem_pwr,
@@ -491,7 +491,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// HW26_S31_TSF_TIMERS23_20261027 (timer2/3).
     pub fn mask_all_power_interrupts(&mut self) {
         mask_mac_power_interrupts(&mut self.enable);
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Mask the bank and acknowledge what stands in it: the enable at zero, one
@@ -506,7 +506,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
         self.mask_all_power_interrupts();
         let standing = self.events.sample_mac_power_interrupt_raw();
         self.events.acknowledge_mac_power_interrupt_raw(standing);
-        oer_portable_machine_riscv::fence();
+        self.events.order(Fence::All);
     }
 
     /// Enable the station TBTT event, then order the write.
@@ -522,7 +522,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
                 oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::EventEnable::Enabled,
             );
         });
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Sample the complete masked WDEVPWR event image.
@@ -538,7 +538,7 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// stores its argument to the clear word.
     pub fn acknowledge_power_interrupts(&mut self, snapshot: MacPowerInterruptSnapshot) {
         self.events.acknowledge_mac_power_interrupt(snapshot.0);
-        oer_portable_machine_riscv::fence();
+        self.events.order(Fence::All);
     }
 }
 
@@ -568,13 +568,13 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
     /// SOURCE: `HW18_RX_MASK_STATUS_20261027` in the register model.
     pub fn mask_all_mac_interrupts(&mut self) {
         publish_mac_interrupt_mask(&mut self.enable, MacInterruptMask::NONE);
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Publish one reviewed MAC interrupt mask, then order the write.
     pub fn publish_mac_interrupt_mask(&mut self, event_mask: MacInterruptMask) {
         publish_mac_interrupt_mask(&mut self.enable, event_mask);
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Change only the selected RX delivery lanes, preserving every other lane.
@@ -599,7 +599,7 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
                 },
             );
         });
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Suppress the observed RX delivery group without changing any other
@@ -619,7 +619,7 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
                 oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Disabled,
             );
         });
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 
     /// Restore the RX delivery group while preserving the current mask.
@@ -639,7 +639,7 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
                 oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled,
             );
         });
-        oer_portable_machine_riscv::fence();
+        self.enable.order(Fence::All);
     }
 }
 
@@ -668,7 +668,7 @@ impl<M: MacPlacement> MacInterruptEventRegisters<M> {
     /// cause arriving after the sample is not selected by the clear word.
     pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
         self.events.acknowledge_mac_interrupt_raw(snapshot.0);
-        oer_portable_machine_riscv::fence();
+        self.events.order(Fence::All);
     }
 
     /// Sample the complete MAC interrupt status image.
@@ -687,7 +687,7 @@ impl<M: MacPlacement> MacInterruptEventRegisters<M> {
     /// full-width store to the write-to-clear register.
     pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
         self.events.acknowledge_mac_interrupt(snapshot.0);
-        oer_portable_machine_riscv::fence();
+        self.events.order(Fence::All);
     }
 }
 

@@ -16,7 +16,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     SecondInterruptEnable, StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit,
     TxQueueControl, TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
 };
-use oer_portable_machine_mmio::{At, Placement, Reaches};
+use oer_portable_machine_mmio::{At, Fence, Placement, Reaches};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -446,11 +446,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub fn mac_local_time(&self) -> MacLocalTime<M::Power> {
         self.local_time
     }
-
-    /// Order descriptor memory and MMIO at a hardware ownership boundary.
-    pub fn order_device_accesses(&mut self) {
-        oer_portable_machine_riscv::fence();
-    }
 }
 
 /// The Wi-Fi MAC RX descriptor walker's registers: `RX_CONTROL`,
@@ -476,7 +471,7 @@ impl WifiRxDmaRegisters {
 impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
     pub(crate) fn order_device_accesses(&mut self) {
-        oer_portable_machine_riscv::fence();
+        self.dma.order(Fence::All);
     }
 }
 

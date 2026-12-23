@@ -1,6 +1,7 @@
 //! The open promiscuous receive boundary.
 
 use super::{MacPlacement, WifiRadioRegisters};
+use oer_portable_machine_mmio::Fence;
 use oer_portable_values_bounded::Index;
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -46,7 +47,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         filter.modify_misc_packet_policy(|w| {
             w.set_open_misc_packet_classes(0xff);
         });
-        oer_portable_machine_riscv::fence();
+        filter.order(Fence::All);
     }
 }
 

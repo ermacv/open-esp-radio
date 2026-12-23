@@ -168,3 +168,53 @@ fn the_reset_trigger_keeps_configuration_without_acknowledging_wakeup() {
         );
     }
 }
+
+/// The release of a hart over the journal: the boot word's store stands
+/// between two fences, behind the clocks and the reset it depends on.
+#[test]
+fn a_release_writes_the_boot_word_between_two_fences() {
+    use oer_portable_machine_mmio::{Block, Fence};
+    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::regions;
+
+    let mut log = JournalLog::new(AsWritten);
+    let pmu = log.block(regions::pmu::REGION, 0);
+    let hp_sys = log.block(regions::hp_sys::REGION, 0);
+    let clocks = log.block(regions::hp_sys_clkrst::REGION, 0);
+    let reset = log.block(regions::lp_aon_clkrst::REGION, 0);
+    let system = log.block(regions::lp_sys::REGION, 0);
+    let over = "the memory holds the block";
+    let mut words = CoreControlRegisters {
+        stall: super::PmuCpuStall::new(Block::hooked(&log, pmu).expect(over)),
+        status: super::HpSysCoreStallStatus::new(Block::hooked(&log, hp_sys).expect(over)),
+        clocks: super::HpSysClkrstCore::new(Block::hooked(&log, clocks).expect(over)),
+        reset: super::LpAonClkrstCoreReset::new(Block::hooked(&log, reset).expect(over)),
+        system: super::LpSysCoreControl::new(Block::hooked(&log, system).expect(over)),
+    };
+    let entry = 0x2f00_1000;
+    oer_soc_espressif_family_boot::drivers::cores::release(
+        &mut words,
+        Hart::SECONDARIES[0],
+        entry,
+        1,
+    )
+    .expect("nothing says it is stalled");
+    let entries = log.entries();
+    let boot = entries
+        .iter()
+        .position(|step| {
+            matches!(step, Entry::Access(access)
+                if access.direction == Direction::Write && access.value == entry)
+        })
+        .expect("the boot word is written");
+    let is_fence = |step: Option<&Entry<_>>| step == Some(&Entry::Fence(Fence::All));
+    let last_fence_before = entries
+        .iter()
+        .take(boot)
+        .rposition(|step| is_fence(Some(step)))
+        .expect("a fence stands before the boot word");
+    // Between them the boot word's own read alone.
+    assert!(boot - last_fence_before <= 2);
+    assert_eq!(entries.len(), boot + 2);
+    assert!(is_fence(entries.last()));
+}

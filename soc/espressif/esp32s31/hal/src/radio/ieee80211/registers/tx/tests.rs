@@ -51,15 +51,22 @@ fn legacy_program() -> MacLegacyTxProgram {
     })
 }
 
-#[test]
-fn a_legacy_start_publishes_six_words_of_the_reversed_bank() {
-    let before = HostWords::filled(0);
-    let mut memory = before.clone();
-    memory.owners().registers.start_chain_mac_tx(
+/// Start a legacy chain on queue 0 of `registers`.
+pub(in crate::radio::ieee80211) fn start_legacy<M: super::MacPlacement>(
+    registers: &mut super::WifiRadioRegisters<M>,
+) {
+    registers.start_chain_mac_tx(
         MacTxQueueIndex::constant::<0>(),
         head(),
         MacTxProgram::Legacy(legacy_program()),
     );
+}
+
+#[test]
+fn a_legacy_start_publishes_six_words_of_the_reversed_bank() {
+    let before = HostWords::filled(0);
+    let mut memory = before.clone();
+    start_legacy(&mut memory.owners().registers);
 
     // CONTROL and CONFIG of the queue control, PLCP1, PTI, LENGTH_CONTROL
     // and POWER of the queue vector; nothing else.

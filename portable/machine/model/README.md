@@ -5,7 +5,8 @@ record of register accesses over host memory, the device models that answer
 its reads, and the comparison of two runs. It stands behind
 `portable/machine/mmio`'s hooked placement (`hook::Hooked`, `Block::hooked`), which
 `mmio`'s `test-support` feature gives: `mmio`
-keeps the placement sealed and calls the journal on each load and store;
+keeps the placement sealed and calls the journal on each load, store and
+fence;
 the journal records, answers and compares.
 
 - **Regions and memories.** A `Region` is a value made once from the
@@ -31,6 +32,15 @@ the journal records, answers and compares.
   (`JournalLog::mark`): a value of the test's own type, such as a settle
   with its microseconds, which takes part in equality. A test without
   marks uses `JournalLog::new`, whose mark type is `Unmarked`.
+- **Fences.** Code asks a fence of the block whose accesses it orders
+  (`Block::order`, a generated owner's `order`): at an instance it is the
+  processor's instruction (`oer-portable-machine-riscv`), in the record an
+  `Entry::Fence` of its kind among the accesses. It names no memory: a fence
+  orders every access round it. So two runs of which one lost a fence, or
+  makes it elsewhere, part there. A fence asked of the processor and of no
+  block (a hand-over in memory alone) leaves no entry, nor does one of a
+  machine that is executed, so a comparison with a machine's run leaves
+  fences out (`analysis/journal-run`).
 - **The run's time.** A run has one time, `JournalLog::time`: a counter
   of one cycle a microsecond that the code under test is lent as its
   settle counter, clock and timer. A settle's or a timed poll's sample

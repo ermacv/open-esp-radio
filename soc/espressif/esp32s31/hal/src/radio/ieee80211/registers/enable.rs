@@ -3,6 +3,7 @@
 use oer_ip_espressif_wifi_mac_block::registers::{
     control::PowerSaveTxBlock, core_enable_control::Bits4_7Opaque,
 };
+use oer_portable_machine_mmio::Fence;
 use oer_portable_values_bounded::bits::U32;
 
 use super::{MacPlacement, WifiRadioRegisters};
@@ -16,7 +17,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
             });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_core_enable.order(Fence::All);
         // Initialize the cold runtime image while the core is held, then
         // retain its no-power-save stop through BASE and walker publication.
         self.open_mac_control_cold();
@@ -49,7 +50,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
             });
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_core_enable.order(Fence::All);
     }
 }
 

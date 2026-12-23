@@ -5,6 +5,7 @@
 //! pointer setter, from a [`DmaRef`] the prepared DMA authority holds.
 
 use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
+use oer_portable_machine_mmio::Fence;
 
 use core::marker::PhantomData;
 
@@ -1662,7 +1663,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let common = &mut self.mac.wifi_mac_tx_common;
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
         queue::acknowledge_completion(common, queue);
-        oer_portable_machine_riscv::fence();
+        common.order(Fence::All);
         MacTxCompletionObservation {
             status,
             detail,
@@ -1720,7 +1721,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let common = &mut self.mac.wifi_mac_tx_common;
         let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
         let _ = queue::set_cca_force(common, U32::constant::<3>());
-        oer_portable_machine_riscv::fence();
+        common.order(Fence::All);
         // The vendor's fixed delay.
         oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
             MAC_TX_ABORT_SETTLE,
@@ -1737,7 +1738,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         if queue::timeout_pending(common, queue) {
             queue::acknowledge_timeout(common, queue);
         }
-        oer_portable_machine_riscv::fence();
+        common.order(Fence::All);
         if was_valid {
             MacTxAbortOutcome::Aborted(aborted(MacTxQueueAborted::new()))
         } else {
@@ -1776,9 +1777,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             }
         };
         queue::configure_protection(&mut self.mac.wifi_mac_tx_queue_control, queue, protection);
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_tx_queue_control.order(Fence::All);
         queue::publish_queue(&mut self.mac.wifi_mac_tx_queue_control, queue);
-        oer_portable_machine_riscv::fence();
+        self.mac.wifi_mac_tx_queue_control.order(Fence::All);
     }
 
     /// Detach `queue` after its completion was taken: disable it, then read
@@ -1798,7 +1799,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) -> Result<(), MacTxDetachStuck> {
         let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
         queue::disable_queue(queue_control, queue);
-        oer_portable_machine_riscv::fence();
+        queue_control.order(Fence::All);
         if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
             return Err(MacTxDetachStuck);
         }
@@ -1838,4 +1839,4 @@ pub mod queue;
 pub mod statistics;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::radio::ieee80211) mod tests;

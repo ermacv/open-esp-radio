@@ -366,3 +366,56 @@ fn a_range_no_command_takes_is_refused() {
     }
     assert!(Lines::cover(0, (1 << 28) - 64).is_ok());
 }
+
+/// What a write-back writes is in memory before its command starts, and what
+/// comes after its end is read after it: one fence between the lines' words
+/// and the command, one after the read that finds the end.
+#[test]
+fn a_command_starts_behind_a_fence_and_its_end_has_one() {
+    use oer_portable_machine_model::Entry;
+    let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
+    on_caches(model::Completion::AfterBusyReads(1), |log, block| {
+        let mut device = device(log, block);
+        let Ok(idle) = device.sync_engine().idle() else {
+            panic!("no command runs");
+        };
+        let ready = idle.over(WriteBack(lines));
+        let before = log.entries().len();
+        let Ok(running) = ready.start() else {
+            panic!("an idle engine starts");
+        };
+        let entries = log.entries();
+        let started = entries.get(before..).expect("the start's entries");
+        let fences: Vec<usize> = started
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry, Entry::Fence(_)))
+            .map(|(at, _)| at)
+            .collect();
+        let [fence] = fences.as_slice() else {
+            panic!("one fence: {started:?}");
+        };
+        assert_eq!(
+            started.get(*fence),
+            Some(&Entry::Fence(Fence::MemoryThenDevice))
+        );
+        // The command's word alone is written after it.
+        let command = |entry: &Entry<_>| match entry {
+            Entry::Access(access) if access.direction == Direction::Write => Some(access.offset),
+            _ => None,
+        };
+        let (lines, start) = started.split_at(*fence);
+        let written: Vec<_> = start.iter().filter_map(command).collect();
+        let [word] = written.as_slice() else {
+            panic!("one write starts the command: {start:?}");
+        };
+        assert!(lines.iter().filter_map(command).all(|line| line != *word));
+
+        let Err(running) = running.ended() else {
+            panic!("the command runs for one read");
+        };
+        assert!(matches!(log.entries().last(), Some(Entry::Access(_))));
+        assert!(running.ended().is_ok());
+        assert_eq!(log.entries().last(), Some(&Entry::Fence(Fence::All)));
+    });
+}

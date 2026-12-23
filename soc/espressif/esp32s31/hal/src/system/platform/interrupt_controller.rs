@@ -336,6 +336,11 @@ impl<M: Placement> Hart1Routes<M> {
     pub(crate) const fn new(bank: InterruptCore1<M>) -> Self {
         Self(bank)
     }
+
+    /// Order the accesses before this call against those after it.
+    pub(crate) fn order(&self, fence: oer_portable_machine_mmio::Fence) {
+        self.0.order(fence);
+    }
 }
 
 /// A hart's route bank in the interrupt matrix: [`Hart0Routes`] for hart

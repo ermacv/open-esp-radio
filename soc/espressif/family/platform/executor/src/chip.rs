@@ -11,7 +11,7 @@ use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, Invali
 use oer_soc_espressif_family_drivers_system_timer as system_timer;
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 
-use crate::software_line::{SoftwareLine, raise, serve};
+use crate::software_line::{SoftwareLine, serve};
 
 /// The port of binding `B`.
 pub(crate) type PortOf<B> = <B as Binding>::Port;
@@ -263,13 +263,13 @@ fn line<B: Binding>(swi: SoftwareInterrupt) -> Option<Line<PortOf<B>>> {
 }
 
 /// Raise software interrupt `swi` after the caller's published facts
-/// (`fence w, o`, then the raise: [`raise`]); a line no executor took yet
+/// (`fence w, o`, then the raise: [`SoftwareLine::raise`]); a line no executor took yet
 /// has no handler to run, so nothing is raised. The raiser may run on
 /// another hart than the line's handler. Never panics.
 #[inline(always)]
 pub(crate) fn raise_interrupt<B: Binding>(swi: SoftwareInterrupt) {
     if let Some(line) = line::<B>(swi) {
-        raise(&line);
+        line.raise();
     }
 }
 

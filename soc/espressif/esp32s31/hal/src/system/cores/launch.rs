@@ -11,7 +11,7 @@
 //! ([`Released::take_interrupts`]): the staged runtime hands it to the hart,
 //! which alone makes its controller from it.
 
-use oer_portable_machine_mmio::{At, Placement, SourceNumber};
+use oer_portable_machine_mmio::{At, Fence, Placement, SourceNumber};
 use oer_portable_memory_placement::ClaimCell;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
@@ -247,7 +247,7 @@ pub(super) fn start_with<
             });
         }
     }
-    oer_portable_machine_riscv::fence();
+    routes.order(Fence::All);
     // (5) Release, the boot word last.
     operate(cell, |words| {
         driver::release(words, hart, entry.address(), STALL_POLLS)
