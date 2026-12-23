@@ -8057,6 +8057,16 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
+        "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
+        1,
+        "correct: the bind is the place's one by its contract, so the end's sender finds its cell empty",
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/level/place.rs::_sent",
+        1,
+        "correct: the entry alone borrows the end's sender, one entry at a time",
+    ),
+    (
         "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
         1,
         BY_PUMP,
@@ -10481,8 +10491,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/executor/src/executor.rs",
         "unsafe_code",
-        6,
-        "the executor's core state lies in critical SRAM, where its interrupt context reads it / the executor's signal context contract / zero wake flags are zero bytes",
+        3,
+        "the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
         "soc/espressif/family/platform/executor/src/fault.rs",

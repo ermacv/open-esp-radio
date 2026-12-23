@@ -36,6 +36,7 @@
               executor's one waker vtable"
 )]
 
+use crate::given::{Slot, Turned, turn};
 use crate::{Given, SoftwareInterrupt};
 use core::{
     cell::UnsafeCell,
@@ -44,7 +45,7 @@ use core::{
     mem::MaybeUninit,
     pin::Pin,
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
-    task::{Context, Poll, RawWaker, RawWakerVTable, Waker},
+    task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 
 /// The executor field of a level waker's crossed-wake fault: no executor's.
@@ -311,12 +312,12 @@ impl<H: TaskHost, T: Tasks> Task<H, T> {
         // ORDERING: Acquire on success: pairs with the last poll's `Release`
         // store of `LIVE`, so the future it left is seen. Relaxed on failure:
         // the state found decides only the next exchange or the return.
-        let first =
+        let slot =
             match self
                 .state
                 .compare_exchange(LIVE, POLLING, Ordering::Acquire, Ordering::Relaxed)
             {
-                Ok(_) => false,
+                Ok(_) => Slot::Live,
                 Err(STARTED) => {
                     // ORDERING: Acquire on success: pairs with the starter's
                     // `Release` store of `STARTED`, so the start written
@@ -328,7 +329,7 @@ impl<H: TaskHost, T: Tasks> Task<H, T> {
                     {
                         return;
                     }
-                    true
+                    Slot::Started
                 }
                 Err(_) => return,
             };
@@ -336,12 +337,16 @@ impl<H: TaskHost, T: Tasks> Task<H, T> {
         // which holds the start the starter published (`STARTED`) on the
         // first poll and the future made from it (`LIVE`) after; the slot is
         // static, so the future never moves.
-        let finished =
-            unsafe { poll_task::<H>(PollBoundary, &self.start, &self.future, first, cx) };
+        let turned = unsafe { poll_task::<H>(PollBoundary, &self.start, &self.future, slot, cx) };
         // ORDERING: Release: the poll's writes to the slot are seen by the next
         // poll, whose exchange takes `LIVE` with `Acquire`.
-        self.state
-            .store(if finished { DONE } else { LIVE }, Ordering::Release);
+        self.state.store(
+            match turned {
+                Turned::Live => LIVE,
+                Turned::Finished => DONE,
+            },
+            Ordering::Release,
+        );
     }
 }
 
@@ -378,54 +383,26 @@ impl<H: TaskHost, T> Claim<H, T> {
 pub(crate) struct PollBoundary;
 
 /// The boundary between an executor and its tasks: one poll of a task's
-/// future, made from its start at the `first` poll, and, when it finishes,
+/// future, made from its start at the first poll, and, when it finishes,
 /// its drop. Everything this function reaches, the making of the future
 /// included, is the task's code. It is never inlined, so each executor's
 /// poll of a task is one direct call of the task's instance, which its
 /// [`PollBoundary`] parameter marks.
 ///
 /// # Safety
-/// `start` holds the task's start when `first`, and `future` the future made
-/// around it otherwise; both are the slot's, and the caller has the only
-/// access to them until this returns. After `true` the future is dropped.
+/// The caller's promise is [`turn`]'s, for the parts of one task's slot, held
+/// until this returns.
 #[inline(never)]
 unsafe fn poll_task<H: TaskHost>(
     _: PollBoundary,
     start: &'static UnsafeCell<MaybeUninit<H::Start>>,
     future: &'static UnsafeCell<MaybeUninit<H::Future<'static>>>,
-    first: bool,
+    slot: Slot,
     cx: &mut Context<'_>,
-) -> bool {
-    // SAFETY: the caller's contract: the only access to the storage.
-    let storage = unsafe { &mut *future.get() };
-    if first {
-        // SAFETY: the caller's contract: the slot holds the start, and nothing
-        // else reaches it; it is written once, so no later start is.
-        make_in_place::<H>(unsafe { Given::of(start) }, storage);
-    }
-    // SAFETY: the storage holds the future, made above or at an earlier poll.
-    let live = unsafe { storage.assume_init_mut() };
-    // SAFETY: the future lives in the task's static slot and never moves
-    // until it is dropped in place below.
-    let pinned = unsafe { Pin::new_unchecked(live) };
-    match pinned.poll(cx) {
-        Poll::Ready(()) => {
-            // SAFETY: the future finished; nothing polls or reads it again.
-            unsafe { storage.assume_init_drop() };
-            true
-        }
-        Poll::Pending => false,
-    }
-}
-
-/// Make the task's future in its storage, around its start's handle. Its own
-/// frame holds any copy the making needs, apart from the poll that follows.
-#[inline(never)]
-fn make_in_place<H: TaskHost>(
-    start: Given<'static, H::Start>,
-    storage: &mut MaybeUninit<H::Future<'static>>,
-) {
-    storage.write(H::make(start));
+) -> Turned {
+    // SAFETY: the caller's contract is the turn's; `H::make` is generic over
+    // the handle's lifetime.
+    unsafe { turn(start, future, slot, H::make, |task| task.poll(cx), |()| ()) }
 }
 
 /// The bits of a task's index in its waker's word.

@@ -201,8 +201,7 @@ those two, review alone sees a new one. `portable/memory/hot` holds none: it for
 attribute is written into its caller ([below](#the-hot-attribute)).
 
 What the rule asks and the tree does not yet have. Some mechanisms are
-written twice: the turn of a future in
-its slot, the handle of a filled place, a static's section, the placed DMA
+written twice: the handle of a filled place, a static's section, the placed DMA
 address. Most unsafe attributes say nothing of why they are
 sound. These are debt.
 
@@ -211,10 +210,10 @@ operation on it, each naming who may call it. The place's type is its
 host's (`LevelPlace<H>`), so no other host has it. It holds its stage (`Empty`, `Started`,
 `Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
-it is disabled; its future's storage, made and dropped in place by the
-entry, the start read out of its slot once by the future's handle to it
-(`given::Given`, whose lifetime is the future's; the executor's task slots
-lend theirs the same way); the line's pend in a slot that the bind writes once, before any other
+it is disabled; its future's storage, made, polled and dropped in place by the
+entry's turn (`given::turn`, the executor's task slots' too), the start read out
+of its slot once by the future's handle to it
+(`given::Given`, whose lifetime is the future's); the line's pend in a slot that the bind writes once, before any other
 use, and nothing writes again; and the end's one-slot hand-over, which
 carries the output. The owner's handle stays in its owner's place; its
 transitions take it by `&mut`, the order kept by two zero-sized proofs

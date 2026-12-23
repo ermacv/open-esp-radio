@@ -16,7 +16,10 @@
 //! dropped, its start's place is free.
 
 use core::cell::UnsafeCell;
+use core::future::Future;
 use core::mem::MaybeUninit;
+use core::pin::Pin;
+use core::task::Poll;
 
 /// The start in its place, taken once. Dropped untaken, it drops the start.
 #[must_use = "a task takes its start"]
@@ -58,6 +61,91 @@ impl<S> Drop for Given<'_, S> {
         // did not take it: `take` ends the handle without this destructor.
         unsafe { self.slot.assume_init_drop() };
     }
+}
+
+/// What a slot holds as its turn begins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Slot {
+    /// The start alone: this turn makes the future.
+    Started,
+    /// The future an earlier turn made.
+    Live,
+}
+
+/// What a turn left in its slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Turned {
+    /// The future, which waits.
+    Live,
+    /// Nothing: the future finished and was dropped.
+    Finished,
+}
+
+/// One turn of a future that lives in a static slot: made there around its
+/// start's handle by `make` when the slot holds a start alone, polled there,
+/// and dropped there when it finishes; then `end` gets its output, where the
+/// poll left it.
+///
+/// # Safety
+///
+/// At [`Slot::Started`] `start` holds a start no handle took; at
+/// [`Slot::Live`] `future` holds the future an earlier turn made. The caller
+/// has the only access to both until this returns, and the start's handle does
+/// not outlive the future `make` gives: `make` is generic over its lifetime.
+#[inline(always)]
+pub(crate) unsafe fn turn<S, F: Future>(
+    start: &'static UnsafeCell<MaybeUninit<S>>,
+    future: &'static UnsafeCell<MaybeUninit<F>>,
+    slot: Slot,
+    make: impl FnOnce(Given<'static, S>) -> F,
+    poll: impl FnOnce(Pin<&mut F>) -> Poll<F::Output>,
+    end: impl FnOnce(F::Output),
+) -> Turned {
+    // SAFETY: the caller's contract: the only access to the storage.
+    let storage = unsafe { &mut *future.get() };
+    if slot == Slot::Started {
+        // SAFETY: the caller's contract: the slot holds the start, and nothing
+        // else reaches it; it is written once, so no later start is.
+        make_in_place(storage, unsafe { Given::of(start) }, make);
+    }
+    // SAFETY: the storage holds the future, made above or at an earlier turn.
+    let live = unsafe { storage.assume_init_mut() };
+    // SAFETY: the future lives in a static slot and never moves until it is
+    // dropped in place below.
+    match poll(unsafe { Pin::new_unchecked(live) }) {
+        Poll::Ready(output) => {
+            // SAFETY: the storage holds the future, which returned now:
+            // nothing polls or reads it again.
+            unsafe { drop_in_place(storage) };
+            end(output);
+            Turned::Finished
+        }
+        Poll::Pending => Turned::Live,
+    }
+}
+
+/// The future made in its storage around the start's handle. Never inlined:
+/// a future the compiler assembles in this frame before it is written stays
+/// out of the turn's.
+#[inline(never)]
+fn make_in_place<S, F>(
+    storage: &mut MaybeUninit<F>,
+    start: Given<'static, S>,
+    make: impl FnOnce(Given<'static, S>) -> F,
+) {
+    storage.write(make(start));
+}
+
+/// The finished future dropped in its storage. Never inlined: a large
+/// future's state-dependent drop stays out of the turn's frame.
+///
+/// # Safety
+///
+/// `storage` holds a future, which nothing polls or reads after this.
+#[inline(never)]
+unsafe fn drop_in_place<F>(storage: &mut MaybeUninit<F>) {
+    // SAFETY: the caller's contract.
+    unsafe { storage.assume_init_drop() };
 }
 
 #[cfg(test)]

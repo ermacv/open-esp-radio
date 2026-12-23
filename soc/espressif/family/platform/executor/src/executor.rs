@@ -39,35 +39,26 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     static WORK_PENDING: WorkPending = zeroed in critical_bss "executor";
 }
 
-/// The core that claimed each executor, [`UNASSIGNED_CORE`] before its start.
-#[expect(
-    unsafe_code,
-    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
-)]
-#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
-static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
-    [const { AtomicUsize::new(UNASSIGNED_CORE) }; SOFTWARE_INTERRUPT_COUNT];
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The core that claimed each executor, [`UNASSIGNED_CORE`] before its start.
+    static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
+        [const { AtomicUsize::new(UNASSIGNED_CORE) }; SOFTWARE_INTERRUPT_COUNT], in critical_data "executor";
+}
 
-/// Each executor's ready tasks, one bit each.
-#[expect(
-    unsafe_code,
-    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
-)]
-#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
-static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
-    [const { Ready::new() }; SOFTWARE_INTERRUPT_COUNT];
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// Each executor's ready tasks, one bit each.
+    static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
+        [const { Ready::new() }; SOFTWARE_INTERRUPT_COUNT], in critical_data "executor";
+}
 
-/// Which executor's context runs on each core now: the software interrupt of
-/// the executor that is polling and the interrupt level it polls at. Each
-/// executor sets it for its run and restores the context it preempted; a
-/// hardware interrupt that preempts it runs at a higher level, which is no
-/// executor's context ([`crate::context`]).
-#[expect(
-    unsafe_code,
-    reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
-)]
-#[unsafe(link_section = oer_soc_espressif_family_contracts_layout::section!(".critical.data", "executor"))]
-static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// Which executor's context runs on each core now: the software interrupt of
+    /// the executor that is polling and the interrupt level it polls at. Each
+    /// executor sets it for its run and restores the context it preempted; a
+    /// hardware interrupt that preempts it runs at a higher level, which is no
+    /// executor's context ([`crate::context`]).
+    static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS], in critical_data "executor";
+}
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The task each executor polls now; only that executor's context reads
