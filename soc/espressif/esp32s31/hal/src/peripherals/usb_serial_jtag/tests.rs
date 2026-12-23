@@ -27,9 +27,9 @@ fn clocks(fill: u32) -> (Vec<u32>, Vec<u32>) {
 
 #[test]
 fn the_console_parts_read_what_the_block_shows() {
-    let (mut words, mut pads) = (memory(u32::MAX), memory(0));
+    let (mut words, mut events, mut pads) = (memory(u32::MAX), memory(u32::MAX), memory(0));
     let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut pads, &mut bus, &mut phy)
+    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
     let (endpoint, mut interrupt, _pads) = parts(registers);
     assert!(endpoint.has_room());
@@ -45,12 +45,12 @@ fn the_console_parts_read_what_the_block_shows() {
 
 #[test]
 fn the_handler_acknowledges_exactly_the_events_it_sampled() {
-    let (mut words, mut pads) = (memory(0), memory(0));
+    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h`: `SERIAL_IN_EMPTY`
     // bit 3, `SERIAL_OUT_RECV_PKT` bit 2; every other status bit set too.
-    words[0xc / 4] = !(1 << 2);
+    events[0xc / 4] = !(1 << 2);
     let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut pads, &mut bus, &mut phy)
+    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
     let (_endpoint, mut interrupt, _pads) = parts(registers);
     assert_eq!(
@@ -60,14 +60,18 @@ fn the_handler_acknowledges_exactly_the_events_it_sampled() {
             out_received: false
         }
     );
-    assert_eq!(words[0x14 / 4], 1 << 3, "only the sampled event is cleared");
+    assert_eq!(
+        events[0x14 / 4],
+        1 << 3,
+        "only the sampled event is cleared"
+    );
 }
 
 #[test]
 fn a_quiet_block_shows_no_room_no_data_and_no_event() {
-    let (mut words, mut pads) = (memory(0), memory(0));
+    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
     let (mut bus, mut phy) = clocks(0);
-    let registers = ConsoleRegisters::host(&mut words, &mut pads, &mut bus, &mut phy)
+    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
     let (endpoint, mut interrupt, _pads) = parts(registers);
     assert!(!endpoint.has_room());
@@ -75,16 +79,16 @@ fn a_quiet_block_shows_no_room_no_data_and_no_event() {
     assert_eq!(interrupt.take_events(), Events::NONE);
     let _ = (endpoint, interrupt);
     assert!(
-        words.iter().all(|word| *word == 0),
+        words.iter().chain(&events).all(|word| *word == 0),
         "nothing was acknowledged"
     );
 }
 
 #[test]
 fn disconnecting_drops_the_pull_ups_and_the_pads() {
-    let (mut words, mut pads) = (memory(0), memory(u32::MAX));
+    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(u32::MAX));
     let (mut bus, mut phy) = clocks(u32::MAX);
-    let registers = ConsoleRegisters::host(&mut words, &mut pads, &mut bus, &mut phy)
+    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
     let (_endpoint, _interrupt, usb_pads) = parts(registers);
     usb_pads.disconnect();
@@ -100,7 +104,7 @@ fn disconnecting_drops_the_pull_ups_and_the_pads() {
 
 #[test]
 fn the_received_words_are_read_from_each_block_and_nothing_is_written() {
-    let (mut words, mut pads) = (memory(0), memory(0));
+    let (mut words, mut events, mut pads) = (memory(0), memory(0), memory(0));
     let (mut bus, mut phy) = clocks(0);
     // SOURCE: ESP-IDF 4d80c1b2 `usb_serial_jtag_reg.h` (`CONF0` at 0x18,
     // `USB_PAD_ENABLE` bit 14), `hp_sys_clkrst_reg.h` (`USB_DEVICE_CTRL0`
@@ -109,7 +113,7 @@ fn the_received_words_are_read_from_each_block_and_nothing_is_written() {
     pads[0x18 / 4] = 1 << 14;
     bus[0x144 / 4] = 1;
     phy[0x34 / 4] = 1 << 31;
-    let registers = ConsoleRegisters::host(&mut words, &mut pads, &mut bus, &mut phy)
+    let registers = ConsoleRegisters::host(&mut words, &mut events, &mut pads, &mut bus, &mut phy)
         .expect("host memory holds the blocks");
     let (_endpoint, _interrupt, usb_pads) = parts(registers);
     let received = usb_pads.received();

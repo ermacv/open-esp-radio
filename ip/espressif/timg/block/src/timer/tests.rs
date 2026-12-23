@@ -9,7 +9,7 @@ use oer_portable_values_address_space::Address;
 
 use super::Divider;
 use crate::registers::{
-    SIZE, Timer0, Timer1,
+    InterruptEnable, SIZE, Timer0, Timer1,
     int_ena_timers::T0IntEna,
     t0config::{self, TAlarmEn, TAutoreload, TEn, TIncrease},
     t1config,
@@ -131,12 +131,12 @@ fn a_divider_is_2_to_65536_and_the_last_is_stored_as_zero() {
 #[test]
 fn masking_timer_0_keeps_timer_1_s_and_the_watchdog_s_enables() {
     let mut words = words(u32::MAX);
-    let mut timer = Timer0::host(&mut words).expect("the words");
+    let mut enable = InterruptEnable::host(&mut words).expect("the words");
     for lane in [T0IntEna::Disabled, T0IntEna::Enabled] {
-        timer.modify_int_ena_timers(|w| {
+        enable.modify_int_ena_timers(|w| {
             w.set_t0_int_ena(lane);
         });
-        let enables = timer.read_int_ena_timers();
+        let enables = enable.read_int_ena_timers();
         assert_eq!(enables.t0_int_ena(), lane);
         assert!(enables.t1_int_ena() && enables.wdt_int_ena());
     }

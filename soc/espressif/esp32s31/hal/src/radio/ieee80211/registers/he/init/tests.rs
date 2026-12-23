@@ -19,12 +19,15 @@ fn run(fill: u32) -> (HostWords, HostWords) {
 fn the_prefix_from_zero_sets_every_vendor_field() {
     let (before, mut after) = run(0);
     let changes = before.changes(&after);
-    assert!(
-        changes.iter().all(
-            |(part, _, _)| ["wifi_mac_he_init_prefix", "wifi_mac_rx_bssid_list"].contains(part)
-        )
-    );
-    // Eight prefix words and the BSSID-position word; the TB clears and the
+    assert!(changes.iter().all(|(part, _, _)| {
+        [
+            "wifi_mac_he_init_prefix",
+            "wifi_mac_rx_bssid_list",
+            "wifi_mac_second_interrupt_enable",
+        ]
+        .contains(part)
+    }));
+    // Seven prefix words, the second bank's enable and the BSSID-position word; the TB clears and the
     // UL-MU clears store the zero already there.
     assert_eq!(changes.len(), 9);
 
@@ -72,7 +75,10 @@ fn the_prefix_from_zero_sets_every_vendor_field() {
     }
     assert_eq!(prefix.read_rx_field_control().timeout_seconds().get(), 0x3c);
     assert!(
-        prefix
+        owners
+            .registers
+            .mac
+            .wifi_mac_second_interrupt_enable
             .read_interrupt_1_enable()
             .bss_color_collision_enable()
     );

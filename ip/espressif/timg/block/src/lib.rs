@@ -39,33 +39,18 @@
 //! }
 //! ```
 //!
-//! The handler's part cannot change the timer's enable:
+//! The shared status and clear words cannot change an enable:
 //!
 //! ```compile_fail,E0599
-//! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
+//! # use oer_ip_espressif_timg_block::registers::InterruptEvents;
 //! # use oer_portable_machine_mmio::Host;
-//! fn enable(mut interrupt: Timer0Interrupt<Host<'_>>) {
+//! fn enable(interrupt: InterruptEvents<Host<'_>>) {
 //!     interrupt.modify_int_ena_timers(|_| {});
 //! }
 //! ```
 //!
-//! and of the clear word it has its own strobe alone:
-//!
-//! ```compile_fail,E0599
-//! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_machine_mmio::Host;
-//! fn clear(mut interrupt: Timer0Interrupt<Host<'_>>) {
-//!     interrupt.trigger_int_clr_timers_t1_int_clr();
-//! }
-//! ```
-//!
-//! ```compile_fail,E0599
-//! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_machine_mmio::Host;
-//! fn clear(mut interrupt: Timer0Interrupt<Host<'_>>) {
-//!     interrupt.trigger_int_clr_timers_wdt_int_clr();
-//! }
-//! ```
+//! Its bank's status and clear words are every holder's, by a copy; which
+//! timer's clear a handler strobes is its chip's type's to say.
 //!
 //! A store of the configuration word that leaves a field out, here the
 //! alarm's enable:
@@ -84,14 +69,14 @@
 //! An interrupt handler's part at an instance that binds no output:
 //!
 //! ```compile_fail,E0277
-//! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_machine_mmio::{At, Instance, InterruptSource};
+//! # use oer_ip_espressif_timg_block::registers::InterruptEvents;
+//! # use oer_portable_machine_mmio::{At, Instance, InterruptSources};
 //! struct Unbound;
 //! impl Instance for Unbound {
 //!     const BASE: usize = 0x1000;
 //! }
-//! fn serves(_: impl InterruptSource) {}
-//! fn bind(part: Timer0Interrupt<At<Unbound>>) {
+//! fn serves(_: impl InterruptSources) {}
+//! fn bind(part: InterruptEvents<At<Unbound>>) {
 //!     serves(part);
 //! }
 //! ```

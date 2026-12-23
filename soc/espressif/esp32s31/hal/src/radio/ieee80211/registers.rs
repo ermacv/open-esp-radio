@@ -13,8 +13,8 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     HeObssNarrowBandRu, HeTbDiagnostics, HeTbStatistics, HeTriggerRxDiagnostics, InterfaceAddress,
     InternalTxBlockAck, KeyTable, LastRxBuffer, RxBssidList, RxCsiControl, RxCustomType, RxDma,
     RxEndState, RxFilter, RxHangStatistics, RxPowerSave, RxRuntimeResults, RxStatistics,
-    StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit, TxQueueControl,
-    TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
+    SecondInterruptEnable, StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit,
+    TxQueueControl, TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
 };
 use oer_portable_machine_mmio::{At, Placement, Reaches};
 use oer_portable_values_bounded::Index;
