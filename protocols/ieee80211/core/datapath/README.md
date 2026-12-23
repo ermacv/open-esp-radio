@@ -43,8 +43,9 @@ its own: every instant and every arena is its caller's. It holds today:
   else's. A key goes into an empty place alone (`EmptyKey::install`), and an
   installed one is removed (`InstalledKey::remove`) or gives its place to
   another (`InstalledKey::renew`: the removal, the reading of what the ring
-  held of it, and the installation, told once). Either ends the peer's receive
-  agreements and gives back what they retain; each write ends in
+  held of it, and the installation, told once). A removal ends the peer's receive
+  agreements and gives back what they retain; a renewal keeps them (**A key put
+  in the place of the link's**, below). Each write ends in
   `Told::key_ended`. The interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
   rule until step 16 sets it through the engine. A station's group keys lie
@@ -165,6 +166,27 @@ removal ends after as many units or rounds, however busy the air. Then an
 empty place is the proof that no frame of an earlier key is left, and a key
 installed in it counts from its beginning.
 
+**A key put in the place of the link's** (`InstalledKey::renew`) lets the link go
+on, its agreements in both directions with it: no key ends an agreement (IEEE
+Std 802.11-2020, 10.25.4, 11.5.4), and an access point that ends its own at a
+renewal sends its DELBA, which is followed as any other. No frame is judged by
+the numbers of a key it did not come under, and none goes with a number of the
+key before:
+
+- **received:** as the renewal is asked, the ring is read, the holes of the peer's
+  agreements are given up and what waited goes to the network in its order, all
+  under the old key's numbers; the windows begin after it. From then on the old
+  key's frames are refused, and what the ring holds of them is read out between
+  the two writes, as at a removal. A frame lost in a hole, or refused so, is lost:
+  both keys have Key ID 0 (12.6.21);
+- **sent:** the write waits until no chain of the peer is on the air, and nothing
+  goes meanwhile, so no aggregate has frames of two keys. What waits in the port
+  then, a retry among it, takes the new key's next packet numbers in place
+  (`DataPlane::renumber`, `TxPort::rewrite`) and keeps its Sequence Number, its
+  Retry bit and its attempts. Where another client's chain is on the air of the
+  same hardware queue the port cannot be written: what waits there is left behind,
+  as at a removal.
+
 **What an access point is told of its clients** (`Told::client`,
 `ClientEvent`), read from the ring before a frame's own way:
 
@@ -279,7 +301,8 @@ and a hole costs no more than its own missing frame while the network can
 copy. What the reorder releases goes behind what waits, and is refused while
 the controller holds the link.
 
-A link's end, and the removal of the key its frames came under, end the
+A link's end, and the removal of the key its frames came under without another
+in its place, end the
 peer's agreements at once, each by its place's write, and what they retained
 goes back undelivered; nothing of it is owed. The data's stop writes no end:
 what the reorder retains goes back, and the agreements' places rest free at
@@ -304,7 +327,7 @@ of the link that every record laid under it carries;
 `DataPlane::stop` ends it and withdraws what waits
 of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
-before a pairwise key changes. `DataPlane::edca` takes another set the BSS announced: the chains that start from then on contend by it,
+before a pairwise key is removed or first installed. `DataPlane::edca` takes another set the BSS announced: the chains that start from then on contend by it,
 and each category's window is held inside its new bounds. Each category has one contention
 window (`WindowExponent`), whichever peer its chains go to: at ECWmin from the
 BSS's data on; each settlement moves its category's window

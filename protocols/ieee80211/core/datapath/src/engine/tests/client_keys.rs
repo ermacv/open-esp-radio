@@ -242,6 +242,29 @@ fn a_renewed_key_counts_nothing_of_the_old_ones_frames() {
     });
 }
 
+/// A client's frames that wait behind another client's chain cannot be written
+/// while that chain is on the air: they are left behind, and the client's next
+/// one goes under the new key with the number they gave back.
+#[test]
+fn a_renewal_behind_another_clients_chain_leaves_what_waits_behind() {
+    on_keyed_clients(|engine, mut around| {
+        around.net.offer(1, UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(2, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1, "A's waits behind B's");
+        let _ = key!(engine, 0, Installed).renew(key_for(CLIENT_A, 7), &mut around.turn());
+        assert_eq!(around.told.key_peers, [0, 1, 0]);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
+        around.net.offer(3, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        ends(engine, &mut around, BEST_EFFORT);
+        let last = &around.port.published().last().unwrap().frames[0];
+        assert_eq!((named(last), packet_number(last)), (Some(3), 1));
+        assert_eq!(first_sequence(&around, 1), 0);
+    });
+}
+
 /// An access point is sent to at its own address: a frame of a linked client
 /// to a group, or to another station, is not its to read, and moves nothing
 /// of the client's. (A client reaches a group through the access point: IEEE

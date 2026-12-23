@@ -1,11 +1,11 @@
-//! The transmit side as the engine sees it (`tasks/712`): four calls with
+//! The transmit side as the engine sees it (`tasks/712`): its calls, with
 //! the engine's logical queue `Q`, its record `R` and its publications, a
 //! single's `S` and an aggregate's `A`.
 //!
 //! The buffers, their book and the hardware queues are the port's side.
 //! The engine lays a frame (it writes the bytes it is lent for the call),
 //! publishes the frames at a queue's head, settles each chain that ended
-//! and withdraws; it sees no buffer, handle, index or view. A record is
+//! and withdraws, or writes what waits again for another key; it sees no buffer, handle, index or view. A record is
 //! the engine's: the port carries it and gives it back, and never reads it.
 //! A publication is the engine's too: the port gives it to its hardware as
 //! the rate and the format of the PPDU, carries it with the chain and gives
@@ -160,6 +160,12 @@ pub trait Settlement<R> {
     fn retry(&mut self, record: &R, mpdu: &mut [u8]);
 }
 
+/// The hardware queue of a queue's category has a chain out, this queue's or
+/// another's, which is settled first: the frames that wait may be written once
+/// the hardware queue is free.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueueBusy;
+
 /// A hardware queue's air, as a read of it answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HardwareIs {
@@ -269,4 +275,13 @@ pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, cons
     /// none waits. What the hardware reads is not touched, the frames of a
     /// chain out: so it is never refused, also while one is on the air.
     fn withdraw(&mut self, queue: Q) -> Option<R>;
+
+    /// Lend each frame of `queue`, oldest first, to `write`: its record and
+    /// its MPDU, of the length it was laid with, which stays. It is for a
+    /// frame that goes on under another key, whose packet number it takes.
+    ///
+    /// # Errors
+    ///
+    /// [`QueueBusy`]: nothing was lent.
+    fn rewrite(&mut self, queue: Q, write: impl FnMut(&R, &mut [u8])) -> Result<(), QueueBusy>;
 }

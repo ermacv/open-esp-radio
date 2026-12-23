@@ -104,8 +104,8 @@ use crate::events::{DataEvent, DataLoss};
 use crate::numbers::LinkSpace;
 pub use crate::plane::NewLink;
 use crate::plane::{
-    AggregateRates, BssData, DataPlane, Intake, IntakeRefusal, Offered, PlanRates, PpduPlan,
-    Publishing, RateLesson, Starting, TxWindow, Waits, rest_port,
+    AggregateRates, BssData, DataPlane, Intake, IntakeRefusal, NotRenumbered, Offered, PlanRates,
+    PpduPlan, Publishing, RateLesson, Starting, TxWindow, Waits, rest_port, withdraw_queue,
 };
 use crate::queues::{PeerSet, QueueId, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
@@ -966,6 +966,39 @@ where
         receive.end_agreements(turn.port, agreements, peer, turn.now);
     }
 
+    /// `peer`'s key is about to be replaced: its receive agreements retain
+    /// nothing any more, and what they did goes to the network in its order,
+    /// under that key's numbers.
+    fn give_up_holes<N: Network<M, P::Lent>, R, E, C: Told<'id>, D>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        let Places {
+            plane,
+            receive,
+            agreements,
+            keys,
+            groups,
+            ..
+        } = &mut self.places;
+        let senders = Senders {
+            data: self.data,
+            plane,
+            keys,
+            groups,
+        };
+        agreements.give_up_holes(peer.0, &mut ());
+        receive.deliver_released(
+            turn.port,
+            agreements,
+            turn.network,
+            turn.told,
+            senders,
+            turn.now,
+        );
+    }
+
     /// What the network offers, into the queues while the pool has room;
     /// what has no link goes back at once. Whether it moved anything.
     ///
@@ -1203,8 +1236,17 @@ where
                     break;
                 };
                 // What the port holds unpublished was written under the old
-                // key: it is withdrawn, its numbers back.
-                self.keyed(peer, turn.port, turn.events);
+                // key: it takes the numbers of the one that replaces it, or is
+                // withdrawn, its numbers back. Nothing is published between a
+                // removal and the installation after it.
+                let next = peer.entry(&self.places.keys).is();
+                match (last, written, next) {
+                    (None, KeyWritten::Removed, KeyIs::Writing) => {}
+                    (Some(KeyWritten::Removed), KeyWritten::Installed, _) => {
+                        self.rekeyed(peer, turn.port, turn.events);
+                    }
+                    _ => self.keyed(peer, turn.port, turn.events),
+                }
                 let after = match written {
                     KeyWritten::Removed => self.read_out(turn),
                     KeyWritten::Installed => Rest::Wake(None),
@@ -1455,20 +1497,50 @@ where
     /// written under the old one, is withdrawn, no chain of it on the air
     /// since the write waited.
     fn keyed<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
+        for tid in WmmUserPriority::ALL {
+            self.left_behind(QueueId::new(peer, tid), port, events);
+        }
+    }
+
+    /// Withdraw what waits in `queue`, which goes under no key any more.
+    fn left_behind<E: EventSink<DataEvent>>(
+        &mut self,
+        queue: QueueId<PEERS>,
+        port: &mut P,
+        events: &mut E,
+    ) {
+        let went = withdraw_queue(queue, port, events);
         let plane = &mut self.places.plane;
-        let withdrawn = plane.withdraw_unpublished(peer, port, events);
+        // A number never transmitted named nothing to anyone: the
+        // TID's counter goes back to the oldest of them, when they are
+        // its last draws. A named TID's list holds nothing of it, so
+        // nothing sets it back below its told number.
+        plane.rewind(queue, |next| went.rewind_to(next));
+        // A number that was transmitted was seen: the window moves past
+        // it and a BlockAckReq to its new head is owed.
+        if went.transmitted {
+            plane.rehead(queue);
+        }
+    }
+
+    /// `peer`'s pairwise key was replaced, no chain of it on the air: what the
+    /// port holds of it, written under the old one, takes the new one's numbers
+    /// ([`DataPlane::renumber`]). A queue whose category another peer's chain
+    /// keeps busy cannot be written now, and its frames are withdrawn.
+    fn rekeyed<E: EventSink<DataEvent>>(
+        &mut self,
+        peer: Peer<PEERS>,
+        port: &mut P,
+        events: &mut E,
+    ) {
         for tid in WmmUserPriority::ALL {
             let queue = QueueId::new(peer, tid);
-            let went = tid.select(&withdrawn);
-            // A number never transmitted named nothing to anyone: the
-            // TID's counter goes back to the oldest of them, when they are
-            // its last draws. A named TID's list holds nothing of it, so
-            // nothing sets it back below its told number.
-            plane.rewind(queue, |next| went.rewind_to(next));
-            // A number that was transmitted was seen: the window moves past
-            // it and a BlockAckReq to its new head is owed.
-            if went.transmitted {
-                plane.rehead(queue);
+            let renumbered = match peer.slot(&mut self.places.keys).air() {
+                KeyAir::Quiet(Some(numbers)) => self.places.plane.renumber(queue, port, numbers),
+                KeyAir::Quiet(None) | KeyAir::Waits => Err(NotRenumbered),
+            };
+            if let Err(NotRenumbered) = renumbered {
+                self.left_behind(queue, port, events);
             }
         }
     }
@@ -2459,14 +2531,25 @@ where
         self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
+        // What the agreements retain was received under the key.
+        self.engine.end_agreements(self.peer, turn);
         self.leaves(None, turn)
     }
 
-    /// Put `key` in the place of the link's: a removal, as [`Self::remove`]
-    /// says, and the installation of `key` right after it, told as one
-    /// ([`Told::key_ended`] with [`KeyWritten::Installed`]). What the ring held
-    /// of the old key is read between the two: counted under the new one its
-    /// high packet numbers would bar the new key's frames.
+    /// Put `key` in the place of the link's, which goes on: its receive
+    /// agreements stay, and what waits in the port to be sent goes under `key`,
+    /// each frame with a new packet number and its old Sequence Number.
+    ///
+    /// First what came under the old key is taken under its numbers: the ring
+    /// is read, the holes of the peer's agreements are given up, and what waited
+    /// behind them goes to the network in its order. From then on the old key's
+    /// frames are refused, the peer's data waits, and once no chain of the peer
+    /// is on the air the old key is removed and `key` installed right after it,
+    /// told as one ([`Told::key_ended`] with [`KeyWritten::Installed`]). What
+    /// the ring held of the old key is read between the two and refused: counted
+    /// under the new one its high packet numbers would bar the new key's frames.
+    ///
+    /// Longest run: that of the ring's reading twice.
     pub fn renew<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2478,7 +2561,13 @@ where
         key: NewKey,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.leaves(Some(key), turn)
+        let Self { engine, peer } = self;
+        // No unit is judged by the numbers of a key it did not come under: all
+        // that came under this one is judged now.
+        let read = engine.read_out(turn);
+        engine.give_up_holes(peer, turn);
+        let left = Self { engine, peer }.leaves(Some(key), turn);
+        earliest(read, left)
     }
 
     /// The installed key leaves, for `next` when there is one.
@@ -2495,9 +2584,7 @@ where
     ) -> Rest {
         let Self { engine, peer } = self;
         peer.slot(&mut engine.places.keys).next(next);
-        // What the agreements retain was received under the key, and what
-        // the fragments' contexts hold.
-        engine.end_agreements(peer, turn);
+        // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
         let received = match engine.write_waiting(turn) {
             Some(rest) => rest,

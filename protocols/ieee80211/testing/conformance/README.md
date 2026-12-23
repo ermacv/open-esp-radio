@@ -54,6 +54,7 @@ model, with one hardware queue an access category and with one for all.
 | `two_chains_out_each_settle_with_their_own_plan` | A single and an aggregate go on two hardware queues and end in the other order; each settles with the category and the publication it went with |
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_oldest_that_waits` | The frame at the queue's front comes back by its record; the others stay in their order; an empty queue gives none |
+| `a_rewrite_lends_each_frame_that_waits_and_none_behind_a_chain` | A queue's frames are lent oldest first with their records and go as written; while the hardware queue has a chain out nothing is lent |
 | `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |

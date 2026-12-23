@@ -19,8 +19,8 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, HardwareIs,
     Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection,
-    Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement,
-    SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
+    Publish, Published, QueueBusy, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf,
+    Settlement, SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -216,6 +216,14 @@ impl<'id, K: SettleCounter>
 
     fn withdraw(&mut self, queue: QueueId<1>) -> Option<Record> {
         self.port.withdraw(queue)
+    }
+
+    fn rewrite(
+        &mut self,
+        queue: QueueId<1>,
+        write: impl FnMut(&Record, &mut [u8]),
+    ) -> Result<(), QueueBusy> {
+        self.port.rewrite(queue, write)
     }
 }
 

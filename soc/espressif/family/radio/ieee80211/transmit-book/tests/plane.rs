@@ -29,8 +29,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, Air as AirOfEnd, AmpduCapabilities, AmpduLengthTable, AmpduRate, BackoffDraw,
     BackoffSource, BlockAckReport, ByCategory, Channel, ChannelWidth, Contention, EdcaParameterSet,
     GateNow, HardwareIs, Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PhyFormat,
-    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueNow,
-    RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
+    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueBusy,
+    QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Sent, SentOf,
     Settlement, SingleEnd, SingleResponse, StartPoll, Station, SupportedChannel, SupportedEdca,
     TxOutcome, TxPort, TxTypes,
 };
@@ -432,6 +432,18 @@ impl<'id>
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::withdraw(
             &mut self.book,
             queue,
+        )
+    }
+
+    fn rewrite(
+        &mut self,
+        queue: QueueId<1>,
+        write: impl FnMut(&Frame, &mut [u8]),
+    ) -> Result<(), QueueBusy> {
+        TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::rewrite(
+            &mut self.book,
+            queue,
+            write,
         )
     }
 }

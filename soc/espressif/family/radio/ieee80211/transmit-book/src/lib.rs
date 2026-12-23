@@ -56,8 +56,8 @@ use core::mem::MaybeUninit;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ByCategory, CHAIN_FRAMES, ChainLength, Contention, Delivery, HardwareIs, Ieee80211Capabilities,
-    InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent,
-    SentOf, Settlement, TxPort, TxQueuePlace, TxTypes,
+    InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published, QueueBusy, QueueNow,
+    RemainingLifetime, Sent, SentOf, Settlement, TxPort, TxQueuePlace, TxTypes,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -148,8 +148,8 @@ pub trait Free<const N: usize, C, S, A>: Sized {
     /// What a lay answered of its frame.
     type Laid;
 
-    /// Lend the MPDU of the frame in `buffer`, which the hardware sent and
-    /// no chain holds, to `write`: its bytes, for another send.
+    /// Lend the MPDU of the frame in `buffer`, which waits and no chain
+    /// holds, to `write`: its bytes, for another send or under another key.
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8]));
 
     /// Link the frame `first`, its buffer and what its lay answered, alone,
@@ -518,5 +518,21 @@ where
         list.unlink(&mut book.links, before, at);
         book.free.push(&mut book.links, at);
         Some(at.read(&book.records))
+    }
+
+    fn rewrite(&mut self, queue: Q, mut write: impl FnMut(&R, &mut [u8])) -> Result<(), QueueBusy> {
+        let book = &mut *self.book;
+        let hardware = *book.hardware.at(queue.category());
+        // No chain is out of the hardware queue: the whole list waits.
+        let mut free = self.device.free(hardware).ok_or(QueueBusy)?;
+        let list = queue.place().entry(&book.queues);
+        let mut next = list.head;
+        for _ in 0..list.length().get() {
+            let at = next.at();
+            next = at.read(&book.links);
+            let record = at.entry(&book.records);
+            free.rewrite(at, |mpdu| write(record, mpdu));
+        }
+        Ok(())
     }
 }
