@@ -5,9 +5,10 @@
 //! exported as `__oer_interrupt_h<HART>_l<LINE>`, which only hart `HART`'s
 //! vector table names (generated from the chip facts), and the router binds
 //! `E` only on `E::HART`. The vector's one entry point,
-//! [`vector`](crate::__private::vector), lends the entry's part and a
-//! [`Here<'_, E>`] for the call; root Clippy policy forbids every other call
-//! of it (`disallowed-methods`), as it forbids a direct `EntryProof::new`.
+//! [`vector`](crate::__private::vector) or
+//! [`task_vector`](crate::__private::task_vector), lends the entry's part and
+//! a [`Here<'_, E>`] for the call: both are `unsafe fn`, whose caller promises
+//! to be that vector, and the vector itself has no name.
 
 use core::marker::PhantomData;
 
@@ -85,9 +86,8 @@ impl<E: Entry> Here<'_, E> {
             reason = "the promise of an entry's vector, which runs on its hart by construction"
         )]
         // SAFETY: a `Here<'_, E>` exists only for one call that the entry's
-        // vector makes: (1) the vector's one entry point, `vector`, is called
-        // only from the generated vector of `E`, a rule root Clippy policy
-        // enforces as it does for `EntryProof::new` (`disallowed-methods`);
+        // vector makes: (1) its makers, `vector` and `task_vector`, are
+        // called only from the generated vector of `E` (their contract);
         // (2) that vector is exported as `__oer_interrupt_h<E::HART>_l<LINE>`,
         // which only hart `E::HART`'s vector table names, generated from the
         // chip facts; (3) the router binds `E` only on hart `E::HART`

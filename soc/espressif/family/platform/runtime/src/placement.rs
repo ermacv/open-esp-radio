@@ -1,4 +1,4 @@
-//! Statics in SRAM and reset-retained RTC fast memory, and the common
+//! Statics in SRAM and the common
 //! exception-handler binding selected by [`entry!`](crate::entry). Data macros name their sections
 //! through the layout's `section!`, which has an arm only for what the
 //! runtime's script places. The image linker places strict code in SRAM
@@ -33,27 +33,6 @@ macro_rules! placed_static {
         #[unsafe(link_section = $crate::section!(".dma.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
-    };
-}
-
-/// A record in reset-retained RTC fast memory (`.retained.records`),
-/// behind an [`oer_portable_memory_placement::retained::RetainedCell`] whose claim is in
-/// the SRAM critical BSS, which the runtime entry zeroes: a fatal path reaches
-/// both without a cache. The record's type is `bytemuck::AnyBitPattern`.
-///
-/// ```ignore
-/// oer_soc_espressif_family_platform_runtime::retained_static! {
-///     static FAULT: Slot;
-/// }
-/// ```
-#[macro_export]
-macro_rules! retained_static {
-    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty;) => {
-        $crate::__memory::__retained_static! {
-            $(#[$attribute])* $vis static $name: $ty,
-            in $crate::section!(".retained.records"),
-            held in $crate::section!(".critical.bss", "retained");
-        }
     };
 }
 

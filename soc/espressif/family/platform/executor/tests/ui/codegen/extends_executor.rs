@@ -13,8 +13,8 @@ pub mod task;
 use task::{Extends, PollToken, Spawner, Tasks, Thread};
 
 /// What the module's `chip` items name, synthetic.
-pub trait ChipBinding: 'static {
-    fn waker_vtable() -> &'static core::task::RawWakerVTable;
+pub trait ChipBinding: Sized + 'static {
+    fn waker_vtable() -> &'static task::WakerVtable<Self>;
     type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
 }
 
@@ -40,13 +40,8 @@ mod executor {
 pub struct Chip;
 impl ChipBinding for Chip {
     type LevelPend = LinePend;
-    fn waker_vtable() -> &'static core::task::RawWakerVTable {
-        const VTABLE: core::task::RawWakerVTable = core::task::RawWakerVTable::new(
-            |data| core::task::RawWaker::new(data, &VTABLE),
-            |_| {},
-            |_| {},
-            |_| {},
-        );
+    fn waker_vtable() -> &'static task::WakerVtable<Self> {
+        static VTABLE: task::WakerVtable<Chip> = task::WakerVtable::new();
         &VTABLE
     }
 }

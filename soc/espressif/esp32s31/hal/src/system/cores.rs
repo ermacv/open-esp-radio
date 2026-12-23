@@ -290,7 +290,7 @@ pub fn fatal(fatal_path: impl for<'a> FnOnce(Fatal<'a>)) -> ! {
 /// instance, and these keep one body for every fatal path.
 fn mask_threshold() {
     #[cfg(target_arch = "riscv32")]
-    let _ = oer_portable_machine_riscv::swap_interrupt_threshold(u8::MAX);
+    let _ = oer_portable_machine_riscv::mask_interrupt_threshold();
 }
 
 /// `mstatus.MIE` clear.

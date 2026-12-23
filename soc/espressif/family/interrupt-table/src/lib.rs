@@ -306,9 +306,12 @@ pub trait Entry: Sized {
 /// the executor the entry runs. The entry's token states it
 /// ([`ExecutorEntry::Handler`]), so an executor's start can check at compile
 /// time that the entry it binds polls the task set it starts.
-pub trait ExecutorHandler<P> {
-    /// The round, with the entry's part.
-    fn handle(part: &mut P);
+///
+/// The witness is the round's right to run: the entry's vector alone makes
+/// one, so no other code runs a round.
+pub trait ExecutorHandler<E: Entry> {
+    /// The round, with the witness of the call the entry's vector makes.
+    fn enter(here: Here<'_, E>);
 }
 
 /// The token of a [`Class::Executor`] entry: [`interrupt_table!`]
@@ -339,7 +342,7 @@ pub trait ExecutorHandler<P> {
 /// }
 /// ```
 pub trait ExecutorEntry: Entry {
-    type Handler: ExecutorHandler<Self::Part>;
+    type Handler: ExecutorHandler<Self>;
 }
 
 /// Scheduling metadata; register ownership is carried by the interrupt part.
@@ -384,7 +387,7 @@ pub struct Lines {
 /// from lowest to highest arbitration priority and checked against `Lines::tie_break`. `Part` implements [`InterruptSources`] (each
 /// [`InterruptSource`] does), `handler`
 /// is a `fn(&mut Part)` or, for an `Executor` entry, a type implementing
-/// [`ExecutorHandler<Part>`](ExecutorHandler) that the token states
+/// [`ExecutorHandler<Token>`](ExecutorHandler) that the token states
 /// ([`ExecutorEntry`]), and the macro defines the token type `Token`, while
 /// `Interrupts::take` hands out every token once. `CLASS` is a [`Class`]:
 /// `Hardware`, `Executor` or `Task` (a level's task).
@@ -904,8 +907,8 @@ macro_rules! __interrupt_handler {
             $(#[$attribute])*
             unsafe extern "C" fn vector() {
                 // SAFETY: the vector of the entry's line makes this call.
-                unsafe { $crate::__private::vector::<$token>(|part, _here| {
-                    <$handler as $crate::ExecutorHandler<<$token as $crate::Entry>::Part>>::handle(part)
+                unsafe { $crate::__private::vector::<$token>(|_part, here| {
+                    <$handler as $crate::ExecutorHandler<$token>>::enter(here)
                 }) };
             }
         }
@@ -1515,8 +1518,8 @@ macro_rules! __fake_parts {
         /// The handler type of a fake executor's entry: a round that does
         /// nothing, for any part.
         pub struct OnExecutor;
-        impl<P> $crate::ExecutorHandler<P> for OnExecutor {
-            fn handle(_: &mut P) {}
+        impl<E: $crate::Entry> $crate::ExecutorHandler<E> for OnExecutor {
+            fn enter(_: $crate::Here<'_, E>) {}
         }
         pub const FAKE_LINES: $crate::Lines = $crate::Lines {
             first: 16,

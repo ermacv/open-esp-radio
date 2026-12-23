@@ -167,7 +167,8 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
-operation on it, each naming who may call it: its stage (`Empty`, `Started`,
+operation on it, each naming who may call it. The place's type is its
+host's (`LevelPlace<H>`), so no other host has it. It holds its stage (`Empty`, `Started`,
 `Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
 it is disabled; its future's storage, made and dropped in place by the
@@ -177,15 +178,15 @@ lend theirs the same way); the line's pend in a slot that the bind writes once, 
 use, and nothing writes again; and the end's one-slot hand-over, which
 carries the output. The owner's handle stays in its owner's place; its
 transitions take it by `&mut`, the order kept by two zero-sized proofs
-(`LevelIdle`, made by the bind and by the return to rest, taken by a start;
-`LevelEnded`, made by the end, taken by the return to rest). Its `unsafe`
+(`Resting<H>`, made by the bind and by the return to rest, taken by a start;
+`Ended<H>`, made by the end, taken by the return to rest). Its `unsafe`
 operations are the bind (once, before any other use: the entry's token), the
 entry (only the line's entry: the vector's witness), the return to rest (the
 line disabled now) and the read of a pend slot from a waker's word; the
 start and the end are safe. The executor's `level` module makes one call
 of each, and two sites of its own: the level waker's
 `Waker::from_raw` and its wake's read of the slot. The binding's one waker
-vtable tells the level kind by the word's tag bit: a task's word is odd (its
+vtable (`WakerVtable<W>`, whose only functions are its binding's) tells the level kind by the word's tag bit: a task's word is odd (its
 encoding checked at build), a slot's address even (its alignment checked at
 build). No PHY code wakes itself through it: the PHY's procedures are plain
 functions.
@@ -195,9 +196,10 @@ vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
 types; signal execution proofs belong to `oer-portable-memory-placement`. Every safe `Entry` implementation carries
-`EntryProof<Self>`; root Clippy policy restricts both proof and token
-constructors to the table macro. This policy requires an explicit lint waiver
-to bypass; it cannot validate scheduling metadata supplied under such a waiver.
+`EntryProof<Self>`. What the table's macro needs in public (`vector`, `task_vector`,
+`EntryProof::new`, `Unique::new`) is `unsafe fn`, each with its contract. A vector has
+no name, and its address in the table (`Vector`) no operation: the line enters it, no
+code calls it.
 An entry's membership of its router's table, its class and its vector/cell
 identity are the table's by type; its source, line, level and hart are
 checked at compile time. A binding refused after its storage is claimed keeps its owners, which are not released before the reset. Memory cells enforce
@@ -260,8 +262,9 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   leave that module.
   Generated const assertions exclude overlapping claims. The HAL's safe
   `cores::fatal` masks its hart before lending `Fatal` and halts if the path
-  returns. Keeping interrupts masked is a correctness requirement, not an
-  unsafe precondition: safe architectural APIs can enable them. Fatal paths
+  returns. Masking is safe; admitting interrupts again
+  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since a
+  critical section's memory is excluded by the mask alone. Fatal paths
   use `StopTheWorld` to prepare reset; they do not revoke or take over
   another owner's peripheral.
 - The private `DeviceWord::{load, store}` pair implements volatile reads
@@ -656,8 +659,8 @@ startup initialization ([fatal/reset limits](architecture.md#fatal-decisions-and
 as a `T`, so every bit pattern must be a value; `try_lock` hands the record
 to one holder at a time without waiting, and its claim lives in a section
 every boot zeroes, so a reset never leaves the record claimed. The cell is
-defined only by `__retained_static!`, whose two statics are its own; the
-staged runtime's `retained_static!` names the sections.
+defined only by the layout contract's `retained_static!`, whose two statics are its
+own and which names their sections; `zeroed_static!` beside it names the critical BSS.
 `oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
 with a volatile load; `write_volatile` stores a `Copy` value through an
 exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
@@ -665,14 +668,14 @@ through an atomic pointer that interrupt handlers and the panic path read
 without a lock. `oer-soc-espressif-family-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
-Safe declarations and definitions check all three; private emission arms also
-check the name, so a direct call cannot select another symbol. The former
-unrestricted `define fn` and string-named `export` forms are unavailable.
+Definitions check all three; the emission arms also
+check the name, so a direct call cannot select another symbol. Nothing declares
+one: a vector's reader is the linker's script, a table's the image's tools.
 The table owns its table and vector slot contracts and emits
 their attributes, preserving the image ABI.
 Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
-must keep its declared name/type consistent with every foreign reader; safe
-exports cannot establish that external contract on the owner's behalf.
+must keep its declared name/type consistent with every foreign reader; exports
+cannot establish that external contract on the owner's behalf.
 Calls remain direct for stack analysis.
 
 The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
@@ -732,7 +735,7 @@ needs:
 - The staged runtime defines the image entry and its panic handler (`entry!`,
   whose optional `hook` parameter exports the image's panic hook symbol, the
   `Handoff` and `Adopted::enable_interrupts`), the sections the linker script
-  maps (`placed_static!`, `retained_static!`), the exception handler symbol
+  maps (`placed_static!`), the exception handler symbol
   (the common binding in `entry!`, with an optional supplemental `exception`
   hook), trap snapshots and vector-table reads (`trap`), and the linked sections (`layout`).
   Images and HIL agents reach these through safe APIs and forbid unsafe code.

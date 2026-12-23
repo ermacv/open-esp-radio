@@ -21,6 +21,7 @@ fn psram_mapping_owns_its_single_loan() {
             "soc/espressif/esp32s31/drivers/psram/tests/chip-ui/psram_remap_after_loan.rs",
             "soc/espressif/esp32s31/drivers/psram/tests/chip-ui/psram_range_grants_no_loan.rs",
             "soc/espressif/esp32s31/drivers/psram/tests/chip-ui/psram_foreign_owner.rs",
+            "soc/espressif/esp32s31/drivers/psram/tests/chip-ui/psram_foreign_device.rs",
         ],
     );
 }

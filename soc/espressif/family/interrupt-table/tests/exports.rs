@@ -148,6 +148,10 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
             "direct-vector",
             "oer_soc_espressif_family_interrupt_table::__private::vector::<TimerToken>(|_part, _here| {})",
         ),
+        (
+            "direct-task-vector",
+            "{ fn witness<E: oer_soc_espressif_family_interrupt_table::TaskEntry, H: oer_soc_espressif_family_interrupt_table::TaskHost<E>>() { oer_soc_espressif_family_interrupt_table::__private::task_vector::<E, H>() } }",
+        ),
     ] {
         fs::write(
             &case,
@@ -184,22 +188,22 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     for (name, body, expected) in [
         (
             "wrong-signature",
-            "fn wrong() -> u8 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { define oer_soc_espressif_family_interrupt_table::__FakeClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => unsafe extern "C" fn bad() -> u8 { 0 } }"#,
             "mismatched types",
         ),
         (
             "wrong-kind",
-            r#"fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { @static oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
+            r#"unsafe extern "C" fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { @static oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: unsafe extern "C" fn() -> u64 = clock; }"#,
             "a function slot cannot define a static",
         ),
         (
             "wrong-name",
-            "fn clock() -> u64 { 0 } oer_soc_espressif_family_interrupt_table::link_fn! { define oer_soc_espressif_family_interrupt_table::__FakeClockSlot => fn memcpy() -> u64 = clock; }",
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "memcpy" => unsafe extern "C" fn bad() -> u64 { 0 } }"#,
             "definition names another slot",
         ),
         (
             "wrong-abi",
-            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
+            r#"oer_soc_espressif_family_interrupt_table::link_fn! { @function oer_soc_espressif_family_interrupt_table::__FakeClockSlot, "__oer_test_clock" => unsafe extern "Rust" fn bad() -> u64 { 0 } }"#,
             "mismatched types",
         ),
         (

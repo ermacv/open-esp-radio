@@ -34,7 +34,7 @@ source of an `oer_portable_machine_mmio::InterruptSource`, which the PAC generat
 for a block's interrupt side, or the several sources of a part one handler
 serves together), never from the entry's text, and the handler is a
 `fn(&mut Part)` or, for an `Executor` entry, a type implementing
-`ExecutorHandler<Part>` (the executor's `Round<Tasks>`), which the entry's
+`ExecutorHandler<Token>` (the executor's `Round<Tasks>`), which the entry's
 token states (`ExecutorEntry::Handler`) so that the executor's start can
 check the task set it binds at compile time; it learns which source fired from its peripherals' status,
 never from the matrix. A part made of several members builds its sources
@@ -142,10 +142,10 @@ word at 8, 12 bytes on the chip.
 The table and handler symbols are exported through this
 crate's `link_fn!`, which owns the export attributes. This crate's unsafe
 `LinkSlot` declarations reserve the table slice and vector function types
-and names. Safe exports must match the declared slot's
-name, kind and complete type, including function ABI. Each handler is a
-safe associated C ABI function of its token, so the table uses its address
-directly without a separate foreign declaration.
+and names. Exports must match the declared slot's
+name, kind and complete type, including function ABI. Each vector is an
+`unsafe extern "C"` function inside its entry's proof, where no code has a name
+for it; the table holds its address as a `Vector`, which has no operation.
 
 `Router` is the one writer of a hart's routes and lines, over the chip's
 `Controller` (the hart's interrupt-matrix bank and its own CLIC; each chip

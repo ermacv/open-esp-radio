@@ -8292,8 +8292,13 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
-        4,
+        3,
         BY_EXCEPTION_PATH,
+    ),
+    (
+        "soc/espressif/family/contracts/layout/src/statics.rs",
+        1,
+        "correct: what the statics' macros name in their caller",
     ),
     ("oer/src/print.rs", 1, BY_PUMP),
 ];
@@ -10639,8 +10644,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        6,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        7,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -10675,8 +10680,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         "unsafe_code",
-        1,
-        "the handshake is placed in internal SRAM",
+        2,
+        "the handshake is placed in internal SRAM / the hart's start admits every level",
     ),
     (
         "soc/espressif/family/platform/runtime/src/stacks.rs",

@@ -210,7 +210,9 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
 }
 
 /// Bring the board's octal PSRAM up cold, map it into its window from its
-/// first page and lend its bytes, once: `mmu` is retired with the loan.
+/// first page and lend its bytes, once: `mmu` is retired with the loan. It
+/// takes the chip's own devices alone, never one placed elsewhere: the loan
+/// rests on what they did.
 ///
 /// # Errors
 ///
@@ -218,26 +220,14 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
 /// ([`NotMapped`]). A failure of the mapping itself keeps the owner too; no
 /// byte is lent.
 #[cfg(target_arch = "riscv32")]
-pub fn bring_up<A, B, C, D, E, F, G, N, S, K>(
-    devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
+pub fn bring_up<K: Clock + ?Sized>(
+    devices: PsramDevices<'_>,
     mmu: PsramMmu,
-    cache: SyncEngine<'_, S>,
+    cache: SyncEngine<'_>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<&'static mut [u8], NotMapped>
-where
-    A: Placement,
-    B: Placement,
-    C: Placement,
-    D: Placement,
-    E: Placement,
-    F: Placement,
-    G: Placement,
-    N: Placement,
-    S: Placement,
-    K: Clock + ?Sized,
-{
+) -> Result<&'static mut [u8], NotMapped> {
     let Mapped { mmu, range } = start(devices, mmu, cache, profile, waits, deadline)?;
     // The MMU's one owner ends before the loan: nothing maps the window
     // again while the slice lives.
@@ -246,7 +236,8 @@ where
         unsafe_code,
         reason = "the PSRAM's driver lends the bytes it mapped, once"
     )]
-    // SAFETY: the body brought the PSRAM up, read MR2 and checked that its
+    // SAFETY: the devices are the chip's own by their types (their blocks at
+    // their fixed places), so the body brought the PSRAM up, read MR2 and checked that its
     // density is the profile's size, then mapped it through `mmu`. Only
     // `start` makes a `Mapped`, and only after it mapped `range.len`
     // bytes from the PSRAM's first page into the MMU's window at
