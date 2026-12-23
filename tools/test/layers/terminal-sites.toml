@@ -65,9 +65,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 
 # soc/espressif/family/platform/executor/src/executor.rs
 "soc/espressif/family/platform/executor/src/executor.rs:crate::executor::claim_core:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-
-# soc/espressif/family/platform/executor/src/task.rs
-"soc/espressif/family/platform/executor/src/task.rs:crate::task::impl Wakes for B::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "pump" }
+"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "pump" }
 
 # soc/espressif/family/platform/executor/src/time_driver.rs
 "soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::init:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }

@@ -554,6 +554,12 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     }
 }
 
+/// A level's waker woken on hart `current`, not on its own: the crossed-wake fault,
+/// recorded and reset.
+pub(crate) fn refuse_crossed_level_wake<B: Binding>(current: usize) {
+    Fault::WakerCrossedHarts { current }.reset::<PortOf<B>>();
+}
+
 /// Pend executor `swi` for a task its ready mask holds. In the executor's
 /// own context the round's end sees the mask and needs no pend.
 pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {

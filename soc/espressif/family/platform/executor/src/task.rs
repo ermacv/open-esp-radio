@@ -748,7 +748,7 @@ impl<B: crate::Binding> Wakes for B {
         }
     }
     fn refuse_crossed_level_wake(current: usize) {
-        crate::Fault::WakerCrossedHarts { current }.reset::<crate::chip::PortOf<B>>();
+        crate::executor::refuse_crossed_level_wake::<B>(current);
     }
     fn pend_task(executor: SoftwareInterrupt) {
         crate::executor::pend_task::<B>(executor);

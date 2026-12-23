@@ -33,6 +33,7 @@ mod executor {
         None
     }
     pub(crate) fn pend_task<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
+    pub(crate) fn refuse_crossed_level_wake<B: crate::Binding>(_: usize) {}
 }
 
 pub struct Chip;
