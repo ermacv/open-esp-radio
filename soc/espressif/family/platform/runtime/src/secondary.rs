@@ -466,34 +466,22 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
     /// Make the hart's own interrupt context, interrupts still masked: its
     /// grant becomes its controller here, on the hart, and the router over
     /// it silences every route of the hart's bank and disables every line of
-    /// its own CLIC, then checks them against `table`, the image's
-    /// `InterruptTable`; the hart's CLIC threshold is set to admit every
+    /// its own CLIC, by `table`, the image's `InterruptTable`; the hart's CLIC threshold is set to admit every
     /// level. The returned context binds the hart's entries and
     /// enables its interrupts ([`Adopted::enable_interrupts`](crate::Adopted)).
-    ///
-    /// # Errors
-    ///
-    /// [`BootError::WrongHart`](crate::BootError) when the grant or its
-    /// controller is another hart's; a controller disagreement with its chip
-    /// facts or the table.
+    /// A grant of another hart does not type-check, and nothing refuses it.
     pub fn adopt<T: oer_soc_espressif_family_interrupt_table::Table>(
         self,
         table: T,
-    ) -> Result<crate::Adopted<P::Controller, T, H>, crate::BootError>
+    ) -> crate::Adopted<P::Controller, T, H>
     where
+        P: oer_soc_espressif_family_contracts_platform::SecondaryStart<
+                OnHart = oer_portable_machine_riscv::OnHart<H>,
+            >,
         P::Controller: oer_soc_espressif_family_interrupt_table::Controller,
     {
-        let controller = P::controller(self.interrupts)?;
-        let actual = usize::from(oer_soc_espressif_family_interrupt_table::Controller::hart(
-            &controller,
-        ));
-        if actual != usize::from(H) {
-            return Err(crate::BootError::WrongHart {
-                actual,
-                expected: usize::from(H),
-            });
-        }
-        let router = oer_soc_espressif_family_interrupt_table::Router::install(controller, table)?;
+        let controller = P::controller(self.interrupts, self.admission.hart().on_hart());
+        let router = oer_soc_espressif_family_interrupt_table::Router::install(controller, table);
         // The hart's CLIC threshold admits every level from here: the ROM's
         // secondary path leaves it unestablished, and interrupts stay masked
         // (`mstatus.MIE`) until `enable_interrupts`.
@@ -504,10 +492,10 @@ impl<P: oer_soc_espressif_family_contracts_platform::SecondaryStart, const H: u8
         unsafe {
             oer_portable_machine_riscv::restore_interrupt_threshold(0);
         }
-        Ok(crate::Adopted {
+        crate::Adopted {
             router,
             admission: self.admission,
-        })
+        }
     }
 
     /// Idle for good with interrupts masked, the grant unused: a hart with
@@ -586,18 +574,16 @@ where
     crate::halt()
 }
 
-/// A refused installation's code.
+/// A refused installation's code. 1, 4 and 5 named refusals that are gone: an older
+/// record may hold them.
 #[cfg_attr(
     not(target_arch = "riscv32"),
     expect(dead_code, reason = "the hart's code alone reports")
 )]
 const fn boot_error_code(error: crate::BootError) -> u32 {
     match error {
-        crate::BootError::WrongHart { .. } => 1,
         crate::BootError::NoInterruptStack { .. } => 2,
         crate::BootError::InvalidStackGuard { .. } => 3,
-        crate::BootError::ForeignVectors => 4,
-        crate::BootError::InterruptController(_) => 5,
     }
 }
 

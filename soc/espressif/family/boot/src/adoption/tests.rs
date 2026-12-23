@@ -1,61 +1,30 @@
 use super::*;
-use std::vec;
 #[path = "../../tests/support/adoption.rs"]
 #[expect(
     dead_code,
     reason = "the staged runner uses the shared fake mapping events"
 )]
 mod support;
-use oer_portable_time_values::Duration;
 use support::{Log, Op, arm};
 
 #[test]
-fn adoption_preserves_order_owners_and_the_unarmed_window() {
-    let log = Log::new(None);
+fn the_words_of_a_reset_and_the_watchdog_come_before_what_can_refuse() {
+    let log = Log::new();
     let ready = initialize(log.owners(), arm).unwrap();
     assert_eq!(ready.resources.id, 15);
     assert!(core::ptr::eq(ready.resources.log, &log));
     assert_eq!(ready.watchdogs.id, 0);
+    assert_eq!(ready.cores.id, 13, "the installation's owner goes on");
     assert_eq!(
         log.operations(),
         [
+            Op::Cores,
+            Op::Arm,
             Op::Cpu,
             Op::Console,
-            Op::Cores,
             Op::Debug,
-            Op::Arm,
             Op::Finish,
         ]
-    );
-    let events = log.events.borrow();
-    let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
-    assert_eq!(
-        at(Op::Arm).checked_duration_since(at(Op::Console)),
-        Some(Duration::from_micros(3))
-    );
-}
-
-#[test]
-fn refused_installation_stops_at_its_original_step_before_any_watchdog_write() {
-    for (error, prefix) in [
-        (InitError::ConsoleInstalled, vec![Op::Cpu, Op::Console]),
-        (
-            InitError::CoreControlInstalled,
-            vec![Op::Cpu, Op::Console, Op::Cores],
-        ),
-        (
-            InitError::DebugStatusPublished,
-            vec![Op::Cpu, Op::Console, Op::Cores, Op::Debug],
-        ),
-    ] {
-        let log = Log::new(Some(error));
-        assert!(matches!(initialize(log.owners(), arm), Err(actual) if actual == error));
-        assert_eq!(log.operations(), prefix);
-    }
-    assert_eq!(InitError::ConsoleInstalled.reason(), "console-installed");
-    assert_eq!(
-        InitError::CoreControlInstalled.reason(),
-        "core-control-installed"
     );
 }
 
@@ -92,17 +61,16 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
 
 #[test]
 fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
-    let log = Log::new(None);
+    let log = Log::new();
     let owners = log.owners();
     let clock = owners.cpu_clock.id;
     let ready = initialize(owners, arm).ok();
     assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
-    assert_eq!(log.operations().first(), Some(&Op::Cpu), "sampled first");
 }
 
 #[test]
-fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
-    let log = Log::new(None);
+fn an_unsupported_cpu_clock_stops_the_adoption_with_its_watchdog_armed() {
+    let log = Log::new();
     assert_eq!(
         initialize(log.owners(), arm)
             .map(|ready| ready.cpu.get())
@@ -113,13 +81,13 @@ fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
     let unsupported = CpuRate::Unsupported(UnsupportedCpuClock::UnknownRate);
     let log = Log {
         cpu: unsupported,
-        ..Log::new(None)
+        ..Log::new()
     };
-    let failure = InitError::CpuClock(UnsupportedCpuClock::UnknownRate);
+    let failure = UnsupportedCpuClock::UnknownRate;
     assert!(matches!(initialize(log.owners(), arm), Err(error) if error == failure));
     assert_eq!(
         log.operations(),
-        [Op::Cpu],
+        [Op::Cores, Op::Arm, Op::Cpu],
         "nothing after the clock's sample"
     );
     assert_eq!(failure.reason(), "cpu-clock-rate-unknown");

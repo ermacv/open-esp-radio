@@ -5,7 +5,7 @@
 //! interrupt table entry's handler.
 
 use crate::binding::Binding;
-use crate::chip::{Comparators as Owner, Counter, PortOf};
+use crate::chip::{Comparators as Owner, Counter};
 use oer_soc_espressif_family_contracts_platform::{Comparators as _, ExecutorPlatform};
 
 pub use oer_soc_espressif_family_contracts_platform::{AlarmPart, Comparator};
@@ -26,9 +26,7 @@ impl<P: ExecutorPlatform> ComparatorWriter<P> {
     /// Consume the running timer without resetting its counter or clock:
     /// publish the counter latch in binding `B`'s storage and return the
     /// comparator owner, which cannot be cloned or obtained a second time.
-    pub fn adopt<B: Binding<Port = P>>(
-        systimer: SystemTimer<P>,
-    ) -> Result<Self, crate::Failure<PortOf<B>, SystemTimer<P>>> {
+    pub fn adopt<B: Binding<Port = P>>(systimer: SystemTimer<P>) -> Result<Self, crate::Fault> {
         crate::chip::install_counter::<B>(systimer).map(|timer| Self { timer })
     }
 

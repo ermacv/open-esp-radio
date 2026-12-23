@@ -591,9 +591,9 @@ twice. A local producer's socket has no receiver: its word is asked for (`next_u
 A brand's one right (`NetworkClaim`, neither `Copy` nor `Clone`) comes from one of two
 places. `with_local_network` gives a scope one, whose brand lives as long as the scope: a
 test's. An image's storage lies in statics, so its networks' brands have names,
-`ImageNetwork<R>` and `ImageNetwork<Next<R>>`, where `R` is the type of the image's one right.
-`ImageNetworks::of` consumes that right, and gives each network's once, by consuming
-itself. That a type has one value (`Once`) only its own crate can say: the entry's. `claim` takes that right and
+`ImageNetwork<N>`, where `N` is the right of the program's own that the network was given
+([the placement](../../../portable/memory/placement/src/right.rs)): there is one of each, and
+`NetworkClaim::of` uses it up. `claim` takes the brand's right and
 cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one
 table of connections too. Blocks are values lent
 from that pool, and they and every handle carry the brand, invariantly, so another

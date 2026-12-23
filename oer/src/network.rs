@@ -2,7 +2,7 @@
 //! a port of theirs is written in.
 //!
 //! An image has one struct of places a network, in a static the boot zeroes,
-//! under the brand `ImageNetwork<TheImage>`. Its group's setup makes the service
+//! under the brand of a right of the program's (`ImageNetwork<ProgramRight>`). Its group's setup makes the service
 //! there ([`runtime::Service::place`]), gives it to its task
 //! (`GroupBoot::network`) and the sockets' ends to the group's future.
 

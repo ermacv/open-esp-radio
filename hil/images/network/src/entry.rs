@@ -3,10 +3,10 @@
 
 use core::pin::pin;
 
-use oer::network::core::ImageNetwork;
+use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::{
     AppNotify, Boot, Channel, Console, Cycles, Error, GroupBoot, GroupNotify, GroupPeripherals,
-    GroupStarted, Peripherals, Started, TheImage,
+    GroupStarted, Peripherals, ProgramRight, Started,
 };
 use oer_hil_agent::{Mount, Records, Writer};
 use oer_hil_services_ethernet::{Carrier, Frame, Request, Work, Worked};
@@ -26,7 +26,7 @@ static COUNTED: Channel<Work, Worked, 1> = Channel::new();
 
 type Port = HostPort<GroupNotify, AppNotify>;
 /// The network, in memory the boot zeroes.
-static PLACE: ZeroedStatic<Places<ImageNetwork<TheImage>, Port, Cycles>> = ZeroedStatic::new();
+static PLACE: ZeroedStatic<Places<ImageNetwork<ProgramRight>, Port, Cycles>> = ZeroedStatic::new();
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.
@@ -70,7 +70,8 @@ fn group(p: GroupPeripherals, mut boot: GroupBoot) -> Result<impl GroupStarted, 
     let port = HostPort::new(WIRE.group(&mut boot)?);
     let counted = COUNTED.group(&mut boot)?;
     let place = PLACE.try_take().ok_or(Error::Storage)?;
-    let (right, _no_other) = p.networks.next();
+    let (right, _rights) = p.rights.next();
+    let right = NetworkClaim::of(right);
     let Made { service, ends } =
         place::network(right, place, port, p.cycles, SEED).map_err(|_| Error::Network)?;
     let Ends {

@@ -7,8 +7,8 @@
 //! [`ClaimCell`], whose state only a compare-and-swap changes and nothing
 //! waits for:
 //!
-//! - The image takes the cores' owner once, on the boot hart ([`Cores::take`]);
-//!   each of its operations borrows the words (`Free → Lent → Free`) for a
+//! - The installation makes the cores' owner ([`Cores`]), which the adoption gives
+//!   with the devices; each of its operations borrows the words (`Free → Lent → Free`) for a
 //!   few register accesses and a bounded wait.
 //! - `Free → Held(hart)` when a fatal path of `hart` takes them, for good;
 //!   the same hart's path reaches them again, one call at a time. That
@@ -48,13 +48,12 @@
 //! (the family adoption driver), resets the chip; no second owner of the
 //! words is made.
 
-use core::{
-    marker::PhantomData,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::{marker::PhantomData, sync::atomic::Ordering};
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey};
+use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey, Right};
+
+use crate::system::root::rights::{CoreControl, Uart0Clock};
 use oer_portable_records_diagnostics::Note;
 use oer_soc_espressif_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
@@ -98,27 +97,21 @@ pub(crate) const fn key(hart: Hart) -> HoldKey {
 }
 
 /// The chip's core-control words, installed once by the reset root.
-static CORE_CONTROL: ClaimCell<CoreControlRegisters> = ClaimCell::new();
+static CORE_CONTROL: ClaimCell<CoreControlRegisters, Right<CoreControl>> = ClaimCell::new();
 
 /// UART0's function clock word, installed once by the reset root.
-static UART0_CLOCK: ClaimCell<Uart0ClockRegisters> = ClaimCell::new();
-
-/// Whether the cores' owner was taken.
-static OWNER: AtomicBool = AtomicBool::new(false);
-
-/// The core-control parts were installed before.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Installed;
+static UART0_CLOCK: ClaimCell<Uart0ClockRegisters, Right<Uart0Clock>> = ClaimCell::new();
 
 /// Install the core-control words and UART0's clock word for the cores'
-/// owner and the fatal paths, once, from the reset root.
+/// owner and the fatal paths, from the reset root, and make that owner. The
+/// adoption calls it on the boot hart, where the owner stays (not `Send`).
 pub(crate) fn install(
-    core_control: CoreControlRegisters,
-    uart0_clock: Uart0ClockRegisters,
-) -> Result<(), Installed> {
-    let core = CORE_CONTROL.install(core_control).map_err(|_| Installed);
-    let uart0 = UART0_CLOCK.install(uart0_clock).map_err(|_| Installed);
-    core.and(uart0)
+    (core_control, core_right): (CoreControlRegisters, Right<CoreControl>),
+    (uart0_clock, uart0_right): (Uart0ClockRegisters, Right<Uart0Clock>),
+) -> Cores {
+    CORE_CONTROL.fill(core_right, core_control);
+    UART0_CLOCK.fill(uart0_right, uart0_clock);
+    Cores(PhantomData)
 }
 
 /// An impossible architectural identity, retained before resetting the image.
@@ -138,8 +131,6 @@ fn current_hart() -> Result<Hart, Fault> {
 /// Why the cores' owner did not run an operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CoresError {
-    /// The reset root installed no core-control words.
-    NotInstalled,
     /// A fatal path holds the words for good.
     Stopped,
     /// The hardware did not confirm the request within [`STALL_POLLS`].
@@ -147,21 +138,11 @@ pub enum CoresError {
 }
 
 /// The cores' owner: secondary status, park, stall and run requests. One exists per
-/// image, on the boot hart, which it never leaves (not `Send`).
+/// image: the installation of the words makes it, and the adoption gives it with the
+/// devices. It never leaves the boot hart (not `Send`).
 pub struct Cores(ThisHart);
 
 impl Cores {
-    /// Take the cores' owner on the boot hart, once: `None` off the boot hart or after it
-    /// was taken. Its operations are refused once a fatal path holds the
-    /// words. An unknown architectural ID returns its full raw word in `Fault`.
-    pub fn take() -> Result<Option<Self>, Fault> {
-        Ok((current_hart()? == BOOT_HART
-            && OWNER
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok())
-        .then_some(Self(PhantomData)))
-    }
-
     fn operate<T>(
         &mut self,
         operation: impl FnOnce(&mut CoreControlRegisters) -> T,
@@ -173,7 +154,7 @@ impl Cores {
     /// hardware's report, or neither.
     ///
     /// # Errors
-    /// No words are installed, or a fatal path holds them.
+    /// A fatal path holds the words.
     pub fn status(&mut self, hart: SecondaryHart) -> Result<CoreState, CoresError> {
         self.operate(|words| driver::state(words, hart))
     }
@@ -182,7 +163,7 @@ impl Cores {
     /// then gate its clocks and hold it in its global reset.
     ///
     /// # Errors
-    /// No words are installed, or a fatal path holds them.
+    /// A fatal path holds the words.
     pub fn park(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
         self.operate(|words| driver::park(words, hart))
     }
@@ -190,8 +171,7 @@ impl Cores {
     /// Stall a secondary hart and wait for the hardware to confirm it.
     ///
     /// # Errors
-    /// No words are installed, a fatal path holds them, or the hardware did
-    /// not confirm the stall within [`STALL_POLLS`].
+    /// A fatal path holds the words, or the hardware did not confirm the stall within [`STALL_POLLS`].
     pub fn stall(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
         self.operate(|words| driver::stall(words, hart.hart(), STALL_POLLS))?
             .map_err(|Unconfirmed| CoresError::Unconfirmed)
@@ -235,8 +215,7 @@ impl Cores {
     /// stalled.
     ///
     /// # Errors
-    /// No words are installed, a fatal path holds them, or the hardware did
-    /// not confirm the run within [`STALL_POLLS`].
+    /// A fatal path holds the words, or the hardware did not confirm the run within [`STALL_POLLS`].
     pub fn run(&mut self, hart: SecondaryHart) -> Result<(), CoresError> {
         self.operate(|words| driver::run(words, hart.hart(), STALL_POLLS))?
             .map_err(|Unconfirmed| CoresError::Unconfirmed)
@@ -244,14 +223,13 @@ impl Cores {
 }
 
 /// Run `operation` on the words of `cell`, as the cores' owner.
-fn operate<W, T>(
-    cell: &ClaimCell<W>,
+fn operate<W, G, T>(
+    cell: &ClaimCell<W, G>,
     operation: impl FnOnce(&mut W) -> T,
 ) -> Result<T, CoresError> {
-    cell.lend(operation).map_err(|claim| match claim {
-        Claim::Empty => CoresError::NotInstalled,
-        Claim::Lent | Claim::Kept => CoresError::Stopped,
-    })
+    // The owner is made by the installation and borrowed whole by each operation: what
+    // refuses is a fatal path, which keeps the words.
+    cell.lend(operation).map_err(|_| CoresError::Stopped)
 }
 
 /// Proof that this hart runs a fatal path: interrupts were masked at entry,
@@ -419,8 +397,8 @@ pub fn stop_the_world<'a>(fatal: &Fatal<'a>) -> Result<StopTheWorld<'a>, StopErr
     })
 }
 
-fn stop_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>(
-    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
+fn stop_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, G>(
+    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, G>,
     hart: Hart,
     polls: u32,
 ) -> Result<[Option<Stopped>; HARTS], StopError> {
@@ -499,15 +477,18 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
 
 /// Restore UART0's clock for the boot ROM if `hart` holds the word; whether
 /// it did.
-fn restore_uart0_with<P: Placement>(cell: &ClaimCell<Uart0ClockRegisters<P>>, hart: Hart) -> bool {
+fn restore_uart0_with<P: Placement, G>(
+    cell: &ClaimCell<Uart0ClockRegisters<P>, G>,
+    hart: Hart,
+) -> bool {
     cell.hold(key(hart), |clock| clock.restore_uart0_clock())
         .is_ok()
 }
 
 /// Prepare and trigger the reset holding the words, or say why they
 /// could not be held.
-fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>(
-    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
+fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, G>(
+    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, G>,
     hart: Hart,
 ) -> Result<(), StopError> {
     match cell.hold(key(hart), |words| {
@@ -523,8 +504,15 @@ fn reset_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placeme
 }
 
 /// Seal a free owner without manufacturing a valid hart's election key.
-fn reset_quarantined_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>(
-    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
+fn reset_quarantined_with<
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+    S: Placement,
+    T: Placement,
+    G,
+>(
+    cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, G>,
     raw: u32,
 ) -> Result<(), StopError> {
     cell.seal(|words| {

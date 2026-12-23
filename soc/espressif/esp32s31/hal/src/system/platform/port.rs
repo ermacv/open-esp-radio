@@ -6,8 +6,9 @@
 //! the PAC's interrupt parts, the owned executor blocks, and pending/debug
 //! reads selected by a checked hart identity.
 
+use crate::system::root::rights::DebugStatus;
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
-use oer_portable_memory_placement::OnceValue;
+use oer_portable_memory_placement::{OnceValue, Right};
 use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
 use oer_soc_espressif_family_contracts_platform as port;
 
@@ -41,15 +42,12 @@ fn hart(hart: port::Hart) -> Hart {
 
 /// Per-hart debug status, published once by adoption of the reset root's
 /// parts ([`publish_debug_status`]), before any executor exists.
-static DEBUG: OnceValue<DebugModeStatus> = OnceValue::new();
+static DEBUG: OnceValue<DebugModeStatus, Right<DebugStatus>> = OnceValue::new();
 
 /// Publish the per-hart debug status for [`Port::debugger_connected`], from
-/// the root's partition, which the root splits once.
-///
-/// # Errors
-/// It was published already: the first stays.
-pub(crate) fn publish_debug_status(peripherals: DebugPeripherals) -> Result<(), DebugModeStatus> {
-    DEBUG.set(peripherals.debug_mode_status)
+/// the root's partition.
+pub(crate) fn publish_debug_status(peripherals: DebugPeripherals, right: Right<DebugStatus>) {
+    DEBUG.fill(right, peripherals.debug_mode_status);
 }
 
 impl port::EarlyText for Port {
@@ -103,6 +101,7 @@ impl port::SecondaryStart for Port {
     type Released = cores::Released;
     type StartError = cores::StartError;
     type Interrupts = crate::system::platform::Hart1Grant;
+    type OnHart = oer_portable_machine_riscv::OnHart<1>;
     type Controller = crate::system::platform::Hart1Controller;
 
     #[inline(always)]
@@ -132,19 +131,8 @@ impl port::SecondaryStart for Port {
         released.take_interrupts()
     }
 
-    #[cfg(target_arch = "riscv32")]
-    fn controller(interrupts: Self::Interrupts) -> Result<Self::Controller, port::ForeignHart> {
-        interrupts.into_controller()
-    }
-
-    /// The host has no hart identity: no controller is made off the chip.
-    #[cfg(not(target_arch = "riscv32"))]
-    fn controller(interrupts: Self::Interrupts) -> Result<Self::Controller, port::ForeignHart> {
-        let _unmade = interrupts;
-        Err(port::ForeignHart {
-            actual: usize::MAX,
-            expected: 1,
-        })
+    fn controller(interrupts: Self::Interrupts, hart: Self::OnHart) -> Self::Controller {
+        interrupts.into_controller(hart)
     }
 }
 

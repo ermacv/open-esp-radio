@@ -1,22 +1,21 @@
-//! An image's two networks: each places its storage in a static under a brand of
+//! An image's two networks: each places its storage under a brand of a right of
 //! its own, makes its service there, and gives the application its ends.
 
 use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
-use oer_portable_memory_placement::zeroed::{ZeroedStatic, zeroed};
-use oer_protocols_network_core::{Arrival, ImageNetwork, ImageNetworks, Next, Once};
+use oer_portable_memory_placement::zeroed::zeroed;
+use oer_portable_memory_placement::{Next, Rights, Test};
+use oer_protocols_network_core::{Arrival, ImageNetwork};
 
 use super::*;
 use crate::{Opening, Watch};
 
-/// The test's one right, as an image's entry has it.
+/// Who the rights of these tests are of.
 struct ThisImage;
 
-impl Once for ThisImage {}
-
-type Station = ImageNetwork<ThisImage>;
-type Access = ImageNetwork<Next<ThisImage>>;
+type Station = ImageNetwork<Test<ThisImage>>;
+type Access = ImageNetwork<Next<Test<ThisImage>>>;
 
 type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
 type Udp<B> = Socket<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
@@ -35,10 +34,11 @@ struct Places<B: Brand + 'static> {
     service: MaybeUninit<Net<'static, B>>,
 }
 
-type Place<B> = ZeroedStatic<Places<B>>;
+/// The boot's zeroes, on the test's heap.
+fn places<B: Brand>() -> &'static mut Places<B> {
+    Box::leak(Box::new(zeroed()))
+}
 
-static STATION: Place<Station> = ZeroedStatic::new();
-static ACCESS: Place<Access> = ZeroedStatic::new();
 /// What the application has of a network.
 struct Ends<B: 'static> {
     client: OneClient<'static, B>,
@@ -165,15 +165,17 @@ async fn echo_for_good<B: Brand>(net: Ends<B>) {
 
 #[test]
 fn an_image_places_two_networks_and_runs_each_beside_its_application() {
-    let rights = ImageNetworks::of(ThisImage);
+    let rights = Rights::<Test<ThisImage>>::of_a_test();
     let (station, rights) = rights.next();
     let (access, _rights) = rights.next();
     let (one, other) = (WirePort::default(), WirePort::default());
     for wire in [&one, &other] {
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     }
-    let (first, ends) = open(station, STATION.take(), MemoryPolicy::KEEP, OUR_IP, &one);
-    let (second, others) = open(access, ACCESS.take(), MemoryPolicy::KEEP, OUR_IP, &other);
+    let station: NetworkClaim<Station> = NetworkClaim::of(station);
+    let access: NetworkClaim<Access> = NetworkClaim::of(access);
+    let (first, ends) = open(station, places(), MemoryPolicy::KEEP, OUR_IP, &one);
+    let (second, others) = open(access, places(), MemoryPolicy::KEEP, OUR_IP, &other);
     let mut peer = Peer::on(one.clone());
     let app = task(echo(ends));
     let meets = async {
@@ -204,14 +206,14 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
 /// pressure the oldest queued datagram of the heavier group goes.
 #[test]
 fn a_placed_service_evicts_as_its_policy_says() {
-    let (right, _rights) = ImageNetworks::of(ThisImage).next();
+    let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
+    let right = NetworkClaim::of(right);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let policy = MemoryPolicy {
         evict_after: Some(Duration::from_millis(50)),
     };
-    let places = Box::leak(Box::new(zeroed()));
-    let (service, ends) = open(right, places, policy, OUR_IP, &wire);
+    let (service, ends) = open(right, places(), policy, OUR_IP, &wire);
     let Ends { mut udp, stop, .. } = ends;
     let light = service.group(DATAGRAMS).unwrap();
     let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));

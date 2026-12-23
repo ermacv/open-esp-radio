@@ -169,6 +169,7 @@ fn main(
     let on_hart = handoff.pre_admission().hart().on_hart();
     let (
         (
+            table,
             reset_cause,
             runtime_efuse,
             runtime_radio,
@@ -198,6 +199,7 @@ fn main(
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             crate::diagnostic::report_previous();
             (
+                hardware.table,
                 reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                 hardware.efuse,
                 hardware.radio,
@@ -215,9 +217,7 @@ fn main(
         Ok(value) => value.into_parts(),
         Err(error) => fail(error.name()),
     };
-    let Some(interrupts) = Interrupts::take() else {
-        fail(name!("interrupts"; 32));
-    };
+    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     crate::diagnostic::phase(1);
     let factory = FactoryIdentity::read(runtime_efuse);
     let station = factory.address(Interface::Station);
@@ -234,7 +234,9 @@ fn main(
         interrupts.app_alarm,
         timer.alarm1,
     )
-    .unwrap_or_else(|failure| failure.reset());
+    .unwrap_or_else(|fault| {
+        fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>()
+    });
     // No other executor binds an alarm: the readiness is not asked again.
     let _ = timer_ready;
     // No Wi-Fi interrupt consumer is installed: the session polls. No line
@@ -249,12 +251,10 @@ fn main(
     power_irq.mask_all_power_interrupts();
     let stale = mac_events.mac_interrupt_raw();
     mac_events.acknowledge_mac_interrupt_raw(stale);
-    let Ok(mac_silent) = adopted
+    let mac_silent = adopted
         .router()
         .silent::<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters>(
-    ) else {
-        fail(name!("wifi-silent"; 32));
-    };
+    );
     let mac_irq = mac_masked.with_events(&mac_silent);
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
@@ -265,15 +265,13 @@ fn main(
             interrupts.radio,
         );
     let pend_lines = runtime_pend_lines;
-    let Ok(alarm_bound) = adopted.router().bind(
+    let alarm_bound = adopted.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
             part: runtime_timg0.interrupt,
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
-    ) else {
-        fail(name!("radio-alarm"; 32));
-    };
+    );
     let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_bound);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
@@ -368,27 +366,22 @@ fn main(
             hart: on_hart,
         },
     };
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(value) => value,
-        Err(error) => fail(error.name()),
-    };
-    match Executor::<Esp32s31, 0>::new(software.line0)
-        .run(
-            &hart,
-            &mut router,
-            interrupts.wake,
-            software.irq0,
-            (),
-            move |spawner| {
-                if AppTasks::watchdog(spawner, runtime_watchdogs.rtc).is_err()
-                    || AppTasks::host(spawner, host).is_err()
-                    || AppTasks::session(spawner, session).is_err()
-                {
-                    fail(name!("task"; 32));
-                }
-            },
-        )
-        .unwrap_or_else(|failure| failure.reset()) {}
+    let (mut router, hart) = adopted.enable_interrupts();
+    match Executor::<Esp32s31, 0>::new(software.line0).run(
+        &hart,
+        &mut router,
+        interrupts.wake,
+        software.irq0,
+        (),
+        move |spawner| {
+            if AppTasks::watchdog(spawner, runtime_watchdogs.rtc).is_err()
+                || AppTasks::host(spawner, host).is_err()
+                || AppTasks::session(spawner, session).is_err()
+            {
+                fail(name!("task"; 32));
+            }
+        },
+    ) {}
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {

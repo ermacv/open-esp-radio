@@ -16,22 +16,19 @@ pub trait Binding {
     type Controller: Controller;
 
     /// The chip's arming step of its watchdogs, which the driver runs in
-    /// its order, after the debug status and before the port's finish.
+    /// its order, after the core control and before anything that can refuse.
     fn arm_watchdogs(
         watchdogs: <Self::Driver as Port>::Watchdogs,
     ) -> <Self::Driver as Port>::ArmedWatchdogs;
 
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
 
-    /// Make the boot hart's controller from its grant, on the boot hart.
-    ///
-    /// # Errors
-    ///
-    /// [`ForeignHart`](oer_soc_espressif_family_contracts_platform::ForeignHart) on another
-    /// hart; nothing is written.
+    /// Make the boot hart's controller from its grant, for the proof that the code
+    /// runs on it.
     fn controller(
         interrupts: Self::Interrupts,
-    ) -> Result<Self::Controller, oer_soc_espressif_family_contracts_platform::ForeignHart>;
+        hart: oer_portable_machine_riscv::OnHart<{ crate::DEFAULT_HART }>,
+    ) -> Self::Controller;
 }
 
 /// A fully adopted runtime. Only the runner constructs one, after driver
@@ -49,31 +46,23 @@ impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table, M> Ru
     }
 }
 
-/// An unchanged driver installation error or an interrupt-admission refusal.
+/// Why the bootstrap's ground was not taken over.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    Initialization(driver::InitError),
+    /// The CPU's clock is one no settle can be counted on.
+    CpuClock(driver::UnsupportedCpuClock),
     Context(BootError),
 }
 
 impl Error {
     pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
-            Self::Initialization(driver::InitError::ConsoleInstalled) => {
-                oer_portable_records_diagnostics::name!("console-installed"; 32)
+            Self::CpuClock(driver::UnsupportedCpuClock::UnknownRate) => {
+                oer_portable_records_diagnostics::name!("cpu-clock-rate-unknown"; 32)
             }
-            Self::Initialization(driver::InitError::CoreControlInstalled) => {
-                oer_portable_records_diagnostics::name!("core-control-installed"; 32)
+            Self::CpuClock(driver::UnsupportedCpuClock::FractionalDivider) => {
+                oer_portable_records_diagnostics::name!("cpu-clock-fractional"; 32)
             }
-            Self::Initialization(driver::InitError::DebugStatusPublished) => {
-                oer_portable_records_diagnostics::name!("debug-status-published"; 32)
-            }
-            Self::Initialization(driver::InitError::CpuClock(
-                driver::UnsupportedCpuClock::UnknownRate,
-            )) => oer_portable_records_diagnostics::name!("cpu-clock-rate-unknown"; 32),
-            Self::Initialization(driver::InitError::CpuClock(
-                driver::UnsupportedCpuClock::FractionalDivider,
-            )) => oer_portable_records_diagnostics::name!("cpu-clock-fractional"; 32),
             Self::Context(error) => error.name(),
         }
     }
@@ -110,7 +99,7 @@ fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table, M
     before_adoption: impl FnOnce(B::Hardware) -> H,
     adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,
 ) -> Result<Runtime<H, B::Controller, T, M>, Error> {
-    let parts = driver::initialize(owners, B::arm_watchdogs).map_err(Error::Initialization)?;
+    let parts = driver::initialize(owners, B::arm_watchdogs).map_err(Error::CpuClock)?;
     let (hardware, grant) = B::split(parts);
     let hardware = before_adoption(hardware);
     let (mapping, interrupts) = adopt(grant).map_err(Error::Context)?;

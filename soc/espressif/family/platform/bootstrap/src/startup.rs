@@ -69,7 +69,7 @@ pub trait BootProfile: Sized {
     >;
     fn claim() -> Option<Self::Root>;
     fn split(root: Self::Root) -> Owners<Self>;
-    fn install_console(console: Self::Console) -> Result<(), &'static str>;
+    fn install_console(console: Self::Console);
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
@@ -312,11 +312,7 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         watchdogs,
         mut slow_clock,
     } = B::split(root);
-    B::install_console(console).unwrap_or_else(|reason| {
-        print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
-        print::<B::Port>(reason);
-        fail::<B::Port>("\r\n")
-    });
+    B::install_console(console);
     crate::started::<B::Port>(previous);
     checked::<B, _>(resources.pma.map_err(Into::into));
     let monotonic = B::start_timer(timer).unwrap_or_else(|_| {

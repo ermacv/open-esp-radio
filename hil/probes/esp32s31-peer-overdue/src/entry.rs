@@ -4,7 +4,6 @@ use oer_portable_time_embassy::EmbassyClock;
 use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
-use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag;
 use oer_soc_espressif_esp32s31_hal::peripherals::{
@@ -207,7 +206,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Some(root) = Root::take() else {
         fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
-    let ((runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
+    let ((table, cores, runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
         match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
             handoff,
             root.into_runtime(),
@@ -216,7 +215,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             |hardware| {
                 let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
                 (
-                    hardware.system_timer,
+hardware.table, hardware.cores,                     hardware.system_timer,
                     hardware.software_interrupts,
                     hardware.watchdogs,
                     reset_causes,
@@ -238,9 +237,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         (Some(state), cause) => Some(verify(previous, state, cause)),
     };
     clear();
-    let Some(interrupts) = Interrupts::take() else {
-        fail(oer_portable_records_diagnostics::name!("interrupt-table"; 32));
-    };
+    let interrupts = oer_soc_espressif_family_interrupt_table::Table::tokens(InterruptTable, table);
     let software = runtime_software_interrupts;
     let hart1_executor = InterruptExecutor::<Esp32s31, 1>::new(software.line1);
     let Some((supervisor, responder)) =
@@ -265,7 +262,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         interrupts.alarm,
         timer.alarm0,
     )
-    .unwrap_or_else(|failure| failure.reset());
+    .unwrap_or_else(|fault| fault.reset::<oer_soc_espressif_esp32s31_hal::system::platform::Port>());
     let executor = Executor::<Esp32s31, 0>::new(software.line0);
     let watchdog = runtime_watchdogs.rtc;
     if let Some(pass) = verdict {
@@ -277,21 +274,15 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             b"OER-RESULT: fail peer-overdue\r\n"
         };
         text(result);
-        let (mut router, hart) = match adopted.enable_interrupts() {
-            Ok(router) => router,
-            Err(error) => fail(error.name()),
-        };
+        let (mut router, hart) = adopted.enable_interrupts();
         match executor
             .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err() {
                     fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
-            })
-            .unwrap_or_else(|failure| failure.reset()) {}
+            }) {}
     }
-    let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
-    };
+    let mut cores = cores;
     let hart1 = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         hart1,
@@ -310,10 +301,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let mut line = *b"OER-PROBE peer-overdue ready hart=00000000\r\n";
     put_hex(&mut line, 34, u32::from(hart1.hart()));
     text(&line);
-    let (mut router, hart) = match adopted.enable_interrupts() {
-        Ok(router) => router,
-        Err(error) => fail(error.name()),
-    };
+    let (mut router, hart) = adopted.enable_interrupts();
     match executor
         .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
             if Tasks::rtc_watchdog(spawner, watchdog).is_err()
@@ -322,8 +310,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             {
                 fail(oer_portable_records_diagnostics::name!("task-start"; 32));
             }
-        })
-        .unwrap_or_else(|failure| failure.reset()) {}
+        }) {}
 }
 
 /// The boot after an injection: the retained runtime fault must be the
@@ -364,22 +351,16 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         server,
         liveness,
     } = parts;
-    let mut adopted = match handoff.adopt(InterruptTable) {
-        Ok(adopted) => adopted,
-        Err(error) => fail(error.name()),
-    };
+    let mut adopted = handoff.adopt(InterruptTable);
     let (hart, router) = adopted.parts();
     let spawner = executor
-        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
-        .unwrap_or_else(|failure| failure.reset());
+        .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq);
     if Hart1Tasks::respond(&spawner, server).is_err() || Hart1Tasks::beat(&spawner, liveness).is_err()
     {
         fail(oer_portable_records_diagnostics::name!("hart1-task-start"; 32));
     }
-    match adopted.enable_interrupts() {
-        Ok(_router_and_hart) => oer_soc_espressif_family_platform_runtime::idle(),
-        Err(error) => fail(error.name()),
-    }
+    let _router_and_hart = adopted.enable_interrupts();
+    oer_soc_espressif_family_platform_runtime::idle()
 }
 
 /// Hart 1's task: answer each request in place and count it.

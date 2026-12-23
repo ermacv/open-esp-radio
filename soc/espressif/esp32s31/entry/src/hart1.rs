@@ -99,19 +99,20 @@ pub struct Hart1Parts {
     wake: Hart1WakeToken,
     alarm: AlarmGrant<Esp32s31, 1, Hart1AlarmToken>,
     #[cfg(feature = "network")]
-    networks: super::Networks,
+    rights: super::ProgramRights,
 }
 
 /// What hart 0 launches hart 1 with.
 pub(crate) struct Launch {
     pub(crate) permit: LaunchPermit,
+    pub(crate) cores: Cores,
     pub(crate) causes: ResetCauses,
     pub(crate) line: FromCpu1,
     pub(crate) irq: FromCpu1Irq,
     pub(crate) wake: Hart1WakeToken,
     pub(crate) alarm: Hart1AlarmToken,
     #[cfg(feature = "network")]
-    pub(crate) networks: super::Networks,
+    pub(crate) rights: super::ProgramRights,
 }
 
 /// Grant hart 1's executor comparator 2, launch hart 1 through `mailbox`
@@ -128,9 +129,7 @@ pub(crate) fn launch(
         launch.alarm,
         comparator,
     );
-    let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_records_diagnostics::name!("hart1-cores"; 32));
-    };
+    let mut cores = launch.cores;
     let running = oer_soc_espressif_esp32s31_composition::secondary::launch_hart1(
         &mut cores,
         launch.permit,
@@ -143,7 +142,7 @@ pub(crate) fn launch(
             wake: launch.wake,
             alarm,
             #[cfg(feature = "network")]
-            networks: launch.networks,
+            rights: launch.rights,
         },
     )
     .unwrap_or_else(|failure| failure.reset());
@@ -172,23 +171,19 @@ pub fn hart1_main<H: GroupStarted>(
         wake,
         alarm,
         #[cfg(feature = "network")]
-        networks,
+        rights,
     } = parts;
     let group = GroupBoot::new();
-    let mut adopted = handoff
-        .adopt(InterruptTable)
-        .unwrap_or_else(|error| fail(error.name()));
+    let mut adopted = handoff.adopt(InterruptTable);
     {
         let (hart, router) = adopted.parts();
-        alarm
-            .bind(hart, router)
-            .unwrap_or_else(|failure| failure.reset());
+        alarm.bind(hart, router);
     }
     // Hart 1's counters are made here, on the hart they count.
     let peripherals = GroupPeripherals {
         cpu: super::cpu::Cpu1::new(),
         #[cfg(feature = "network")]
-        networks,
+        rights,
         #[cfg(feature = "network")]
         cycles: super::Cycles::new(),
     };
@@ -197,9 +192,7 @@ pub fn hart1_main<H: GroupStarted>(
         .into_parts();
     BOOTED.store(true, Ordering::Release);
     let executor = Hart1Executor::new(line);
-    let (mut router, hart) = adopted
-        .enable_interrupts()
-        .unwrap_or_else(|error| fail(error.name()));
+    let (mut router, hart) = adopted.enable_interrupts();
     // The group's futures are built in this frame, which never
     // returns, and stay there.
     let mut net = core::pin::pin!(run_net(net));
@@ -208,7 +201,5 @@ pub fn hart1_main<H: GroupStarted>(
     let mut second = core::pin::pin!(run_app(second.as_mut()));
     observed_root!(second, Group);
     let roots = (Root::new(net.as_mut()), Root::new(second.as_mut()));
-    match executor
-        .run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {})
-        .unwrap_or_else(|failure| failure.reset()) {}
+    match executor.run::<Hart1Tasks, _, _, _, 1, _>(&hart, &mut router, wake, irq, roots, |_| {}) {}
 }

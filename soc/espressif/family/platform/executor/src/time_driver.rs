@@ -54,7 +54,7 @@
 
 use core::{marker::PhantomData, task::Waker};
 
-use crate::{Failure, Fault, SoftwareInterrupt};
+use crate::{Fault, SoftwareInterrupt};
 use oer_portable_memory_placement::OnceValue;
 use oer_soc_espressif_family_interrupt_table::{ContextCell, ContextProof};
 
@@ -199,25 +199,6 @@ const fn comparator_of_source<P: ExecutorPlatform>(source: SourceNumber) -> Opti
     }
 }
 
-/// Inputs held by a failed time-driver setup. Only `Failure` owns this
-/// payload; no recovery authority is exposed after partial installation.
-pub struct TimeSetup<P: ExecutorPlatform, A: Entry> {
-    _owners: TimeSetupOwners<P, A>,
-}
-enum TimeSetupOwners<P: ExecutorPlatform, A: Entry> {
-    Counter {
-        _timer: SystemTimer<P>,
-        _alarm: A,
-        _part: A::Part,
-    },
-    Binding {
-        _error: oer_soc_espressif_family_interrupt_table::Quarantined<A>,
-    },
-}
-
-/// A refused time-driver setup of binding `B`.
-type SetupFailure<B, A> = Failure<PortOf<B>, TimeSetup<PortOf<B>, A>>;
-
 /// Affine startup authority for binding more alarms after successful init.
 /// Its private constructor runs only after counter publication and the writer's
 /// first alarm binding succeed. It remains on the initialization hart, the
@@ -237,14 +218,14 @@ pub struct TimeDriverReady<B: Binding> {
 /// Call it before interrupts are enabled.
 ///
 /// # Errors
-/// A stuck counter latch or refused route returns the supplied inputs in
-/// quarantine. Duplicate installation records a fault and resets.
+/// [`Fault::CounterLatchStuck`]: the counter's latch does not settle. Duplicate
+/// installation records a fault and resets.
 pub fn init<B: Binding, const WRITER_SWI: u8, A, C, const H: u8, IT>(
     systimer: SystemTimer<PortOf<B>>,
     router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<TimeDriverReady<B>, SetupFailure<B, A>>
+) -> Result<TimeDriverReady<B>, Fault>
 where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
@@ -258,18 +239,7 @@ where
     if writer != NO_EXECUTOR {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
-    let bank = match ComparatorWriter::adopt::<B>(systimer) {
-        Ok(bank) => bank,
-        Err(failure) => {
-            return Err(failure.map_owners(|timer| TimeSetup {
-                _owners: TimeSetupOwners::Counter {
-                    _timer: timer,
-                    _alarm: alarm,
-                    _part: part,
-                },
-            }));
-        }
-    };
+    let bank = ComparatorWriter::adopt::<B>(systimer)?;
     if B::storage().bank.install(bank).is_err() {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
@@ -284,34 +254,25 @@ where
     crate::hart_binding::check::<H, A>();
     let mut part = part;
     assign::<B, WRITER_SWI, A>(identity, &mut part);
-    route::<B, WRITER_SWI, A, C, H, IT>(router, alarm, part)
-        .map(|()| TimeDriverReady {
-            writer: identity,
-            _binding: PhantomData,
-            _local: PhantomData,
-        })
-        .map_err(|failure| {
-            failure.map_owners(|refused| TimeSetup {
-                _owners: TimeSetupOwners::Binding { _error: refused },
-            })
-        })
+    crate::hart_binding::unasked(router.bind(alarm, part));
+    Ok(TimeDriverReady {
+        writer: identity,
+        _binding: PhantomData,
+        _local: PhantomData,
+    })
 }
 
 /// Give executor `SWI` the comparator of `alarm`'s source, whose table entry
 /// names [`alarm_interrupt`] for that comparator on this core.
 ///
 /// Borrow the authority returned by [`init`], before interrupts are enabled.
-///
-/// # Errors
-/// A refused route returns its token and part in quarantine. Duplicate
-/// assignment or an unavailable timer bank records a fault and resets.
+/// Duplicate assignment or an unavailable timer bank records a fault and resets.
 pub fn bind<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
     ready: &mut TimeDriverReady<B>,
     router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
     alarm: A,
     part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
-where
+) where
     A: Entry<Table = IT>,
     A::Part: AlarmPart,
     C: oer_soc_espressif_family_interrupt_table::Controller,
@@ -320,7 +281,7 @@ where
     crate::hart_binding::check::<H, A>();
     let mut part = part;
     assign::<B, SWI, A>(ready.writer, &mut part);
-    route::<B, SWI, A, C, H, IT>(router, alarm, part)
+    crate::hart_binding::unasked(router.bind(alarm, part));
 }
 
 /// Executor `SWI`'s comparator, bound by the writer and ready to be routed
@@ -370,21 +331,17 @@ where
     /// the image compiles), with that hart's router, before the hart's
     /// interrupts are enabled. `hart` is the hart's own execution token, so
     /// the call runs there.
-    ///
-    /// # Errors
-    /// A refused route returns its token and part in quarantine.
     pub fn bind<const H: u8, C, IT>(
         self,
         _hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
         router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-    ) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
-    where
+    ) where
         A: Entry<Table = IT>,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         crate::hart_binding::check::<H, A>();
-        route::<B, SWI, A, C, H, IT>(router, self.alarm, self.part)
+        crate::hart_binding::unasked(router.bind(self.alarm, self.part));
     }
 }
 
@@ -452,24 +409,6 @@ where
         }
         .reset::<PortOf<B>>();
     }
-}
-
-/// Route `alarm` with the running hart's router.
-fn route<B: Binding, const SWI: u8, A, C, const H: u8, IT>(
-    router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-    alarm: A,
-    part: A::Part,
-) -> Result<(), Failure<PortOf<B>, oer_soc_espressif_family_interrupt_table::Quarantined<A>>>
-where
-    A: Entry<Table = IT>,
-    A::Part: AlarmPart,
-    C: oer_soc_espressif_family_interrupt_table::Controller,
-    IT: oer_soc_espressif_family_interrupt_table::Table,
-{
-    router
-        .bind(alarm, part)
-        .map(|_bound| ())
-        .map_err(|held| Failure::new(Fault::binding(&held), held))
 }
 
 /// Program `comparator` for `deadline` (microseconds), in the writer's

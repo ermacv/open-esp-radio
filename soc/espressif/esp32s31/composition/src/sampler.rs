@@ -644,12 +644,7 @@ mod chip {
         {
             let (program, interrupt) = T::quiet(parts);
             let queues = self.queues.try_init_with(Queues::new)?;
-            let bound = router.bind(token, interrupt).unwrap_or_else(|error| {
-                oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<
-                    oer_soc_espressif_esp32s31_hal::system::platform::Port,
-                    _,
-                >(error)
-            });
+            let bound = router.bind(token, interrupt);
             // The timer stands still: no tick comes before a session.
             let (sampler, idle, handler) = queues.split(Timer { program, bound });
             if self.handler.install(handler).is_err() {
