@@ -123,6 +123,27 @@ fn owners_refuse_what_their_parts_and_field_classes_forbid(libraries: &Libraries
     }
 }
 
+/// The high bits of a unit's address are one value for all of its instance's
+/// memory: the build refuses a memory they do not cover.
+fn a_memory_that_crosses_an_address_s_high_bits_is_refused(libraries: &Libraries) {
+    let program = |end: &str| {
+        format!(
+            "struct Memory;\nimpl oer_portable_memory_dma::DmaWindow for Memory {{\n\
+             const RANGE: core::ops::Range<u32> = 0x2f00_0000..{end};\n}}\n\
+             fn main() {{\n\
+             let mut words = [0_u32; 5];\n\
+             let mut driver = Driver::new(oer_portable_machine_mmio::Block::host(&mut words).ok().unwrap());\n\
+             driver.modify_window::<Memory>(|w| {{ w.set_node_high_prefix(); }});\n}}\n"
+        )
+    };
+    let rendered = rendering!("unit_layouts");
+    let stderr = refused(libraries, "crossing", rendered, &program("0x2f10_0001"));
+    assert!(
+        stderr.contains("the memory crosses the address's fixed high bits"),
+        "{stderr}"
+    );
+}
+
 fn observed_reads_and_exact_zero_publication_have_no_generic_writer(libraries: &Libraries) {
     for (variant, rendered) in [
         ("read_observed", rendering!("read_observed")),
@@ -312,6 +333,10 @@ type Case = fn(&Libraries);
 
 /// Every case, by name.
 const CASES: &[(&str, Case)] = &[
+    (
+        "a_memory_that_crosses_an_address_s_high_bits_is_refused",
+        a_memory_that_crosses_an_address_s_high_bits_is_refused,
+    ),
     (
         "owners_refuse_what_their_parts_and_field_classes_forbid",
         owners_refuse_what_their_parts_and_field_classes_forbid,

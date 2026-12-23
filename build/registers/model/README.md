@@ -874,7 +874,10 @@ Two parts take no division of one instance twice. A division no part names is
 held by nobody, and needs no `[[unclaimed]]` entry; no other row of the policy
 names a unit's word. The PAC claims the words of the divisions that have an
 owner, divides them with the unit's own function, and implements the unit's
-`Outputs` for each instance.
+`Outputs` for each instance. An instance of a unit that holds addresses
+has the chip's `DmaWindow` for its memory (`Addresses`), and the module `layouts`
+publishes the unit's: a type that names the memory as an alias over that window,
+the others as they are.
 
 A part's flags:
 

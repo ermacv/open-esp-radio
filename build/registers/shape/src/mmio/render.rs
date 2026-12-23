@@ -78,9 +78,40 @@ pub struct Carried {
     pub word: &'static str,
 }
 
+/// Which memory the addresses of a type lie in.
+#[derive(Clone, Copy)]
+pub enum Addressed<'r> {
+    /// A chip's: the RAM regions its pointers name, which give a pointer's
+    /// high field its prefix.
+    Chip(&'r [Region<'r>]),
+    /// Its instance's (`Addresses` of `oer-portable-machine-mmio`).
+    Instance,
+}
+
+/// The one value of a high field: the high bits of its pointers' memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Prefix {
+    /// A chip's region's.
+    Fixed(u32),
+    /// The instance's memory's.
+    Instance,
+}
+
+impl Prefix {
+    /// Its value, where the type knows it.
+    const fn known(self) -> Option<u32> {
+        match self {
+            Self::Fixed(prefix) => Some(prefix),
+            Self::Instance => None,
+        }
+    }
+}
+
 /// What the hardware reads in an address field (`pointer` facts): the
 /// layout it points to, the member offset and the encoding.
 pub struct PointerPlan {
+    /// The memory it names is its instance's.
+    pub of_instance: bool,
     /// The target layout's Rust type, if the pointer has one.
     pub target: Option<String>,
     pub member_offset: u32,
@@ -113,7 +144,7 @@ pub struct FieldPlan<'m> {
     pub pointer: Option<PointerPlan>,
     /// The field supplies the fixed high bits of a pointer's address: its
     /// one value is the placement's prefix.
-    pub prefix: Option<u32>,
+    pub prefix: Option<Prefix>,
     /// A doorbell: set by its trigger alone, written back as read.
     pub doorbell: bool,
     /// The one permitted value is zero: zero in every write, no accessor.
@@ -179,7 +210,7 @@ impl FieldPlan<'_> {
     /// it, no value list without it, and no address it would forge.
     pub fn zero_admitted(&self) -> bool {
         self.pointer.is_none()
-            && self.prefix.is_none_or(|prefix| prefix == 0)
+            && self.prefix.is_none_or(|prefix| prefix.known() == Some(0))
             && self.range.is_none_or(|(min, _)| min == 0)
             && !(self.field.write_values_only
                 && self
@@ -227,12 +258,24 @@ impl FieldPlan<'_> {
             Some(module) => format!("{module}::{name}"),
             None => name.to_owned(),
         };
-        let layouts = match module {
-            Some(_) => "super::layouts",
-            None => "super::super::layouts",
+        // A unit's registers lie beside its layouts, a chip's one module below.
+        let of_instance = self
+            .pointer
+            .as_ref()
+            .is_some_and(|pointer| pointer.of_instance);
+        let layouts = match (of_instance, module) {
+            (true, Some(_)) => "layouts",
+            (true, None) | (false, Some(_)) => "super::layouts",
+            (false, None) => "super::super::layouts",
         };
         match (self.setter, &self.values, &self.pointer) {
             (Setter::Pointer, _, Some(pointer)) => match &pointer.target {
+                Some(target) if pointer.of_instance => {
+                    format!("oer_portable_memory_dma::DmaRef<{layouts}::{target}<M>>")
+                }
+                None if pointer.of_instance => {
+                    "oer_portable_memory_dma::DmaWindowAddress<M>".to_owned()
+                }
                 Some(target) => format!("oer_portable_memory_dma::DmaRef<{layouts}::{target}>"),
                 None => format!("{layouts}::DmaWindowAddress"),
             },
@@ -569,8 +612,20 @@ impl Template<'_> {
     pub fn zero_image(&self) -> u32 {
         self.fields
             .iter()
-            .filter_map(|field| field.prefix.map(|prefix| prefix << field.low.to_u32()))
+            .filter_map(|field| Some(field.prefix?.known()? << field.low.to_u32()))
             .fold(self.reserved_reset, |image, bits| image | bits)
+    }
+
+    /// Its writer names the instance's memory: a field holds an address in it,
+    /// or its high bits.
+    pub fn of_instance(&self) -> bool {
+        self.fields.iter().any(|field| {
+            field.prefix == Some(Prefix::Instance)
+                || field
+                    .pointer
+                    .as_ref()
+                    .is_some_and(|pointer| pointer.of_instance)
+        })
     }
 
     /// The write-trigger fields a write may set: not zero-only.
@@ -662,17 +717,18 @@ pub struct TypePlan<'m> {
 }
 
 impl<'m> TypePlan<'m> {
-    /// Plan the type `block`; `regions` are the RAM regions its pointers name,
-    /// which give a pointer's high field its prefix, and `ranges` the layouts'
+    /// Plan the type `block`; `addressed` is the memory its pointers' addresses
+    /// lie in, and `ranges` the layouts'
     /// ranges its fields carry, by the name a field gives them.
     ///
     /// # Errors
     ///
-    /// A region or a range a field names and `regions` or `ranges` lacks, or
-    /// a name the render cannot give.
+    /// A region or a range a field names and `addressed` or `ranges` lacks, a name
+    /// the render cannot give, or a register of the instance's memory that is
+    /// changed otherwise than through its `W`.
     pub fn new(
         block: &'m BlockType,
-        regions: &[Region<'_>],
+        addressed: Addressed<'_>,
         ranges: &BTreeMap<String, Carried>,
         narrowings: &[(&str, &str, &'m VendorNarrowing)],
     ) -> Result<Self, Error> {
@@ -689,6 +745,10 @@ impl<'m> TypePlan<'m> {
                 let Some(high) = &pointer.encoding.high_field else {
                     continue;
                 };
+                let Addressed::Chip(regions) = addressed else {
+                    prefixes.insert(high.clone(), Prefix::Instance);
+                    continue;
+                };
                 let region = regions
                     .iter()
                     .find(|region| region.name == pointer.placement)
@@ -700,7 +760,7 @@ impl<'m> TypePlan<'m> {
                     })?;
                 let value = u32::try_from(region.base >> bits(pointer.encoding.width))
                     .map_err(|_| Error::new(high, "its prefix exceeds 32 bits"))?;
-                prefixes.insert(high.clone(), value);
+                prefixes.insert(high.clone(), Prefix::Fixed(value));
             }
         }
         let mut commands = BTreeMap::new();
@@ -773,6 +833,7 @@ impl<'m> TypePlan<'m> {
                     field,
                     &prefix,
                     commands.get(&(key.as_str(), field.name.as_str())).copied(),
+                    addressed,
                 )?;
                 plan.prefix = prefixes.get(&format!("{key}.{}", field.name)).copied();
                 plan.narrowings = narrowings
@@ -823,7 +884,7 @@ impl<'m> TypePlan<'m> {
             let reserved_reset = register.reset.map_or(0, |reset| {
                 reset.value & reset.mask.unwrap_or(u32::MAX) & reserved
             });
-            templates.push(Template {
+            let template = Template {
                 key: key.clone(),
                 stem,
                 register,
@@ -841,7 +902,14 @@ impl<'m> TypePlan<'m> {
                 reserved,
                 reserved_reset,
                 record: false,
-            });
+            };
+            if template.of_instance() && (!template.modified() || register.stored_whole.is_some()) {
+                return Err(Error::new(
+                    &entity,
+                    "a register that holds an address of its instance's memory is read, changed and written back alone",
+                ));
+            }
+            templates.push(template);
         }
         templates.sort_by_key(|template| {
             (
@@ -973,6 +1041,7 @@ fn field_plan<'m>(
     field: &'m Field,
     prefix: &str,
     role: Option<Role>,
+    addressed: Addressed<'_>,
 ) -> Result<FieldPlan<'m>, Error> {
     let entity = format!("{register}.{}", field.name);
     let (low, width) =
@@ -1054,6 +1123,7 @@ fn field_plan<'m>(
         ));
     }
     let pointer = field.pointer.as_ref().map(|pointer| PointerPlan {
+        of_instance: matches!(addressed, Addressed::Instance),
         target: pointer.points_to.as_deref().map(names::layout),
         member_offset: pointer.member_offset,
         shift: pointer.encoding.shift,
@@ -1104,6 +1174,14 @@ fn field_plan<'m>(
         carries: Vec::new(),
         narrowings: Vec::new(),
     })
+}
+
+/// A check at the build that the memory `M` lies under one value of the address
+/// bits from `below` up, which a field or its high field holds for all of it.
+fn one_prefix(below: u32) -> String {
+    format!(
+        "const {{ if M::RANGE.start >> {below} != (M::RANGE.end - 1) >> {below} {{ panic!(\"the memory crosses the address's fixed high bits\") }} }};\n"
+    )
 }
 
 /// A snapshot's choice of what it acknowledges for one field: `drop_x()`
@@ -1311,11 +1389,16 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
     }
     if template.has_w() {
         output.push_str(if template.modified() {
-            "/// The register's value while it is changed.\n\
-             pub struct W(pub(super) u32);\n\nimpl W {\n"
+            "/// The register's value while it is changed.\n"
         } else {
-            "/// The value written to the register.\n\
-             pub struct W(pub(super) u32);\n\nimpl W {\n"
+            "/// The value written to the register.\n"
+        });
+        output.push_str(if template.of_instance() {
+            "/// `M` is the memory of the instance.\n\
+             pub struct W<M>(pub(super) u32, pub(super) core::marker::PhantomData<fn() -> M>);\n\n\
+             impl<M: oer_portable_memory_dma::DmaWindow> W<M> {\n"
+        } else {
+            "pub struct W(pub(super) u32);\n\nimpl W {\n"
         });
         if template.modified() {
             for field in template.fields.iter().filter(|field| field.getter()) {
@@ -1323,8 +1406,9 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
             }
         }
         for field in &template.fields {
-            if let Some(prefix) = field.prefix {
-                line(
+            match field.prefix {
+                None => {}
+                Some(Prefix::Fixed(prefix)) => line(
                     output,
                     format_args!(
                         "/// Set `{}` to the fixed high address bits of its pointers'\n\
@@ -1336,7 +1420,25 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
                         bits(field.width),
                         field.low.to_u32(),
                     ),
-                );
+                ),
+                Some(Prefix::Instance) => {
+                    let width = bits(field.width);
+                    let below = u32::BITS.saturating_sub(width);
+                    line(
+                        output,
+                        format_args!(
+                            "/// Set `{}` to the high address bits of the instance's memory: its\n\
+                         /// one value.\n\
+                         #[inline]\npub fn set_{}_prefix(&mut self) -> &mut Self {{\n\
+                         {}\
+                         self.0 = {BITS}U32::<{width}>::field::<{below}>(M::RANGE.start).place::<{}>(self.0);\nself\n}}\n",
+                            field.field.name,
+                            field.stem,
+                            one_prefix(below),
+                            field.low.to_u32(),
+                        ),
+                    );
+                }
             }
         }
         for field in template.fields.iter().filter(|field| field.setter()) {
@@ -1380,10 +1482,20 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
             if field.write_type(None) == "bool" {
                 render_bit_setters(output, field);
             } else {
+                // The bits above what the field holds are fixed elsewhere.
+                let checked = match &field.pointer {
+                    Some(pointer) if pointer.of_instance => {
+                        match bits(field.width).saturating_add(pointer.shift.to_u32()) {
+                            held if held < u32::BITS => one_prefix(held),
+                            _ => String::new(),
+                        }
+                    }
+                    _ => String::new(),
+                };
                 line(
                     output,
                     format_args!(
-                        "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{assignment}\nself\n}}\n",
+                        "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{checked}{assignment}\nself\n}}\n",
                         field.field.name,
                         field.stem,
                         field.write_type(None),
@@ -2488,6 +2600,23 @@ fn render_owned(
                 ),
             );
         }
+    }
+    if template.modified() && template.of_instance() {
+        line(
+            body,
+            format_args!(
+                "/// Read `{name}`, change fields and write it back; every other bit keeps\n\
+             /// the value read, every write-trigger field is zero. An address in it\n\
+             /// lies in the memory `M` the placement reaches.\n\
+             #[inline]\npub fn modify_{stem}<M>(&mut self{index}, change: impl FnOnce(&mut {module}::W<M>))\n\
+             where P: oer_portable_machine_mmio::Reaches<M> {{\n\
+             let mut value = {module}::W({modify_read}, core::marker::PhantomData);\n\
+             change(&mut value);\n\
+             self.0.{};\n}}\n",
+                call.write("value.0")
+            ),
+        );
+        return Ok(());
     }
     if template.modified() {
         line(

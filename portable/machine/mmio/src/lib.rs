@@ -198,6 +198,66 @@ pub trait Instance {
     const BASE: usize;
 }
 
+/// An instance whose registers take addresses: `Memory` names the memory it
+/// reaches, one an instance.
+pub trait Addresses: Instance {
+    /// The memory, as the types of its addresses name it.
+    type Memory;
+}
+
+/// A placement whose registers take addresses in the memory `M`: at an
+/// instance its own ([`Addresses::Memory`]), over a test's memory any, which
+/// the test names.
+///
+/// ```
+/// use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
+/// struct Engine;
+/// struct Window;
+/// impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// impl Addresses for Engine { type Memory = Window; }
+/// fn takes<M, P: Reaches<M>>() {}
+/// takes::<Window, At<Engine>>();
+/// ```
+///
+/// Another memory is not the instance's, whoever names it:
+///
+/// ```compile_fail,E0271
+/// # use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
+/// # struct Engine;
+/// # struct Window;
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Addresses for Engine { type Memory = Window; }
+/// # fn takes<M, P: Reaches<M>>() {}
+/// struct Mine;
+/// takes::<Mine, At<Engine>>();
+/// ```
+///
+/// and nobody adds one to it:
+///
+/// ```compile_fail,E0271
+/// # use oer_portable_machine_mmio::{Addresses, At, Instance, Reaches};
+/// # struct Engine;
+/// # struct Window;
+/// # impl Instance for Engine { const BASE: usize = 0x2000_0000; }
+/// # impl Addresses for Engine { type Memory = Window; }
+/// struct Mine;
+/// impl Reaches<Mine> for At<Engine> {}
+/// ```
+pub trait Reaches<M>: Placement + reached::Reached<M> {}
+impl<M, P: Placement + reached::Reached<M>> Reaches<M> for P {}
+
+/// What a placement reaches is said here alone: a type of another crate is
+/// enough to implement a trait of a parameter for a foreign placement.
+mod reached {
+    use super::{Addresses, At, Host};
+
+    pub trait Reached<M> {}
+    impl<I: Addresses> Reached<I::Memory> for At<I> {}
+    impl<M> Reached<M> for Host<'_> {}
+    #[cfg(any(test, feature = "test-support"))]
+    impl<M, H: super::hook::Hook> Reached<M> for super::hook::Hooked<'_, H> {}
+}
+
 /// The device registers of the instance `I`.
 ///
 /// It is made only by [`assume_owned`], so its existence is the promise that

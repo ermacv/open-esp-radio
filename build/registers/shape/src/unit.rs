@@ -20,15 +20,15 @@ use serde::Deserialize;
 
 use crate::{
     Error,
-    layouts::{self, LayoutField, MemoryLayout},
+    layouts::{self, LayoutField, MemoryLayout, Reach},
     line,
     mmio::{
-        BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Register,
-        Space, VendorNarrowing, bytes,
+        BlockType, DMA_REGION, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT,
+        Register, Space, VendorNarrowing, bytes,
         forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroRegisterWrite},
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
-        render::{TypePlan, clean, render_type},
+        render::{Addressed, TypePlan, clean, render_type},
     },
     names::{self, push_doc},
     source::Sources,
@@ -209,12 +209,13 @@ impl Unit {
         let layouts = Self::load_layouts(fs, directory, &ids)?;
         layouts::check_carries(&block, &layouts)
             .map_err(|error| Error::new(&error.entity, error.kind))?;
+        Self::check_pointers(&block, &layouts, &ids)?;
         Self::check(block, file, layouts, &ids)
     }
 
     /// The layouts of `facts/layouts`, none where there is no such directory:
-    /// each cites the unit's sources, and none names a RAM region, which is a
-    /// chip's.
+    /// each cites the unit's sources. The one memory it names is its
+    /// instance's, by the DMA region's name.
     fn load_layouts(
         fs: &dyn FileSystem,
         directory: &Path,
@@ -243,19 +244,84 @@ impl Unit {
                     ));
                 }
             }
-            let addresses = layout
+            // Of a field's address the reader allows this region alone.
+            if let Some(region) = layout.placement.iter().find(|region| *region != DMA_REGION) {
+                return Err(Error::new(
+                    &layout.name,
+                    format!(
+                        "names the RAM region {region}, a chip's: a unit has its instance's memory alone (`{DMA_REGION}`)"
+                    ),
+                ));
+            }
+            if layout
                 .units
                 .iter()
                 .flat_map(|unit| &unit.fields)
-                .any(LayoutField::is_address);
-            if !layout.placement.is_empty() || addresses {
+                .any(LayoutField::is_word_index)
+            {
                 return Err(Error::new(
                     &layout.name,
-                    "names a RAM region or an address in one: a unit has none",
+                    "holds an index of a chip's memory: a unit holds addresses alone",
+                ));
+            }
+            if !layout.placement.is_empty() && !layout.is_dma_target() {
+                return Err(Error::new(
+                    &layout.name,
+                    "is placed, and is no structure of words or array of them",
                 ));
             }
         }
         Ok(layouts)
+    }
+
+    /// Whether its registers or its layouts hold an address: its instance names
+    /// the memory they lie in (`Addresses` of `oer-portable-machine-mmio`).
+    pub fn addresses_memory(&self) -> bool {
+        !layouts::of_an_instance(&self.layouts).is_empty()
+            || self
+                .block
+                .templates
+                .values()
+                .flat_map(|register| &register.fields)
+                .any(|field| field.pointer.is_some())
+    }
+
+    /// Each pointer of `block` cites a source of `ids` and names the instance's
+    /// memory, and a layout of `layouts` placed in it.
+    fn check_pointers(
+        block: &BlockType,
+        layouts: &[MemoryLayout],
+        ids: &BTreeSet<String>,
+    ) -> Result<(), Error> {
+        for (key, register) in &block.templates {
+            for field in &register.fields {
+                let Some(pointer) = &field.pointer else {
+                    continue;
+                };
+                let fail = |why: String| {
+                    Error::new(&format!("{}.{key}.{}", block.name(), field.name), why)
+                };
+                if let Some(id) = pointer.sources.iter().find(|id| !ids.contains(*id)) {
+                    return Err(fail(format!("cites {id}, no source of the unit")));
+                }
+                if pointer.placement != DMA_REGION {
+                    return Err(fail(format!(
+                        "its address lies in {}, a chip's region: a unit has its instance's memory alone (`{DMA_REGION}`)",
+                        pointer.placement
+                    )));
+                }
+                if let Some(target) = &pointer.points_to
+                    && !layouts
+                        .iter()
+                        .any(|layout| layout.name == *target && layout.is_dma_target())
+                {
+                    return Err(fail(format!(
+                        "it points to {target}, no layout of the unit placed in `{DMA_REGION}`"
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The type's name.
@@ -572,7 +638,7 @@ impl Unit {
         }
         let plan = TypePlan::new(
             &self.block,
-            &[],
+            Addressed::Instance,
             &layouts::carried(&self.layouts, "super::layouts"),
             &narrowings,
         )?;
@@ -649,7 +715,7 @@ impl Unit {
                 },
             );
         }
-        output.push_str(&layouts::render(&self.layouts, &BTreeMap::new())?);
+        output.push_str(&layouts::render(&self.layouts, Reach::Instance)?);
         Ok(output)
     }
 }
