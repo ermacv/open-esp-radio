@@ -43,7 +43,7 @@
 //!
 //! The runtime owns the traps ([`stacks`]: the vector tables, every entry
 //! and the checked exit; the common entry and exit are `vectors.s`), the
-//! image's `critical-section` (`critical`), the panic record ([`panic`]) and
+//! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
@@ -51,11 +51,6 @@
 pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
-#[cfg_attr(
-    target_arch = "riscv32",
-    expect(unsafe_code, reason = "the critical-section implementation contract")
-)]
-mod critical;
 #[cfg(target_arch = "riscv32")]
 #[expect(
     unsafe_code,
@@ -356,7 +351,7 @@ impl<
         self.router.verify()?;
         #[expect(unsafe_code, reason = "the boot path admits the hart's interrupts")]
         // SAFETY: the boot path of this hart, which took its one admission:
-        // no critical section is held across its end.
+        // nothing relies on the mask.
         unsafe {
             oer_portable_machine_riscv::enable_interrupts();
         }
@@ -472,7 +467,8 @@ macro_rules! entry {
 /// `runtime_secondary_main_h<hart>`, which its generated entry tail-calls on
 /// the hart's task stack. The root takes the mailbox, installs the hart's
 /// interrupt stack and exception path, reports ready and calls `$main` with
-/// the hart's one [`SecondaryHandoff`] and the parts; `$main` never returns.
+/// the hart's one [`SecondaryHandoff`] and the parts; `$main` answers `!`, and
+/// one of any other type does not compile.
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1);
@@ -493,7 +489,12 @@ macro_rules! secondary_entry {
             // definition fails the link.
             #[unsafe(export_name = concat!("runtime_secondary_main_h", $hart))]
             extern "C" fn root() -> ! {
-                $crate::secondary::__root::<$platform, $hart, $parts, _>(&$mailbox, $main)
+                // A main that answers a failure would lose it: it does not
+                // compile here.
+                fn main(handoff: $crate::SecondaryHandoff<$platform, $hart>, parts: $parts) -> ! {
+                    $main(handoff, parts)
+                }
+                $crate::secondary::__root::<$platform, $hart, $parts, _>(&$mailbox, main)
             }
         };
     };

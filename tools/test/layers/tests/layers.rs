@@ -819,8 +819,8 @@ fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// "Portable protocols take no `critical-section` and no blocking mutex"
-/// (`CLAUDE.md`, Execution), read from the manifests: no crate under
+/// "Portable protocols take no blocking mutex" and "Nothing on the chip enters a
+/// critical section" (`CLAUDE.md`, Execution), read from the manifests: no crate under
 /// `protocols/`, in the workspace or outside it, names `critical-section`
 /// or `embassy-sync` among its direct dependencies or dev-dependencies,
 /// target-specific ones included. A dependency's own dependencies are not
@@ -7207,6 +7207,10 @@ const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Count::on", "predicate: the switchable diagnostics are on"),
+    (
+        "ContextProof::is_current",
+        "predicate: the proof's context runs now; `Entered` is the proof itself",
+    ),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
         "Diagnostics::on",
@@ -7217,12 +7221,12 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
     (
-        "MacColdHandshakeHardware::sample_cold_handshake_ready",
-        SAMPLED_BIT,
+        "ExecutionContext::running",
+        "predicate: the context runs now; `Entered::enter` answers with the proof",
     ),
     (
-        "Mask::take_interrupts",
-        "predicate: interrupts were enabled before the mask",
+        "MacColdHandshakeHardware::sample_cold_handshake_ready",
+        SAMPLED_BIT,
     ),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
@@ -8428,7 +8432,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "portable/memory/placement/src/context_cell.rs::_borrow",
+        "soc/espressif/family/interrupt-table/src/context_cell.rs::_borrow",
         1,
         "correct: a guard held to the end of its scope: it clears the borrow flag",
     ),
@@ -11065,8 +11069,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        7,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        6,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the boot path admits the hart's interrupts / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "soc/espressif/family/platform/runtime/src/lib.rs",
@@ -11369,7 +11373,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the cell lends or moves its value under one winning exchange",
     ),
     (
-        "portable/memory/placement/src/context_cell.rs",
+        "soc/espressif/family/interrupt-table/src/context_cell.rs",
         "unsafe_code",
         3,
         "the owner proves serialization of each cell / the private proof confines access to one context / the proof and borrow flag admit one reference",
@@ -11381,7 +11385,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the caller promises a placed address / the caller promises a placed layout",
     ),
     (
-        "portable/memory/placement/src/execution_context.rs",
+        "soc/espressif/family/interrupt-table/src/execution_context.rs",
         "unsafe_code",
         4,
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
@@ -11553,12 +11557,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::result_large_err",
         1,
         "a missing gate terminal returns the complete affine bank without allocation",
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/engine/receive.rs",
-        "clippy::too_many_arguments",
-        2,
-        "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
     ),
     (
         "protocols/ieee80211/core/roles/ap/src/machine.rs",

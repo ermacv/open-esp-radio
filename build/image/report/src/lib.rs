@@ -46,7 +46,7 @@ pub use oer_build_image_bundle::{CheckResult, CheckedElf, Purpose};
 /// The record's file name, beside the image's bundle.
 pub const FILE: &str = "report.json";
 /// The record's format; a reader refuses another.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -166,8 +166,6 @@ pub enum Part {
         elf: CheckedElf,
         stacks: stack::MainStacks,
     },
-    /// The runtime's critical section confined to one hart.
-    CriticalSection { section: harts::CriticalSection },
     /// The runtime's cores and their stacks.
     Cores { cores: harts::Cores },
     /// The runtime's instructions that mask interrupts.
@@ -255,7 +253,6 @@ pub fn stacks_file(elf: CheckedElf) -> &'static str {
 /// report.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Order {
-    CriticalSection,
     Cores,
     Masks,
     Stretches,
@@ -285,8 +282,7 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 26] = [
-        Self::CriticalSection,
+    pub const ALL: [Self; 25] = [
         Self::Cores,
         Self::Masks,
         Self::Stretches,
@@ -361,7 +357,6 @@ impl Order {
     /// The name of the text report of the part at this place.
     pub const fn file(self) -> &'static str {
         match self {
-            Self::CriticalSection => "critical-section.txt",
             Self::Cores => "cores.txt",
             Self::Masks => "interrupt-masks.txt",
             Self::Stretches => "runtime-stretches.txt",
@@ -406,7 +401,6 @@ impl Part {
             Self::Frames { elf, .. } => Order::frames(*elf),
             Self::Reachability { stack, .. } => Order::reachability(*stack),
             Self::MainStacks { elf, .. } => Order::stacks(*elf),
-            Self::CriticalSection { .. } => Order::CriticalSection,
             Self::Cores { .. } => Order::Cores,
             Self::Masks { .. } => Order::Masks,
             Self::Stretches { .. } => Order::Stretches,
@@ -435,7 +429,6 @@ impl Part {
             Self::Frames { frames, .. } => frames.render(),
             Self::Reachability { reachability, .. } => reachability.render(),
             Self::MainStacks { stacks, .. } => stacks.render(),
-            Self::CriticalSection { section } => section.render(),
             Self::Cores { cores } => cores.render(),
             Self::Masks { masks } => masks.render(),
             Self::Stretches { stretches } => stretches.render(),

@@ -3,7 +3,7 @@
 //! The hand-over between two contexts: a place, split once into its two ends,
 //! each held by its one context. No lock lives inside, and the wake is apart: a
 //! pend whose raisers its type names, or a notify the composition names. The
-//! contexts may preempt each other; [`one_executor`] is for two that do not.
+//! contexts may preempt each other; [`one_context`] is for two that do not.
 //! The forms (see the README):
 //!
 //! - [`AffineSpscQueue`]: values moved one way, in order. Its sender may
@@ -26,7 +26,7 @@ extern crate std;
 
 pub mod exchange;
 mod latch;
-pub mod one_executor;
+pub mod one_context;
 mod priority;
 mod question;
 mod queue;

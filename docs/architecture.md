@@ -175,7 +175,8 @@ levels and timers are counted against every radio and both harts.
 - **A level's task alone holds its machine**, by `&mut`. What commands it is one object
   on the application's level, called its owner, and the two talk through a private
   hand-over ([wakes](execution-wakes.md)). A handler never shares a lock with a task,
-  so the critical section is hart-local and no driver enters one.
+  and nothing enters a critical section: the runtime gives none, and a crate that
+  asks for one does not link.
 - **A level's task gives the CPU up** only by waiting, for its event or for a hardware
   timer of its own whose handler pends its line, by ending, or to a higher level. Work
   is not sliced for another level's sake

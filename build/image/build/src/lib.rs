@@ -32,7 +32,6 @@ pub mod build_log;
 pub mod cargo;
 pub mod compiler;
 pub mod console;
-mod critical_section;
 pub mod encode;
 pub mod esp_idf;
 pub mod exclusion;
@@ -154,8 +153,6 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
     let profile = profile(&oer_os_files::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
-    let critical_section_hart =
-        critical_section::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
     let stacks = stacks::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
@@ -178,7 +175,6 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
         &profile,
         staged::Declared {
             instrumentation: &instrumentation,
-            critical_section_hart,
             harts: &harts,
             stacks: &stacks,
             installed: &installed,

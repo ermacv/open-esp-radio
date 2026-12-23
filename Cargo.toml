@@ -446,7 +446,6 @@ oer-soc-espressif-esp32s31-platform-layout = { path = "soc/espressif/esp32s31/pl
 embassy-time = "0.5.1"
 oer-protocols-hil-protocol = { path = "protocols/hil/protocol", default-features = false }
 oer-soc-espressif-family-platform-runtime = { path = "soc/espressif/family/platform/runtime" }
-critical-section = "1.2.0"
 # The host tools' shared dependencies.
 addr2line = { version = "0.27.1", default-features = false }
 cargo-platform = "0.3.3"

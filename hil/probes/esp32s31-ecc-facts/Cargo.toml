@@ -42,7 +42,6 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run ecc-facts`'s.
 console = "hil"
-critical-section-hart = "boot"
 instrumentation = ["profile"]
 
 [package.metadata.open-radio.panic-budget]

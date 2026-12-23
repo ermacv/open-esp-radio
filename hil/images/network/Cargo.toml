@@ -36,7 +36,6 @@ oer-portable-time-model = { path = "../../../portable/time/model" }
 workspace = true
 
 [package.metadata.open-radio]
-critical-section-hart = "boot"
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no `stack`.
 

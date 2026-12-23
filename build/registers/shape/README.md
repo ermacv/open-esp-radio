@@ -31,8 +31,11 @@ the text before `BlockType::read`, the dictionaries its types share are
 `Definitions`, and the RAM regions and the layouts' ranges a field names are
 `TypePlan::new`'s arguments. The render gives a register's module and the
 accessors of an owner's words, and an owner's type (`mmio::owner`): a part
-of a chip's policy and a division of a unit alike. Where an instance lies
-and the policy's transactions are the model's.
+of a chip's policy and a division of a unit alike. Four access forms no field
+accessor expresses (`mmio::forms`) are the same in both: an interrupt snapshot,
+a fixed sequence of whole words, a publication of zero, and a vendor's
+narrowing. Where an instance lies, the policy's other transactions and what a
+form may reach are the model's.
 
 A register the hardware also changes states `stored-whole`, with its reason
 and sources: its one write is `store_<register>`, whose argument is a struct
@@ -59,6 +62,14 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
     `description`;
   - `[undivided]`, the words no division holds, with the reason. Each word
     lies in one division or is named here;
+  - `[[snapshots]]`, `[[sequences]]`, `[[zero-writes]]` and `[[narrowings]]`,
+    the access forms of its words, as a chip's policy states them
+    ([the policy](../model/README.md)) but with registers named as the type
+    names them. Each is a method of the one division that holds every word it
+    names, a narrowing one of its field's writer. A snapshot's clear word is
+    then written by its acknowledgement alone. The classes, the constraints and
+    the owner of what a form reaches are checked with the chip that has the
+    unit, at each instance whose division a part takes;
 - `sources.toml`, what both cite.
 
 The render gives the registers, a type a division, generic over the place of

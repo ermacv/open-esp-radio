@@ -31,7 +31,6 @@ oer-build-chip-render = { path = "../../../build/chip/render" }
 workspace = true
 
 [package.metadata.open-radio]
-critical-section-hart = "boot"
 # Hart 1 starts during boot, runs its own interrupt-mode executor and serves
 # the boot hart's request and liveness beats.
 harts = ["boot", 1]

@@ -1,5 +1,5 @@
 //! What a cursor lies in: the one thing that differs between a queue whose ends
-//! are one executor's and one whose ends preempt each other.
+//! are in one context and one whose ends preempt each other.
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicUsize, Ordering, fence};
 ///
 /// - [`AtomicUsize`]: the ends may preempt each other, or stand on two harts.
 ///   The queue is `Sync` for `T: Send`, so its ends are `Send`.
-/// - [`Cell<usize>`]: both ends are on one executor. The queue is never `Sync`,
+/// - [`Cell<usize>`]: both ends are in one context. The queue is never `Sync`,
 ///   so its ends, which borrow it, are never `Send`: one that is carried to
 ///   another context does not build. The queue itself is `Send` for `T: Send`,
 ///   as it is before its split.

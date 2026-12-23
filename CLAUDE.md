@@ -332,7 +332,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
     fixtures are test inputs.
   A block that lies elsewhere and a way for safe code to break one are debt to
   remove, never a precedent to repeat.
-- **Execution.** The critical section is hart-local. An interrupt handler
+- **Execution.** Nothing on the chip enters a critical section: the runtime
+  gives none, so a crate that asks for one does not link. An interrupt handler
   never shares a lock with a task. A task waker stays on its executor's
   hart; no waker crosses harts. Between the interrupt handlers and the
   application an interrupt level runs one task, with a hardware timer of
@@ -379,7 +380,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   may poll in named boot waits, each with its own bound from its source
   and all under one boot deadline below the armed RTC watchdog; a timeout
   is a typed boot failure, never a fallback value. Portable protocols take
-  no `critical-section` and no blocking mutex.
+  no blocking mutex.
 - **Static call graph.** Library code an image's roots reach (drivers,
   protocols, runtimes, the platform, the application entry) makes no
   indirect call but through the executor's one waker vtable, the generated

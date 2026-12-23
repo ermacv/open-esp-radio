@@ -273,12 +273,8 @@ product package takes either only as a dev-dependency.
 
 ## Known deviations
 
-- `portable/` names an executor in three places: its clock (`time/embassy`),
-  which goes to the executor with the image's composition; the contexts and the
-  signal an executor lends (`context_cell`, `execution_context` and `signal` of
-  `memory/placement`), which go to the interrupt table; and the queue between two
-  tasks of one executor (`one_executor` of `memory/hand-over`), which takes the
-  name of what it asks, that neither end preempts the other.
+- `portable/` names an executor in one place, its clock (`time/embassy`),
+  which goes to the executor with the image's composition.
 - `portable/records` knows who reports: `trace` and `diagnostics` number the
   domains, the PHY and Wi-Fi among them, and `diagnostics` holds the host's text
   of its notes behind the feature `render`. The numbers go to their owners, the

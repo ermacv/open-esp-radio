@@ -73,7 +73,7 @@ impl QueueNotify for crate::PriorityWaker {
 /// was published, `P` the producer that a cell was freed. The composition
 /// splits it once and moves the two non-cloneable endpoints to their tasks.
 ///
-/// `W` is what the cursors lie in ([`Word`]). [`one_executor`](crate::one_executor)
+/// `W` is what the cursors lie in ([`Word`]). [`one_context`](crate::one_context)
 /// names the one whose ends never preempt each other.
 pub struct WakingSpscQueue<
     T,

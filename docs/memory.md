@@ -104,12 +104,7 @@ contracts: [Hardware memory](hardware-memory.md).
   calls the image's root for the hart (`secondary_entry!`); the boot hart's
   staged entries admit only the boot hart. A secondary hart's task root,
   interrupt handlers and exception root have complete stack bounds, and its
-  interrupt stack is sized by the image linker like the boot hart's. The runtime's critical section masks only its
-  executing hart and takes no cross-hart lock
-  ([critical-section rustdoc](../soc/espressif/family/platform/runtime/src/critical.rs)).
-  The staged build/run check confines linked critical-section entry points to
-  the hart roots declared through `[package.metadata.open-radio] critical-section-hart`;
-  a secondary hart's roots must not reach it.
+  interrupt stack is sized by the image linker like the boot hart's.
 - The runtime's script places the stacks from the same hart geometry as
   the vectors (`runtime.x`):
   each interrupt stack in SRAM and each task stack in

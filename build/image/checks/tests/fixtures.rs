@@ -92,33 +92,6 @@ fn rustc(directory: &Path) -> Command {
     command
 }
 
-/// `inlined-section`: the runtime's `entry` with the critical-section
-/// shim inlined into it, at opt-level 3, linked at 0x1000.
-fn inlined_section(directory: &Path) -> PathBuf {
-    let object = directory.join("lib.o");
-    run(
-        rustc(directory)
-            .args([
-                "--crate-type=lib",
-                "--crate-name=oer_soc_espressif_family_platform_runtime",
-            ])
-            .args(["--emit=obj", "-Copt-level=3", "-o"])
-            .arg(&object)
-            .arg("-"),
-        include_str!("../fixtures/inlined-section/lib.rs").as_bytes(),
-    );
-    let output = directory.join("main.elf");
-    run(
-        Command::new(lld())
-            .args(["-m", "elf32lriscv", "--image-base=0", "--entry=0x1000"])
-            .args(["-Ttext=0x1000", "-o"])
-            .arg(&output)
-            .arg(&object),
-        b"",
-    );
-    output
-}
-
 /// `type-identities`: types of one name in two modules, a generic over
 /// each and two instances of an async function, at opt-level 1.
 fn type_identities(directory: &Path) -> PathBuf {
@@ -242,16 +215,11 @@ struct Fixture {
     committed: &'static [u8],
 }
 
-const FIXTURES: [Fixture; 3] = [
+const FIXTURES: [Fixture; 2] = [
     Fixture {
         name: "cached-callee",
         build: cached_callee,
         committed: include_bytes!("../fixtures/cached-callee/fixture.elf"),
-    },
-    Fixture {
-        name: "inlined-section",
-        build: inlined_section,
-        committed: include_bytes!("../fixtures/inlined-section/fixture.elf"),
     },
     Fixture {
         name: "type-identities",

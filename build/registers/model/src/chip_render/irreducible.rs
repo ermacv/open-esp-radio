@@ -23,104 +23,20 @@
 //! above renders nothing and is refused; the loader refuses the other
 //! kinds' such records, or their types cannot write them.
 
-use oer_portable_values_address_space::Offset;
 use std::fmt::Write as _;
 
 use oer_build_registers_shape::{
     Error,
     mmio::{
-        FieldClass, ONE_BIT, bits,
-        render::{FieldPlan, Template, TypePlan, render_retain, without},
+        FieldClass, bits,
+        forms::{self, Site, doc},
+        render::{TypePlan, without},
     },
     names::{self, push_doc},
 };
 
 use super::owners::Owner;
-use crate::{
-    chip_model::{ChipModel, Location},
-    chip_policy::ChipPolicy,
-};
-
-/// How the owner reaches one element.
-struct Reached<'t, 'm> {
-    template: &'t Template<'m>,
-    offset: Offset,
-}
-
-fn element<'t, 'm>(
-    entity: &str,
-    plan: &'t TypePlan<'m>,
-    owner: &Owner<'_>,
-    model: &ChipModel,
-    identity: &str,
-) -> Result<Reached<'t, 'm>, Error> {
-    let register = model
-        .register(identity)
-        .ok_or_else(|| Error::new(entity, format!("{identity} is no register element")))?;
-    let Location::Mmio { address } = register.location else {
-        return Err(Error::new(
-            entity,
-            format!("{identity} is no MMIO register"),
-        ));
-    };
-    let offset = super::owners::offset_in(address, owner.base, identity)?;
-    let (template, _) = plan
-        .element(offset)
-        .ok_or_else(|| Error::new(entity, format!("{identity} is no element of its type")))?;
-    Ok(Reached { template, offset })
-}
-
-impl Reached<'_, '_> {
-    fn read(&self, entity: &str, owner: &Owner<'_>) -> Result<String, Error> {
-        if owner.words.owned.contains(&self.offset) || owner.words.observed.contains(&self.offset) {
-            Ok(format!("self.0.read::<0x{:x}>()", self.offset))
-        } else {
-            Err(Error::new(
-                entity,
-                format!("{} reads no word at 0x{:x}", owner.name(), self.offset),
-            ))
-        }
-    }
-
-    fn write(
-        &self,
-        entity: &str,
-        owner: &Owner<'_>,
-        value: &str,
-        bits: u32,
-    ) -> Result<String, Error> {
-        if owner.part.read_only {
-            return Err(Error::new(entity, "a read-only part writes nothing"));
-        }
-        if owner.words.owned.contains(&self.offset) {
-            return Ok(format!("self.0.write::<0x{:x}>({value})", self.offset));
-        }
-        let mask = owner.words.trigger_mask(self.template, self.offset);
-        if mask != 0 && bits & !mask == 0 {
-            return Ok(if owner.division.is_some() {
-                format!("self.0.write_trigger::<0x{:x}>({value})", self.offset)
-            } else {
-                format!("self.0.write::<0x{:x}>({value})", self.offset)
-            });
-        }
-        Err(Error::new(
-            entity,
-            format!(
-                "{} writes no word at 0x{:x} with these bits",
-                owner.name(),
-                self.offset
-            ),
-        ))
-    }
-}
-
-fn doc(body: &mut String, summary: &str, register: &str, sources: &[String]) {
-    let _ = writeln!(
-        body,
-        "/// {summary} (`{register}`).\n///\n/// SOURCE: {}.",
-        sources.join(", ")
-    );
-}
+use crate::chip_policy::ChipPolicy;
 
 /// The stores of a shared part with a hart's proof: its fixed images, the
 /// only stores it has, each of a whole byte of an array it holds, through
@@ -218,118 +134,24 @@ fn render_proven_images(
     Ok(())
 }
 
-/// One accessor named after `sequence` that writes `step`'s whole-word
-/// image to elements `first..first + count` of its template, in ascending
-/// order, through an indexed word array of exactly those elements.
-fn render_element_range(
-    body: &mut String,
-    plan: &TypePlan<'_>,
-    owner: &Owner<'_>,
-    model: &ChipModel,
-    sequence: &crate::chip_policy::FixedRegisterSequence,
-    step: &crate::chip_policy::SequenceStep,
-) -> Result<(), Error> {
-    let entity = sequence.name.as_str();
-    let (Some(first), Some(count)) = (step.first, step.count) else {
-        return Err(Error::new(entity, "an element range names first and count"));
-    };
-    let end = first
-        .checked_add(count)
-        .ok_or_else(|| Error::new(entity, "the element range overflows"))?;
-    let mut array = None;
-    for index in first..end {
-        let identity = step.register.replacen("%s", &index.to_string(), 1);
-        let target = element(entity, plan, owner, model, &identity)?;
-        if target
-            .template
-            .fields
-            .iter()
-            .any(|field| field.pointer.is_some() && field.mask() & step.value != 0)
-        {
-            return Err(Error::new(entity, "a fixed image sets an address field"));
-        }
-        // Every element is one this owner writes.
-        target.write(entity, owner, "0", step.value)?;
-        let (offset, stride, elements) = target
-            .template
-            .array
-            .ok_or_else(|| Error::new(entity, "an element range needs one evenly spaced array"))?;
-        // The element's place in its array: its distance from the first in
-        // whole strides.
-        let position = target
-            .offset
-            .checked_sub(offset)
-            .filter(|from| stride != Offset::new(0) && from.get() % stride.get() == 0)
-            .map(|from| from.get() / stride.get());
-        if position != Some(index) {
-            return Err(Error::new(
-                entity,
-                format!("{identity} is not element {index} of its array"),
-            ));
-        }
-        array = Some((offset, stride, elements));
-    }
-    let Some((offset, stride, _)) = array else {
-        return Err(Error::new(entity, "an element range selects no element"));
-    };
-    // The write names only the selected elements, from element `first`: the
-    // owner needs to hold exactly those words, not the whole array.
-    let base = stride
-        .checked_mul(first)
-        .and_then(|from| offset.checked_add(from))
-        .ok_or_else(|| Error::new(entity, "the element range overflows its block"))?;
-    doc(
-        body,
-        &format!(
-            "Write the vendor's whole-word image `0x{:08x}`, undeclared bits included, to elements {first} through {} of the array, in ascending order (`{}`)",
-            step.value,
-            end - 1,
-            sequence.name
-        ),
-        &step.register,
-        &sequence.sources,
-    );
-    let _ = writeln!(
-        body,
-        "#[inline]\npub fn {}(&mut self) {{\nfor element in 0..{count} {{\nif let Ok(index) = oer_portable_values_bounded::Index::<{count}>::new(element) {{\nself.0.write_indexed::<0x{base:x}, 0x{stride:x}, {count}>(index, 0x{:08x});\n}}\n}}\n}}\n",
-        names::ident(entity),
-        step.value
-    );
-    Ok(())
-}
-
 pub(super) fn render(
     body: &mut String,
     output: &mut String,
-    plan: &TypePlan<'_>,
+    site: &Site<'_, '_, '_>,
     owner: &Owner<'_>,
-    model: &ChipModel,
     policy: &ChipPolicy,
 ) -> Result<(), Error> {
     let file = policy.file();
     let mine = |name: &str| policy.owner(name) == Some(owner.id);
     if let Some(proof) = &owner.part.hart_proof {
-        return render_proven_images(body, output, plan, owner, policy, proof);
+        return render_proven_images(body, output, site.plan, owner, policy, proof);
     }
     for zero in file
         .zero_register_writes
         .iter()
         .filter(|zero| mine(&zero.name))
     {
-        let entity = zero.name.as_str();
-        let target = element(entity, plan, owner, model, &zero.register)?;
-        doc(
-            body,
-            "Publish the sourced complete zero word; its hardware effect is unqualified",
-            &zero.register,
-            &zero.sources,
-        );
-        let write = target.write(entity, owner, "0", 0)?;
-        let _ = writeln!(
-            body,
-            "#[inline]\npub fn {}(&mut self) {{\n{write};\n}}\n",
-            names::ident(entity)
-        );
+        forms::render_zero(body, site, zero)?;
     }
     for image in file
         .fixed_register_images
@@ -337,7 +159,7 @@ pub(super) fn render(
         .filter(|image| mine(&image.name))
     {
         let entity = image.name.as_str();
-        let target = element(entity, plan, owner, model, &image.register)?;
+        let target = site.target(entity, &image.register)?;
         let configuration = !image.whole_word
             && image.masks.is_none()
             && image.consumed_event.is_none()
@@ -398,7 +220,7 @@ pub(super) fn render(
         let value = if preserve_w1c_reserved {
             // The fixed W1C set does not come from a status sample. Read
             // only to preserve undeclared bits, as affine ack does.
-            let read = target.read(entity, owner)?;
+            let read = target.read(entity, site.owner)?;
             format!("{} | {constant}", without(&read, declared))
         } else if configuration {
             let mask = target
@@ -412,17 +234,17 @@ pub(super) fn render(
                     )
                 })
                 .fold(0, |mask, field| mask | field.mask());
-            let read = target.read(entity, owner)?;
+            let read = target.read(entity, site.owner)?;
             format!("{} | {constant}", without(&read, mask))
         } else {
             constant
         };
-        let write = target.write(entity, owner, &value, image.value)?;
+        let write = target.write(entity, site.owner, &value, image.value)?;
         // A masks proof disables the acknowledged sources first, whether or
         // not the image is a whole word.
         let mut masking = String::new();
         if let Some(masks) = &image.masks {
-            let enable = element(entity, plan, owner, model, masks)?;
+            let enable = site.target(entity, masks)?;
             if !enable.template.modifiable() {
                 return Err(Error::new(
                     entity,
@@ -431,11 +253,11 @@ pub(super) fn render(
             }
             let zero = enable.template.write_zero() | image.value;
             if zero == u32::MAX {
-                let cleared = enable.write(entity, owner, "0", u32::MAX)?;
+                let cleared = enable.write(entity, site.owner, "0", u32::MAX)?;
                 let _ = writeln!(masking, "{cleared};");
             } else {
-                let read = enable.read(entity, owner)?;
-                let cleared = enable.write(entity, owner, &without("bits", zero), u32::MAX)?;
+                let read = enable.read(entity, site.owner)?;
+                let cleared = enable.write(entity, site.owner, &without("bits", zero), u32::MAX)?;
                 let _ = writeln!(masking, "let bits = {read};\n{cleared};");
             }
         }
@@ -474,60 +296,28 @@ pub(super) fn render(
         .iter()
         .filter(|modify| mine(&modify.name))
     {
-        render_pointer_or(body, plan, owner, model, modify)?;
+        render_pointer_or(body, site, modify)?;
     }
     for sequence in file
         .fixed_register_sequences
         .iter()
         .filter(|sequence| mine(&sequence.name))
     {
-        for step in &sequence.steps {
-            let entity = sequence.name.as_str();
-            if step.first.is_some() || step.count.is_some() {
-                render_element_range(body, plan, owner, model, sequence, step)?;
-                continue;
-            }
-            let target = element(entity, plan, owner, model, &step.register)?;
-            if target
-                .template
-                .fields
-                .iter()
-                .any(|field| field.pointer.is_some() && field.mask() & step.value != 0)
-            {
-                return Err(Error::new(entity, "a fixed image sets an address field"));
-            }
-            let write =
-                target.write(entity, owner, &format!("0x{:08x}", step.value), step.value)?;
-            let element = step.register.rsplit('.').next().unwrap_or_default();
-            doc(
-                body,
-                &format!(
-                    "Write the vendor's whole-word image `0x{:08x}`, undeclared bits included: one step of `{}`, which the HAL orders",
-                    step.value, sequence.name
-                ),
-                &step.register,
-                &sequence.sources,
-            );
-            let _ = writeln!(
-                body,
-                "#[inline]\npub fn {}(&mut self) {{\n{write};\n}}\n",
-                names::ident(&format!("{}_{}", sequence.name, names::snake(element)))
-            );
-        }
+        forms::render_sequence(body, site, sequence)?;
     }
     for snapshot in file
         .interrupt_snapshots
         .iter()
         .filter(|snapshot| mine(&snapshot.name))
     {
-        render_snapshot(body, output, plan, owner, model, snapshot)?;
+        forms::render_snapshot(body, output, site, snapshot)?;
     }
     for read in file
         .partition_image_reads
         .iter()
         .filter(|read| read.partition == owner.partition)
     {
-        render_partition_image(body, plan, owner, read);
+        render_partition_image(body, site.plan, owner, read);
     }
     for write in file
         .zero_based_field_writes
@@ -543,7 +333,7 @@ pub(super) fn render(
         else {
             return Err(Error::new(entity, "it names no field"));
         };
-        let target = element(entity, plan, owner, model, register)?;
+        let target = site.target(entity, register)?;
         let mut parameters = String::new();
         let mut image = format!("0x{:08x}", bits.value | target.template.reserved_reset);
         let mut mask = bits.value;
@@ -567,7 +357,7 @@ pub(super) fn render(
             let _ = write!(image, " | {}", field.positioned_of(&parameter));
             mask |= field.mask();
         }
-        let call = target.write(entity, owner, &image, mask)?;
+        let call = target.write(entity, site.owner, &image, mask)?;
         doc(
             body,
             &format!(
@@ -648,16 +438,14 @@ fn render_partition_image(
 /// which a field accessor, replacing the field, cannot express.
 fn render_pointer_or(
     body: &mut String,
-    plan: &TypePlan<'_>,
-    owner: &Owner<'_>,
-    model: &ChipModel,
+    site: &Site<'_, '_, '_>,
     modify: &crate::chip_policy::FieldOrModify,
 ) -> Result<(), Error> {
     let entity = modify.name.as_str();
     let Some((register, name)) = modify.field.rsplit_once('.') else {
         return Err(Error::new(entity, "it names no field"));
     };
-    let target = element(entity, plan, owner, model, register)?;
+    let target = site.target(entity, register)?;
     let field = target
         .template
         .fields
@@ -676,7 +464,7 @@ fn render_pointer_or(
             format!("{register} is not read and written back"),
         ));
     }
-    let read = target.read(entity, owner)?;
+    let read = target.read(entity, site.owner)?;
     let zero = target.template.write_zero();
     let kept = if zero == 0 {
         read
@@ -685,7 +473,7 @@ fn render_pointer_or(
     };
     let write = target.write(
         entity,
-        owner,
+        site.owner,
         &format!("{kept} | {}", field.positioned()),
         field.mask(),
     )?;
@@ -709,212 +497,6 @@ fn render_pointer_or(
         "#[inline]\npub fn {}(&mut self, value: {}) {{\n{write};\n}}\n",
         names::ident(&modify.name),
         field.write_type(Some(&target.template.module()))
-    );
-    Ok(())
-}
-
-fn render_snapshot(
-    body: &mut String,
-    output: &mut String,
-    plan: &TypePlan<'_>,
-    owner: &Owner<'_>,
-    model: &ChipModel,
-    snapshot: &crate::chip_policy::InterruptSnapshot,
-) -> Result<(), Error> {
-    let entity = snapshot.name.as_str();
-    let status = element(entity, plan, owner, model, &snapshot.status)?;
-    let clear = element(entity, plan, owner, model, &snapshot.clear)?;
-    let readable = status
-        .template
-        .fields
-        .iter()
-        .filter(|field| field.getter())
-        .fold(0, |mask, field| mask | field.mask());
-    let events = clear
-        .template
-        .fields
-        .iter()
-        .filter(|field| {
-            matches!(
-                field.class,
-                FieldClass::WriteOneToClear | FieldClass::WriteTrigger
-            ) && field.mask() & !readable == 0
-        })
-        .fold(0, |mask, field| mask | field.mask());
-    // A snapshot naming its events samples those alone.
-    let events = if snapshot.events.is_empty() {
-        events
-    } else {
-        events
-            & status
-                .template
-                .fields
-                .iter()
-                .filter(|field| {
-                    snapshot.events.iter().any(|reference| {
-                        reference.rsplit('.').next() == Some(field.field.name.as_str())
-                    })
-                })
-                .fold(0, |mask, field| mask | field.mask())
-    };
-    let consumed = snapshot
-        .consumed_fields
-        .iter()
-        .map(|reference| {
-            let name = reference.rsplit('.').next().unwrap_or_default();
-            clear
-                .template
-                .fields
-                .iter()
-                .find(|field| field.field.name == name && field.width == ONE_BIT)
-                .ok_or_else(|| {
-                    Error::new(
-                        entity,
-                        format!("{reference} is no one-bit field of its clear word"),
-                    )
-                })
-        })
-        .collect::<Result<Vec<&FieldPlan<'_>>, Error>>()?;
-    let consumed_mask = consumed.iter().fold(0, |mask, field| mask | field.mask());
-    let camel = names::camel(&snapshot.name);
-    let token = format!("{camel}Snapshot");
-    let _ = writeln!(
-        output,
-        "/// One sample of the `{}` events `{}` acknowledges, to acknowledge once.\n\
-         ///\n/// SOURCE: {}.\n\
-         #[must_use = \"a sampled event set must be acknowledged\"]\n\
-         #[derive(Debug, Eq, PartialEq)]\n\
-         pub struct {token}(u32);\n\n\
-         impl {token} {{\n\
-         /// The bits the snapshot keeps: the events the clear word acknowledges.\n\
-         pub const EVENTS: u32 = 0x{events:08x};\n\n\
-         /// Whether no event was sampled.\n\
-         pub const fn is_clear(&self) -> bool {{\nself.0 == 0\n}}\n\n\
-         /// The sampled event bits: a value of the sample, which grants nothing.\n\
-         pub const fn bits(&self) -> u32 {{\nself.0\n}}\n",
-        snapshot.status,
-        snapshot.clear,
-        snapshot.sources.join(", ")
-    );
-    for field in status
-        .template
-        .fields
-        .iter()
-        .filter(|field| field.getter() && field.mask() & !events == 0)
-    {
-        let _ = writeln!(
-            output,
-            "/// The `{}` field.\n#[inline]\npub const fn {}(&self) -> {} {{\n{}\n}}\n",
-            field.field.name,
-            field.method(),
-            field.native(),
-            field.read_expression("self.0"),
-        );
-        render_retain(output, field);
-    }
-    output.push_str("}\n\n");
-    let mut consumed_parameter = String::new();
-    let mut consumed_bits = String::new();
-    if !consumed.is_empty() {
-        let kind = format!("{camel}Consumed");
-        let _ = writeln!(
-            output,
-            "/// The consumed event an acknowledgement of [`{token}`] also writes."
-        );
-        if let Some(reason) = &snapshot.consumed_event {
-            output.push_str("///\n");
-            push_doc(output, reason, "");
-        }
-        let _ = writeln!(
-            output,
-            "#[derive(Clone, Copy, Debug, Eq, PartialEq)]\npub enum {kind} {{"
-        );
-        for field in &consumed {
-            let _ = writeln!(
-                output,
-                "/// `{}`.\n{} = 0x{:08x},",
-                field.field.name,
-                names::camel(&field.stem),
-                field.mask()
-            );
-        }
-        let _ = writeln!(
-            output,
-            "}}\n\nimpl {kind} {{\n/// The field's bit.\n#[inline]\npub const fn bits(self) -> u32 {{\nself as u32\n}}\n}}\n"
-        );
-        consumed_parameter = format!(", consumed: Option<{kind}>");
-        consumed_bits =
-            " | match consumed {\nSome(consumed) => consumed.bits(),\nNone => 0,\n}".to_owned();
-    }
-    let read = status.read(entity, owner)?;
-    // Every clear lane the acknowledgement leaves takes zero.
-    if let Some(field) = clear
-        .template
-        .fields
-        .iter()
-        .find(|field| field.mask() & (events | consumed_mask) == 0 && !field.zero_admitted())
-    {
-        return Err(Error::new(
-            entity,
-            format!(
-                "its acknowledgement writes zero to {}, which its write constraint forbids",
-                field.field.name
-            ),
-        ));
-    }
-    // The bits of no field keep their value: read back from a clear word
-    // whose every field reads, at their reset value otherwise.
-    let replayable = clear.template.readable()
-        && clear.template.declared() != u32::MAX
-        && clear
-            .template
-            .fields
-            .iter()
-            .all(|field| field.class.readable());
-    let (kept, keep) = if replayable {
-        (
-            format!(
-                "let kept = {};\n",
-                without(&clear.read(entity, owner)?, clear.template.declared())
-            ),
-            "kept | ".to_owned(),
-        )
-    } else if clear.template.zero_image() != 0 {
-        (
-            String::new(),
-            format!("0x{:08x} | ", clear.template.zero_image()),
-        )
-    } else {
-        (String::new(), String::new())
-    };
-    let write = clear.write(
-        entity,
-        owner,
-        &format!("{keep}snapshot.0{consumed_bits}"),
-        events | consumed_mask,
-    )?;
-    doc(
-        body,
-        &format!(
-            "Sample `{}` once, keeping the events `{}` acknowledges",
-            snapshot.status, snapshot.clear
-        ),
-        &snapshot.status,
-        &snapshot.sources,
-    );
-    let method = names::snake(&snapshot.name);
-    let _ = writeln!(
-        body,
-        "#[inline]\npub fn sample_{method}(&self) -> {token} {{\n{token}({read} & {token}::EVENTS)\n}}\n\n\
-         /// Acknowledge exactly the sampled events{}: one to each such bit of\n\
-         /// `{}`, zero to every other bit.\n\
-         #[inline]\npub fn acknowledge_{method}(&mut self, snapshot: {token}{consumed_parameter}) {{\n{kept}{write};\n}}\n",
-        if consumed.is_empty() {
-            ""
-        } else {
-            " and the consumed one"
-        },
-        snapshot.clear,
     );
     Ok(())
 }

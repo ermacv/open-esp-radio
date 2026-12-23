@@ -182,9 +182,9 @@ to it; `/` ends a folder of packages.
 | `portable/memory/waker` | one task's waker in its cell |
 | `portable/memory/dma` | words and buffers shared with the hardware, addresses in its window |
 | `soc/espressif/family/contracts/layout` | the proofs of the hand-off between the stages and of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
-| `soc/espressif/family/interrupt-table` | an entry's part and its witness, the names of the vectors and tables |
+| `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
 | `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once, the time driver's names |
-| `soc/espressif/family/platform/runtime` | entries, traps, stacks, the critical section, the statics of the link |
+| `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor, release proofs |
@@ -233,7 +233,7 @@ functions.
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
-types; the signal's proofs of its context lie in `oer-portable-memory-placement`. Every safe `Entry` implementation carries
+types, and the proofs of an executor's context (below). Every safe `Entry` implementation carries
 `EntryProof<Self>`. The control of a level task's line and the controller that
 gives it are `unsafe trait`s (`TaskLineControl`, `TaskController`): the task's
 place rests on `disable`. What the table's macro needs in public (`vector`, `task_vector`,
@@ -307,8 +307,8 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   Generated const assertions exclude overlapping claims. The HAL's safe
   `cores::fatal` masks its hart before lending `Fatal` and halts if the path
   returns. Masking is safe; admitting interrupts again
-  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since a
-  critical section's memory is excluded by the mask alone. Fatal paths
+  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since the
+  mask may be all that keeps an interrupt from memory in use. Fatal paths
   use `StopTheWorld` to prepare reset; they do not revoke or take over
   another owner's peripheral.
 - The private `DeviceWord::{load, store}` pair implements volatile reads
@@ -619,14 +619,14 @@ The PHY's registers are lent from the radio domain by borrow and add no
 unsafe code: `RadioDomain::phy_hardware` and `phy_loan` give `PhyHardware`
 and `PhyLoan`, short borrows of the domain's own fields; letting one go
 gives nothing back, because nothing left the domain.
-`oer-portable-memory-placement` holds the shared proofs for executor-crossing storage.
-`ExecutionContext` is the unsafe execution-identity contract; its `Sharing`
+The interrupt table holds the proofs of an executor's context and the storage
+they admit to. `ExecutionContext` is the unsafe execution-identity contract; its `Sharing`
 marker distinguishes a globally exclusive context from each constructing
 thread's local context. `Entered<X>` has a private constructor, checks
 `X::running()` at entry and rechecks it before every cell access. It is
 !Send/!Sync; retaining it never extends admission beyond its context.
-`oer-portable-memory-placement::signal` owns the signal task cell, pending facts and intrusive
-list, with no Espressif or CLIC dependency. Its service callback runs after
+Its `signal::SignalCore` and `SignalList` own the signal's task cell, pending facts and
+intrusive list. Their service callback runs after
 releasing the cell borrow. `ContextCell<T, P: ContextProof>` holds that state
 and timer slots. A private unchecked owner proof or a checked
 `Entered<X>` confines each access, including across preemption and cores.
@@ -636,8 +636,8 @@ contexts keep their cells and owners !Send/!Sync, including references to
 owners. The transferable host raiser contains only an atomic flag reference,
 never a signal, list, task handle or proof; it never services payload or
 invokes a waker. Host/deferred constructors return both halves.
-The cell's sole `Sync` implementation and mutable accessor live in
-`oer-portable-memory-placement`. Its non-atomic borrow flag refuses a nested `with` on the same
+The cell's sole `Sync` implementation and mutable accessor live in its module,
+`context_cell`. Its non-atomic borrow flag refuses a nested `with` on the same
 cell with `None`, without invoking the closure or changing payload; borrowing
 another cell is permitted. A guard ends the borrow on return or unwind.
 Signal reads and registration report refusal through `ForeignContext`;
@@ -652,7 +652,7 @@ interrupt masking, waiting or lock is used.
 `oer-portable-memory-hand-over`'s `AffineSpscQueue` holds `unsafe`, as does its
 `RequestSlot` (next): its
 slots are entered by the side its cursors name. The latch, the question, the
-word, the ends of one executor and the circulation's own module forbid
+word, the ends in one context and the circulation's own module forbid
 `unsafe`. The cursors lie in words of one parameter (`Word`, which nobody else
 implements): an atomic word, and the queue is `Sync` for `T: Send`; or a cell,
 and it is never `Sync`, so both ends are of one context and nothing below about
@@ -773,16 +773,8 @@ needs:
   (the common binding in `entry!`, with an optional supplemental `exception`
   hook), trap snapshots and vector-table reads (`trap`), and the linked sections (`layout`).
   Images and HIL agents reach these through safe APIs and forbid unsafe code.
-  The critical section masks its executing hart only. Firmware packages depending
-  on the staged runtime declare `critical-section-hart`. The staged build/run
-  pipeline checks linked section entry symbols and inline copies against the
-  image's declared per-hart task roots, interrupt-table handlers and exception
-  roots, using existing call resolutions. Foreign roots must have complete
-  resolved paths excluding those entries; the declared hart may retain partial
-  bounds. A secondary hart starts only through the image's declared hart set
-  and the root's one-shot launch permit. `cargo fw probe`
-  emits reachability reports only, including for binaries linking the staged
-  runtime; it does not run this critical-section gate. No cross-hart lock is involved.
+  A secondary hart starts only through the image's declared hart set
+  and the root's one-shot launch permit.
   The image linker places strict code in SRAM from interrupt, exception and
   panic analysis.
   `entry!` mints `StageTwoHandoff` directly and passes it to the safe

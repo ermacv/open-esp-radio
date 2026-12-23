@@ -1,4 +1,4 @@
-use oer_portable_memory_placement::{ContextCell, Entered, ExecutionContext};
+use oer_soc_espressif_family_interrupt_table::{ContextCell, Entered, ExecutionContext};
 
 fn share<T: Sync>() {}
 
