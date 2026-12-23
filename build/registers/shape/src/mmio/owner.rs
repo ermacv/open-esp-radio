@@ -206,7 +206,7 @@ fn list(words: impl IntoIterator<Item = Offset>) -> String {
         .join(", ")
 }
 
-/// A list constant of offsets, or nothing for none.
+/// A byte-register list constant, or nothing for none.
 fn byte_list(name: &str, bytes: &BTreeSet<Offset>) -> String {
     if bytes.is_empty() {
         String::new()
@@ -335,12 +335,11 @@ pub fn render_owner(
                 format_args!(
                     "/// The words [`{name}`] holds, as byte offsets from its instance's base.\n\
                  pub struct {words};\n\n\
-                 impl oer_portable_machine_mmio::Registers for {words} {{\ntype Sharing = oer_portable_machine_mmio::sharing::{sharing};\nconst WORDS: &'static [usize] = &[{}];\n{bytes}{shared_bytes}{observed}}}\n\n\
+                 impl oer_portable_machine_mmio::Registers for {words} {{\ntype Sharing = oer_portable_machine_mmio::sharing::{sharing};\nconst WORDS: &'static [usize] = &[{}];\n{bytes}{shared_bytes}}}\n\n\
                  impl oer_portable_machine_mmio::Words for {words} {{\nconst OWNED: &'static [usize] = &[{}];\nconst OBSERVED: &'static [usize] = &[];\n{owned_bytes}{shared_bytes}}}\n",
                     list(listed.difference(&owner.words.bytes).copied()),
                     list(listed.difference(&owner.words.bytes).copied()),
                     bytes = byte_list("BYTES", &owner.words.owned_bytes()),
-                    observed = byte_list("OBSERVED_WORDS", &owner.words.observed),
                     owned_bytes = byte_list("OWNED_BYTES", &owner.words.owned_bytes()),
                     shared_bytes = byte_list("OBSERVED_SHARED_BYTES", &owner.words.observed_shared)
                 ),

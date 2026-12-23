@@ -131,11 +131,6 @@ impl<'a, H: Hook, R: Registers> Block<Hooked<'a, H>, R> {
             if !(crate::shared_bytes_apart::<R>()) {
                 panic!("a block's observed shared bytes ascend and are none of its words or bytes");
             };
-            if !(crate::observed_words_apart::<R>()) {
-                panic!(
-                    "a block's observed words ascend and are none of its words or its bytes' words"
-                );
-            };
             match crate::block_end::<R>() {
                 Some(end) => end,
                 None => panic!("a block's words lie inside the address space"),

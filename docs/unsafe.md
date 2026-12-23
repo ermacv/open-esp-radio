@@ -203,9 +203,8 @@ that no one else reaches the words listed. The chip's PAC calls it once
   triggers they share is stored with a part's own bits and zeros in the others.
   A device word is not Rust memory, so stores from several contexts are no data
   race.
-- A shared block may read words another block holds (`OBSERVED_WORDS`, each a
-  read without a side effect) and may be a value that is copied (`Copies`): its
-  words are every context's already, so a copy reaches what a reference would.
+- A shared block may be a value that is copied (`Copies`): its words are every
+  context's already, so a copy reaches what a reference would.
 - A `Reader` only reads: its block gave its writes up.
 - A shared block (`SharedRegisters`) is `Sync`: its writes are whole-word stores
   that read nothing back. Every other block and part is `!Sync`, and what a host
