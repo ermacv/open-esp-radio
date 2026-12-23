@@ -6,6 +6,7 @@ use oer_soc_espressif_family_boot::adoption::{CpuRate, UnsupportedCpuClock};
 use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 use support::{Fake, Hardware, Log, Op};
 
+oer_soc_espressif_family_interrupt_table::__fake_byte!();
 oer_soc_espressif_family_interrupt_table::__fake_controller!();
 
 struct Chip<'a>(core::marker::PhantomData<&'a ()>);

@@ -16,7 +16,7 @@ use oer_soc_espressif_family_interrupt_table::signal::host::{Host, foreign_signa
 use super::Endpoint;
 use crate::{
     Events, Interrupt, PACKET,
-    fake::{Irq, Shared, Task, silent},
+    fake::{Irq, Shared, Task},
 };
 
 /// The block, the endpoint over it and its interrupt.
@@ -31,7 +31,7 @@ impl Console {
         let block = Shared::default();
         let interrupt: &'static Interrupt<Host, Irq> =
             Box::leak(Box::new(Interrupt::for_host_test()));
-        let endpoint = Endpoint::new(Task(block.clone()), interrupt.signal(), &silent());
+        let endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
         Self {
             block,
             endpoint,
@@ -51,13 +51,11 @@ fn poll<F: Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
 }
 
 #[test]
-fn the_endpoint_enables_the_console_interrupts_with_silent_authority() {
+fn the_endpoint_enables_the_console_interrupts() {
     let block = Shared::default();
     assert!(!block.lock().enabled);
     let interrupt: &'static Interrupt<Host, Irq> = Box::leak(Box::new(Interrupt::for_host_test()));
-    let authority = silent();
-    assert!(!block.lock().enabled, "the proof alone enables no events");
-    let _endpoint = Endpoint::new(Task(block.clone()), interrupt.signal(), &authority);
+    let _endpoint = Endpoint::new(Task(block.clone()), interrupt.signal());
     assert!(block.lock().enabled);
 }
 
@@ -229,7 +227,7 @@ fn an_endpoint_outside_its_executor_asks_again() {
     let waker = Waker::from(counted.clone());
     let mut cx = Context::from_waker(&waker);
     let block = Shared::default();
-    let mut endpoint = Endpoint::new(Task(block.clone()), foreign_signal(), &silent());
+    let mut endpoint = Endpoint::new(Task(block.clone()), foreign_signal());
     {
         let mut send = pin!(endpoint.send(b"x"));
         for asked in 1..=2 {

@@ -632,7 +632,7 @@ impl RadioAccess {
 #[must_use = "the Wi-Fi interrupt banks are the receive port's and the MAC handler's"]
 pub struct WifiInterruptBanks {
     /// The MAC bank's enable word (`MODEM_WIFI_MAC`): the receive port's.
-    pub mac_enable: MacInterruptEnableRegisters,
+    pub mac_enable: MacInterruptEnable,
     /// The MAC bank's events (`MODEM_WIFI_MAC`): the MAC handler's.
     pub mac_events: MacInterruptEventRegisters,
     /// The WDEVPWR bank (`MODEM_WIFI_PWR`).
@@ -647,41 +647,16 @@ impl WifiInterruptBanks {
         let (enable, events, power) =
             crate::radio::ieee80211::registers::interrupt_banks(partition);
         Self {
-            mac_enable: MacInterruptEnableRegisters { inner: enable },
+            mac_enable: MacInterruptEnable { inner: enable },
             mac_events: MacInterruptEventRegisters { inner: events },
             power: MacPowerInterruptRegisters { inner: power },
         }
     }
 }
 
-/// The MAC interrupt bank's enable word as the root hands it out: it masks
-/// the bank, and enables causes only with the authority of its events
-/// ([`Self::with_events`]).
-#[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct MacInterruptEnableRegisters {
-    pub(crate) inner: PacMacInterruptEnableRegisters,
-}
-
-impl MacInterruptEnableRegisters {
-    /// Mask every MAC source; nothing is acknowledged.
-    pub fn mask_all_mac_interrupts(&mut self) {
-        self.inner.mask_all_mac_interrupts();
-    }
-
-    /// The enable word with the authority of the bank's events: their part
-    /// bound to its handler, or no line receiving the source.
-    pub fn with_events(
-        self,
-        _authority: &impl oer_soc_espressif_family_interrupt_table::EventAuthority<
-            MacInterruptEventRegisters,
-        >,
-    ) -> MacInterruptEnable {
-        MacInterruptEnable { inner: self.inner }
-    }
-}
-
-/// The MAC interrupt bank's enable word, its events' authority given: the
-/// receive port's, which publishes the bank's mask and masks it.
+/// The MAC interrupt bank's enable word: the
+/// receive port's, which publishes the bank's mask and masks it. Alone it lets nobody in:
+/// the right to the handler's line does.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacInterruptEnable<M: MacPlacement = Chip> {
     pub(crate) inner: PacMacInterruptEnableRegisters<M>,

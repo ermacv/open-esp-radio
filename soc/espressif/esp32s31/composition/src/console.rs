@@ -1,8 +1,11 @@
 //! The owned S31 console binding. Images select its interrupt entries.
 use crate::Esp32s31;
+use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag as hw;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{Endpoint, Interrupt};
-use oer_soc_espressif_family_interrupt_table::{Controller, Entry, InterruptSource, Router, Table};
+use oer_soc_espressif_family_interrupt_table::{
+    Controller, Entry, InterruptSource, Leaves, LineByte, Router, Table,
+};
 use oer_soc_espressif_family_platform_executor::Executor;
 
 pub struct Pads(hw::UsbPads);
@@ -36,16 +39,24 @@ impl Binding {
     {
         Self(Interrupt::new::<I, W>())
     }
-    pub fn interrupt(&'static self, part: &mut hw::ConsoleInterrupt) {
+    /// The handler of the console's entry: it leaves nothing it read.
+    pub fn interrupt(&'static self, part: &mut hw::ConsoleInterrupt) -> Leaves {
         self.0.service(part);
+        Leaves::Over
     }
-    pub fn open<const H: u8, I, T: Table>(
+    /// Open the console on `hart`, its line open for the program's life.
+    ///
+    /// # Errors
+    /// [`NotOpened`]: the early writer kept the block.
+    pub fn open<const H: u8, C: Controller, I, T: Table>(
         &'static self,
-        router: &mut Router<impl Controller, H, T>,
+        hart: &OnHart<H>,
+        router: &Router<C, H, T>,
         token: I,
     ) -> Result<(Console, Pads), NotOpened<I>>
     where
-        I: Entry<Part = hw::ConsoleInterrupt, Table = T>,
+        C::Byte: LineByte<H>,
+        I: Entry<Part = hw::ConsoleInterrupt, Table = T, Byte = C::Byte>,
     {
         let (endpoint, interrupt, pads) = match hw::retire_early_writer() {
             Ok(parts) => parts,
@@ -58,8 +69,8 @@ impl Binding {
                 return Err(NotOpened { why, token });
             }
         };
-        let bound = router.bind(token, interrupt);
-        Ok((Endpoint::new(endpoint, self.0.signal(), &bound), Pads(pads)))
+        router.bind(token, interrupt).open_for_good(hart);
+        Ok((Endpoint::new(endpoint, self.0.signal()), Pads(pads)))
     }
 }
 pub fn early(

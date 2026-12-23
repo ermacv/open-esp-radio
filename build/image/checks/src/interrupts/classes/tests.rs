@@ -13,36 +13,6 @@ fn entry(source: u32, level: u32, class: Class, core: u32) -> TableEntry {
     }
 }
 
-#[test]
-fn an_executor_s_level_on_its_core_takes_no_hardware_handler() {
-    let shared = [
-        entry(1, 2, Class::Executor, 0),
-        entry(2, 2, Class::Hardware, 0),
-    ];
-    assert_eq!(context_class(&shared, 0, 2), Class::Executor);
-    assert_eq!(
-        misplaced(&shared),
-        ["the hardware handler of source 2 shares level 2 with core 0's executor"]
-    );
-    // The same level on another core, another level, an entry the build
-    // leaves out: no conflict.
-    let mut apart = shared;
-    apart[1].core = 1;
-    assert!(misplaced(&apart).is_empty());
-    assert_eq!(context_class(&apart, 1, 2), Class::Hardware);
-    apart[1] = entry(2, 3, Class::Hardware, 0);
-    assert!(misplaced(&apart).is_empty());
-    let mut absent = shared;
-    absent[1].handler = None;
-    assert!(misplaced(&absent).is_empty());
-    let two = [
-        entry(1, 2, Class::Executor, 0),
-        entry(2, 2, Class::Executor, 0),
-    ];
-    assert_eq!(misplaced(&two).len(), 2);
-    assert!(misplaced(&two)[0].contains("one of 2 executors"));
-}
-
 fn task(line: u32, level: u32, core: u32) -> TableEntry {
     TableEntry {
         kind: oer_build_image_stack::Kind::Task,
@@ -55,22 +25,18 @@ fn task(line: u32, level: u32, core: u32) -> TableEntry {
 
 #[test]
 fn a_level_task_s_level_on_its_core_holds_the_task_alone() {
-    let alone = [task(34, 3, 0), entry(1, 2, Class::Executor, 0)];
+    let alone = [task(34, 3, 0), entry(1, 2, Class::Hardware, 0)];
     assert_eq!(context_class(&alone, 0, 3), Class::LevelTask);
-    assert_eq!(context_class(&alone, 0, 2), Class::Executor);
+    assert_eq!(context_class(&alone, 0, 2), Class::Hardware);
     assert_eq!(context_class(&alone, 1, 3), Class::Hardware);
     assert!(misplaced(&alone).is_empty());
-    // No entry with a source on the task's level of its core: a hardware
-    // handler or an executor.
-    for class in [Class::Hardware, Class::Executor] {
-        let shared = [task(34, 3, 0), entry(2, 3, class, 0)];
-        assert_eq!(context_class(&shared, 0, 3), Class::LevelTask);
-        assert_eq!(
-            misplaced(&shared),
-            ["source 2 shares level 3 with core 0's level task"],
-            "{class}"
-        );
-    }
+    // No entry with a source on the task's level of its core.
+    let shared = [task(34, 3, 0), entry(2, 3, Class::Hardware, 0)];
+    assert_eq!(context_class(&shared, 0, 3), Class::LevelTask);
+    assert_eq!(
+        misplaced(&shared),
+        ["source 2 shares level 3 with core 0's level task"]
+    );
     let two = [task(34, 3, 0), task(35, 3, 0)];
     assert_eq!(
         misplaced(&two),
@@ -99,12 +65,11 @@ fn a_level_task_s_level_on_its_core_holds_the_task_alone() {
 }
 
 #[test]
-fn a_level_task_s_code_is_strict_up_to_its_poll_as_an_executor_s() {
+fn a_level_task_s_code_is_strict_up_to_its_poll() {
     assert!(strict_throughout(Some(Class::Hardware)));
     assert!(!strict_throughout(Some(Class::LevelTask)));
-    assert!(!strict_throughout(Some(Class::Executor)));
     assert!(!strict_throughout(None));
-    assert!(polls_tasks(Some(Class::LevelTask)) && polls_tasks(Some(Class::Executor)));
+    assert!(polls_tasks(Some(Class::LevelTask)));
     assert!(!polls_tasks(Some(Class::Hardware)) && !polls_tasks(None));
     let (stacks, _, _) = fixture(Location::Sram, Location::Psram, 3, Class::LevelTask);
     let context = &stacks.code_placement.contexts[0];
@@ -118,13 +83,13 @@ fn a_level_task_s_code_is_strict_up_to_its_poll_as_an_executor_s() {
 
 #[test]
 fn a_misplaced_class_fails_every_policy() {
-    let (mut stacks, _, _) = fixture(Location::Sram, Location::Psram, 2, Class::Executor);
+    let (mut stacks, _, _) = fixture(Location::Sram, Location::Psram, 2, Class::LevelTask);
     stacks.table.push(entry(2, 2, Class::Hardware, 0));
     stacks.misplaced = misplaced(&stacks.table);
     for required in [Required::Product, Required::Diagnostic] {
         let error = stacks.check(required).unwrap_err().to_string();
         assert!(
-            error.contains("shares level 2 with core 0's executor"),
+            error.contains("shares level 2 with core 0's level task"),
             "{error}"
         );
     }

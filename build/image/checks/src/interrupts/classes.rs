@@ -10,21 +10,18 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// The class of one hart's level: its core's level task there makes it the
-/// task's level, its core's executor the executor's; otherwise its entries
-/// are hardware handlers.
+/// task's level; otherwise its entries are hardware handlers.
 pub(super) fn context_class(table: &[TableEntry], core: u32, level: u32) -> Class {
     if count(table, core, level, Class::LevelTask) != 0 {
         Class::LevelTask
-    } else if count(table, core, level, Class::Executor) != 0 {
-        Class::Executor
     } else {
         Class::Hardware
     }
 }
 
 /// Whether a level of `class` runs strict code throughout, checked for the
-/// hardware class's breaches: a hardware handlers' level. An executor's
-/// level and a level task's are strict only up to their polls, and the
+/// hardware class's breaches: a hardware handlers' level. A level
+/// task's is strict only up to its poll, and the
 /// exception (no class) is checked as its own path.
 pub(super) fn strict_throughout(class: Option<Class>) -> bool {
     matches!(class, Some(Class::Hardware))
@@ -33,7 +30,7 @@ pub(super) fn strict_throughout(class: Option<Class>) -> bool {
 /// Whether a level of `class` polls tasks: its code beyond its task polls is
 /// task code, which may lie in PSRAM, its hot path in SRAM by `#[hot]`.
 pub(super) fn polls_tasks(class: Option<Class>) -> bool {
-    matches!(class, Some(Class::Executor | Class::LevelTask))
+    matches!(class, Some(Class::LevelTask))
 }
 
 /// The entries of `class` the build holds on `level` of `core`.
@@ -49,9 +46,7 @@ fn count(table: &[TableEntry], core: u32, level: u32, class: Class) -> usize {
         .count()
 }
 
-/// The entries of the image's build that break where their class may sit:
-/// two executors on one level and core, a hardware handler on its core's
-/// executor level; two level
+/// The entries of the image's build that break where their class may sit: two level
 /// tasks on one level and core, and any entry with a source on its core's
 /// task level. The table's macro refuses each at compile time; the image is
 /// checked again here.
@@ -61,24 +56,16 @@ pub(super) fn misplaced(table: &[TableEntry]) -> Vec<String> {
         .filter(|entry| entry.handler.is_some())
         .filter_map(|entry| {
             let (level, core) = (entry.level, entry.core);
-            let executors = count(table, core, level, Class::Executor);
             let tasks = count(table, core, level, Class::LevelTask);
             match entry.class() {
                 Class::LevelTask if tasks > 1 => Some(format!(
                     "{entry} is one of {tasks} level tasks of level {level} on core {core}"
                 )),
                 Class::LevelTask => None,
-                _ if tasks > 0 => Some(format!(
+                Class::Hardware if tasks > 0 => Some(format!(
                     "{entry} shares level {level} with core {core}'s level task"
                 )),
-                Class::Executor if executors > 1 => Some(format!(
-                    "{entry} is one of {executors} executors of level {level} on core {core}"
-                )),
-                Class::Hardware if executors > 0 => Some(format!(
-                    "the hardware handler of {entry} shares level {level} with core \
-                         {core}'s executor"
-                )),
-                _ => None,
+                Class::Hardware => None,
             }
         })
         .collect()

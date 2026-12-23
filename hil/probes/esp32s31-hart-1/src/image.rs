@@ -30,9 +30,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{cores::Cores, platform::Port},
 };
 use oer_soc_espressif_family_platform_executor::{
-    AlarmGrant, Executor, Root, Tasks, alarm_interrupt, grant,
-    task::{PollToken, Thread},
-    wake_handler,
+    AlarmGrant, Executor, Root, Tasks, alarm_interrupt, grant, task::PollToken, wake_handler,
 };
 use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, placed_static};
 
@@ -44,6 +42,7 @@ use crate::{
 oer_soc_espressif_family_interrupt_table::interrupt_table! {
     lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
+    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = FromCpu0Irq => wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
@@ -58,7 +57,6 @@ struct Hart1Tasks;
 
 impl Tasks for Hart1Tasks {
     type Binding = Esp32s31;
-    type Mode = Thread;
     const EXECUTOR: u8 = 1;
     const COUNT: u8 = 0;
     fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}
@@ -124,7 +122,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (mut console, _pads) =
-        usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
+        usb::open(&hart.on_hart(), hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, rights) = chip.rights.next();
     let (orders, rights) = rights.next();
     let (crossings, rights) = rights.next();
@@ -197,15 +195,15 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         alarm,
         ends: Ends1 { down, job, up },
     } = parts;
-    let mut adopted = handoff.adopt(InterruptTable);
+    let adopted = handoff.adopt(InterruptTable);
     let (hart, router) = adopted.parts();
     let timer = alarm.bind(hart, router);
-    let (mut router, hart) = adopted.enable_interrupts();
+    let (router, hart) = adopted.enable_interrupts();
     let answers = pin!(async { harts::answer(down).await });
     let works = pin!(async { harts::work(job, up, timer).await });
     Executor::<Esp32s31, 1>::new(line).run::<Hart1Tasks, _, _, _, 1, _>(
         &hart,
-        &mut router,
+        &router,
         wake,
         irq,
         (Root::new(answers), Root::new(works)),

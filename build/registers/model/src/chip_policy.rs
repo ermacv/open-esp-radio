@@ -254,7 +254,6 @@ fn resolve_divisions(
                     fields: split.fields.clone(),
                 })
                 .collect();
-            part.observes.clone_from(&division.observes);
             if !division.interrupt.is_empty() {
                 part.isr_side = !division.shared;
                 part.interrupt = model

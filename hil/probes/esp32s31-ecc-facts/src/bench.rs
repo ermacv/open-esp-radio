@@ -35,8 +35,11 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 }
 
 /// The accelerator's handler: it clears the status and tells the end.
-pub(crate) fn interrupt(done: &mut Done<'static, EccPlacement>) {
+pub(crate) fn interrupt(
+    done: &mut Done<'static, EccPlacement>,
+) -> oer_soc_espressif_family_interrupt_table::Leaves {
     ecc_interrupt(done, &ENDED);
+    oer_soc_espressif_family_interrupt_table::Leaves::Over
 }
 
 /// The micros an AES block is polled for.

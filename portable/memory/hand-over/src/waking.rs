@@ -18,14 +18,14 @@ use oer_portable_memory_waker::AtomicWaker;
 
 /// How one end of a queue waits for its peer and how the peer tells it.
 ///
-/// Who may interrupt whom decides the notify:
+/// Who may interrupt whom decides the notify, and one rule holds: an end that may
+/// interrupt the one that tells it stores no waker.
 ///
 /// - Told by a task the end never interrupts: an [`AtomicWaker`], the default. Where
 ///   neither interrupts the other, [`one_context`](crate::one_context) has a cell
 ///   with no atomic.
 /// - Told by a task the end may interrupt: never that cell
-///   ([why](oer_portable_memory_waker)), but a [`PriorityWaker`](crate::PriorityWaker)
-///   or a notify that stores no waker.
+///   ([why](oer_portable_memory_waker)). A level's task is told by a pend of its line.
 /// - Told by a task of another hart: an [`AtomicWaker`] too. Neither interrupts the
 ///   other, and a waker reaches its task from any hart. The cell may then be found in
 ///   the middle of the other hart's wake: the end asks again until that is over.
@@ -64,15 +64,6 @@ impl<N: QueueNotify + ?Sized> QueueNotify for &N {
 impl QueueNotify for AtomicWaker {
     fn register(&self, cx: &mut Context<'_>) {
         AtomicWaker::register(self, cx.waker());
-    }
-    fn notify(&self) {
-        self.wake();
-    }
-}
-
-impl QueueNotify for crate::PriorityWaker {
-    fn register(&self, cx: &mut Context<'_>) {
-        crate::PriorityWaker::register(self, cx.waker());
     }
     fn notify(&self) {
         self.wake();

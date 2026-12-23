@@ -172,7 +172,7 @@ bits, then enables the selection in one write that sets no clear lane;
 decodes the one-hot size words and adds the fixed L1 ways. The L2 counters'
 enables are debug-only in the vendor header and stay unclaimed.
 
-`arm_after` requires the IRQ owner's router `Bound` or `Silent` proof and a
+`arm_after` takes a
 positive relative microsecond interval within generated counter geometry.
 It stops and masks T0, reloads zero, starts an increasing XTAL/divider40 one-shot
 and unmasks delivery. It does not acknowledge an existing cause. `disarm`
@@ -448,8 +448,7 @@ reset are lent by `Hardware::crypto_clocks` (`EccClock`). The driver is
 unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
 a device of `esp32s31/ip/hp-sys-clkrst`), set up once from their source, whose owner
-lends AES a view of its own (`AesClock`). `into_polled` takes the router's
-`Silent<AesInterrupt>` proof, as the interrupt tells the end of a transfer by
-DMA alone and nothing transfers by DMA; `AesPolled::on` takes the clock.
+lends AES a view of its own (`AesClock`). `into_polled` keeps the interrupt's part unbound: it tells the end of a transfer by
+DMA alone, and nothing transfers by DMA. `AesPolled::on` takes the clock.
 `oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
 The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

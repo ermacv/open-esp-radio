@@ -48,7 +48,7 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 ## The forms that wait
 
 - `WakingSpscQueue`: the queue with a notify for each end (`QueueNotify`): a waker's
-  cell, the default; a waker's cell for a wake from below (`PriorityWaker`); a level's
+  cell, the default, or a level's
   pend. A freed cell tells the sender only while it waits.
 - `exchange::Exchange`: a question and its answer, two queues of depth one. Each end is
   spent while a question is in work, so nothing waits for room and nothing is refused.
@@ -59,10 +59,7 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 Ends on two harts wake as ends on one do: a waker reaches its task from any hart. The
 place then lies in SRAM, as every static that two harts write does.
 
-## Beside the forms
-
-- `PriorityWaker`: the notify of a consumer that may preempt the one that tells it.
-  Which notify an end takes says `QueueNotify`.
+Which notify an end takes says `QueueNotify`.
 
 ## One layout of the cursors
 
@@ -83,6 +80,5 @@ entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
 circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). The latch, the question, the circulation and the priority
-waker forbid `unsafe`
+`DEPTH`). The latch, the question and the circulation forbid `unsafe`
 (`#![forbid(unsafe_code)]` in their modules).

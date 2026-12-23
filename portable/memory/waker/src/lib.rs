@@ -14,9 +14,8 @@
 //!
 //! Registration wakes its own task when it finds a wake in progress. A consumer that
 //! interrupted its producer in the middle of that wake would wake itself without end,
-//! and the producer would never go on. So a consumer that may interrupt its producer
-//! takes no such cell, but `oer_portable_memory_hand_over::PriorityWaker` or a notify
-//! that stores no waker.
+//! and the producer would never go on. So a consumer that may interrupt the one that
+//! tells it stores no waker: a level's task is told by a pend of its line.
 
 mod cell;
 
