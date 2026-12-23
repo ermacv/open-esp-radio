@@ -799,7 +799,7 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_LPCON_REG_H"]
 [[partitions]]
 name = "SecondaryLaunchPeripherals"
 member = "secondary_launch"
-description = "What the runtime root's one-shot secondary-hart launch permit holds: hart 1's interrupt-matrix routes, the retained wake-stub word the ROM consults on a secondary entry and an observer of the cache's per-hart bus gates."
+description = "What the runtime root's one-shot secondary-hart launch permit holds: hart 1's interrupt-matrix routes and the retained wake-stub word the ROM consults on a secondary entry."
 
 [[partitions.parts]]
 name = "InterruptCore1"
@@ -813,15 +813,6 @@ registers = ["LP_SYSTEM_REG_LP_STORE8"]
 read-only = true
 description = "Side-effect-free observation of the retained light-sleep wake stub word that the rev0 ROM consults on a secondary-hart reset entry. No writer is claimed."
 sources = ["ESP_IDF_4D80C1B2_S31_ROM_RTC_SLEEP_WAKE_STUB", "ROM_REV0_SECONDARY_WAKE_STUB"]
-
-[[partitions.parts]]
-name = "CacheBusObserver"
-instance = "CACHE"
-registers = ["L1_DCACHE_CTRL"]
-observes = ["L1_ICACHE_CTRL"]
-read-only = true
-description = "Side-effect-free observation of the L1 cache's bus gates: hart 1's instruction bus (`L1_ICACHE_CTRL`, written only by the bootstrap's cache part) and the data bus every hart shares (`L1_DCACHE_CTRL`). No writer is claimed."
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "ESP_IDF_FFF9895C_S31_CACHE_LL_BUSES"]
 
 [[partitions]]
 name = "CacheCounterPeripherals"
@@ -1333,7 +1324,7 @@ registers = ["HP_CLK_CTRL"]
 [[partitions.parts]]
 name = "CacheBoot"
 instance = "CACHE"
-registers = ["L1_ICACHE_CTRL", "L1_CACHE_FREEZE_CTRL", "LOCK_CTRL", "SYNC_CTRL", "SYNC_MAP", "SYNC_ADDR", "SYNC_SIZE", "L1_ICACHE0_PRELOAD_CTRL", "L1_ICACHE0_AUTOLOAD_CTRL", "L1_ICACHE1_PRELOAD_CTRL", "L1_ICACHE1_AUTOLOAD_CTRL", "L1_DCACHE_AUTOLOAD_CTRL"]
+registers = ["L1_ICACHE_CTRL", "L1_DCACHE_CTRL", "L1_CACHE_FREEZE_CTRL", "LOCK_CTRL", "SYNC_CTRL", "SYNC_MAP", "SYNC_ADDR", "SYNC_SIZE", "L1_ICACHE0_PRELOAD_CTRL", "L1_ICACHE0_AUTOLOAD_CTRL", "L1_ICACHE1_PRELOAD_CTRL", "L1_ICACHE1_AUTOLOAD_CTRL", "L1_DCACHE_AUTOLOAD_CTRL"]
 
 [[partitions.parts]]
 name = "Spi0Flash"

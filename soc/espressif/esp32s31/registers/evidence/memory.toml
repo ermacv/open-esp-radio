@@ -8,3 +8,11 @@ description = "SOURCE: ESP-IDF fff9895c82d744c7237be8847347bdd1b07c6643 componen
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/cache.h:160-166 (Apache-2.0): the map of a cache operation names instruction cache 0 with BIT(0), instruction cache 1 with BIT(1) and the data cache with BIT(4)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0). components/soc/esp32s31/register/soc/cache_struct.h:85-93: `l1_dcache_undef_op`, bits 15:8, `Internal debug control field`: bits 1:0 the arbitration mode (0 round robin, the bus held until the data fetch completes; 1 round robin, the bus released after the request is issued; 2 and 3 random), bit 5 the automatic clock gating disabled. cache_reg.h:102-109 of the same revision calls the field reserved. components/esp_hal_cache/cache_hal.c:103-104: `cache_hal_init`, which the loader runs, writes 2 (`CACHE_LL_PRELOAD_ARBITRARY`) into that field of the instruction caches and of the data cache by `cache_ll_preload_set_strategy` (esp32s31/include/hal/cache_ll.h:760-775), since it `will have better performance for preload`."
+
+[[sources]]
+id = "ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION"
+description = "SOURCE: the vendor's answers in https://github.com/espressif/esp-idf/issues/19369 (ESP32-P4): comment 6972268855 of 2026-11-18, `l1_dcache_undef_op` = 1, 2 and 3 have a hardware issue that may cause a livelock, 0 is the safest and has some impact on performance; comment 7036569583 of 2026-11-20, a hart that keeps loading one cacheable address (a loop of `c.lw` and a branch) may livelock the other hart's miss, and the instruction cache's field may stay 2; comment 7181551115 of 2026-11-26, 0 is to be the default. https://github.com/espressif/esp-idf/issues/19682 (ESP32-S31 v0.0, 320 MHz, PSRAM at 200 MHz, a user's report of 2026-12): bit 4 of the polled address is 1, the other hart's miss waits up to 1 ms, or its hart takes an access fault at a valid address after the 65535 cycles of HP_SYSTEM_CORE_DBUS_TIMEOUT_CONF; the vendor there on 2026-12-16: it looks like the same issue."

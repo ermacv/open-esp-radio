@@ -33,7 +33,7 @@ use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
-    cache::{cache_divide, sync_ctrl},
+    cache::{CacheBoot, sync_ctrl},
     dictionaries::{ClockGate, L1CacheMap, MspiClockDivision, Reset},
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::HpSysClkrstBootClock,
@@ -271,7 +271,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
         I2cAnaMst::new(Block::hooked(log, memories.analog).unwrap()),
         PhyI2cCommandRam::new(Block::hooked(log, memories.analog_memory).unwrap()),
     );
-    let mut cache = L1Cache::new(cache_divide(Block::hooked(log, memories.cache).unwrap()).1);
+    let mut cache = L1Cache::new(CacheBoot::new(Block::hooked(log, memories.cache).unwrap()));
     let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
         Block::hooked(log, memories.clkrst).unwrap(),
     ));

@@ -1,11 +1,12 @@
 # HIL hart-1 scenario
 
-Whether tasks on two harts wake each other, over the probe
-[`esp32s31-hart-1`](../../probes/esp32s31-hart-1/README.md).
+Whether tasks on two harts wake each other, and whether the data cache serves both, over
+the probe [`esp32s31-hart-1`](../../probes/esp32s31-hart-1/README.md).
 
 | Case | Asked of the hardware | Passes when |
 |---|---|---|
 | `wakes-cross` | a wake from another hart marks a task in SRAM and raises the software line of its hart, behind a `fence w, o`; that hart lowers the line, then takes the mark behind a `fence o, rw`. Does every wake come, with both harts at it? | of a million wakes each way at least half found a task that waited, no question took 5 ms, and every answer is its question's |
+| `misses-beside-a-polling-hart` | hart 1 polls a word of the PSRAM whose address has bit 4 set; hart 0 reads a memory the data cache does not hold, 16 runs of 65 536 reads, in the image's arbitration and then in the random one the vendor's loader leaves. How long is the longest read? | in the image's arbitration every run ends, hart 1 polled through it, and no read took 20 µs. What the random one does is a record: a long read or a restart by an access fault is the vendor's known fault, and neither is asked of it |
 | `a-hart-that-hangs` | nothing: the program notices by itself | the next start is told the program's own end, `hart-1-silent`, by a software reset |
 
 A question takes microseconds. Where a wake is lost its task waits for the next interrupt of

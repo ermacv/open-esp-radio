@@ -32,7 +32,7 @@ use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{
     CommandPort as PortModel, Completion, DATA_WORDS,
 };
 use oer_soc_espressif_esp32s31_pac::{
-    cache::{cache_divide, cache_host, dictionaries::IbusAccess, l1_icache_ctrl},
+    cache::{CacheBoot, dictionaries::IbusAccess, l1_icache_ctrl},
     hp_sys_clkrst::{HpSysClkrstBootClock, flash_ctrl0},
     instances,
     spi_mem_c::{
@@ -468,7 +468,7 @@ impl Board {
     fn shuts(&self, from: usize) -> usize {
         let bus = |word| {
             let mut words = vec![word; instances::cache::SIZE / 4];
-            let (_, view) = cache_host(&mut words).expect("host memory holds it");
+            let view = CacheBoot::host(&mut words).expect("host memory holds it");
             view.read_l1_icache_ctrl().l1_icache_shut_ibus0()
         };
         let mut before = IbusAccess::Enabled;
@@ -543,7 +543,9 @@ const CLOSED: (Region, usize, u32) = (INTERFACE.0, INTERFACE.1, 0xc000_0005);
 
 impl Board {
     fn cache(&self) -> L1Cache<Placed<'_>> {
-        L1Cache::new(cache_divide(Block::hooked(&self.log, self.cache).expect("the words")).1)
+        L1Cache::new(CacheBoot::new(
+            Block::hooked(&self.log, self.cache).expect("the words"),
+        ))
     }
 
     /// Core 0's instruction fetch now.

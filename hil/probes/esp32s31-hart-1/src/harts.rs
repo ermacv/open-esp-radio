@@ -1,4 +1,4 @@
-//! What lies between the harts, and the tasks at both ends of it: three exchanges, whose
+//! What lies between the harts, and the tasks at both ends of it: four exchanges, whose
 //! ends wake each other's tasks.
 
 use core::{
@@ -8,13 +8,16 @@ use core::{
     task::{Context, Poll},
 };
 
-use oer_hil_services_hart_1::Crossed;
+use oer_hil_services_hart_1::{Arbitration, Crossed, Miss, Missed};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
+use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
+
+use crate::misses;
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
 pub struct Told {
@@ -89,6 +92,8 @@ pub struct Shared {
     up: Between<u32, u32>,
     /// What hart 1 does, and how it went once it has asked.
     job: Between<Job, Run>,
+    /// Hart 1 polls its word until it is zero, and says for how many cycles it did.
+    poll: Between<(), u64>,
 }
 
 /// Hart 0's ends.
@@ -101,6 +106,7 @@ pub struct Ends0 {
 pub struct Askings {
     down: Asks<u32, u32>,
     job: Asks<Job, Run>,
+    poll: Asks<(), u64>,
 }
 
 /// Hart 1's ends.
@@ -108,6 +114,7 @@ pub struct Ends1 {
     pub down: Answers<u32, u32>,
     pub job: Answers<Job, Run>,
     pub up: Asks<u32, u32>,
+    pub poll: Answers<(), u64>,
 }
 
 impl Shared {
@@ -117,6 +124,7 @@ impl Shared {
             down: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
             up: Exchange::with_notifies(Told::new(to_hart0), Told::new(to_hart1)),
             job: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
+            poll: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
         }
     }
 
@@ -124,11 +132,13 @@ impl Shared {
         let (asks_down, answers_down) = self.down.split();
         let (asks_up, answers_up) = self.up.split();
         let (asks_job, answers_job) = self.job.split();
+        let (asks_poll, answers_poll) = self.poll.split();
         (
             Ends0 {
                 asking: Askings {
                     down: asks_down,
                     job: asks_job,
+                    poll: asks_poll,
                 },
                 up: answers_up,
             },
@@ -136,6 +146,7 @@ impl Shared {
                 down: answers_down,
                 job: answers_job,
                 up: asks_up,
+                poll: answers_poll,
             },
         )
     }
@@ -190,6 +201,14 @@ pub async fn work(mut jobs: Answers<Job, Run>, mut up: Asks<u32, u32>, timer: im
     }
 }
 
+/// Hart 1 polls its word each time hart 0 asks, and gives its hart to nobody meanwhile.
+pub async fn poll(mut end: Answers<(), u64>) -> ! {
+    loop {
+        let ((), reply) = end.next().await;
+        reply.answer(misses::poll());
+    }
+}
+
 /// The answer did not come in time. Its question is in work still, so nothing is left to
 /// do with the hart that has it.
 pub struct Late;
@@ -224,9 +243,9 @@ impl Askings {
     /// # Errors
     /// No answer before `deadline`.
     pub async fn lives(self, timer: &impl Timer, deadline: Instant) -> Result<Self, Late> {
-        let Self { down, job } = self;
+        let Self { down, job, poll } = self;
         let (_, down) = within(down.ask(0), timer, deadline).await?;
-        Ok(Self { down, job })
+        Ok(Self { down, job, poll })
     }
 
     /// Have both harts ask each other `rounds` questions at the same time.
@@ -240,7 +259,7 @@ impl Askings {
         timer: &impl Timer,
         deadline: Instant,
     ) -> Result<(Crossed, Self), Late> {
-        let Self { down, job } = self;
+        let Self { down, job, poll } = self;
         wakes.taken();
         let began = timer.now();
         let asked = job.ask(Job::Ask(rounds));
@@ -265,13 +284,58 @@ impl Askings {
                 slowest1_micros: micros(run1.longest),
                 took_micros: micros(took),
             },
-            Self { down, job },
+            Self { down, job, poll },
+        ))
+    }
+
+    /// Have hart 1 poll its word while this hart walks its memory, `reads` times, with the
+    /// data cache's arbitration as asked. The arbitration is the image's own again before
+    /// hart 1 is told to end.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`.
+    pub async fn miss(
+        self,
+        asked: Miss,
+        cache: &mut L1Cache,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(Missed, Self), Late> {
+        let Self { down, job, poll } = self;
+        misses::begin_polling();
+        let polling = poll.ask(());
+        // Hart 1 is at its word long before this: a wake takes microseconds.
+        timer
+            .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
+            .await;
+        cache.arbitrate(match asked.arbitration {
+            Arbitration::Safe => ARBITRATION,
+            Arbitration::Random => CacheArbitration::Random,
+        });
+        let began = timer.now();
+        let walk = misses::walk(asked.reads);
+        let took = timer.now().saturating_duration_since(began);
+        cache.arbitrate(ARBITRATION);
+        misses::end_polling();
+        let (polled_cycles, poll) = within(polling, timer, deadline).await?;
+        let (polled, walked) = misses::places();
+        Ok((
+            Missed {
+                reads: walk.reads,
+                longest_cycles: walk.longest,
+                cycles: walk.cycles,
+                took_micros: micros(took),
+                polled_cycles,
+                polled,
+                walked,
+            },
+            Self { down, job, poll },
         ))
     }
 
     /// Have hart 1 keep itself, and ask it nothing by this end any more.
     pub fn hang(self) -> Hung {
-        let Self { down, job } = self;
+        let Self { down, job, poll: _ } = self;
         let _in_work = job.ask(Job::Hang);
         Hung { down }
     }

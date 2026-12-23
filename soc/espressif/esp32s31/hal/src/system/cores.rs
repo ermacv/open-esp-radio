@@ -179,8 +179,7 @@ impl Cores {
 
     /// Start a held secondary hart in `entry`, the staged runtime's generated
     /// entry of that hart, consuming the root's one-shot `permit`. In order:
-    /// the hart is held; its instruction bus and the shared data bus reach
-    /// the cache; the ROM takes its boot-word path, not the light-sleep wake
+    /// the hart is held; the ROM takes its boot-word path, not the light-sleep wake
     /// stub (`causes` and `LP_STORE8`); every connected route of its bank is
     /// disconnected; then the hart is released, its boot word written last. The caller retires the boot word
     /// ([`Self::retire_boot_word`]) once the hart reports its entry.
