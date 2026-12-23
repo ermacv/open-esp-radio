@@ -40,7 +40,6 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run hart-extensions`'s.
 console = "hil"
-critical-section-hart = "boot"
 # Hart 1 starts during boot and runs every case; it runs no executor.
 harts = ["boot", 1]
 # Each case installs the probe's own trap entry in place of the chip's for its

@@ -184,7 +184,7 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/family/contracts/layout` | the proofs of the hand-off between the stages and of a secondary hart's entry, the statics the boot zeroes or a reset keeps |
 | `soc/espressif/family/interrupt-table` | an entry's part and its witness, an executor's context and the state it alone enters, the names of the vectors and tables |
 | `soc/espressif/family/platform/executor` | a future in its place, a level task's place, a waker's word, which executor's context runs, a reference published once, the time driver's names |
-| `soc/espressif/family/platform/runtime` | entries, traps, stacks, the critical section, the statics of the link |
+| `soc/espressif/family/platform/runtime` | entries, traps, stacks, the statics of the link |
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor, release proofs |
@@ -307,8 +307,8 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   Generated const assertions exclude overlapping claims. The HAL's safe
   `cores::fatal` masks its hart before lending `Fatal` and halts if the path
   returns. Masking is safe; admitting interrupts again
-  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since a
-  critical section's memory is excluded by the mask alone. Fatal paths
+  (`enable_interrupts`, `restore_interrupt_threshold`) is `unsafe`, since the
+  mask may be all that keeps an interrupt from memory in use. Fatal paths
   use `StopTheWorld` to prepare reset; they do not revoke or take over
   another owner's peripheral.
 - The private `DeviceWord::{load, store}` pair implements volatile reads
@@ -773,16 +773,8 @@ needs:
   (the common binding in `entry!`, with an optional supplemental `exception`
   hook), trap snapshots and vector-table reads (`trap`), and the linked sections (`layout`).
   Images and HIL agents reach these through safe APIs and forbid unsafe code.
-  The critical section masks its executing hart only. Firmware packages depending
-  on the staged runtime declare `critical-section-hart`. The staged build/run
-  pipeline checks linked section entry symbols and inline copies against the
-  image's declared per-hart task roots, interrupt-table handlers and exception
-  roots, using existing call resolutions. Foreign roots must have complete
-  resolved paths excluding those entries; the declared hart may retain partial
-  bounds. A secondary hart starts only through the image's declared hart set
-  and the root's one-shot launch permit. `cargo fw probe`
-  emits reachability reports only, including for binaries linking the staged
-  runtime; it does not run this critical-section gate. No cross-hart lock is involved.
+  A secondary hart starts only through the image's declared hart set
+  and the root's one-shot launch permit.
   The image linker places strict code in SRAM from interrupt, exception and
   panic analysis.
   `entry!` mints `StageTwoHandoff` directly and passes it to the safe

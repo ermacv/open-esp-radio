@@ -47,7 +47,6 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run timer-facts`'s.
 console = "hil"
-critical-section-hart = "boot"
 # Hart 1 starts during boot and loads comparator 2 for the concurrent case;
 # it runs no executor.
 harts = ["boot", 1]

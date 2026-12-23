@@ -1,5 +1,5 @@
 {
- "schema": 2,
+ "schema": 3,
  "provenance": {
   "commit": "7c8ceb56f1656269665343f4d5e44bb9db147ae0",
   "dirty": false,
@@ -645,31 +645,6 @@
    "hart 0's interrupt guard needs exception 2080 + largest frame 6528 bytes, more than its 4096 bytes (reported only):\nInterrupt guards (bytes; E includes the exception entry)\nhart\tguard\tE\tlargest frame\tE + frame\tspare\tfunction\n0\t4096\t2080\t6528\t8608\t-4512\toer_hil_probes_esp32s31_rx_ring::image::registe"
   ],
   "parts": [
-   {
-    "part": "critical-section",
-    "section": {
-     "hart": 0,
-     "roots": [
-      {
-       "label": "hart0-P2-handler:0x2f00be88",
-       "verdict": "declared-hart"
-      },
-      {
-       "label": "hart0-P4-handler:0x2f00be90",
-       "verdict": "declared-hart"
-      },
-      {
-       "label": "hart0-P4-handler:0x2f00bf04",
-       "verdict": "declared-hart"
-      },
-      {
-       "label": "hart0-P3-handler:0x2f00c064",
-       "verdict": "declared-hart"
-      }
-     ],
-     "callers": []
-    }
-   },
    {
     "part": "cores",
     "cores": {

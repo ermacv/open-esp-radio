@@ -144,13 +144,7 @@ App builds report frame sizes, panic inventories, stack bounds, the
 bootstrap-stack bound and placement. Frame and panic thresholds produce
 warnings under every enforcement policy, including HIL's `All`. Missing or
 malformed panic-budget metadata is a configuration error.
-The staged build/run pipeline also enforces the hart-local critical-section prerequisite:
-`[package.metadata.open-radio] critical-section-hart = "boot"` selects the boot
-hart from facts; an explicit hart ID selects that used hart. The image's declared
-foreign task, interrupt-table handler and exception roots must have complete
-resolved paths excluding linked critical-section entries, including inline copies.
-`critical-section.txt` records the result.
-This prerequisite and unused-hart containment apply even when optional checks
+Unused-hart containment applies even when optional checks
 are reported or absent. `[package.metadata.open-radio] harts` (hart IDs or
 `"boot"`, the boot hart required; absent, the boot hart alone) names the harts
 an image runs: each declared secondary uses its stack policy's launch template

@@ -128,8 +128,8 @@ pub fn interrupt_free<R>(body: impl FnOnce() -> R) -> R {
 ///
 /// # Safety
 ///
-/// No critical section of this hart is held, or this call ends the one that
-/// is: the section's memory is excluded by the mask alone.
+/// Nothing on this hart relies on the mask any more: memory that it alone kept
+/// from the interrupts is not in use.
 #[inline(always)]
 pub unsafe fn enable_interrupts() {
     // SAFETY: changing this hart's interrupt admission accesses no memory.
@@ -145,19 +145,6 @@ pub fn disable_interrupts() {
     unsafe {
         asm!("csrci mstatus, {mie}", mie = const crate::machine::status::MIE, options(nomem, nostack))
     };
-}
-
-/// Clear MIE and return whether it was set. The caller supplies any compiler
-/// barriers needed around its protected memory accesses.
-#[inline(always)]
-pub fn take_interrupts() -> bool {
-    let previous: usize;
-    // SAFETY: changing only this hart's MIE accesses no memory.
-    unsafe {
-        asm!("csrrci {previous}, mstatus, {mie}", previous = out(reg) previous,
-            mie = const crate::machine::status::MIE, options(nomem, nostack))
-    };
-    previous & crate::machine::status::MIE != 0
 }
 
 /// Raise the current hart's CLIC threshold to its maximum, which admits no
@@ -180,8 +167,8 @@ pub fn mask_interrupt_threshold() -> u8 {
 ///
 /// # Safety
 ///
-/// As for [`enable_interrupts`]: no critical section of this hart is held, or
-/// this call ends the one that is.
+/// As for [`enable_interrupts`]: nothing on this hart relies on the mask any
+/// more.
 #[inline(always)]
 pub unsafe fn restore_interrupt_threshold(threshold: u8) {
     // SAFETY: writing the local threshold and three nops access no memory.

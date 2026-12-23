@@ -30,7 +30,6 @@ oer-build-chip-render = { path = "../../../build/chip/render" }
 workspace = true
 
 [package.metadata.open-radio]
-critical-section-hart = "boot"
 # The harts this image runs: hart 1 starts during boot, runs its own
 # interrupt-mode executor with its own timer, holds the AES block and answers
 # the boot hart's requests and liveness beats.
