@@ -71,7 +71,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
     // No entry of the table binds the AES interrupt: its blocks are polled.
     let silent = hart.router().silent::<AesInterrupt>();
     // The pads stay held by this frame, which lives as long as the program.
@@ -195,7 +195,7 @@ struct Host<'t> {
 /// The application level's task: the HIL console, which runs each command
 /// on the accelerators' owner.
 async fn serve(host: &mut Host<'_>) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Requests, _, _, _>(
+    oer_hil_agent::serve::<Requests, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -205,11 +205,8 @@ async fn serve(host: &mut Host<'_>) {
             observer: &mut host.observing,
             commander: &mut host.commanding,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    ends(name!("console"; 32))
+    .await
 }
 
 /// How the running probe ends by its own fault: the reason is recorded, the chip
@@ -217,6 +214,3 @@ async fn serve(host: &mut Host<'_>) {
 pub(crate) fn ends(reason: Name<32>) -> ! {
     StartFault::from(reason).record_and_reset()
 }
-
-/// The console's transport broke its contract.
-struct Broken;

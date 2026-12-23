@@ -71,7 +71,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
     let Timg0AlarmParts { program, interrupt } = chip.timg0_alarm;
     let bound = hart.router().bind(irq.spin, interrupt);
     let sampler = SAMPLER
@@ -159,7 +159,7 @@ struct Host<'t> {
 
 /// The application level's task: the HIL console, which runs each command.
 async fn serve(host: &mut Host<'_>) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Requests, _, _, _>(
+    oer_hil_agent::serve::<Requests, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -169,12 +169,6 @@ async fn serve(host: &mut Host<'_>) {
             observer: &mut host.observing,
             commander: &mut host.commanding,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    StartFault::from(name!("console"; 32)).record_and_reset()
+    .await
 }
-
-/// The console's transport broke its contract.
-struct Broken;

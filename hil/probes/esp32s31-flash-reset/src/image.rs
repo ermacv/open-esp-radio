@@ -51,7 +51,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
@@ -239,7 +239,7 @@ struct Host {
 /// The application level's task: the HIL console, which runs each request
 /// through the owner.
 async fn serve(host: &mut Host) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+    oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -249,12 +249,6 @@ async fn serve(host: &mut Host) {
             observer: &mut Observing,
             commander: &mut host.owner,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    StartFault::from(name!("console"; 32)).record_and_reset()
+    .await
 }
-
-/// The console's transport broke its contract.
-struct Broken;

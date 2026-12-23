@@ -15,7 +15,6 @@ use oer_hil_services_timer_facts::{
     WINDOW, WordsRead,
 };
 use oer_portable_memory_placement::Place;
-use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
@@ -111,7 +110,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         per_micro,
     };
     let rate = bench.calibrate();
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
@@ -721,7 +720,7 @@ struct Host<'t> {
 /// The application level's task: the HIL console, which runs each command
 /// on the comparators' owner.
 async fn serve(host: &mut Host<'_>) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+    oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -731,12 +730,6 @@ async fn serve(host: &mut Host<'_>) {
             observer: &mut host.observing,
             commander: &mut host.commanding,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    StartFault::from(name!("console"; 32)).record_and_reset()
+    .await
 }
-
-/// The console's transport broke its contract.
-struct Broken;

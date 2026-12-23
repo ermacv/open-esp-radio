@@ -5,14 +5,15 @@
 use core::{
     future::Future,
     pin::pin,
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
 };
-use std::{boxed::Box, vec, vec::Vec};
+use std::{boxed::Box, sync::Arc, task::Wake, vec, vec::Vec};
 
 use embedded_io_async::{Read, Write};
 use oer_soc_espressif_family_interrupt_table::signal::host::{Host, foreign_signal};
 
-use super::{Endpoint, Error};
+use super::Endpoint;
 use crate::{
     Events, Interrupt, PACKET,
     fake::{Irq, Shared, Task, silent},
@@ -214,18 +215,42 @@ fn an_abandoned_read_loses_no_byte_and_no_event() {
     assert_eq!(&buffer[..2], b"hi");
 }
 
+/// Polled where its signal is not, the endpoint is woken at once and asks again: it
+/// ends nothing, hands nothing over and leaves the host's octets where they are.
 #[test]
-fn an_endpoint_outside_its_executor_refuses_to_wait() {
+fn an_endpoint_outside_its_executor_asks_again() {
+    struct Counted(AtomicUsize);
+    impl Wake for Counted {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let counted = Arc::new(Counted(AtomicUsize::new(0)));
+    let waker = Waker::from(counted.clone());
+    let mut cx = Context::from_waker(&waker);
     let block = Shared::default();
     let mut endpoint = Endpoint::new(Task(block.clone()), foreign_signal(), &silent());
+    {
+        let mut send = pin!(endpoint.send(b"x"));
+        for asked in 1..=2 {
+            assert!(send.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(counted.0.load(Ordering::SeqCst), asked);
+        }
+    }
+    assert!(!block.lock().in_flight, "nothing went out");
+    let mut place = [0; 4];
+    {
+        let mut receive = pin!(endpoint.receive(&mut place));
+        assert!(receive.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(counted.0.load(Ordering::SeqCst), 3);
+        block.lock().host_sends(b"abc");
+        assert!(receive.as_mut().poll(&mut cx).is_pending());
+    }
+    let mut receive = pin!(endpoint.receive(&mut place));
     assert_eq!(
-        poll(pin!(endpoint.write(b"x"))),
-        Poll::Ready(Err(Error::ForeignContext))
-    );
-    let mut buffer = [0; 1];
-    assert_eq!(
-        poll(pin!(endpoint.read(&mut buffer))),
-        Poll::Ready(Err(Error::ForeignContext))
+        receive.as_mut().poll(&mut cx),
+        Poll::Ready(&b"abc"[..]),
+        "it stayed"
     );
 }
 

@@ -1870,13 +1870,14 @@ dependencies = [
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
- "embedded-io-async",
  "oer-hil-services-profile",
  "oer-portable-machine-riscv",
+ "oer-portable-records-diagnostics",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
 ]
@@ -2199,6 +2200,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -2939,7 +2941,6 @@ name = "oer-protocols-hil-agent"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
- "embedded-io-async",
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
  "oer-protocols-hil-protocol",
@@ -3326,7 +3327,6 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
- "embedded-io-async",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",

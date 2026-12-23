@@ -32,20 +32,18 @@
 use core::{marker::PhantomData, pin::pin, task::Context};
 
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_records_diagnostics::{Name, Note, name};
+use oer_portable_records_diagnostics::{Name, Note};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
-        entropy::{Entropy, EntropyError, EntropyRegisters},
         software_interrupt::{FromCpu0, FromCpu0Irq},
         system_timer::{SystimerComparators, SystimerCounter},
         usb_serial_jtag::{early_text, fatal_note},
     },
     system::{
         cores::{StopError, StopTheWorld},
-        cycles::CycleCounter,
         platform::{InterruptController, Port},
         root::{Hardware, Root as ChipRoot},
     },
@@ -262,15 +260,6 @@ impl Tasks for Hart0Tasks {
     fn poll(_: u8, _: &PollToken<Self>, _: &mut Context<'_>) {}
 }
 
-/// This boot's identity, drawn from the generator.
-///
-/// # Errors
-/// The generator's health test failed.
-pub fn identity(entropy: EntropyRegisters, cycles: CycleCounter) -> Result<u64, StartFault> {
-    let mut rng = Entropy::new(entropy, cycles);
-    Ok(u64::from(rng.random()?) << 32 | u64::from(rng.random()?))
-}
-
 /// Write `bytes` whole to the early console, or fail.
 fn whole(bytes: &[u8]) -> Result<(), ()> {
     early_text(bytes).is_whole().then_some(()).ok_or(())
@@ -310,12 +299,6 @@ impl From<Name<32>> for StartFault {
 impl From<adoption::Error> for StartFault {
     fn from(error: adoption::Error) -> Self {
         Self::Named(error.name())
-    }
-}
-
-impl From<EntropyError> for StartFault {
-    fn from(_: EntropyError) -> Self {
-        Self::Named(name!("entropy"; 32))
     }
 }
 

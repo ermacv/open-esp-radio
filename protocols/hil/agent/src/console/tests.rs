@@ -1,3 +1,4 @@
+use core::task::{Context, Waker};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -129,20 +130,16 @@ impl Host {
 /// The device's one duplex endpoint over the host's queues.
 struct Endpoint(Host);
 
-impl embedded_io_async::ErrorType for Endpoint {
-    type Error = core::convert::Infallible;
-}
-
-impl Read for Endpoint {
-    async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
+impl Transport for Endpoint {
+    async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
         loop {
-            // A read is never longer than its buffer: the rest comes with
+            // A read is never longer than its place: the rest comes with
             // the next read.
             let read = {
                 let mut queue = self.0.to_device.borrow_mut();
                 queue.pop_front().map(|mut bytes| {
-                    let length = bytes.len().min(buffer.len());
-                    buffer[..length].copy_from_slice(&bytes[..length]);
+                    let length = bytes.len().min(place.len());
+                    place[..length].copy_from_slice(&bytes[..length]);
                     let rest = bytes.split_off(length);
                     if !rest.is_empty() {
                         queue.push_front(rest);
@@ -151,21 +148,14 @@ impl Read for Endpoint {
                 })
             };
             if let Some(length) = read {
-                return Ok(length);
+                return &place[..length];
             }
             embassy_futures::yield_now().await;
         }
     }
-}
 
-impl Write for Endpoint {
-    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+    async fn send(&mut self, bytes: &[u8]) {
         self.0.from_device.borrow_mut().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    async fn flush(&mut self) -> Result<(), Self::Error> {
-        Ok(())
     }
 }
 
@@ -232,27 +222,27 @@ impl Run<Silent> for ForwardCommand {
     }
 }
 
-/// Runs the console over `endpoint` for the service set `R` until `done`
-/// holds for what the host received; the run's end, if it ended first.
-fn run_with<R, O, C, E: Read + Write>(
+/// Runs the console over the host's endpoint for the service set `R` until `done`
+/// holds for what the host received; the trap that ended it, if one did first.
+fn run_with<R, O, C>(
     observer: &mut O,
     commander: &mut C,
-    endpoint: E,
     host: &Host,
     done: impl Fn(&Host) -> bool,
-) -> Option<Ended<E, <R::Command as Run<C>>::Trap>>
+) -> Option<<R::Command as Run<C>>::Trap>
 where
     R: Serve<O>,
     R::Command: Run<C>,
 {
     let mut writer = Writer::new();
     let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
-    let run = run::<Captured, R, O, C, E>(
+    let mut endpoint = Endpoint(host.clone());
+    let run = run::<Captured, R, O, C, _>(
         &mut writer,
         observer,
         commander,
         BOOT,
-        endpoint,
+        &mut endpoint,
         &intake,
         &Chip,
     );
@@ -266,7 +256,7 @@ where
         panic!("the console did not finish: {:?}", host.frames());
     };
     match block_on(select(run, watch)) {
-        Race::First(ended) => Some(ended),
+        Race::First(trap) => Some(trap),
         Race::Second(()) => None,
     }
 }
@@ -281,7 +271,7 @@ fn run_until<R, O, C>(
     R: Serve<O>,
     R::Command: Run<C>,
 {
-    if run_with::<R, O, C, _>(observer, commander, Endpoint(host.clone()), host, done).is_some() {
+    if run_with::<R, O, C>(observer, commander, host, done).is_some() {
         panic!("the console ended: {:?}", host.frames());
     }
 }
@@ -468,111 +458,6 @@ fn reads_holding_a_command_an_observation_and_a_second_command_answer_each_once(
 }
 
 #[test]
-fn a_refused_read_ends_the_run_with_a_fault_retaining_the_transport_and_reads_no_more() {
-    struct Refusing {
-        reads: Rc<Cell<u32>>,
-    }
-    impl embedded_io_async::ErrorType for Refusing {
-        type Error = embedded_io_async::ErrorKind;
-    }
-    impl Read for Refusing {
-        async fn read(&mut self, _: &mut [u8]) -> Result<usize, Self::Error> {
-            self.reads.set(self.reads.get() + 1);
-            Err(embedded_io_async::ErrorKind::Other)
-        }
-    }
-    impl Write for Refusing {
-        async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-            Ok(bytes.len())
-        }
-        async fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-    let reads = Rc::new(Cell::new(0));
-    let mut writer = Writer::new();
-    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
-    let ended = block_on(run::<Captured, crate::base::NoRequests, (), (), _>(
-        &mut writer,
-        &mut (),
-        &mut (),
-        BOOT,
-        Refusing {
-            reads: reads.clone(),
-        },
-        &intake,
-        &Chip,
-    ));
-    let Ended::Fault(failure) = ended;
-    assert_eq!(failure.cause, ConsoleFault::Read);
-    assert_eq!(reads.get(), 1, "one refusal, no second read");
-    drop(failure.endpoint);
-}
-
-#[test]
-fn a_read_refused_while_a_command_works_ends_the_run_with_a_fault_and_reads_no_more() {
-    /// Delivers one command's frame, then refuses every read.
-    struct FailsAfterOne {
-        command: Vec<u8>,
-        reads: Rc<Cell<u32>>,
-    }
-    impl embedded_io_async::ErrorType for FailsAfterOne {
-        type Error = embedded_io_async::ErrorKind;
-    }
-    impl Read for FailsAfterOne {
-        async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
-            self.reads.set(self.reads.get() + 1);
-            assert!(self.reads.get() <= 2, "read again after the refusal");
-            if self.command.is_empty() {
-                return Err(embedded_io_async::ErrorKind::Other);
-            }
-            let length = self.command.len();
-            buffer[..length].copy_from_slice(&self.command);
-            self.command.clear();
-            Ok(length)
-        }
-    }
-    impl Write for FailsAfterOne {
-        async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-            Ok(bytes.len())
-        }
-        async fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-    let reads = Rc::new(Cell::new(0));
-    // A command that never comes back.
-    let (gate, started) = (Cell::new(false), Cell::new(0));
-    let mut commanding = Commanding {
-        gate: &gate,
-        started: &started,
-    };
-    let mut writer = Writer::new();
-    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
-    let ended = block_on(run::<Captured, Probes, _, _, _>(
-        &mut writer,
-        &mut Observing::default(),
-        &mut commanding,
-        BOOT,
-        FailsAfterOne {
-            command: frame(1, Probe(ProbeMode::Stall)),
-            reads: reads.clone(),
-        },
-        &intake,
-        &Chip,
-    ));
-    let Ended::Fault(failure) = ended;
-    assert_eq!(failure.cause, ConsoleFault::Read);
-    assert_eq!(started.get(), 1, "the command was in work");
-    assert_eq!(
-        reads.get(),
-        2,
-        "the command's read, then one refusal, no more"
-    );
-    drop(failure.endpoint);
-}
-
-#[test]
 fn a_rejection_names_the_request() {
     let host = Host::default();
     host.send(3, 4, Probe(ProbeMode::Complete));
@@ -628,6 +513,12 @@ impl Message for Refusing {
     const PATH: &'static str = "test/refusing";
 }
 
+impl crate::serve::Answer for Refusing {
+    fn write<'f>(&self, frame: Frame<'f>) -> Written<'f> {
+        frame.write(self)
+    }
+}
+
 #[test]
 fn an_unencodable_answer_is_refused_internal_and_counted() {
     // An answer the encoder refuses: a frame too long for its buffer.
@@ -663,70 +554,38 @@ fn a_trap_ends_the_run_only_after_its_answer_is_written() {
         gate: &gate,
         started: &started,
     };
-    let ended = run_with::<Trapping, _, _, _>(
-        &mut Observing::default(),
-        &mut commanding,
-        Endpoint(host.clone()),
-        &host,
-        |_| false,
-    );
-    assert!(matches!(ended, Some(Ended::Trap(Trap))));
+    let ended =
+        run_with::<Trapping, _, _>(&mut Observing::default(), &mut commanding, &host, |_| false);
+    assert!(matches!(ended, Some(Trap)));
     assert_eq!(host.frames(), [(0, 0, Hello::KEY), (1, 1, ProbeArmed::KEY)]);
+}
+
+/// The image's run of its commands: an answer its encoder refuses, and a trap after it.
+struct Mute;
+
+impl Run<Mute> for ForwardCommand {
+    type Answer = Refusing;
+    type Trap = Trap;
+    async fn run(self, _commander: &mut Mute) -> Ran<Self::Answer, Self::Trap> {
+        Ok((Refusing, After::Trap(Trap)))
+    }
 }
 
 #[test]
 fn a_trap_whose_answer_was_not_written_does_not_end_the_run() {
-    /// Delivers the host's bytes and refuses every write after Hello's.
-    struct Refuses {
-        host: Host,
-        writes: usize,
-    }
-    impl embedded_io_async::ErrorType for Refuses {
-        type Error = embedded_io_async::ErrorKind;
-    }
-    impl Read for Refuses {
-        async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
-            Ok(Endpoint(self.host.clone()).read(buffer).await.unwrap())
-        }
-    }
-    impl Write for Refuses {
-        async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-            self.writes += 1;
-            if self.writes > 2 {
-                return Err(embedded_io_async::ErrorKind::Other);
-            }
-            self.host.from_device.borrow_mut().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        async fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
     let host = Host::default();
     host.send(0, 1, Probe(ProbeMode::Complete));
-    let (gate, started) = (Cell::new(true), Cell::new(0));
-    let mut commanding = Commanding {
-        gate: &gate,
-        started: &started,
-    };
-    let polls = Cell::new(0);
-    let endpoint = Refuses {
-        host: host.clone(),
-        writes: 0,
-    };
-    let ended = run_with::<Trapping, _, _, _>(
-        &mut Observing::default(),
-        &mut commanding,
-        endpoint,
-        &host,
-        |_| {
-            polls.set(polls.get() + 1);
-            polls.get() > 200
-        },
-    );
-    assert!(ended.is_none(), "an unwritten answer gives no trap");
-    assert_eq!(host.frames(), [(0, 0, Hello::KEY)]);
+    let sent = Cell::new(false);
+    run_until::<Forwarded, _, _>(&mut Observing::default(), &mut Mute, &host, |host| {
+        if host.frames().len() == 2 && !sent.get() {
+            sent.set(true);
+            host.send(0, 2, GetBootStatus);
+        }
+        host.frames().len() == 3
+    });
+    assert_eq!(rejections(&host), [(1, RejectReason::Internal)]);
+    let (request, _, key) = host.frames()[2];
+    assert_eq!((request, key), (2, BootEvidence::KEY), "the run goes on");
 }
 
 #[test]
@@ -771,38 +630,6 @@ fn two_services_composed_answer_each_its_own_requests() {
     assert_eq!(observers.0.switches.get(), 1);
 }
 
-#[test]
-fn a_transport_that_takes_nothing_or_too_much_loses_the_message() {
-    struct Takes(usize);
-    impl embedded_io_async::ErrorType for Takes {
-        type Error = core::convert::Infallible;
-    }
-    impl Write for Takes {
-        async fn write(&mut self, _bytes: &[u8]) -> Result<usize, Self::Error> {
-            Ok(self.0)
-        }
-        async fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
-    for taken in [0, usize::MAX] {
-        let mut writer = Writer::new();
-        let identity = RequestIdentity {
-            boot_id: BOOT,
-            session_id: 0,
-            request_id: 9,
-        };
-        let written = writer
-            .frames
-            .frame(BOOT, identity)
-            .write(&ProbeArmed(ProbeMode::Complete));
-        let delivery = block_on(send(&mut writer.counts, &mut Takes(taken), written));
-        assert!(matches!(delivery, Delivery::Broken));
-        assert_eq!((writer.counts.dropped, writer.counts.sent_frames), (1, 0));
-    }
-}
-
 fn decoded(bytes: &[u8]) -> Vec<(u32, Vec<u32>)> {
     bytes
         .split(|&byte| byte == b'\n')
@@ -831,76 +658,16 @@ fn the_bytes_the_early_writer_dropped_are_reported_when_the_console_starts() {
     assert_eq!(EARLY_LOST.get(), 0);
 }
 
-struct BrokenRead {
-    length: usize,
-    dropped: Rc<core::cell::Cell<bool>>,
-}
-impl embedded_io_async::ErrorType for BrokenRead {
-    type Error = core::convert::Infallible;
-}
-impl Read for BrokenRead {
-    async fn read(&mut self, _: &mut [u8]) -> Result<usize, Self::Error> {
-        Ok(self.length)
-    }
-}
-impl Write for BrokenRead {
-    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-        Ok(bytes.len())
-    }
-    async fn flush(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-impl Drop for BrokenRead {
-    fn drop(&mut self) {
-        self.dropped.set(true);
-    }
-}
-
-#[test]
-fn invalid_read_length_returns_the_transport_without_releasing_it() {
-    for length in [RX_CHUNK + 1, usize::MAX] {
-        let mut writer = Writer::new();
-        let dropped = Rc::new(Cell::new(false));
-        let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
-        let ended = block_on(run::<Captured, crate::base::NoRequests, (), (), _>(
-            &mut writer,
-            &mut (),
-            &mut (),
-            BOOT,
-            BrokenRead {
-                length,
-                dropped: dropped.clone(),
-            },
-            &intake,
-            &Chip,
-        ));
-        // An image without traps cannot end in one.
-        let Ended::Fault(failure) = ended;
-        assert_eq!(
-            failure.cause,
-            ConsoleFault::ReadLength {
-                length,
-                capacity: RX_CHUNK
-            }
-        );
-        assert!(!dropped.get(), "the fault retains the hardware owner");
-        drop(failure);
-        assert!(dropped.get());
-    }
-}
-
 #[test]
 fn note_length_overflow_refuses_the_whole_line() {
     let mut line = NoteLine::new();
     line.length = usize::MAX;
-    line.encode(&Note::diag_lost(1));
-    assert!(line.framed().is_empty());
+    assert_eq!(line.encode(&Note::diag_lost(1)), Err(TooLong));
     assert_eq!(line.bytes, [0; MAX_NOTE_LINE + 1]);
 }
 
 #[test]
-fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed() {
+fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_are_written() {
     use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
     struct Observed {
         retained: RefCell<Record>,
@@ -919,24 +686,20 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed
             Chip.post_mortem_checkpoints(first)
         }
     }
+    /// A host that stops reading: write `stuck` does not come back.
     struct Output {
-        refused: usize,
+        stuck: usize,
         calls: usize,
     }
-    impl embedded_io_async::ErrorType for Output {
-        type Error = embedded_io_async::ErrorKind;
-    }
-    impl Write for Output {
-        async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-            self.calls += 1;
-            if self.calls == self.refused {
-                Err(embedded_io_async::ErrorKind::Other)
-            } else {
-                Ok(bytes.len())
-            }
+    impl Transport for Output {
+        async fn receive<'p>(&mut self, _: &'p mut [u8]) -> &'p [u8] {
+            core::future::pending().await
         }
-        async fn flush(&mut self) -> Result<(), Self::Error> {
-            Ok(())
+        async fn send(&mut self, _: &[u8]) {
+            self.calls += 1;
+            if self.calls == self.stuck {
+                core::future::pending::<()>().await;
+            }
         }
     }
     let mut encoder = oer_protocols_hil_protocol::FrameEncoder::new();
@@ -944,7 +707,7 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed
         .encode(&Envelope::new(BOOT, 0, 0, 1, GetBootStatus))
         .unwrap()
         .to_vec();
-    for refused in [1, 2, 3] {
+    for stuck in [1, 2, 3] {
         let retained =
             Record::new(Class::RustPanic, Domain::Postmortem, 2, 0, 0, &[7; 44]).unwrap();
         let platform = Observed {
@@ -957,15 +720,19 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed
             image_keys: intake.image_keys(),
             platform: &platform,
         };
-        let _fed = block_on(feed::<_, crate::base::NoRequests, (), _>(
+        let mut output = Output { stuck, calls: 0 };
+        let mut observer = ();
+        let fed = core::pin::pin!(feed::<_, crate::base::NoRequests, (), _>(
             &mut writer,
-            &mut (),
-            &mut Output { refused, calls: 0 },
+            &mut observer,
+            &mut output,
             &intake,
             &base,
             &request,
         ));
-        if refused <= 2 {
+        let polled = fed.poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(polled.is_pending(), stuck <= 2);
+        if stuck <= 2 {
             assert_eq!(*platform.retained.borrow(), retained);
         } else {
             assert!(platform.retained.borrow().peek().is_err());

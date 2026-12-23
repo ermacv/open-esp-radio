@@ -1796,11 +1796,6 @@ pub(crate) struct Host {
     pub(crate) owner: Owner,
 }
 
-/// How the receiver's serving ends: the console's transport broke.
-enum Ended {
-    Console,
-}
-
 /// The application level's task: the HIL console, which hands each request
 /// to the radio level's worker through the mailbox and writes the worker's
 /// answers. Its own worker never ends: the receiver's work is the radio
@@ -1809,8 +1804,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     // Kept whole where it lies between the waits: taken apart here, it would
     // cross this poll's frame.
     let mut host = start.take();
-    match oer_hil_agent::serve::<_, ReceiverRequest, _, _, _>(
-        host.console,
+    oer_hil_agent::serve::<ReceiverRequest, _, _>(
+        &mut host.console,
         host.boot,
         &host.records,
         IMAGE,
@@ -1819,13 +1814,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
             observer: &mut host.observing,
             commander: &mut host.owner,
         },
-        Ended::Console,
     )
     .await
-    {
-        Err(Ended::Console) => fail(name!("console"; 32)),
-        Ok(never) => match never {},
-    }
 }
 
 /// The link of the port and the session, for the image's life.

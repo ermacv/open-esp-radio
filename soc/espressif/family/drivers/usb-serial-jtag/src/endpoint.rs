@@ -9,8 +9,9 @@
 //! packet. Events the task took but did not need yet stay in the endpoint,
 //! so dropping a pending read or write loses none.
 
+use core::convert::Infallible;
 use core::future::poll_fn;
-use core::task::Poll;
+use core::task::{Context, Poll};
 
 use oer_soc_espressif_family_interrupt_table::EventAuthority;
 use oer_soc_espressif_family_interrupt_table::signal::{IrqSignal, SignalExecutor};
@@ -19,26 +20,6 @@ use crate::{EndpointRegisters, IN_EMPTY, OUT_RECEIVED, PACKET};
 
 #[cfg(test)]
 mod tests;
-
-/// The endpoint ran outside the executor its signal belongs to.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error {
-    ForeignContext,
-}
-
-impl core::fmt::Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("the console's endpoint ran outside its signal's executor")
-    }
-}
-
-impl core::error::Error for Error {}
-
-impl embedded_io_async::Error for Error {
-    fn kind(&self) -> embedded_io_async::ErrorKind {
-        embedded_io_async::ErrorKind::Other
-    }
-}
 
 /// The console's endpoint over the task's registers `R`, woken by the
 /// interrupt's signal of executor `E`.
@@ -67,42 +48,92 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     }
 
     /// Moves the facts raised so far into the endpoint.
-    fn take_facts(&mut self) -> Result<(), Error> {
-        self.facts |= self.signal.take().map_err(|_| Error::ForeignContext)?;
-        Ok(())
+    async fn take_facts(&mut self) {
+        poll_fn(|cx| {
+            let Ok(facts) = self.signal.take() else {
+                return elsewhere(cx);
+            };
+            self.facts |= facts;
+            Poll::Ready(())
+        })
+        .await;
     }
 
     /// Waits for `fact`, then uses it up.
-    async fn wait(&mut self, fact: u32) -> Result<(), Error> {
+    async fn wait(&mut self, fact: u32) {
         poll_fn(|cx| {
             loop {
                 if self.facts & fact != 0 {
                     self.facts &= !fact;
-                    return Poll::Ready(Ok(()));
+                    return Poll::Ready(());
                 }
                 match self.signal.poll_take(cx) {
                     Poll::Ready(Ok(facts)) => self.facts |= facts,
-                    Poll::Ready(Err(_)) => return Poll::Ready(Err(Error::ForeignContext)),
+                    Poll::Ready(Err(_)) => return elsewhere(cx),
                     Poll::Pending => return Poll::Pending,
                 }
             }
         })
-        .await
+        .await;
     }
 
     /// Hands the IN FIFO to the host and waits until the host read it.
-    async fn send(&mut self) -> Result<(), Error> {
+    async fn hand_over(&mut self) {
         // IN-empty is an event: only one after this hand-over completes it.
-        self.take_facts()?;
+        self.take_facts().await;
         self.facts &= !IN_EMPTY;
         self.registers.send();
         loop {
-            self.wait(IN_EMPTY).await?;
+            self.wait(IN_EMPTY).await;
             // Room tells the host read the packet; the event alone may be
             // the one of an earlier packet that came late.
             if self.registers.has_room() {
-                return Ok(());
+                return;
             }
+        }
+    }
+
+    /// Writes all of `bytes`, packet by packet, and returns once the host
+    /// read the last one.
+    pub async fn send(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut rest = bytes;
+        loop {
+            let mut packet = 0;
+            while packet < PACKET
+                && self.registers.has_room()
+                && let Some((&byte, tail)) = rest.split_first()
+            {
+                self.registers.push(byte);
+                rest = tail;
+                packet += 1;
+            }
+            self.hand_over().await;
+            if rest.is_empty() {
+                if packet == PACKET {
+                    // A full packet leaves the host's transfer open.
+                    self.hand_over().await;
+                }
+                return;
+            }
+        }
+    }
+
+    /// What the host sent next, as the part of `place` it fills: what the OUT
+    /// FIFO holds, or with nothing there the next packet. It is empty only for an
+    /// empty `place`, and a read dropped before its end has taken nothing.
+    pub async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
+        if place.is_empty() {
+            return &[];
+        }
+        loop {
+            let length = self.drain(place);
+            if length > 0 {
+                return place.get(..length).unwrap_or(&[]);
+            }
+            self.wait(OUT_RECEIVED).await;
         }
     }
 
@@ -120,57 +151,37 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
     }
 }
 
+/// A poll outside the signal's executor, where the signal can neither be read nor
+/// name who is to be woken. The task is woken at once and asks again, as a timer's
+/// does. It does not spin on a level above the application's: the chip's endpoint is
+/// not `Send`, and what goes to a level's task or to another hart is. What is left is
+/// a combinator with a waker of its own on the endpoint's own executor, whose next
+/// poll by its task registers.
+fn elsewhere(cx: &Context<'_>) -> Poll<()> {
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}
+
 impl<E: SignalExecutor, R> embedded_io_async::ErrorType for Endpoint<E, R> {
-    type Error = Error;
+    type Error = Infallible;
 }
 
 impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::Write for Endpoint<E, R> {
-    /// Writes all of `buffer`, packet by packet, and returns once the host
-    /// read the last one.
-    async fn write(&mut self, buffer: &[u8]) -> Result<usize, Error> {
-        if buffer.is_empty() {
-            return Ok(0);
-        }
-        let mut rest = buffer;
-        loop {
-            let mut packet = 0;
-            while packet < PACKET
-                && self.registers.has_room()
-                && let Some((&byte, tail)) = rest.split_first()
-            {
-                self.registers.push(byte);
-                rest = tail;
-                packet += 1;
-            }
-            self.send().await?;
-            if rest.is_empty() {
-                if packet == PACKET {
-                    // A full packet leaves the host's transfer open.
-                    self.send().await?;
-                }
-                return Ok(buffer.len());
-            }
-        }
+    /// As [`Endpoint::send`]: all of `buffer`.
+    async fn write(&mut self, buffer: &[u8]) -> Result<usize, Infallible> {
+        self.send(buffer).await;
+        Ok(buffer.len())
     }
 
     /// Every write already waited for the host.
-    async fn flush(&mut self) -> Result<(), Error> {
+    async fn flush(&mut self) -> Result<(), Infallible> {
         Ok(())
     }
 }
 
 impl<E: SignalExecutor, R: EndpointRegisters> embedded_io_async::Read for Endpoint<E, R> {
-    /// Reads what the OUT FIFO holds; with nothing there, waits for a packet.
-    async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
-        if buffer.is_empty() {
-            return Ok(0);
-        }
-        loop {
-            let length = self.drain(buffer);
-            if length > 0 {
-                return Ok(length);
-            }
-            self.wait(OUT_RECEIVED).await?;
-        }
+    /// As [`Endpoint::receive`].
+    async fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Infallible> {
+        Ok(self.receive(buffer).await.len())
     }
 }

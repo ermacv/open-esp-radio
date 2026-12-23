@@ -12,7 +12,6 @@ description = "Chip-independent HIL target logic shared by the firmware runtime 
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-protocols-hil-protocol = { path = "../protocol", default-features = false }
-embedded-io-async = "0.7.0"
 embassy-futures = "0.1.2"
 
 [dev-dependencies]
