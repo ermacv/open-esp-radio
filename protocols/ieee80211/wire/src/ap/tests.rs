@@ -911,3 +911,36 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
         assert_eq!(frame[26..30], [53, 0, 0, 0]);
     }
 }
+
+/// Each kind of request is read for WMM's element, wherever its fixed fields
+/// end.
+#[test]
+fn each_kind_of_request_tells_whether_it_had_wmms_element() {
+    const RATES: [u8; 6] = [1, 4, 0x82, 0x84, 0x8b, 0x96];
+    const INFORMATION: [u8; 9] = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
+    let access_point = [2, 0, 0, 0, 0, 1];
+    for (subtype, current, kind) in [
+        (0_u8, &[][..], ApAssociationKind::Association),
+        (2, &[2, 0, 0, 0, 0, 9], ApAssociationKind::Reassociation),
+    ] {
+        for (element, wmm) in [
+            (&INFORMATION[..], WmmInformation::Present),
+            (&[], WmmInformation::Absent),
+        ] {
+            let mut frame = std::vec![subtype << 4, 0, 0, 0];
+            for address in [access_point, [2, 0, 0, 0, 0, 2], access_point] {
+                frame.extend_from_slice(&address);
+            }
+            frame.extend_from_slice(&[0, 0, 0x21, 0x04, 10, 0]);
+            for part in [current, &RATES, element] {
+                frame.extend_from_slice(part);
+            }
+            let Some(ApManagementRequest::Association { asked, .. }) =
+                parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(access_point))
+            else {
+                panic!("a request of {kind:?}");
+            };
+            assert_eq!(asked, ApAssociationAsked { kind, wmm });
+        }
+    }
+}
