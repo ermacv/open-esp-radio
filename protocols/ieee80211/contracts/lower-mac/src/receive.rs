@@ -14,6 +14,7 @@ use core::marker::PhantomData;
 use oer_protocols_ieee802_wire::Eui48;
 
 use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_wire::frame::{
     DecodedHeader, FrameControl, FrameControlFields, FrameType,
 };
@@ -221,7 +222,7 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     fn round_close(&mut self, seal: &Sealed, back: u64) -> Rest;
 }
 
-/// The places one service of the ring staged into, in ring order.
+/// The places one service of the ring staged into, in ring order, each once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StagedPlaces {
     order: [u8; PLACES],
@@ -235,16 +236,16 @@ impl StagedPlaces {
         len: 0,
     };
 
-    /// One more place, in ring order; `false` when the places are full.
-    pub fn push(&mut self, place: u8) -> bool {
-        match self.order.get_mut(usize::from(self.len)) {
-            Some(slot) if usize::from(place) < PLACES => {
-                *slot = place;
-                self.len = self.len.saturating_add(1);
-                true
-            }
-            Some(_) | None => false,
+    /// One more place, in ring order. A place that is among them stays where
+    /// it is: a service stages one unit into a place. So there is room for
+    /// every place, and none is refused.
+    pub fn push(&mut self, place: Index<PLACES>) {
+        if self.places().contains(&place.to_u8()) {
+            return;
         }
+        // Fewer places than there are came before this one.
+        *Index::residue(usize::from(self.len)).slot(&mut self.order) = place.to_u8();
+        self.len = self.len.saturating_add(1);
     }
 
     /// The places.

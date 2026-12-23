@@ -3,6 +3,7 @@
 //! was brought to the state through the public inputs.
 
 use super::*;
+use oer_protocols_ieee80211_wire::data::PeerQos;
 
 /// The states, in the tables' order.
 const STATES: [&str; 8] = [
@@ -184,6 +185,36 @@ fn the_response_has_wmms_parameters_when_the_request_had_its_element() {
                 .filter(|octets| *octets == PARAMETERS);
             assert_eq!(parameters.count(), told, "{did}, {asked:?}");
         }
+    }
+}
+
+/// A client's data has QoS framing if its request had WMM's element, with HT
+/// or without. (Its link says so to the engine, which gives a link without
+/// QoS no agreement.)
+#[test]
+fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
+    const INFORMATION: [u8; 9] = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
+    let channel =
+        oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    let ht = oer_protocols_ieee80211_wire::ht::ht_capability_ie(ADVERTISEMENT.ht, channel);
+    for (ht, wmm, qos) in [
+        (&ht[..], &INFORMATION[..], PeerQos::Qos),
+        (&ht, &[], PeerQos::NonQos),
+        (&[], &INFORMATION, PeerQos::Qos),
+        (&[], &[], PeerQos::NonQos),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+        let mut client = Client::new(1);
+        bring(&mut bench, &mut client, "authenticated");
+        let elements = Client::elements(&[&RSN[..], ht, wmm].concat());
+        assert_eq!(
+            bench.hear(&client.association_with(&elements)),
+            "0: link made Ccmp, 0: association 0"
+        );
+        let facts = bench.made.expect("its link was made");
+        assert_eq!(facts.qos, qos);
+        assert_eq!(matches!(facts.format, ClientFormat::Ht(_)), !ht.is_empty());
     }
 }
 

@@ -473,7 +473,6 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
             },
             legacy_rate: Some(LegacyRate::Ofdm54M),
             ht_capabilities: None,
-            qos: crate::data::PeerQos::NonQos,
             preamble: crate::phy::DsssPreamble::Long,
         })
     );
@@ -524,7 +523,7 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     let Some(ApManagementRequest::Association {
         legacy_rate,
         ht_capabilities: Some(ht),
-        qos,
+        asked,
         ..
     }) = parse_ap_management_request(&TEST_ADVERTISEMENT, &association, Eui48::new(access_point))
     else {
@@ -534,7 +533,8 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     assert!(ht.supports_40_mhz());
     assert!(ht.supports_short_guard_interval(crate::channel::ChannelWidth::Mhz40Above));
     assert_eq!(ht.highest_rx_mcs(), 7);
-    assert_eq!(qos, crate::data::PeerQos::Qos);
+    // HT without WMM's element: no QoS client (WMM 1.2.0, 3.1.1).
+    assert_eq!(asked.wmm.qos(), crate::data::PeerQos::NonQos);
 }
 
 #[test]
@@ -941,6 +941,11 @@ fn each_kind_of_request_tells_whether_it_had_wmms_element() {
                 panic!("a request of {kind:?}");
             };
             assert_eq!(asked, ApAssociationAsked { kind, wmm });
+            let qos = match wmm {
+                WmmInformation::Present => crate::data::PeerQos::Qos,
+                WmmInformation::Absent => crate::data::PeerQos::NonQos,
+            };
+            assert_eq!(asked.wmm.qos(), qos);
         }
     }
 }

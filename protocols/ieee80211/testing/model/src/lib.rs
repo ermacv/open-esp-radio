@@ -2032,7 +2032,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 continue;
             };
-            let Ok(place) = u8::try_from(free) else {
+            // A port of the model has at most the contract's places.
+            let Ok(place) = oer_portable_values_bounded::Index::<
+                { oer_protocols_ieee80211_contracts_lower_mac::PLACES },
+            >::new(free) else {
                 break;
             };
             if let Some(slot) = self.places.get_mut(free) {
@@ -2046,9 +2049,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                     lent: false,
                 });
             }
-            if !staged.push(place) {
-                break;
-            }
+            staged.push(place);
         }
         self.held.set(self.places_held());
         staged
