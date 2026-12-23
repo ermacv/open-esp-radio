@@ -36,7 +36,8 @@ digests the manifest records.
 
 Every image builds with the compiler's frame records (`-Z emit-stack-sizes`),
 implicit moves above the stack policy's `max_move_bytes` reported (`-W
-large-assignments`), and through the image linker
+large-assignments`), a copy of a constant size above its `max_copy_bytes` in the
+runtime's machine code refused by `build`, and through the image linker
 (`oer-build-image-linker` of `build/image/linker`), which refuses bytes in an input section
 the boot zeroes. The stack checks then bound the runtime's task and
 interrupt stacks and the bootstrap's stack under

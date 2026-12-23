@@ -54,9 +54,8 @@ pub(crate) fn page_with(readings: &[Reading], then: &[Reading], page: u8) -> Sna
 }
 
 /// The snapshot before the bring-up into `readings`, which are empty: the
-/// reset cause, the radio's and the
-/// platform clocks' power, clock and reset words as the previous run left
-/// them, and the console's words as received.
+/// reset cause, the radio's and the platform clocks' power, clock and reset
+/// words as the previous run left them, and the console's words as received.
 pub(crate) fn cold(
     readings: &mut Readings,
     reset_cause: u32,

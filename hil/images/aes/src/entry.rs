@@ -38,7 +38,8 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 }
             })
         });
-        oer_hil_agent::serve::<Request, _, _>(
+        // Pinned where it is made: a future awaited by value is moved.
+        core::pin::pin!(oer_hil_agent::serve::<Request, _, _>(
             &mut console,
             oer::boot_id(),
             &records,
@@ -48,7 +49,7 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 observer: &mut (),
                 commander: &mut commander,
             },
-        )
+        ))
         .await
     }))
 }

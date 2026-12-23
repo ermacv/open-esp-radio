@@ -136,13 +136,13 @@ D/I window. This grants no executable-flash exception.
 
 | Caller | Enforcement | Required checks |
 | --- | --- | --- |
-| `cargo fw build`, including `--analysis` | `Only({Interrupts})` | Interrupt stacks; frames and panic budgets in runtime/bootstrap are reports |
+| `cargo fw build`, including `--analysis` | `Only({Interrupts, Copies})` | Interrupt stacks and the runtime's large copies; frames and panic budgets in runtime/bootstrap are reports |
 | `cargo fw run` | `Reported` | None |
-| HIL image builds | `All` | Every requested check and audit |
+| The images the stand's harness builds | `Reported` | None |
 
 App builds report frame sizes, panic inventories, stack bounds, the
 bootstrap-stack bound and placement. Frame and panic thresholds produce
-warnings under every enforcement policy, including HIL's `All`. Missing or
+warnings under every enforcement policy. Missing or
 malformed panic-budget metadata is a configuration error.
 Unused-hart containment applies even when optional checks
 are reported or absent. `[package.metadata.open-radio] harts` (hart IDs or
@@ -304,8 +304,7 @@ The image build pipeline invokes the gates in `oer-build-image-checks`.
 stack gate (`audit_runtime_stacks`) and the bootstrap stack gate
 (`audit_bootstrap_stack`). The checks analyze each ELF once with
 `oer-build-image-stack`, the pinned ROM and its summaries, and resolve
-indirect sites with the same facts (waker vtables, function-pointer field
-types). The runtime's task and interrupt gates share that analysis.
+indirect sites with the same facts (waker vtables, the compiler's classes). The runtime's task and interrupt gates share that analysis.
 The `frames` report shares it too, and the bootstrap's frame and stack checks
 share one bootstrap analysis. Every record in `Image::stack_sizes` is checked,
 whether or not the function is reachable, against the same `max_move_bytes`
@@ -486,7 +485,11 @@ The image compiler flags have one owner, `compiler::configure`, which a
 stack policy parameterizes through `compiler::of_policy`:
 `-Z emit-stack-sizes`, `-Z move-size-limit` (the policy's `max_move_bytes`) with `-W large-assignments`,
 `-Z share-generics=y` and the C/C++ `-fstack-size-section`. Moves above the
-limit emit compiler warnings; the limit does not reject them. No
+limit emit compiler warnings; the limit does not reject them. The lint reads
+the functions of the package that is compiled: a move in a generic function of a
+library, which another package instantiates, passes it in silence, and so does a
+copy LLVM adds. The check of the machine code's copies holds both
+([image checks](../checks/README.md)). No
 `.cargo/config.toml` of the repository carries Rust flags (Cargo reads those
 from the directory it runs in, not from the manifest's, so image builds from
 the repository root would never see them). It sets `RUSTC_BOOTSTRAP=1` on the
