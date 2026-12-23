@@ -593,7 +593,7 @@ fn main(
         },
     };
     let (mut router, hart) = adopted.enable_interrupts();
-    match Executor::<Esp32s31, 0>::new(software.line0).run(
+    Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,
         interrupts.wake,
@@ -607,7 +607,7 @@ fn main(
                 fail(name!("task"; 32));
             }
         },
-    ) {}
+    )
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {

@@ -334,7 +334,7 @@ hardware.table, hardware.cores,                 hardware.system_timer,
         exchange,
         aes: aes_client,
     };
-    match executor
+    executor
         .run(
             &hart,
             &mut router,
@@ -349,7 +349,7 @@ hardware.table, hardware.cores,                 hardware.system_timer,
                     fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
             },
-        ) {}
+        )
 }
 
 /// Hart 1's main, on its own stacks with its interrupt stack and exception

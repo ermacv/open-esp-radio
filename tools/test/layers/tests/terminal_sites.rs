@@ -269,6 +269,73 @@ fn terminal_api(name: &str) -> bool {
     .contains(&name)
 }
 
+/// Whether a function of `!` runs for good and ends nothing: it stops in a loop
+/// nothing breaks, or in the `run` of such a one, and names no reset, no panic and
+/// no mask of the hart's interrupts. A loop that does nothing but wait is a halt,
+/// which is an end and a site.
+fn runs_for_good(block: &syn::Block) -> bool {
+    /// What a loop does: whether something breaks it, and whether it does more
+    /// than wait for an interrupt.
+    #[derive(Default)]
+    struct Body {
+        broken: bool,
+        works: bool,
+    }
+    impl<'ast> syn::visit::Visit<'ast> for Body {
+        fn visit_expr_break(&mut self, _: &'ast syn::ExprBreak) {
+            self.broken = true;
+        }
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            self.works = true;
+            syn::visit::visit_expr_method_call(self, call);
+        }
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            self.works |= !matches!(&*call.func, syn::Expr::Path(path)
+            if path.path.segments.last().is_some_and(|name| {
+                name.ident == "wait_for_interrupt" || name.ident == "spin_loop"
+            }));
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let mut last = match block.stmts.last() {
+        Some(syn::Stmt::Expr(last, _)) => last,
+        _ => return false,
+    };
+    while let syn::Expr::Block(inner) = last {
+        last = match inner.block.stmts.last() {
+            Some(syn::Stmt::Expr(inner, _)) => inner,
+            _ => return false,
+        };
+    }
+    let goes_on = match last {
+        syn::Expr::Loop(body) => {
+            let mut found = Body::default();
+            syn::visit::Visit::visit_block(&mut found, &body.body);
+            !found.broken && found.works
+        }
+        syn::Expr::MethodCall(call) => call.method == "run",
+        _ => false,
+    };
+    let mut ends = Ends(false);
+    syn::visit::Visit::visit_block(&mut ends, block);
+    goes_on && !ends.0
+}
+
+/// Whether the body names a reset, a panic or the mask of the hart's interrupts. What
+/// an inline constant names is the build's.
+struct Ends(bool);
+
+impl<'ast> syn::visit::Visit<'ast> for Ends {
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        let name = ident.to_string();
+        self.0 |= terminal_api(&name)
+            || panic_macro(&name)
+            || ["reset", "unwrap", "expect", "disable_interrupts"].contains(&name.as_str());
+    }
+    fn visit_expr_const(&mut self, _: &'ast syn::ExprConst) {}
+    fn visit_attribute(&mut self, _: &'ast syn::Attribute) {}
+}
+
 fn terminal_path(path: &syn::Path, aliases: &BTreeMap<String, String>) -> bool {
     let names: Vec<_> = path
         .segments
@@ -453,6 +520,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         if never(&item.sig.output)
             && item.sig.asyncness.is_none()
             && !self.file.starts_with("portable/")
+            && !runs_for_good(&item.block)
         {
             self.add(item.sig.ident.span(), "terminal-entry", &item.sig.ident);
         }
@@ -472,6 +540,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         if never(&item.sig.output)
             && item.sig.asyncness.is_none()
             && !self.file.starts_with("portable/")
+            && !runs_for_good(&item.block)
         {
             self.add(item.sig.ident.span(), "terminal-entry", &item.sig.ident);
         }
@@ -1138,6 +1207,49 @@ fn a_function_written_inside_a_constant_is_scanned_under_its_place() {
             "examples/fixture/src/lib.rs:crate::root:panic-macro:panic:1",
             "examples/fixture/src/lib.rs:crate::root:terminal-entry:root:1",
             "examples/fixture/src/lib.rs:crate::run::lost:terminal-entry:lost:1",
+        ]
+    );
+}
+
+/// `!` alone says no end: what runs for good is told from what ends the program by
+/// what is in it.
+#[test]
+fn a_function_that_runs_for_good_is_no_site_and_one_that_ends_is() {
+    let source = r#"
+        fn forever() -> ! { const { if BAD { panic!("the build's"); } }; loop { poll(); } }
+        fn main() -> ! { let hart = begin(); hart.run(roots) }
+        fn halts() -> ! { loop { wait_for_interrupt(); } }
+        fn masks() -> ! { disable_interrupts(); loop { poll(); } }
+        fn leaves() -> ! { loop { if done() { break; } } }
+        fn resets() -> ! { loop { fatal::reset::<Port>() } }
+        fn refuses() -> ! { let hart = begin().unwrap(); hart.run(roots) }
+        fn elsewhere() -> ! { let hart = begin(); hart.stop() }
+    "#;
+    let parsed = syn::parse_file(source).expect("fixture parses");
+    let mut scanner = Scanner {
+        file: "examples/fixture/src/lib.rs",
+        source,
+        item: vec!["crate".into()],
+        ordinals: BTreeMap::new(),
+        sites: ScannedSites::new(),
+        decoder: false,
+        aliases: BTreeMap::new(),
+    };
+    scanner.visit_file(&parsed);
+    let entries: Vec<_> = scanner
+        .sites
+        .keys()
+        .filter_map(|site| site.split(":terminal-entry:").nth(1))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            "elsewhere:1",
+            "halts:1",
+            "leaves:1",
+            "masks:1",
+            "refuses:1",
+            "resets:1"
         ]
     );
 }

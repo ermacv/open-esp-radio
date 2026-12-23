@@ -171,7 +171,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         sampler,
     };
     let (mut router, hart) = adopted.enable_interrupts();
-    match Executor::<Esp32s31, 0>::new(software.line0).run(
+    Executor::<Esp32s31, 0>::new(software.line0).run(
         &hart,
         &mut router,
         interrupts.wake,
@@ -184,7 +184,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                 fail(name!("task"; 32));
             }
         },
-    ) {}
+    )
 }
 
 pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {

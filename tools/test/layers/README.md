@@ -366,8 +366,10 @@ the source inventory. It does not execute build scripts.
 
 Site kinds cover:
 
-- `terminal-entry`: synchronous functions/methods returning `!`, including
-  image roots and terminal waits; a nonreturning root is not itself a fault.
+- `terminal-entry`: synchronous functions/methods returning `!`, but those that
+  run for good: such a one stops in a loop nothing breaks, or in the `run` of
+  one, and names no reset, no panic and no mask of the hart's interrupts. A
+  loop that only waits is a halt, and so an end.
 - `terminal-reference`: references to fatal/reset APIs and named PHY
   reporters, including generic callback values and simple import aliases;
   qualified `fatal::reset`, fault reporters and panic dispatch are included.

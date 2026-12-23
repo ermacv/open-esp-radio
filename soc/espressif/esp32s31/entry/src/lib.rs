@@ -160,7 +160,7 @@ pub struct Boot {
     /// executor, once the time driver is installed.
     #[cfg(feature = "group")]
     pub(crate) timers: Option<(
-        oer_soc_espressif_family_platform_executor::TimeDriverReady<Esp32s31>,
+        oer_soc_espressif_family_platform_executor::Time<Esp32s31>,
         oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm2,
     )>,
 }
@@ -783,7 +783,7 @@ pub fn start<S: Started, H: GroupStarted>(
     );
     #[cfg(feature = "group")]
     let roots = oer_soc_espressif_family_platform_executor::Root::new(app.as_mut());
-    match executor.run(
+    executor.run(
         &hart,
         &mut router,
         interrupts.wake,
@@ -792,7 +792,7 @@ pub fn start<S: Started, H: GroupStarted>(
         |spawner| {
             starts.spawn(spawner);
         },
-    ) {}
+    )
 }
 
 /// The library's tasks the executor starts.

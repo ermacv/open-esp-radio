@@ -11252,12 +11252,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/platform/executor/src/executor.rs",
-        "clippy::infinite_loop",
-        1,
-        "the executor runs for good; `Infallible` says so to a caller, as `!` is a terminal path's",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/executor.rs",
         "unsafe_code",
         3,
         "the executor's signal context contract / zero wake flags are zero bytes",
