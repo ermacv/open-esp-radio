@@ -170,26 +170,27 @@ fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, st
 /// fresh models of `make`, make the same bus commands, direct accesses,
 /// settles and waits in the same order.
 fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
-    let marked = |log: &mut JournalLog<Devices>,
-                  body: &dyn Fn(&RunCounter<'_, Devices>, &mut Hardware<'_, '_>)| {
-        let memories = RadioMemories::new(log, 0);
-        let log = &*log;
-        let counter = RunCounter::new(log);
-        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
-            .expect("each memory holds its block's window");
-    };
+    let journalled =
+        |log: &mut JournalLog<Devices>,
+         body: &dyn Fn(&RunCounter<'_, Devices>, &mut Hardware<'_, '_>)| {
+            let memories = RadioMemories::new(log, 0);
+            let log = &*log;
+            let counter = RunCounter::new(log);
+            with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
+                .expect("each memory holds its block's window");
+        };
     assert_eq!(
         compare_runs_by(
             make,
             bus_view,
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     // The result is the other tests' subject; here the order.
                     let mut record = PhyRecord::CLEAN;
                     let _result = temperature(counter, hardware, &mut record, SITE);
                 })
             },
-            |log| marked(log, &|counter, hardware| vendor(counter, hardware, steps)),
+            |log| journalled(log, &|counter, hardware| vendor(counter, hardware, steps)),
         ),
         None,
         "{steps:?}"

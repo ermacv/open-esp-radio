@@ -210,7 +210,7 @@ type Run = Result<(), ()>;
 /// that runs out.
 fn forced<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> Run {
     for &(selector, path, value) in forces {
@@ -223,7 +223,7 @@ fn forced<A: Answers>(
 /// others did, as a take-down makes them: whether all ended.
 fn forced_each<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> Run {
     let mut run = Ok(());
@@ -237,7 +237,7 @@ fn forced_each<A: Answers>(
 /// each, ours; one that runs out is counted.
 fn shared_field<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     value: u8,
 ) -> Run {
     use crate::analog::i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE as FIELD;
@@ -262,7 +262,7 @@ fn shared_field<A: Answers>(
 /// SOURCE: ROM_REV0_PHY_IQ_ESTIMATOR (`phy_dc_iq_est`).
 fn estimate<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator;
     vendor_enable(counter, hardware, 0x800);
@@ -291,7 +291,7 @@ fn estimate<A: Answers>(
 /// SOURCE: ROM_REV0_PHY_RX_DCO (`phy_rxdc_est_min` over `phy_dc_iq_est`).
 fn minimum<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     estimates: u32,
 ) -> Run {
     for _ in 0..estimates {
@@ -310,7 +310,7 @@ fn minimum<A: Answers>(
 /// (`phy_pbus_rx_dco_cal_1step_new`).
 fn search<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     path: PbusPath,
     levels: &[Option<u16>],
     rounds: u32,
@@ -350,7 +350,7 @@ fn search<A: Answers>(
 /// second paths, the gain's three force tests.
 fn gain<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     value: u16,
 ) -> Run {
     forced(
@@ -374,7 +374,7 @@ fn gain<A: Answers>(
 /// both clocks on; ending at its first fault.
 fn bank_set_up<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::{frequency, pbus},
@@ -416,7 +416,7 @@ fn bank_set_up<A: Answers>(
 /// off, the paths off (each), the work mode, the registers back.
 fn bank_take_down<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::pbus,
@@ -436,7 +436,7 @@ fn bank_take_down<A: Answers>(
 /// its baseband search), on again whatever they did.
 fn shared_bank<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
     use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result;
@@ -467,7 +467,7 @@ fn shared_bank<A: Answers>(
 /// its seven other gains.
 fn wifi_bank<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
     let (baseband, radio) = receiver.rounds();
@@ -506,7 +506,7 @@ const LEVELS: [Option<u16>; 2] = [Some(0), Some(0x20)];
 /// and take-down, ending at the first fault.
 fn calibrate<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
 ) -> Run {
     for shared in [true, false] {
@@ -533,7 +533,7 @@ fn calibrate<A: Answers>(
 /// its DC pairs), both clocks off, the paths on again, the work mode.
 fn publish<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     entries: impl Iterator<Item = (u8, u16, u32, u8)>,
     dc: [u16; 2],
     index_dc: [u16; 2],
@@ -573,7 +573,7 @@ fn publish<A: Answers>(
 /// SOURCE: BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
 fn vendor<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     receiver: Receiver,
     tables: [[u16; 2]; 2],
 ) -> Run {
@@ -601,7 +601,7 @@ fn vendor<A: Answers>(
 /// left and its record.
 fn procedure<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     record: &mut PhyRecord,
     parameters: PhyRxGainInitParameters,
     mut tables: PhyRxGainTables,
@@ -859,7 +859,7 @@ fn alone(
     std::vec::Vec<Published>,
 ) {
     let mut log = JournalLog::new(devices);
-    let ((result, left), record) = marked(&mut log, |counter, hardware, record| {
+    let ((result, left), record) = journalled(&mut log, |counter, hardware, record| {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });
     (result, left, record, log.answers().fe.pbus.published())
@@ -1136,7 +1136,7 @@ fn the_rx_gain_spins_within_its_bound() {
         oer_portable_time_values::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
     )));
     let mut log = JournalLog::new(devices);
-    let ((result, _), _) = marked(&mut log, |counter, hardware, record| {
+    let ((result, _), _) = journalled(&mut log, |counter, hardware, record| {
         procedure(counter, hardware, record, WHOLE, UNSET)
     });
     assert!(result.is_ok(), "{result:?}");

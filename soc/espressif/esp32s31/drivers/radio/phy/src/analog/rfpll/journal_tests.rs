@@ -813,7 +813,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(5_180), None);
 }
 
-type MarkedHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+type JournalHardware<'h, 'a, S> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
     'h,
     oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
         'a,
@@ -847,13 +847,13 @@ const OBSERVATION: u64 = 20;
 /// 5 µs).
 fn vendor_direct<S: AnalogSpace>(
     counter: &crate::journal_runs::RunCounter<'_, Devices<S>>,
-    hardware: &mut MarkedHardware<'_, '_, S>,
+    hardware: &mut JournalHardware<'_, '_, S>,
 ) {
     vendor_direct_frequency(counter, hardware, [0x31, 0x3b, 0xbb, 0x05]);
 }
 
-/// The answers' blocks over a marked journal.
-pub(crate) type MarkedOver<'h, 'a, A> =
+/// The answers' blocks over a journal.
+pub(crate) type JournalOver<'h, 'a, A> =
     oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
         'h,
         oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
@@ -868,7 +868,7 @@ pub(crate) type MarkedOver<'h, 'a, A> =
 /// field), over the analog bytes of [`Synthesizer::SHORT`].
 pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     counter: &crate::journal_runs::RunCounter<'_, A>,
-    hardware: &mut MarkedOver<'_, '_, A>,
+    hardware: &mut JournalOver<'_, '_, A>,
     sdm: [u8; 4],
 ) {
     use crate::journal_runs::{poll, settle};
@@ -893,7 +893,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
-    let field = |hardware: &mut MarkedOver<'_, '_, A>, written: analog_i2c::Field, value| {
+    let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(written)
@@ -904,7 +904,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         )
         .expect("the bus is idle");
     };
-    let byte = |hardware: &mut MarkedOver<'_, '_, A>, address, value| {
+    let byte = |hardware: &mut JournalOver<'_, '_, A>, address, value| {
         analog_bus::write_byte(
             analog_master(hardware),
             routed(address).expect("a host serves the block"),
@@ -913,7 +913,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         )
         .expect("the bus is idle");
     };
-    let read = |hardware: &mut MarkedOver<'_, '_, A>, read| {
+    let read = |hardware: &mut JournalOver<'_, '_, A>, read| {
         let _byte = analog_bus::read_field(
             analog_master(hardware),
             routed_field(read).expect("a host serves the block"),
@@ -969,9 +969,9 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
     use crate::journal_runs::RunCounter;
     use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    fn marked<S: AnalogSpace>(
+    fn journalled<S: AnalogSpace>(
         log: &mut JournalLog<Devices<S>>,
-        body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>),
+        body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>),
     ) {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
@@ -983,13 +983,13 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
         || Synthesizer::SHORT.models(AT_ONCE),
         bus_view,
         |log| {
-            marked(log, |counter, hardware| {
+            journalled(log, |counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
                 let mut record = PhyRecord::CLEAN;
                 let _outcome = set_frequency::<_>(counter, hardware, REQUEST, &mut record, SITE);
             })
         },
-        |log| marked(log, vendor_direct),
+        |log| journalled(log, vendor_direct),
     );
     assert_eq!(difference, None);
 }
@@ -1002,7 +1002,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
 /// final code, and no settle after it.
 fn vendor_track<A: oer_portable_machine_model::Answers>(
     counter: &crate::journal_runs::RunCounter<'_, A>,
-    hardware: &mut MarkedOver<'_, '_, A>,
+    hardware: &mut JournalOver<'_, '_, A>,
 ) {
     use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
@@ -1014,7 +1014,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field;
-    let field = |hardware: &mut MarkedOver<'_, '_, A>, written: analog_i2c::Field, value| {
+    let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(written)
@@ -1025,7 +1025,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         )
         .expect("the bus is idle");
     };
-    let read = |hardware: &mut MarkedOver<'_, '_, A>, read| {
+    let read = |hardware: &mut JournalOver<'_, '_, A>, read| {
         let _byte = analog_bus::read_field(
             analog_master(hardware),
             routed_field(read).expect("a host serves the block"),
@@ -1033,7 +1033,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         )
         .expect("the bus is idle");
     };
-    let low = |hardware: &mut MarkedOver<'_, '_, A>, value| {
+    let low = |hardware: &mut JournalOver<'_, '_, A>, value| {
         analog_bus::write_byte(
             analog_master(hardware),
             routed(capacitor_low::ADDRESS).expect("a host serves the block"),

@@ -14,7 +14,7 @@ use crate::tx::sar::ReadyPoll;
 /// SOURCE: rev0 ROM `phy_pwdet_code_cal`, `phy_pwdet_ref_code`.
 fn vendor_pwdet<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     clear: crate::tx::sar::ToneArm,
 ) {
     if vendor_entry(counter, hardware, ENVIRONMENT) {

@@ -52,19 +52,6 @@ impl<const N: usize> oer_portable_time_contracts_settle::SettleCounter for Virtu
 pub(crate) fn sample_at(now: Instant) -> u32 {
     oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
 }
-/// A bare counter counts no wait: the tests that read a tally give their own.
-impl crate::wait::WaitTally for oer_portable_time_model::VirtualCounter {
-    const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(
-        &self,
-        _kind: crate::wait::Polled,
-        _reads: u32,
-        _ready: crate::wait::Seen,
-        _taken: u64,
-    ) {
-    }
-}
 /// A test counts no wait unless it says so.
 impl<const N: usize> crate::wait::WaitTally for VirtualClock<N> {
     const COUNTS: bool = false;

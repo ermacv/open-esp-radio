@@ -11,7 +11,7 @@
 //!   marked once, [`Mark::Samples`], before the next entry or at the run's
 //!   end.
 //! - A call to the hold the caller names, `a0` = n, is taken: it is marked
-//!   [`RunDuration::Hold`](oer_portable_machine_model::RunDuration::Hold) and moves the run's time n microseconds. Its own code
+//!   [`Asked::Hold`](oer_portable_machine_model::Asked::Hold) and moves the run's time n microseconds. Its own code
 //!   may read what no instruction of the set reads, such as the CPU's
 //!   counter.
 //! - A call to an answered address the caller names is taken: `a0` is

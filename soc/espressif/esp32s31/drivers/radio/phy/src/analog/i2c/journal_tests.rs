@@ -148,8 +148,8 @@ fn on<T, S: AnalogSpace>(
     }
 }
 
-/// `body` over the chip's blocks on `log`, its settles and waits marked.
-fn marked<T, S: AnalogSpace>(
+/// `body` over the chip's blocks on `log`, on the run's counter.
+fn journalled<T, S: AnalogSpace>(
     log: &mut JournalLog<Devices<S>>,
     body: impl FnOnce(&RunCounter<'_, Devices<S>>, &mut Hardware<'_, '_, S, Unmarked>) -> T,
 ) -> T {
@@ -173,8 +173,8 @@ fn same_order<S: AnalogSpace>(
         compare_runs_by(
             make,
             bus_view,
-            |log| marked(log, procedure),
-            |log| marked(log, expected),
+            |log| journalled(log, procedure),
+            |log| journalled(log, expected),
         ),
         None
     );

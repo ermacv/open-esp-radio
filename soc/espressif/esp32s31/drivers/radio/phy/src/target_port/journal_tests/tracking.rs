@@ -1804,8 +1804,8 @@ impl PhyGrantProtectPort for Free {
     fn protect(&mut self) {}
 }
 
-/// What a marked pass left: its outcome, the microseconds it took on the
-/// journal's counter, and the settles it marked.
+/// What a pass left: its outcome, the microseconds it took of the run's time,
+/// and the holds and polls it asked for.
 struct Stretch {
     outcome: crate::tracking::parameters::PhyParamTrackingOutcome,
     micros: u64,
@@ -1813,8 +1813,8 @@ struct Stretch {
 }
 
 /// The pass decided as `how` says, on the state's temperature, over
-/// `make`'s models on a marked journal, from a new state `prepare` set,
-/// TSENS acquired: a microsecond a sample, each settle marked. The
+/// `make`'s models on a journal, from a new state `prepare` set,
+/// TSENS acquired: a microsecond a sample. The
 /// measurement before it is not the pass's stretch.
 fn stretch<A: Answers>(
     make: impl FnOnce() -> A,

@@ -98,7 +98,7 @@ fn run(devices: Devices) -> Run {
 /// then written, and the two codes' reads.
 const CHANNEL_COMMANDS: usize = 10;
 
-type MarkedHardware<'h, 'a> =
+type JournalHardware<'h, 'a> =
     SensedHardware<'h, JournalPlacement<'a, Devices, oer_portable_machine_model::Unmarked>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
@@ -116,7 +116,7 @@ const OBSERVATION: u64 = 20;
 /// `phy_nrx_freq_set`: the NRX's MHz), `phy_reset_ckgen` (the two D-code
 /// sources off, the clock generator's reset low then high), and the two
 /// D-codes read.
-fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut MarkedHardware<'_, '_>) {
+fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardware<'_, '_>) {
     use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
         dcode_0_source_select::{DCODE_0_SOURCE_SELECT, Dcode0SourceSelect},
@@ -178,9 +178,9 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut MarkedHardware
 fn the_dcode_s_order_is_the_vendor_s() {
     use oer_portable_machine_model::compare_runs_by;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
-    fn marked(
+    fn journalled(
         log: &mut JournalLog<Devices>,
-        body: impl FnOnce(&RunCounter<'_, Devices>, &mut MarkedHardware<'_, '_>),
+        body: impl FnOnce(&RunCounter<'_, Devices>, &mut JournalHardware<'_, '_>),
     ) {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
@@ -192,13 +192,13 @@ fn the_dcode_s_order_is_the_vendor_s() {
         || devices(FrequencyReadiness::After(0), AT_ONCE),
         bus_view,
         |log| {
-            marked(log, |counter, hardware| {
+            journalled(log, |counter, hardware| {
                 // The outcome is the next test's subject; here the order.
                 let mut record = PhyRecord::CLEAN;
                 let _outcome = dcode::<_>(counter, hardware, &mut record, WaitSite::BasebandDcode);
             })
         },
-        |log| marked(log, vendor_dcode),
+        |log| journalled(log, vendor_dcode),
     );
     assert_eq!(difference, None);
 }

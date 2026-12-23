@@ -29,7 +29,7 @@
 //!   processor and of no block leaves nothing.
 //! - A test's mark ([`JournalLog::mark`]), a value of the test's own type,
 //!   takes its place among the accesses and takes part in equality: a
-//!   settle with its microseconds is one.
+//!   procedure's edge is one.
 //! - A label ([`JournalLog::label`]) names the step of the run that begins
 //!   at the next entry, for the message of a difference only.
 //!

@@ -97,7 +97,7 @@ const STILL: [(i8, i8); 8] = [(0, 0); 8];
 /// SOURCE: libphy `phy_txtone_linear_pwr`.
 fn vendor_linear_power<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     (0..2).all(|_| vendor_average(counter, hardware, 2, ReadyPoll::Tone, cleared).is_some())
@@ -110,7 +110,7 @@ fn vendor_linear_power<A: Answers>(
 /// SOURCE: libphy `phy_txiq_get_mis_pwr`.
 fn vendor_mis_power<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     polarity: TxIqMismatchPolarity,
     attenuation: u8,
     selector: u16,
@@ -135,7 +135,7 @@ fn vendor_mis_power<A: Answers>(
 /// SOURCE: libphy `phy_txiq_cover`.
 fn vendor_cover<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     [inverted, normal]: [u8; 2],
     cleared: crate::tx::sar::ToneArm,
     written: [(i8, i8); 8],
@@ -174,7 +174,7 @@ fn vendor_cover<A: Answers>(
 /// SOURCE: libphy `phy_loopback_mode_en`.
 pub(in crate::target_port::journal_tests) fn vendor_loopback<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     state: PhyClockPair,
 ) -> bool {
     use crate::analog::i2c::analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE;
@@ -228,7 +228,7 @@ struct Measured {
 /// SOURCE: libphy `phy_rfcal_txiq`.
 fn vendor_calibration<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     variant: PhyTxIqCalibrationVariant,
     measured: Measured,
 ) -> bool {
@@ -287,7 +287,7 @@ fn vendor_calibration<A: Answers>(
 
 /// A tone left in the first tone path's control word before a run: the
 /// word the calibration reads is not zero.
-fn toned<A: Answers>(hardware: &mut Marked<'_, '_, A>) {
+fn toned<A: Answers>(hardware: &mut Journalled<'_, '_, A>) {
     hardware.configure_power_control_tone(0x81, 0x2c);
 }
 
@@ -569,7 +569,7 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
         let difference = oer_portable_machine_model::compare_runs(
             || models(found_at_once_then_moving()),
             |log| {
-                let (result, _) = marked(log, |counter, hardware, record| {
+                let (result, _) = journalled(log, |counter, hardware, record| {
                     toned(hardware);
                     tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
                 });
@@ -577,7 +577,7 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
                 count(0, log);
             },
             |log| {
-                let ((), _) = marked(log, |counter, hardware, _| {
+                let ((), _) = journalled(log, |counter, hardware, _| {
                     toned(hardware);
                     assert!(vendor_calibration(counter, hardware, variant, measured));
                 });
@@ -646,7 +646,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
     // writes, two commands each.
     for (variant, forces, commands) in [(Initial, 15 + 4 + 7, 0), (Loopback, 7 + 7, 4)] {
         let mut log = JournalLog::new(on_target());
-        let (result, _) = marked(&mut log, |counter, hardware, record| {
+        let (result, _) = journalled(&mut log, |counter, hardware, record| {
             tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
         });
         assert!(result.is_ok(), "{variant:?}");
@@ -812,7 +812,7 @@ fn root_models<S: AnalogSpace>(
 /// the field's value, none where it did not end.
 fn vendor_read<A: Answers, V>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     field: crate::analog::i2c::Field<V>,
 ) -> Option<u8> {
     analog_bus::read_field(
@@ -827,7 +827,7 @@ fn vendor_read<A: Answers, V>(
 /// 20 µs each, ours: whether it ended.
 pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     address: Address,
     value: u8,
 ) -> bool {
@@ -847,7 +847,7 @@ pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
 /// SOURCE: libphy `phy_txiq_cal_init`.
 fn vendor_dcodes<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
 ) -> bool {
     use crate::analog::i2c::analog_i2c::rfpll::{
         dcode_0_source_select::{DCODE_0_SOURCE_SELECT, EXTERNAL_DCODE_0},
@@ -885,7 +885,7 @@ struct Root {
 /// SOURCE: libphy `phy_txiq_cal_init`.
 fn vendor_root<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     root: &Root,
 ) {
     use crate::analog::i2c::analog_i2c::rfpll::{

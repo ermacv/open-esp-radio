@@ -75,8 +75,8 @@ fn timed<T>(
     (result, log.time().now())
 }
 
-/// `body` over the chip's blocks on `log`, its settles marked.
-fn marked<T>(
+/// `body` over the chip's blocks on `log`, on the run's counter.
+fn journalled<T>(
     log: &mut JournalLog<Devices>,
     body: impl FnOnce(
         &RunCounter<'_, Devices>,
@@ -244,14 +244,14 @@ fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
             let difference = compare_runs(
                 || devices(PbusScript::Idle(idle), baseband),
                 |log| {
-                    marked(log, |counter, _, hardware| {
+                    journalled(log, |counter, _, hardware| {
                         let mut record = PhyRecord::CLEAN;
                         pbus_clear::<_>(counter, hardware, &mut record, WaitSite::WakePbusClear)
                     })
                     .expect("the clear ends done");
                 },
                 |log| {
-                    marked(log, |counter, log, hardware| {
+                    journalled(log, |counter, log, hardware| {
                         the_rom_s_clear(counter, log, hardware, baseband);
                     });
                 },
@@ -357,12 +357,12 @@ fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
         let difference = compare_runs(
             || devices(script, WifiBaseband::Enabled),
             |log| {
-                marked(log, |counter, _, hardware| {
+                journalled(log, |counter, _, hardware| {
                     force_txrx::<_>(counter, hardware, force);
                 });
             },
             |log| {
-                marked(log, |counter, _, hardware| {
+                journalled(log, |counter, _, hardware| {
                     for phase in phases {
                         configure_force_txrx(hardware, phase);
                         settle(counter, 1);
@@ -415,7 +415,7 @@ fn a_pair_writes_what_the_vendor_s_count_writes_at_each_depth() {
         let difference = compare_runs(
             || devices(script, WifiBaseband::Enabled),
             |log| {
-                marked(log, |counter, _, hardware| {
+                journalled(log, |counter, _, hardware| {
                     let Ok(()) = crate::scope::within(
                         ForceTxRxPair {
                             counter,
@@ -430,7 +430,7 @@ fn a_pair_writes_what_the_vendor_s_count_writes_at_each_depth() {
                 });
             },
             |log| {
-                marked(log, |counter, _, hardware| {
+                journalled(log, |counter, _, hardware| {
                     let mut count = vendor_count(depth);
                     vendor_force_txrx_off(counter, hardware, &mut count, PairCall::Enter);
                     settle(counter, 7);
@@ -509,12 +509,12 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
             )
         },
         |log| {
-            marked(log, |_, _, hardware| {
+            journalled(log, |_, _, hardware| {
                 super::memory::pbus_memory(hardware);
             });
         },
         |log| {
-            marked(log, |_, log, hardware| {
+            journalled(log, |_, log, hardware| {
                 // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM, ROM_REV0_PHY_WRITE_PBUS_MEM:
                 // entries 0 to 59 in the order of their index, each group's
                 // boundary at its first entry, the command `0x200 | index`.
@@ -567,7 +567,7 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
     ));
-    marked(&mut log, |_, _, hardware| {
+    journalled(&mut log, |_, _, hardware| {
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::restore_pbus_memory_group_boundaries(
             hardware,
         );

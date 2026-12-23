@@ -785,7 +785,7 @@ fn the_initialization_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-type MarkedHardware<'h, 'a, S = Snapshot> =
+type JournalHardware<'h, 'a, S = Snapshot> =
     SensedHardware<'h, JournalPlacement<'a, Devices<S>, oer_portable_machine_model::Unmarked>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
@@ -801,7 +801,7 @@ const OBSERVATION: u64 = 20;
 /// `phy_freq_i2c_num_addr`: the eleven number addresses).
 fn vendor_publication<S: AnalogSpace>(
     counter: &RunCounter<'_, Devices<S>>,
-    hardware: &mut MarkedHardware<'_, '_, S>,
+    hardware: &mut JournalHardware<'_, '_, S>,
 ) {
     use analog_i2c::{
         bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
@@ -866,11 +866,11 @@ fn vendor_publication<S: AnalogSpace>(
     );
 }
 
-/// What a marked run does, given its counter and its hardware.
-type MarkedBody<'b, S> = dyn Fn(&RunCounter<'_, Devices<S>>, &mut MarkedHardware<'_, '_, S>) + 'b;
+/// What a run does, given its counter and its hardware.
+type JournalBody<'b, S> = dyn Fn(&RunCounter<'_, Devices<S>>, &mut JournalHardware<'_, '_, S>) + 'b;
 
-/// Run `body` on a marked journal over `log`'s models.
-fn marked<S: AnalogSpace>(log: &mut JournalLog<Devices<S>>, body: &MarkedBody<'_, S>) {
+/// Run `body` on a journal over `log`'s models.
+fn journalled<S: AnalogSpace>(log: &mut JournalLog<Devices<S>>, body: &JournalBody<'_, S>) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = RunCounter::new(log);
@@ -885,7 +885,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
             || publication(HostScript::Idle(HostIdle::AtFirstRead)),
             bus_view,
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     // The outcome is the other tests' subject; here the order.
                     let mut record = PhyRecord::CLEAN;
                     let _outcome = frequency_i2c(
@@ -898,7 +898,7 @@ fn a_cold_publication_s_order_is_the_vendor_s() {
                 })
             },
             |log| {
-                marked(log, &|counter, hardware| {
+                journalled(log, &|counter, hardware| {
                     vendor_publication(counter, hardware)
                 })
             },
@@ -930,7 +930,7 @@ fn cold_space() -> CountedSpace<impl Fn(Address, u32) -> Option<u8> + Copy> {
 /// `phy_freq_i2c_num_addr` cold).
 fn vendor_cold_initialization<S: AnalogSpace>(
     counter: &RunCounter<'_, Devices<S>>,
-    hardware: &mut MarkedHardware<'_, '_, S>,
+    hardware: &mut JournalHardware<'_, '_, S>,
 ) {
     use crate::analog::rfpll::{RfpllFrequencyRequest, set_frequency};
     use analog_i2c::{
@@ -978,7 +978,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         .expect("the bus is idle");
     }
     let mut record = PhyRecord::CLEAN;
-    let run = |code: u16, hardware: &mut MarkedHardware<'_, '_, S>, record: &mut PhyRecord| {
+    let run = |code: u16, hardware: &mut JournalHardware<'_, '_, S>, record: &mut PhyRecord| {
         set_frequency::<_>(
             counter,
             hardware,
@@ -1013,7 +1013,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
         .expect("the bus is idle");
     }
     // `phy_read_pll_cap`: register 5, then register 7's two low bits.
-    let read_cap = |hardware: &mut MarkedHardware<'_, '_, S>| {
+    let read_cap = |hardware: &mut JournalHardware<'_, '_, S>| {
         let low = analog_bus::read_byte(
             analog_master(hardware),
             routed(analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS)
@@ -1076,7 +1076,7 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
         || devices(HostScript::Idle(HostIdle::AtFirstRead), cold_space(), 0),
         bus_view,
         |log| {
-            marked(log, &|counter, hardware| {
+            journalled(log, &|counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
                 let mut record = PhyRecord::CLEAN;
                 let _outcome =
@@ -1084,7 +1084,7 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
             })
         },
         |log| {
-            marked(log, &|counter, hardware| {
+            journalled(log, &|counter, hardware| {
                 vendor_cold_initialization(counter, hardware)
             })
         },

@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
-use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
+use crate::journal_runs::{self as runs, journalled, same, settle, vendor_force, work_mode};
 use crate::{
     analog::pbus::{PbusPath, Selector},
     fault::PhyFault,
@@ -94,8 +94,8 @@ const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
 /// about 0 and 0x28 (with [`REFERENCE_CODES`] they begin at 26).
 const LOW_REFERENCE_CODES: [i16; 2] = [0x040, 0x4000];
 
-/// The chip's blocks over the models, marked.
-type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
+/// The chip's blocks over the models.
+type Journalled<'h, 'a, A = Devices> = runs::Journalled<'h, 'a, A>;
 
 /// The vendor's SAR conversion (`phy_pwdet_tone_start`): the tone's first
 /// path armed, 1 µs, the SAR's trigger, 2 µs, then its ready status polled;
@@ -109,7 +109,7 @@ type Marked<'h, 'a, A = Devices> = runs::Marked<'h, 'a, A>;
 /// spins on the ready field).
 fn vendor_conversion<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
@@ -157,7 +157,7 @@ fn vendor_conversion<A: Answers>(
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_get_tone_sar_dout_`).
 fn vendor_average<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     count: u32,
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
@@ -177,7 +177,7 @@ fn vendor_average<A: Answers>(
 /// SOURCE: rev0 ROM `phy_txcal_debuge_mode_` (0x2f82_44fe).
 fn vendor_entry<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     environment: PhyTxCalibrationParameters,
 ) -> bool {
     use oer_soc_espressif_esp32s31_hal::{
@@ -201,7 +201,10 @@ fn vendor_entry<A: Answers>(
 /// others did, then PBUS back in its work mode.
 ///
 /// SOURCE: rev0 ROM `phy_txcal_work_mode`.
-fn vendor_exit<A: Answers>(counter: &runs::RunCounter<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+fn vendor_exit<A: Answers>(
+    counter: &runs::RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
+) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair,
     };
@@ -263,7 +266,7 @@ fn work_forces() -> [(Selector, PbusPath, u16); 7] {
 /// each, ours: whether it ended.
 fn vendor_field<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     value: crate::analog::i2c::FieldValue,
 ) -> bool {
     oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
@@ -278,7 +281,7 @@ fn vendor_field<A: Answers>(
 /// bus waits 20 µs each, ours: whether it ended.
 pub(super) fn vendor_byte<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     value: u8,
 ) -> bool {
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
@@ -300,7 +303,7 @@ pub(super) fn vendor_byte<A: Answers>(
 /// SOURCE: rev0 ROM `phy_pwdet_ref_code`.
 fn vendor_reference_codes<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
     cleared: crate::tx::sar::ToneArm,
 ) -> bool {
@@ -327,7 +330,7 @@ fn vendor_reference_codes<A: Answers>(
 /// SOURCE: rev0 ROM `phy_rfcal_pwrctrl`.
 fn vendor_point<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     selector: u16,
     tones: &[u8],
     cleared: crate::tx::sar::ToneArm,

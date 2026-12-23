@@ -29,8 +29,8 @@ the journal records, answers and compares.
   which makes the `Offset` in a const block.
 - **The record.** Each access (region, byte offset, width, direction,
   value) in its order, and the test's marks among them
-  (`JournalLog::mark`): a value of the test's own type, such as a settle
-  with its microseconds, which takes part in equality. A test without
+  (`JournalLog::mark`): a value of the test's own type, such as the
+  edge of a procedure, which takes part in equality. A test without
   marks uses `JournalLog::new`, whose mark type is `Unmarked`.
 - **Fences.** Code asks a fence of the block whose accesses it orders
   (`Block::order`, a generated owner's `order`): at an instance it is the

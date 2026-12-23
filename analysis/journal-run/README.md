@@ -30,13 +30,13 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 
 - A wait's first read is an access; each read after it is a sample, counted
   and printed, never compared.
-- A procedure run natively marks through its counter: a settle whose poll
-  ends before the next mark bounds a wait; a settle no poll ends is a hold.
+- A procedure run natively is lent the journal's time, whose entries say what
+  was asked: a hold and a timer's wait are themselves, and a bounded poll with
+  the mark of its end (`Mark::Polled`, its counter's) is a wait. One whose end
+  nothing told is shown as that.
 - A run on the machine: a read followed by the count of its samples is a
   wait without a bound; a read found ready at once shows no wait; a taken
   call is a hold.
-- A settle the next mark of which is a poll's start is a hold before the
-  poll, never its bound.
 - A word found ready at its first read shows no wait on either side: a
   poll of one read that ended ready is its access alone, as a machine's
   read no repeat follows.

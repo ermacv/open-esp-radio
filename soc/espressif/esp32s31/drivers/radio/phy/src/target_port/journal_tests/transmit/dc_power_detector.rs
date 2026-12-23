@@ -54,7 +54,7 @@ fn flat(base: u16) -> Vec<u16> {
 /// runs out: whether all ended.
 fn forced<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     forces: &[(Selector, PbusPath, u16)],
 ) -> bool {
     forces.iter().all(|&(selector, path, value)| {
@@ -65,7 +65,7 @@ fn forced<A: Answers>(
 /// The vendor's four DCO force tests of `word`.
 fn forced_word<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     [a_first, b_first, a_second, b_second]: [u16; 4],
 ) -> bool {
     forced(
@@ -87,7 +87,7 @@ fn forced_word<A: Answers>(
 /// `found`, then the found word forced. Whether it ended.
 fn measured_search<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     initial: [u16; 4],
     codes: &[Vec<u16>; 2],
     found: [u16; 2],
@@ -305,7 +305,7 @@ struct Row {
 /// SOURCE: rev0 ROM `phy_txdc_cal_pwdet_init`.
 fn vendor_tx_dc_pwdet<A: Answers>(
     counter: &runs::RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     mode: PhyTxDcPwdetMode,
     rows: &[Row; 3],
 ) {
@@ -317,7 +317,7 @@ fn vendor_tx_dc_pwdet<A: Answers>(
     pbus::configure_tx_clock(hardware, PhyClockPair::Enabled);
     power_detector::configure_enabled(hardware);
     oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
-    let body = |hardware: &mut Marked<'_, '_, A>| {
+    let body = |hardware: &mut Journalled<'_, '_, A>| {
         if !forced(counter, hardware, &TX_OFF) || !forced(counter, hardware, &RX_OFF) {
             return;
         }

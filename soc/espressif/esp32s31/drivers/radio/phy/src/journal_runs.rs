@@ -126,20 +126,21 @@ pub(crate) fn wait<T: Timer>(counter: &T, micros: u64) {
 }
 
 /// The chip's blocks over the models `A`.
-pub(crate) type Marked<'h, 'a, A> = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
-    'h,
-    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
-        'a,
-        A,
-        Unmarked,
-    >,
->;
+pub(crate) type Journalled<'h, 'a, A> =
+    oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+        'h,
+        oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
+            'a,
+            A,
+            Unmarked,
+        >,
+    >;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired as the leaves run
 /// under it, on the run's counter: its result and the record it left.
-pub(crate) fn marked<A: Answers, T>(
+pub(crate) fn journalled<A: Answers, T>(
     log: &mut JournalLog<A>,
-    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
 ) -> (T, PhyRecord) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
@@ -157,17 +158,17 @@ pub(crate) fn marked<A: Answers, T>(
 /// and ask the same of time in the same order: the procedure's result and its record.
 pub(crate) fn same<A: Answers, T>(
     make: impl Fn() -> A,
-    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>),
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>),
 ) -> (T, PhyRecord) {
     let mut ran = None;
     let difference = compare_runs(
         make,
         |log| {
-            ran = Some(marked(log, run));
+            ran = Some(journalled(log, run));
         },
         |log| {
-            let ((), _) = marked(log, |counter, hardware, _| vendor(counter, hardware));
+            let ((), _) = journalled(log, |counter, hardware, _| vendor(counter, hardware));
         },
     );
     assert_eq!(difference, None);
@@ -179,18 +180,18 @@ pub(crate) fn same<A: Answers, T>(
 pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
     make: impl Fn() -> A,
     view: impl Fn(&[Entry<Unmarked>]) -> std::vec::Vec<(EntryIndex, Entry<V>)>,
-    run: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
-    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Marked<'_, '_, A>),
+    run: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>, &mut PhyRecord) -> T,
+    vendor: impl FnOnce(&RunCounter<'_, A>, &mut Journalled<'_, '_, A>),
 ) -> (T, PhyRecord) {
     let mut ran = None;
     let difference = compare_runs_by(
         make,
         view,
         |log| {
-            ran = Some(marked(log, run));
+            ran = Some(journalled(log, run));
         },
         |log| {
-            let ((), _) = marked(log, |counter, hardware, _| vendor(counter, hardware));
+            let ((), _) = journalled(log, |counter, hardware, _| vendor(counter, hardware));
         },
     );
     assert_eq!(difference, None);
@@ -203,7 +204,7 @@ pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test`).
 pub(crate) fn vendor_force<A: Answers>(
     counter: &RunCounter<'_, A>,
-    hardware: &mut Marked<'_, '_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
     selector: Selector,
     path: PbusPath,
     value: u16,
@@ -219,7 +220,10 @@ pub(crate) fn vendor_force<A: Answers>(
 /// PBUS's work mode, with its pulse when the mode's write asks for it.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_work_mode`).
-pub(crate) fn work_mode<A: Answers>(counter: &RunCounter<'_, A>, hardware: &mut Marked<'_, '_, A>) {
+pub(crate) fn work_mode<A: Answers>(
+    counter: &RunCounter<'_, A>,
+    hardware: &mut Journalled<'_, '_, A>,
+) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, pbus};
     if oer_soc_espressif_family_radio_phy::pbus::configure_work_mode(&mut pbus::port(hardware)) {
         settle(counter, 1);
