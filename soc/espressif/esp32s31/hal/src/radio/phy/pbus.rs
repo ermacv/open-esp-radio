@@ -66,13 +66,14 @@ pub struct Fault<E> {
 /// publication. The command is published without a busy sample before it,
 /// as ROM publishes it, so the start has no wait of its own: the command's
 /// first observation is the wait's first attempt. The transaction bit is
-/// cleared whichever way the wait ended, so the next command is published by
-/// the bit's rise.
+/// cleared whichever way the wait ended: PBUS takes a command on the bit's
+/// rise, and one written over a set bit is lost.
 ///
 /// SOURCE: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
 /// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
 /// clear of the transaction bit. ROM polls without a bound, so it has no
 /// clear after a wait that ran out: that one is ours.
+/// HW_S31_PBUS_STARTS_ON_THE_RISE_20261223.
 ///
 /// # Errors
 ///

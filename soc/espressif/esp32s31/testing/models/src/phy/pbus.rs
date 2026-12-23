@@ -80,8 +80,8 @@ impl Published {
 /// SOURCE: ROM_REV0_PHY_PBUS (`phy_pbus_force_test` at `0x2f824228`: the
 /// publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the clear of the
 /// transaction bit after each command, so that each command is the bit's
-/// rise; the rise as the start is the model's reading of that order, no
-/// stand run tells it from a level; `phy_pbus_rd` reads the BB group's
+/// rise), HW_S31_PBUS_STARTS_ON_THE_RISE_20261223 (a command over the set
+/// bit is not taken), ROM_REV0_PHY_PBUS (`phy_pbus_rd` reads the BB group's
 /// results from
 /// `READ_RESULT_0`), ROM_REV0_PHY_RX_DCO (each code forced at its point and
 /// measured under it).
