@@ -3031,12 +3031,11 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 #[test]
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
+        use oer_portable_values_bounded::Length;
         use oer_protocols_ieee80211_contracts_lower_mac::{
-            GateNow, PortPools, RadioPort, StartPoll,
+            FrameRoom, GateNow, PortPools, RadioPort, StartPoll, TxPort,
         };
-        use oer_protocols_ieee80211_core_datapath::plane::{
-            BssData, DataPlane, Intake, NewLink, Offered, PeerLink,
-        };
+        use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataPlane, NewLink, PeerLink};
         use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
@@ -3115,19 +3114,19 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                    let taken = plane
-                        .intake::<oer_protocols_ieee80211_contracts_lower_mac::Station, _, _, _>(
+                    let queue = QueueId::new(access_point, priority);
+                    let front = plane.may_lend(&port, |_| true, queue).unwrap();
+                    let mut room = port.lend(queue, front).unwrap();
+                    room.octets()[front.get() - 14..][..ethernet.len()].copy_from_slice(&ethernet);
+                    let laid = plane
+                        .lay::<oer_protocols_ieee80211_contracts_lower_mac::Station, _, _, _, _>(
                             &mut port,
-                            |_| true,
-                            Offered {
-                                peer: access_point,
-                                frame: &ethernet,
-                                priority,
-                                now: Instant::from_micros(0),
-                            },
-                            world.pairwise.as_mut(),
+                            room,
+                            Length::<20>::constant::<20>(),
+                            Instant::from_micros(0),
+                            |_| world.pairwise.as_mut(),
                         );
-                    assert!(matches!(taken, Intake::Taken(_)));
+                    assert_eq!(laid, Ok(()));
                     let drawn = link.numbers.take(LinkSpace::Tid(priority));
                     // The MPDU lies in its category's list; withdrawn, the
                     // list is empty for the next.

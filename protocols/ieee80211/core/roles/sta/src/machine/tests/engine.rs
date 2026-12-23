@@ -5,24 +5,27 @@
 
 use super::*;
 use core::cell::RefCell;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, RadioPort, Received, RetryPlan,
     RxMetadata, StartPoll, TbttEvent, TxFacts,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     ACCESS_POINT, ClientEvent, CopyPermit, DataPlace, Engine, EthernetSpan, FlowingData,
-    FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, Network, NewKey, NewLink, Peer as At,
-    PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
+    FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, NewKey, NewLink, Peer as At, PeerPlace,
+    Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
-use oer_protocols_ieee80211_core_datapath::queues::QueueId;
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_RING, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelCaps, ModelLent, ModelLink, ModelPort, StationModel,
+    ModelCaps, ModelLent, ModelLink, ModelPort, ModelRoom, StationModel,
 };
+use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
@@ -35,16 +38,25 @@ type StationEngine<'m> = Engine<
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
-    u8,
+    MSDU,
     MODEL_TX_BYTES,
     MODEL_TX_BUFFERS,
     { MODEL_PLACES - 1 },
 >;
 
-/// The network: an MSDU is its tag, which fills its payload.
+/// An Ethernet header's octets.
+const ETHERNET: usize = oer_protocols_ieee802_wire::ethernet::HEADER_LEN;
+/// The octets of a frame behind its Ethernet header at most.
+const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+
+/// The network: an MSDU is its tag, which fills its payload. It answers a grant at once.
 #[derive(Default)]
 struct Net {
+    linked: bool,
     waiting: VecDeque<u8>,
+    raised: bool,
+    answers: VecDeque<Answer<ModelRoom, 1, MSDU>>,
+    /// The MSDUs that ended here, written in a buffer or without a link.
     home: Vec<u8>,
     /// The Ethernet frames it received.
     received: Vec<Vec<u8>>,
@@ -70,22 +82,19 @@ const FRAMES: [[u8; 34]; 8] = {
     frames
 };
 
-impl Network<u8, ModelLent> for Net {
-    fn take(&mut self) -> Option<u8> {
-        self.waiting.pop_front()
+impl Net {
+    /// MSDU `tag` is offered: it waits here for a buffer, or has no link and ends.
+    fn offer(&mut self, tag: u8) {
+        if self.linked {
+            self.waiting.push_back(tag);
+            self.raised = true;
+        } else {
+            self.home.push(tag);
+        }
     }
-    fn length(&self, _memory: &u8) -> usize {
-        34
-    }
-    fn priority(&self, _memory: &u8) -> WmmUserPriority {
-        WmmUserPriority::UP0
-    }
-    fn frame<'m>(&'m self, memory: &'m u8, length: usize) -> &'m [u8] {
-        &FRAMES[usize::from(*memory)][..length]
-    }
-    fn home(&mut self, memory: u8) {
-        self.home.push(memory);
-    }
+}
+
+impl Receives<ModelLent> for Net {
     fn room(&self) -> Room {
         Room::new(0, 8)
     }
@@ -94,6 +103,44 @@ impl Network<u8, ModelLent> for Net {
     }
     fn copied(&mut self, _permit: CopyPermit, frame: &[u8]) {
         self.received.push(frame.to_vec());
+    }
+}
+
+impl Sends<ModelRoom, 1, MSDU> for Net {
+    fn linked(&mut self, _peer: At<1>, _station: Eui48) {
+        self.linked = true;
+    }
+    fn left(&mut self, _peer: At<1>) {
+        self.linked = false;
+        self.home.extend(self.waiting.drain(..));
+    }
+    fn raised(&mut self) -> QueueSet<1> {
+        let mut raised = QueueSet::EMPTY;
+        if core::mem::take(&mut self.raised) {
+            raised.insert(QueueId::of_tid(WmmUserPriority::UP0));
+        }
+        raised
+    }
+    fn grant(&mut self, mut grant: Grant<ModelRoom, 1, MSDU>) {
+        let answer = match self.waiting.pop_front() {
+            None => grant.unused(),
+            Some(tag) => {
+                let frame = &FRAMES[usize::from(tag)];
+                grant.frame()[..frame.len()].copy_from_slice(frame);
+                self.home.push(tag);
+                let more = if self.waiting.is_empty() {
+                    More::No
+                } else {
+                    More::Yes
+                };
+                let payload = Length::new(frame.len() - ETHERNET).unwrap();
+                grant.written(payload, more)
+            }
+        };
+        self.answers.push_back(answer);
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+        self.answers.pop_front()
     }
 }
 
@@ -252,7 +299,7 @@ impl<'m> Meeting<'_, 'm> {
     }
 
     fn offer(&mut self, now: Instant, tag: u8) {
-        self.net.waiting.push_back(tag);
+        self.net.offer(tag);
         let _ = self.engine.offered(&mut turn!(self, now));
         self.end_chains(now);
     }
@@ -569,7 +616,7 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             );
             engine.offer(at(32), 3);
             assert_eq!(engine.went(), []);
-            assert_eq!(engine.net.home, []);
+            assert!(engine.net.home.is_empty());
             let ptk = handshake_keys();
             world.hears(at(33), &retry_message3(&ptk, 2, 0x99), engine);
             assert!(world.station.is_connected());
@@ -620,7 +667,7 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             numbers.sort_unstable();
             numbers.dedup();
             assert_eq!(numbers.len(), taken);
-            // Without a link the network's data comes home, unsent.
+            // Without a link the network's data ends there, unsent.
             let went = engine.went().len();
             engine.offer(at(61), 5);
             assert_eq!(engine.went().len(), went);

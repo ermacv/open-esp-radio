@@ -8,25 +8,16 @@
 //! transmission over the port's book ([`plane`]) and the records it lays
 //! there ([`record`]), the link's transmit numbers that plane and the
 //! link's holder draw from ([`numbers`]), the MAC's transmit queues
-//! ([`queues`]) and what the plane reports ([`events`]).
+//! ([`queues`]), the contract with the network ([`network`]) and what the plane
+//! reports ([`events`]).
 //!
-//! An MSDU comes in the network's memory as its Ethernet frame, and is
-//! copied once into a buffer of the port as one MPDU: the plane writes its
-//! front from the link's template and its payload behind it, and the
-//! network's memory goes home at once. What one attempt costs on the air
+//! The network writes an MSDU as its Ethernet frame into a buffer of the port the
+//! engine lent for it, its payload where it is sent from; the plane writes the MPDU's
+//! front over the Ethernet header, from the link's template. What one attempt costs on the air
 //! is the plane's arithmetic ([`cost`]).
 
 #[cfg(test)]
 extern crate std;
-
-/// The protection of a link's data MPDUs.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DataProtection<K> {
-    /// An ordinary open MPDU, without a CCMP header or key.
-    Open,
-    /// A CCMP MPDU using the link's pairwise key.
-    Ccmp(K),
-}
 
 /// The calibrated power every attempt takes, which its port must offer:
 /// checked when the caller's type is built, so a port without it builds no
@@ -49,7 +40,7 @@ pub use aggregate::{AggregateRetry, MAX_AGGREGATE};
 pub mod cost;
 pub mod engine;
 pub mod events;
-mod mpdu;
+pub mod network;
 pub mod numbers;
 pub mod plane;
 pub mod queues;
