@@ -204,10 +204,12 @@ No task raises its threshold. In the pair's probes the threshold is written by a
 interrupt's exit, which gives back the interrupted context's own, and by the panic and the
 fatal path, which raise it to the maximum and do not return. The critical section raises it
 to the maximum too, but no code of the tree enters one: an image's `critical-section.txt`
-would name the caller. `mstatus.MIE` is cleared by the vectors, by the thread-mode
+would name the caller. There `mstatus.MIE` is cleared by the vectors, by the thread-mode
 executor's check before it waits for an interrupt, by the painting of the interrupt stack at
-boot, before interrupts are enabled, and by the panic and the fatal path
-(`interrupt-masks.txt`, [image checks](../../../../../build/image/checks/README.md)).
+boot, before interrupts are enabled, and by the panic and the fatal path. The start of the
+program counter's sampler, the scan of an interrupt stack's free part and some probes clear
+it for a bounded stretch. The list of one image is its `interrupt-masks.txt`
+([image checks](../../../../../build/image/checks/README.md)).
 
 ## Neighbours
 

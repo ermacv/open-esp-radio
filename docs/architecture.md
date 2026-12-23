@@ -20,19 +20,23 @@ its code, which each section names; [the index](README.md) has the topic pages.
   the radio's hart or on another. Chips of the family with one core are consumers
   of the one-hart placement. An image has one network an interface; several
   interfaces are several networks.
-- **Not used, not paid.** An image pays in code and memory only for what it uses:
-  a role, a format's optional mechanisms and a security suite it does not choose
-  are not in it, and an image with both roles holds their common logic once. A
-  choice removes code by being a capability of the application entry or a type
-  parameter of a closed set; a constant is not relied on to remove code.
+- **Not used, not paid.** An image is to pay in code and memory only for what it
+  uses: a role, a format's optional mechanisms and a security suite it does not
+  choose are not to be in it, and an image with both roles is to hold their common
+  logic once. A choice removes code by being a capability of the application entry
+  or a type parameter of a closed set; a constant is not relied on to remove code.
+  Today the entry's capabilities are the console and the task group; nothing selects
+  a role, a mechanism or a suite.
 - **Vendor parity is not a goal.** Clean architecture with hard boundaries, sans-IO
   protocols tested on the host and hardware offloads come first. Vendor code is
   evidence of hardware behaviour, not a design to copy; a vendor algorithm may sit
   behind a seam as one policy but never shapes an interface. What a standard
-  defines follows the standard.
-- **Licensing.** MIT OR Apache-2.0. Code written from the vendor's libraries and
-  ROMs records facts, not a port; pinned vendor files may be analysed and run on
-  the host and are never published ([source policy](source-policy.md)).
+  defines follows the standard; a vendor's value replaces it only with a stated
+  reason.
+- **Licensing.** Each manifest names its licence ([README](../README.md#license)). Code
+  written from the vendor's libraries and ROMs records facts, not a port; pinned
+  vendor files may be analysed and run on the host and are never published
+  ([source policy](source-policy.md)).
 
 ## Layers
 
@@ -57,7 +61,7 @@ A folder is what its code knows ([repository layout](repository-layout.md)), so 
 package's role follows from its path. The role says what it may depend on, and the
 layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 
-| Level | May | May not |
+| Layer | May | May not |
 | --- | --- | --- |
 | Facts | values, tables and pure functions with their `SOURCE:` | hardware access, waits, operation order |
 | Unit | a block's registers and divisions, rendered from its own facts, its devices, typestate and atoms, generic over the place of its instance | a chip, its PAC or its facts, another block, waits, policy |
@@ -86,9 +90,12 @@ values, never on a core. Only the composition sees both sides.
 and in host tests with virtual time. Time enters as values
 ([time](time.md)). Only a protocol's runtime awaits, and it binds no executor: its
 clock and timer come through `portable/time/contracts/clock`. A crate is sans-IO
-when its manifest says so (`layer = "sans-io"`), which every package under
-`protocols/` and nearly every one under `portable/` does; the manifests are the
-one list, and the rules on unsafe code and panics cover each crate on it.
+when its manifest says so (`layer = "sans-io"`): every package under `protocols/`,
+every one under `portable/` but the homes of `unsafe` and the models, each package of
+a unit beside a SoC, and any other that forbids unsafe code and whose ordinary
+dependencies reach no PAC, no HAL, no MMIO and not `oer-portable-machine-riscv`. The
+manifests are the one list, and the rules on unsafe code and panics cover each crate
+on it.
 
 **A format belongs to its codec.** IEEE 802.11 codecs carry an MSDU as its fields
 and know no VLAN, IP or port; the network's wire knows those; a bridge joins the
@@ -118,7 +125,9 @@ value somebody holds. The form is chosen by who decides the next step.
   is a sequence, a plain function, or an `async fn` where a wait leaves its level.
   Its order is the order of its lines, and a `match` stands only where the
   operation really chooses. The PHY's procedures, the clocks, the analog bus and
-  the bootstrap are of this kind.
+  the bootstrap are of this kind. A machine that only replays a fixed order, a step
+  enum or a counter with an interpreter that carries its steps out, is such a sequence
+  written twice, and is not written.
 - **The other side decides.** An input comes that was not asked for, in an order we
   do not choose, a wrong one included: the air, a peer, the host, hardware that
   speaks when it chooses. The state is a value: an enum that has an answer for
@@ -130,7 +139,9 @@ A place in a sequence is a value all the same where it has to exist outside the
 stack that runs it: it outlives a reset or a sleep, another party reads it, another
 task continues it, or there is one for each of many peers. Hardware is on both
 sides of the line: programmed, it is the first kind; as a source of events, the
-second, where its handler latches and the level's task holds the state.
+second, where its handler latches and the level's task holds the state. The cut is
+IEC 61508-7's: structured programming for what the program orders itself, a finite
+state machine for what the outside orders.
 
 ## Execution
 
@@ -139,11 +150,13 @@ the application's executor. What each may do follows from two facts: a task is
 interrupted at any instruction by a higher level, and never by its own.
 
 **A level is a deadline.** The levels stand in the order of the time from an event
-to the end of what must be done about it. One activity enters another's work only
+to the end of what must be done about it. One activity interrupts another only
 for a reason said in numbers, its deadline against the other's longest run. Without
 that reason two activities share a level, and what has no such deadline lies on the
 application's. Two that share a level between the handlers and the application are
-one task, which serves them in an order written in it.
+one task, which serves them in an order written in it. P*n* is level *n* of the CLIC's
+eight: a higher one interrupts a lower one, equal ones never interrupt each other, and
+*thread* is the hart outside every handler.
 
 | Level (S31) | Runs |
 | --- | --- |
@@ -156,22 +169,28 @@ one task, which serves them in an order written in it.
 The grid is the chip's facts' (`[interrupt-layout]`); a table's entry says its line,
 level, hart and class, and the build refuses what does not fit
 ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). The
-application entry has entries at P1 alone; the levels above it are probes'.
+application entry has entries at P1 alone; the levels above it are probes'. Lines,
+levels and timers are counted against every radio and both harts.
 
-- **One owner at each level.** A level's task holds its machine by `&mut` and talks
-  to its owner alone, on the application's level, through a private hand-over
-  ([wakes](execution-wakes.md)). A handler never shares a lock with a task, so the
-  critical section is hart-local and no driver enters one.
-- **A level's task waits, and nothing else gives its CPU up**: for its event, or for
-  a hardware timer of its own whose handler pends its line. Work is not sliced for
-  another level's sake ([executor](../soc/espressif/family/platform/executor/README.md)).
+- **A level's task alone holds its machine**, by `&mut`. What commands it is one object
+  on the application's level, called its owner, and the two talk through a private
+  hand-over ([wakes](execution-wakes.md)). A handler never shares a lock with a task,
+  so the critical section is hart-local and no driver enters one.
+- **A level's task gives the CPU up** only by waiting, for its event or for a hardware
+  timer of its own whose handler pends its line, by ending, or to a higher level. Work
+  is not sliced for another level's sake
+  ([executor](../soc/espressif/family/platform/executor/README.md)).
 - **What is spun is bounded and named**: a settle of up to 20 µs, counted in cycles,
   and a poll with its count and period. Each stretch that holds a level off has a
   declared longest length, counted against the deadline of each live source it
   holds off. No task raises its threshold today.
-- **A wake stays on its hart.** From the same hart it is a pend of the woken line,
-  which takes the proof that the code runs there (`OnHart`); from the other hart it
-  is a `FROM_CPU` source, raised with a signal. A `Waker` woken on another hart is a
+- **A wake stays on its hart.** A level's task is woken by a pend of its line, from its
+  own hart alone, which takes the proof that the code runs there (`OnHart`); its raisers
+  are an entry above it and a task below it. The thread's executor reads a mark of its
+  hart before it waits. An executor that runs in an interrupt, and one on the other hart,
+  are woken by their `FROM_CPU` source, and a task reaches the other hart's only by
+  raising its signal. On a chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
+  behind the chip's controller. A `Waker` woken on another hart is a
   fault, since the type system cannot keep it home. A hart's controller proves its
   hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof; an entry's vector and the runtime's hand-off know theirs by construction.
@@ -180,14 +199,18 @@ application entry has entries at P1 alone; the levels above it are probes'.
   lower context (`FromTask`), a task of the woken executor itself (`FromOwnTask`), or a
   task of an executor on the other hart (`FromPeerHart`). A raise does not check its
   caller: the composition keeps it in the contexts the signal declares.
-- **A peer hart is supervised**: a beat with a deadline each way, and each request
-  with its own ([liveness](../soc/espressif/family/platform/executor/README.md#harts)).
-  When the supervisor's own executor stops, the RTC watchdog is the only bound.
-- **Strict code touches no cached data.** Handlers, the executor's entry up to its
-  poll and the terminal path lie in SRAM with what they reach; tasks may run from
-  PSRAM, and nothing runs from cached flash. The image check holds it, counts the
-  panic sites each root reaches and proves the bound of each stack, from which the
-  linker sizes it ([memory and stacks](memory.md),
+- **A peer hart is supervised** from one side: a task posts a beat each period, the
+  other hart echoes it within one deadline on the poster's clock, and each request
+  between the two has a deadline of its own
+  ([liveness](../soc/espressif/family/platform/executor/README.md#harts)). When the
+  supervisor's own executor stops, the RTC watchdog is the only bound.
+- **Strict code lies in SRAM.** Handlers, the entry of an executor and of a level's task
+  up to its poll, and the terminal path run from SRAM or ROM; tasks may run from PSRAM,
+  and nothing runs from cached flash. A handler and the terminal path also touch no
+  cached data, which the image check refuses; what an entry reaches there before its
+  poll it reports. The check counts the panic sites each root reaches and bounds each
+  stack: a proven bound sizes it with the image's margin, and a stack without the proof
+  takes the size its image declares ([memory and stacks](memory.md),
   [image checks](../build/image/checks/README.md)).
 
 ## Ownership
@@ -197,7 +220,9 @@ state is a sum, a level is a guard, a device is lent. What they come to:
 
 - **Who controls a state decides its form.** The caller's own state is a typestate or
   a token; the world's (air, hardware, peers, time) is a typed refusal or an
-  outcome. A `Busy` that the caller's own state explains is a design defect.
+  outcome. A `Busy` that the caller's own state explains is a design defect. A handle
+  shared over a mutex is not ownership; a read-only capability without side effects may
+  be `Copy`.
 - **A step asks and is answered.** A core is joined to its pump by a step that yields
   one thing at a time and is resumed with its answer. What answers at once is asked
   inside the step; only what comes later (another task, the next turn, a deadline) is
@@ -205,7 +230,8 @@ state is a sum, a level is a guard, a device is lent. What they come to:
 - **A block serves a core in one of two forms**, chosen by the operation. One that
   answers within the step (an AES block) is a capability: a contract in `portable/`,
   the block's driver held by the task that runs the cores and lent to the one step
-  that needs it. One that answers later (a multiplication on a curve, a DMA run) is a
+  that needs it. A user in another context is not lent the block: it has an engine of
+  its own, or asks the owner through its hand-over. One that answers later (a multiplication on a curve, a DMA run) is a
   request the step yields and a completion that enters a later step; a long
   computation in software goes behind the same request, so a core cannot tell what
   served it. A core never owns a block's driver, and a block's refusal is a handled
@@ -281,8 +307,9 @@ time, this turn again within its budget, or a final refusal. A variant that
 can name none of them is a defect; a timer on every refusal is not required.
 
 **Re-checking** is normal after a wake, which says only "look again". What is
-forbidden is uncontrolled polling. A waiter may check quickly, then registers
-its waker, then must check again before `Pending`, or a wake is lost.
+forbidden is uncontrolled polling: a check runs on a wake, on a timer armed for a
+named instant, or in the next bounded round. A waiter may check quickly, then
+registers its waker, then must check again before `Pending`, or a wake is lost.
 
 A **bound** has one of two grounds. A hardware limit needs a hardware proof, a
 `SOURCE:`; a hardware transaction has one. A chosen deadline is the
@@ -292,11 +319,15 @@ typed end: an outcome or a fault by the question above.
 A side effect of unknown result is not repeated automatically. A confirmed
 result never becomes unknown through a later accounting or cleanup failure.
 
-**Compile time** covers what the caller controls: the order of operations and
-the caller's state, a subset of a wide enum, data tied to a state, combinations
-that cannot occur, capacity, the walk of a fixed table, fixed geometry and a
-counter's range. It does not cover air, peer, host and API values, which are
-parsed once at the boundary into a type; hardware behaviour and timing;
+**Compile time** covers what the caller controls, each by its form: the order of
+operations and the caller's state (a typestate, `&mut`, a token), a subset of a wide
+enum (a narrow enum its constructor makes), data tied to a state (held in the
+variant), combinations that cannot occur (one variant holds both), capacity (tokens,
+const generics), the walk of a fixed table (a cursor whose end is the last step), fixed
+geometry (const items, inline const checks) and a counter's range (a type of its proven
+maximum, with the transitions that bound it). It does not cover air, peer, host and API
+values, which are parsed once at the boundary into a type that carries the result on;
+hardware behaviour and timing;
 contention with a hart or an interrupt; or a dropped obligation: `mem::forget`
 is safe, so `#[must_use]` and a guard's `Drop` catch mistakes and guarantee
 nothing, and DMA safety holds under a leaked owner.
@@ -314,7 +345,8 @@ behind a proof: an impossibility, or an observed hardware failure where continui
 would hand another owner memory or a peripheral the hardware may still use. A proof
 of impossibility names the model, the chip's revision, the preconditions, the order
 of events and the observation being excluded; evidence for a field's value proves no
-order of events, and a diagnostic name proves nothing. Each proof is named in
+order of events, a diagnostic name proves nothing, and a measurement speaks for the
+setup it was made on: a missing one proves nothing either way. Each proof is named in
 `[proofs]` of the
 [terminal-site registry](../tools/test/layers/README.md#terminal-site-registry) and
 cited at its site as `HW_PANIC_SOURCE: <name>`.
@@ -336,8 +368,8 @@ library's boundary as a typed value, and only the image or the HAL's owner choos
 reset. The policy:
 
 - An error is handled at its own level and never travels up the stack to end in a
-  panic or a reset. A reachable handled error may still end in an owner's record and
-  reset when safe continuation is not established.
+  panic or a reset. Where continuing would hand another owner memory or a peripheral
+  the hardware may still use, that is the second proof above, and its site cites it.
 - An anomaly of a peripheral whose owner can take it down is an indication and ends in
   its stop. For Wi-Fi the port raises one, "the port needs a stop", and the
   installation machine answers it; a stop always ends in `Stopped`, and the port keeps
@@ -367,8 +399,9 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   hardware-read layout, each with its `SOURCE:`
   ([registers](../soc/espressif/esp32s31/registers/README.md),
   [the model](../build/registers/model/README.md)). The PAC is its render: typed
-  accessors by class, value domains, ownership parts. A block with facts of its own
-  becomes a unit, whose block is generic over its place.
+  accessors by class, value domains, ownership parts. A hardware block with facts and a
+  render of its own is a unit (`ip/<vendor>/<unit>`): its registers lie in its `facts/`,
+  not in the chip's model, and its code is generic over the place of its instance.
 - **A device is lent.** A peripheral has two types, off and on, the second made from
   the first and switching it off at its end. The composition owns the device and lends
   it; its user keeps no record that it is on. A field of a shared word has one writer:
@@ -388,14 +421,16 @@ channel, for the halted MAC's reset; and it sends the MAC home. The one thing th
 session says unasked is that a stop is needed, since the PHY failed under a MAC that
 runs. No built image owns the radio but probes.
 
-- **Each level is a guard over the one below**: the PHY over the domain, Wi-Fi's power and
+- **Each level of the hardware** (not an interrupt level) **is a guard over the one
+  below**: the PHY over the domain, Wi-Fi's power and
   clocks over the PHY. An error, an end or a future let go takes them down in the
   reverse order of their set-up, and no path of failure is written
   ([session](../soc/espressif/esp32s31/drivers/radio/session/README.md),
   [PHY](../soc/espressif/esp32s31/drivers/radio/phy/README.md)).
-- **Calibration** runs in full at each registration and matches the vendor's within the
-  vendor's own spread, measured in the same run on the same board. When to track and when
-  to close RF are the application's numbers.
+- **Calibration** runs in full at each registration. It is right when each field stays
+  within the spread the vendor's own runs show for it, measured in the same run on the
+  same board; that comparison runs when the calibration's sources change. When to track
+  and when to close RF are the application's numbers.
 - **Regulatory domain.** Without one no radio installs. A tune, a scan and a transmission
   take a `Permitted` channel, one ceiling of power covers all three radios, and a DFS
   channel is refused until radar detection exists
@@ -414,10 +449,12 @@ protocols, each change with its model and its conformance case. The principles a
 [radio contracts](radio-contracts.md); Wi-Fi's port, cut by plane so that a core is
 bound on what it uses, in
 [the lower MAC's contract](../protocols/ieee80211/contracts/lower-mac/README.md). Two
-things hold for all of it: every right of an installation is a value that a transition
+things hold for Wi-Fi's port: every right of an installation is a value that a transition
 consumes, so a call with a stale or a foreign one cannot be written; and what an
-operation sets up its opposite takes down, so a stop returns the port to its state
-before the start and no call returns an error.
+operation sets up its opposite takes down, so a stop always ends and returns the port to
+its state before the start. No call refuses for a state its caller holds. What the world
+refuses comes back with its rights: a start that failed gives the stopped radio and its
+cause, a retune that failed a radio that only a stop leaves.
 
 ## Protocols
 
@@ -448,13 +485,14 @@ before the start and no call returns an error.
 - **An owner reports, the caller decides.** A protocol's owner gives each decision to the
   sink its caller lends one call, as a `Copy` value of its own type
   ([events](../portable/records/contracts/events/README.md)); a chip's or a platform's
-  owner reports through `observe!` ([trace](../portable/records/trace/README.md)). The
-  owner never stores the sink, reads nothing back and keeps no count, and `()` or `Noop`
-  leaves no code. A refusal or a result a call returns is its caller's to count.
-- **An image's class, never a library's feature.** `trace`, `cpu-load`, `debug-control`
-  and `fault-injection` are classes an image declares, whose `cfg` `cargo fw` alone sets
-  ([image build](../build/image/build/README.md)); the layer tests refuse a library's
-  feature that carries such a word.
+  owner reports through `observe!` ([trace](../portable/records/trace/README.md)). A
+  protocol's owner never stores the sink; a chip's or a platform's holds its observer as
+  a field, `Noop` by default. Neither reads anything back or keeps a count, and `()` or
+  `Noop` leaves no code. A refusal or a result a call returns is its caller's to count.
+- **An image's class, never a library's feature.** `trace`, `cpu-load`, `profile`,
+  `debug-control` and `fault-injection` are classes an image declares, whose `cfg` the
+  image pipeline alone sets ([image build](../build/image/build/README.md)); the layer
+  tests refuse a library's feature that carries such a word.
 - **A probe is built over production as it is.** It may use an API of any level and
   `unsafe` of its own. Production has no `cfg` for it, no constructor and no module; an
   owner may give a reading that a probe alone uses (typed access to registers, a
@@ -473,8 +511,10 @@ no other subsystem.
 
 ## Tools
 
-Only the image pipeline builds images, for `cargo fw` and for a scenario's harness; its
-checks are gates, its sizes and frames reports. Every command that touches a board
+Only the image pipeline builds images, for `cargo fw` and for a scenario's harness. A HIL
+image must pass every check, `cargo fw build` the interrupt check, `cargo fw run` none;
+the bootstrap's placement is a gate for all, and sizes, frames and panics are always
+reports ([image build](../build/image/build/README.md)). Every command that touches a board
 leases it from the one LAB service ([lab](../lab/README.md)). Vendor binaries are read with Blobray and run beside our
 procedures over the same device models
 ([the comparison](../tools/vendor/run/README.md)). What each program is for says
