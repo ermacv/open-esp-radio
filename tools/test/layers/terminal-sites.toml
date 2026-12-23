@@ -246,6 +246,9 @@ mechanism = "the one way the chip ends, whoever decides it"
 "soc/espressif/family/platform/runtime/src/trap.rs:crate::trap::handle:terminal-reference:reset_platform_once:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }
 
 
+# examples/formatted-text/src/entry.rs
+"examples/formatted-text/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "examples/formatted-text", classes = ["rust-panic", "cpu-exception"], leaves = "images", stays = "hardware" }
+
 # hil/images/aes/src/entry.rs
 "hil/images/aes/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"], leaves = "images", stays = "hardware" }
 

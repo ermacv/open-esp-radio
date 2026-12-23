@@ -7,15 +7,27 @@
 //! reach, the direct ones and, through each class it calls, every member of
 //! that class (the optimiser moves code only along calls, a devirtualised
 //! one among them). Its targets are
-//! the image's functions whose address the program takes in one of those
-//! classes, the classes closed over the retypings (a pointer of class `D`
-//! given class `C` makes `D`'s members `C`'s). The graph's edges stay the
-//! image's: the closure classes a site and adds no edge (rule 1).
+//! the functions whose address the program takes in one of those classes and
+//! the image holds: a relocation makes it. A call through a value reaches
+//! no other. The classes are closed over the retypings (a pointer of class
+//! `D` given class `C` makes `D`'s members `C`'s). The graph's edges stay
+//! the image's: the closure classes a site and adds no edge (rule 1).
 //!
-//! **The fact answers for itself.** A site whose classes have no member in
-//! the image is refused ([`Reason::NoClassMember`]), whatever another fact
+//! **The fact answers for itself.** A site whose classes have no member the
+//! image holds is refused ([`Reason::NoClassMember`]), whatever another fact
 //! gives it: the union with today's facts may widen a site's set and may not
 //! hide that the classes found nothing.
+//!
+//! **A function's own `match`.** One such site is no call: an open plain
+//! jump of a function that makes the address of a compiler's table whose
+//! words all lie in it ([`crate::jump_tables::switches`]). It stays in the
+//! function, whose whole code the sweep reads.
+//!
+//! **A pointer of no known class.** Prebuilt code may make a function's
+//! address and hand it to ours. Where the image holds one that no class
+//! explains, a pointer class without a member is not known to be empty: a
+//! site of a function that calls through it is refused, whatever its other
+//! classes give.
 //!
 //! **The prebuilt part** (rules 2 and 3). The closure continues into the
 //! functions it has no body for, read in the toolchain's archives, and
@@ -27,16 +39,20 @@
 //! archive function. Rule 3: a jump through `t0` is a return where every
 //! transfer into the function links `t0`, the function does not write
 //! `t0`, and the jump is its only way out. A table's dispatch in an archive
-//! function is a site: no structural check reads an archive's tables.
+//! function is a site: no structural check reads an archive's tables. An
+//! archive's vtables name the methods they hold ([`archive::Method`]): each
+//! is a member of its trait method's class, so a call of that method by our
+//! code reaches it.
 //!
 //! **The census is the cross-check.** Every function entry whose address
 //! the image's relocations make (a use that makes it: not the low part
 //! completing a high part) is a member of a class (a target of the facts,
-//! by any of its names), a declared root or bound, a word of a generated
-//! object whose every word the hardware enters (the vector table), or made
-//! by an archive function (the prebuilt part, whose own sites refuse where
-//! reached). An address inside a function is made by that function alone, or
-//! lies in a table of the compiler's, which [`crate::jump_tables`] places.
+//! by any of its names), a method an archive's vtable holds, wherever its
+//! address lies, a declared root or bound, a word of a generated object whose
+//! every word the hardware enters (the vector table), or made by an archive
+//! function (the prebuilt part, whose own sites refuse where reached). An
+//! address inside a function is made by that function alone, or lies in a
+//! table of the compiler's, which [`crate::jump_tables`] places.
 //! Any other address ([`Reason::Unexplained`]), and one whose relocation
 //! cannot be read, named with the
 //! code or data that holds it, is a hole of every bound: the hardware may
@@ -74,6 +90,12 @@ pub struct View {
     pub inside: Vec<(Address<Image>, Address<Image>, Address<Image>)>,
     /// The relocations that make an address the reader cannot read.
     pub unread: Vec<u64>,
+    /// The open plain jumps that may be their function's own `match`
+    /// ([`crate::jump_tables::switches`]).
+    pub switches: BTreeSet<Address<Image>>,
+    /// Every address of data a relocation makes, with the relocations'
+    /// addresses: whose object a refused word lies in, and who reads it.
+    pub data: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     /// The entries the pipeline declares and the image was checked to hold
     /// (the roots), and the layout's bounds that equal a function's entry.
     pub declared: BTreeSet<Address<Image>>,
@@ -97,21 +119,56 @@ impl View {
             .is_some_and(|offset| offset < size)
             .then_some(entry)
     }
+
+    /// Where the word at `at` lies: the function that makes the address, or
+    /// data, with the code that makes the nearest address at or below it,
+    /// through at most [`HOLDERS`] objects of data that hold one another.
+    fn held_in(&self, at: Address<Image>, sizes: &BTreeMap<Address<Image>, Offset>) -> String {
+        let name = |entry| label(self.functions.get(&entry), entry);
+        if let Some(entry) = self.holder(at, sizes) {
+            return format!(" in {}", name(entry));
+        }
+        let mut words = vec![at];
+        for _ in 0..HOLDERS {
+            let mut above = Vec::new();
+            for word in &words {
+                if let Some((_, makers)) = self.data.range(..=word).next_back() {
+                    above.extend(makers.iter().copied());
+                }
+            }
+            let users: BTreeSet<String> = above
+                .iter()
+                .filter_map(|&maker| self.holder(maker, sizes))
+                .map(name)
+                .collect();
+            if !users.is_empty() {
+                let users = users.into_iter().collect::<Vec<_>>().join(", ");
+                return format!(" in data that {users} reads");
+            }
+            words = above;
+        }
+        " in data".to_owned()
+    }
 }
 
+/// How many objects of data a refusal follows to the code that reads them: a
+/// message's reach, which decides nothing.
+const HOLDERS: usize = 4;
+
 /// The view of `analysis` and `image`, with the `declared` entries. `tables`
-/// are the compiler's jump tables, whose words lie inside a function and are
+/// holds the compiler's jump tables, whose words lie inside a function and are
 /// checked as tables ([`crate::jump_tables`]).
 pub fn view(
     image: &oer_analysis_riscv_program::facts::ImageFacts<'_>,
     analysis: &crate::Analysis,
     declared: BTreeSet<Address<Image>>,
     declared_holders: Vec<(Address<Image>, Address<Image>)>,
-    tables: &[crate::jump_tables::Table],
+    tables: &crate::jump_tables::View,
 ) -> (View, BTreeMap<Address<Image>, Offset>) {
     let mut view = View {
         declared,
         declared_holders,
+        switches: crate::jump_tables::switches(tables, analysis),
         ..View::default()
     };
     let mut sizes = BTreeMap::new();
@@ -159,11 +216,11 @@ pub fn view(
         };
         match holds(value) {
             // No code.
-            None => {}
+            None => view.data.entry(value).or_default().push(at),
             Some(entry) if entry == value => view.addresses.push((at, value)),
             Some(entry) if holds(at) == Some(entry) => {}
             // A table of the compiler's lies in its own function.
-            Some(_) if tables.iter().any(|table| table.holds(at)) => {}
+            Some(_) if tables.tables.iter().any(|table| table.holds(at)) => {}
             Some(entry) => view.inside.push((at, value, entry)),
         }
     }
@@ -191,6 +248,15 @@ struct Index<'a> {
     archive: BTreeMap<&'a str, &'a archive::Read>,
     /// Each class's members' symbols, closed over the retypings.
     members: BTreeMap<&'a Class, BTreeSet<&'a str>>,
+    /// Each class's methods in the archives' vtables. No closure enters one:
+    /// a prebuilt body is inlined nowhere, so its calls stay its own.
+    methods: BTreeMap<&'a Class, BTreeSet<&'a str>>,
+}
+
+/// Whether two paths name one trait method: the trait's and the method's own
+/// names, whichever module each path reaches the trait through.
+fn same_method(left: &str, right: &str) -> bool {
+    left.rsplit("::").take(2).eq(right.rsplit("::").take(2))
 }
 
 impl<'a> Index<'a> {
@@ -229,6 +295,7 @@ impl<'a> Index<'a> {
                 .insert(target.symbol.as_str());
         }
         let mut members = BTreeMap::new();
+        let mut methods = BTreeMap::new();
         let classes: BTreeSet<&Class> = calls.values().flatten().copied().collect();
         for class in classes {
             let mut seen = BTreeSet::from([class]);
@@ -243,6 +310,19 @@ impl<'a> Index<'a> {
                 }
             }
             members.insert(class, found);
+            let prebuilt: BTreeSet<&str> = fact
+                .prebuilt
+                .methods
+                .iter()
+                .filter(|held| {
+                    seen.iter().any(|class| match class {
+                        Class::Method { method } => same_method(method, &held.method),
+                        _ => false,
+                    })
+                })
+                .map(|held| held.symbol.as_str())
+                .collect();
+            methods.insert(class, prebuilt);
         }
         Self {
             fact,
@@ -250,6 +330,7 @@ impl<'a> Index<'a> {
             calls,
             archive,
             members,
+            methods,
         }
     }
 
@@ -331,7 +412,7 @@ fn rule_3(read: &archive::Read) -> bool {
 fn label(names: Option<&Vec<String>>, address: Address<Image>) -> String {
     names
         .and_then(|names| names.first())
-        .cloned()
+        .map(|name| oer_analysis_elf::demangle(name))
         .unwrap_or_else(|| format!("{address:#010x}"))
 }
 
@@ -460,6 +541,39 @@ pub fn resolutions(
             );
         }
     }
+    let archive_functions: BTreeSet<Address<Image>> = view
+        .functions
+        .iter()
+        .filter(|(_, names)| {
+            names
+                .iter()
+                .any(|name| index.archive.contains_key(name.as_str()))
+        })
+        .map(|(&entry, _)| entry)
+        .collect();
+    // What the classes explain, by any name: the program's own targets and
+    // the methods of the archives' vtables.
+    let explained: BTreeSet<Address<Image>> = fact
+        .targets
+        .iter()
+        .map(|target| target.symbol.as_str())
+        .chain(
+            fact.prebuilt
+                .methods
+                .iter()
+                .map(|held| held.symbol.as_str()),
+        )
+        .filter_map(|symbol| by_name.get(symbol).copied())
+        .collect();
+    let held: BTreeSet<Address<Image>> = view.addresses.iter().map(|&(_, value)| value).collect();
+    // A pointer an archive's code makes has no class here: where one of a
+    // site's classes may be its own, no answer rests on the classes alone.
+    let unclassed = view.addresses.iter().any(|&(at, value)| {
+        !explained.contains(&value)
+            && view
+                .holder(at, sizes)
+                .is_some_and(|holder| archive_functions.contains(&holder))
+    });
     // Each site of a function of ours.
     for &(site, entry) in &view.sites {
         let Some(classes) = closures.get(&entry) else {
@@ -469,12 +583,12 @@ pub fn resolutions(
             continue;
         };
         let members_of = |class: &Class| -> BTreeSet<Address<Image>> {
-            index
-                .members
-                .get(class)
+            [&index.members, &index.methods]
                 .into_iter()
+                .filter_map(|members| members.get(class))
                 .flatten()
                 .filter_map(|symbol| by_name.get(symbol).copied())
+                .filter(|entry| held.contains(entry))
                 .collect()
         };
         let members: BTreeSet<Address<Image>> =
@@ -487,7 +601,30 @@ pub fn resolutions(
             .copied()
             .filter(|class| !members_of(class).is_subset(waker))
             .collect();
-        if members.is_empty() {
+        // A class of the function's calls that a pointer of the prebuilt
+        // part may be of.
+        let open: BTreeSet<&Class> = classes
+            .iter()
+            .copied()
+            .filter(|class| {
+                unclassed && !matches!(class, Class::Method { .. }) && members_of(class).is_empty()
+            })
+            .collect();
+        if !open.is_empty() {
+            resolutions.refuse_site(
+                site,
+                Reason::NoClassMember,
+                format!(
+                    "{}+{:#x}: classes {} have no member the image holds, and prebuilt code \
+                     makes the address of a function of no known class",
+                    label(view.functions.get(&entry), entry),
+                    site.checked_sub(entry).map_or(0, |offset| offset.get()),
+                    describe(&open)
+                ),
+            );
+        } else if members.is_empty() && view.switches.contains(&site) {
+            resolutions.stay_inside(site);
+        } else if members.is_empty() {
             resolutions.refuse_site(
                 site,
                 Reason::NoClassMember,
@@ -519,30 +656,9 @@ pub fn resolutions(
         }
     }
     // The census.
-    let members: BTreeSet<Address<Image>> = fact
-        .targets
-        .iter()
-        .filter_map(|target| by_name.get(target.symbol.as_str()).copied())
-        .collect();
-    let archive_functions: BTreeSet<Address<Image>> = view
-        .functions
-        .iter()
-        .filter(|(_, names)| {
-            names
-                .iter()
-                .any(|name| index.archive.contains_key(name.as_str()))
-        })
-        .map(|(&entry, _)| entry)
-        .collect();
-    let held_in = |holder: Option<Address<Image>>| {
-        holder.map_or_else(
-            || " (data)".to_owned(),
-            |holder| format!(" in {}", label(view.functions.get(&holder), holder)),
-        )
-    };
     for &(at, value) in &view.addresses {
         let holder = view.holder(at, sizes);
-        if members.contains(&value)
+        if explained.contains(&value)
             || view.declared.contains(&value)
             || view
                 .declared_holders
@@ -558,7 +674,7 @@ pub fn resolutions(
             format!(
                 "{} at {value:#010x}, held at {at:#010x}{}",
                 label(view.functions.get(&value), value),
-                held_in(holder)
+                view.held_in(at, sizes)
             ),
         );
     }
@@ -569,7 +685,7 @@ pub fn resolutions(
             format!(
                 "{value:#010x} inside {}, held at {at:#010x}{}",
                 label(view.functions.get(&entry), entry),
-                held_in(view.holder(at, sizes))
+                view.held_in(at, sizes)
             ),
         );
     }

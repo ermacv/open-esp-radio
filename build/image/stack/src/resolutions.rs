@@ -68,6 +68,8 @@ pub struct Resolutions {
     /// taken on whatever stack is current, so its depth is added to every
     /// bound.
     installed_entries: BTreeSet<Address<Image>>,
+    /// Open jumps that stay in their function: its own `match`.
+    inside: BTreeSet<Address<Image>>,
 }
 
 /// Where a refusal or a hole of a bound is reported: a transfer's site, a
@@ -247,6 +249,16 @@ impl Resolutions {
         });
     }
 
+    /// Declare that the open jump at `site` stays in its function, whose
+    /// whole code the sweep reads: it reaches nothing beyond it.
+    pub fn stay_inside(&mut self, site: Address<Image>) {
+        self.inside.insert(site);
+    }
+
+    pub fn stays_inside(&self, site: Address<Image>) -> bool {
+        self.inside.contains(&site)
+    }
+
     /// The refusal of `site`, if a fact refuses it.
     pub fn refused_site(&self, site: Address<Image>) -> Option<&Refused> {
         self.refused_sites.get(&site)
@@ -288,6 +300,7 @@ impl Resolutions {
                 .extend(refused);
         }
         self.refused_facts.extend(other.refused_facts);
+        self.inside.extend(other.inside);
         self.installed_entries.extend(other.installed_entries);
         self.refused_bounds.extend(other.refused_bounds);
         self.exits.extend(other.exits);

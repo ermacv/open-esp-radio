@@ -309,16 +309,18 @@ jobs:
           }
           cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware)
       - name: Image build
-        # Every probe whose stacks are sized from their proven bounds
-        # (its manifest declares no `stack`), built as an image with the
-        # linked image's checks: its link proves the bounds or fails. Each at
+        # Every example, and every probe whose stacks are sized from their
+        # proven bounds (its manifest declares no `stack`), built as an image
+        # with the linked image's checks: its link proves the bounds or fails,
+        # an example's but for the task stack it declares. Each at
         # both levels: the product's size and speed (level 3), each of which
         # must link with its proofs.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           images=$(jq -r '.packages[]
-            | select(.manifest_path | contains("/hil/probes/"))
-            | select(.metadata."open-radio"."stack" == null)
+            | select((.manifest_path | contains("/examples/"))
+              or ((.manifest_path | contains("/hil/probes/"))
+                and .metadata."open-radio"."stack" == null))
             | .manifest_path | split("/") | .[-2]' <<<"$meta")
           while read -r image; do
             [ -n "$image" ] || continue

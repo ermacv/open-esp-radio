@@ -263,10 +263,6 @@ pub(crate) struct Observation {
     pub site_depths: BTreeMap<Address<Image>, Offset>,
     /// The exact integer registers at each transfer the analysis reached.
     pub site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
-    /// The base of the table each dispatch the analysis recorded reads, where
-    /// it is exact: the value the indexing addition read, which may be in no
-    /// register at the jump.
-    pub dispatch_bases: BTreeMap<Address<Image>, Address<Image>>,
     pub predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     /// The function's own control flow: each edge from an instruction to
     /// one inside the function, a call's excepted ([`FunctionFacts::edges`]).
@@ -354,7 +350,6 @@ struct Observer {
     unexpanded: Vec<Address<Image>>,
     site_depths: BTreeMap<Address<Image>, Offset>,
     site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
-    dispatch_bases: BTreeMap<Address<Image>, Address<Image>>,
     transfers: Vec<(Address<Image>, Address<Image>, TransferKind)>,
     predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     edges: Vec<(Address<Image>, Address<Image>)>,
@@ -438,16 +433,6 @@ impl FunctionSink for Observer {
                 reason: SemanticGapReason::ExpressionLimit,
                 ..
             } => self.expression_limited = true,
-            FunctionRecord::Dispatch {
-                offset,
-                base:
-                    AbstractValue::Constant { value: base }
-                    | AbstractValue::ImageAddress { address: base },
-                ..
-            } => {
-                self.dispatch_bases
-                    .insert(widened(*offset), Address::new(*base));
-            }
             FunctionRecord::CallInputs { offset, registers } => {
                 if let Some(AbstractValue::EntryStack { offset: sp }) = registers.get(SP as usize) {
                     // The record's number, one step inside: the site's depth.
@@ -593,7 +578,6 @@ pub(crate) fn observing<R>(
             unexpanded: Vec::new(),
             site_depths: BTreeMap::new(),
             site_registers: BTreeMap::new(),
-            dispatch_bases: BTreeMap::new(),
             transfers: Vec::new(),
             predecessors: BTreeMap::new(),
             edges: Vec::new(),
@@ -654,7 +638,6 @@ pub(crate) fn observing<R>(
             local_jumps,
             site_depths: observer.site_depths,
             site_registers: observer.site_registers,
-            dispatch_bases: observer.dispatch_bases,
             predecessors: observer.predecessors,
             edges: {
                 let mut edges = observer.edges;
