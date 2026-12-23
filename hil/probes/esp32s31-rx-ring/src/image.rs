@@ -1386,6 +1386,308 @@ fn micros_since(since: Instant) -> u32 {
     .unwrap_or(u32::MAX)
 }
 
+// ---------------------------------------------------------------- trial
+
+/// What a trial does while it takes the ring's units.
+#[derive(Clone, Copy)]
+enum Trial {
+    Race(service::KeyRace),
+    Beacons(service::Beacons),
+}
+
+/// A trial's record: the clears, the sealed units about them, the beacons.
+struct TrialBook {
+    clears: heapless::Vec<service::KeyClear, 120>,
+    units: heapless::Vec<service::KeyUnit, 720>,
+    beacons: heapless::Vec<service::BeaconSeen, 96>,
+}
+
+static TRIAL: static_cell::ConstStaticCell<TrialBook> =
+    static_cell::ConstStaticCell::new(TrialBook {
+        clears: heapless::Vec::new(),
+        units: heapless::Vec::new(),
+        beacons: heapless::Vec::new(),
+    });
+
+impl TrialBook {
+    fn page(&self, page: u8) -> service::TrialPaged {
+        fn of<T: Copy, const P: usize, const N: usize>(
+            all: &heapless::Vec<T, N>,
+            page: u8,
+        ) -> heapless::Vec<T, P> {
+            all.iter()
+                .skip(usize::from(page).saturating_mul(P))
+                .take(P)
+                .copied()
+                .collect()
+        }
+        service::TrialPaged::Page {
+            clears: of(&self.clears, page),
+            units: of(&self.units, page),
+            beacons: of(&self.beacons, page),
+        }
+    }
+}
+
+/// The temporal key of the sender's sealed frames (`case_c::TEMPORAL_KEY`).
+const TRIAL_KEY: [u8; 16] = *b"oer-probe-cell-e";
+/// The entry the trial's key lies in, and how long it is cleared and lies.
+const TRIAL_ENTRY: u8 = 4;
+const CLEARED_MICROS: u64 = 9_000;
+const INSTALLED_MICROS: u64 = 11_000;
+
+/// Where the race is.
+#[derive(Clone, Copy)]
+enum Lies {
+    /// Installed; cleared at the instant.
+    Until(Instant),
+    /// Cleared; installed again at the instant.
+    ClearedUntil(Instant),
+}
+
+/// `which`, its record in `kept`.
+async fn trial(
+    access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
+    kept: &mut Kept<'_>,
+    which: Trial,
+) -> service::TrialKept {
+    use oer_soc_espressif_esp32s31_hal::types::{
+        MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode,
+    };
+    let Some(sender) = kept.sender else {
+        return service::TrialKept::Refused(Refusal::NoSender);
+    };
+    let Some(book) = kept.trial.as_deref_mut() else {
+        return service::TrialKept::Refused(Refusal::NoSuchPage);
+    };
+    let failed = |index| {
+        service::TrialKept::Failed(service::Failure {
+            phase: phase::RECEIVE,
+            index,
+        })
+    };
+    book.clears.clear();
+    book.units.clear();
+    book.beacons.clear();
+    let timer = kept.timer;
+    let hart = kept.own.hart();
+    let identity = match which {
+        Trial::Race(service::KeyRace {
+            kind: service::KeyKind::Group,
+            ..
+        }) => MacCcmpKeyIdentity::Group { key_id: 1 },
+        _ => MacCcmpKeyIdentity::Pairwise { peer: sender },
+    };
+    let install = |access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess| {
+        access.wifi_mac_hal().install_station_ccmp_entry(
+            TRIAL_ENTRY,
+            identity,
+            &TRIAL_KEY,
+            MacSppMode::Unauthenticated,
+        )
+    };
+    let began = timer.now();
+    let after = |from: Instant, micros: u64| from.checked_add(Duration::from_micros(micros));
+    let (clears, mut lies, end) = match which {
+        Trial::Race(race) => {
+            if let service::KeyKind::Group = race.kind {
+                // As an associated station of the sender's network takes its
+                // group frames.
+                access
+                    .wifi_mac_hal()
+                    .configure_station_receive_policy(sender);
+            }
+            access.wifi_mac_hal().configure_ccmp_association(
+                MacCryptoInterface::Station,
+                MacSppMode::Unauthenticated,
+            );
+            if !matches!(install(access), MacKeyInstallOutcome::Installed) {
+                return failed(0x20);
+            }
+            let (Some(first), Some(end)) = (after(began, 120_000), after(began, 12_000_000)) else {
+                return failed(0x21);
+            };
+            (usize::from(race.clears), Some(Lies::Until(first)), end)
+        }
+        Trial::Beacons(request) => {
+            let Some(end) = after(began, u64::from(request.millis).saturating_mul(1_000)) else {
+                return failed(0x22);
+            };
+            (0, None, end)
+        }
+    };
+    let (mut came, mut other) = (0_u32, 0_u32);
+    // The last units before a clear, and how many are kept after it.
+    let mut last: [Option<service::KeyUnit>; 2] = [None; 2];
+    let mut wanted = 0_u32;
+    loop {
+        let mut back = false;
+        while let Ok(down) = kept.receive.ends.down.try_receive() {
+            back = true;
+            match down {
+                keeper::Down::Rebound { buffer, len } => {
+                    let frame = kept.arena.bytes(&buffer);
+                    if let Some(beacon) = trial_beacon(frame, len) {
+                        let header = kept.arena.floor(&buffer).copy::<FLOOR>();
+                        let time = header
+                            .first_chunk::<{ oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::SIZE }>()
+                            .map_or(0, |prefix| {
+                                oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::new(prefix)
+                                    .timestamp()
+                                    .value()
+                            });
+                        let _full = book.beacons.push(service::BeaconSeen { time, ..beacon });
+                    } else if frame.get(10..16) == Some(sender.as_slice())
+                        && frame.first() == Some(&0x08)
+                    {
+                        came = came.saturating_add(1);
+                        let unit =
+                            trial_unit(frame, len, &kept.arena.floor(&buffer).copy::<FLOOR>());
+                        if wanted > 0 {
+                            wanted = wanted.saturating_sub(1);
+                            let _full = book.units.push(unit);
+                        } else {
+                            last = [last[1], Some(unit)];
+                        }
+                    } else {
+                        other = other.saturating_add(1);
+                    }
+                    if kept.receive.ends.spares.try_send(buffer).is_err() {
+                        return failed(0x23);
+                    }
+                }
+                keeper::Down::Joined { place, .. } => {
+                    other = other.saturating_add(1);
+                    if kept.receive.ends.places.try_send(place).is_err() {
+                        return failed(0x24);
+                    }
+                }
+            }
+        }
+        if back {
+            kept.receive.pend(hart);
+        }
+        let now = timer.now();
+        let due = match lies {
+            Some(Lies::Until(at)) if now >= at => {
+                if book.clears.len() >= clears || now >= end {
+                    break;
+                }
+                let before = access.wifi_mac_hal().mac_local_time();
+                access.wifi_mac_hal().clear_ccmp_entry(TRIAL_ENTRY);
+                let done = access.wifi_mac_hal().mac_local_time();
+                for unit in core::mem::take(&mut last).into_iter().flatten() {
+                    let _full = book.units.push(unit);
+                }
+                wanted = 4;
+                let _full = book.clears.push(service::KeyClear {
+                    before,
+                    after: done,
+                    ..service::KeyClear::default()
+                });
+                let Some(at) = after(now, CLEARED_MICROS) else {
+                    return failed(0x25);
+                };
+                lies = Some(Lies::ClearedUntil(at));
+                at
+            }
+            Some(Lies::ClearedUntil(at)) if now >= at => {
+                let installing = access.wifi_mac_hal().mac_local_time();
+                if !matches!(install(access), MacKeyInstallOutcome::Installed) {
+                    return failed(0x26);
+                }
+                let installed = access.wifi_mac_hal().mac_local_time();
+                if let Some(clear) = book.clears.last_mut() {
+                    clear.installing = installing;
+                    clear.installed = installed;
+                }
+                wanted = 0;
+                last = [None; 2];
+                // Each clear at another place of the sender's frames.
+                let step = u64::try_from(book.clears.len())
+                    .unwrap_or(0)
+                    .wrapping_mul(137)
+                    % 2_600;
+                let Some(at) = after(now, INSTALLED_MICROS.saturating_add(step)) else {
+                    return failed(0x27);
+                };
+                lies = Some(Lies::Until(at));
+                at
+            }
+            Some(Lies::Until(at) | Lies::ClearedUntil(at)) => at,
+            None if now >= end => break,
+            None => end,
+        };
+        entry_or(timer, due).await;
+    }
+    if let Trial::Race(_) = which {
+        access.wifi_mac_hal().clear_ccmp_entry(TRIAL_ENTRY);
+        crate::radio::station_policy(access);
+    }
+    service::TrialKept::Kept {
+        clears: u16::try_from(book.clears.len()).unwrap_or(u16::MAX),
+        units: u16::try_from(book.units.len()).unwrap_or(u16::MAX),
+        came,
+        beacons: u16::try_from(book.beacons.len()).unwrap_or(u16::MAX),
+        other,
+    }
+}
+
+/// The sender's trial beacon in `frame`, by its SSID: its mark and Timestamp.
+fn trial_beacon(frame: &[u8], len: usize) -> Option<service::BeaconSeen> {
+    let frame = frame.get(..len)?;
+    let ssid = service::PROBE_SSID;
+    if frame.first() != Some(&0x80) || frame.get(38..38 + ssid.len()) != Some(&ssid[..]) {
+        return None;
+    }
+    let mark = frame.get(service::BEACON_MARK_AT..service::BEACON_MARK_AT + 2)?;
+    Some(service::BeaconSeen {
+        time: 0,
+        mark: u16::from_le_bytes(mark.try_into().ok()?),
+        stamp: u64::from_le_bytes(frame.get(24..32)?.try_into().ok()?),
+    })
+}
+
+/// One sealed unit: its header's words and how far its body is plain text.
+fn trial_unit(frame: &[u8], len: usize, header: &[u8; FLOOR]) -> service::KeyUnit {
+    use oer_soc_espressif_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlTail};
+    const BODY: usize = 24 + 8;
+    // The padding's octets are not judged.
+    let end = len.saturating_sub(3).min(frame.len());
+    let plain = |at: usize| frame.get(at) == Some(&(at.wrapping_sub(8) as u8));
+    let mut unit = service::KeyUnit {
+        written: u16::try_from(len).unwrap_or(u16::MAX),
+        flags: frame.get(1).copied().unwrap_or(0),
+        sequence: frame
+            .get(22..24)
+            .and_then(|octets| <[u8; 2]>::try_from(octets).ok())
+            .map_or(0, |octets| u16::from_le_bytes(octets) >> 4),
+        plain_to: (BODY..end)
+            .find(|at| !plain(*at))
+            .and_then(|at| u16::try_from(at).ok())
+            .unwrap_or(u16::MAX),
+        plain_last: (BODY..end)
+            .rev()
+            .find(|at| plain(*at))
+            .and_then(|at| u16::try_from(at).ok())
+            .unwrap_or(0),
+        ..service::KeyUnit::default()
+    };
+    if let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() {
+        let prefix = WifiRxControlPrefix::new(prefix);
+        unit.time = prefix.timestamp().value();
+        unit.ended = prefix.rxend_state().value();
+    }
+    if let Some(tail) = header.last_chunk::<{ WifiRxControlTail::SIZE }>() {
+        let tail = WifiRxControlTail::new(tail);
+        unit.signal = tail.signal_length().length();
+        unit.dump = tail.dump_length().length();
+        unit.state = tail.rx_state().value();
+        unit.opaque = tail.byte_0005_opaque().bits_0_7_opaque();
+    }
+    unit
+}
+
 // ---------------------------------------------------------------- host
 
 oer_protocols_hil_agent::image_keys! {
@@ -1425,7 +1727,21 @@ pub(crate) enum Answer {
     Moved(service::Moved),
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
+    TrialKept(service::TrialKept),
+    TrialPaged(service::TrialPaged),
     Marked(service::Marked),
+}
+
+impl From<service::TrialKept> for Answer {
+    fn from(answer: service::TrialKept) -> Self {
+        Self::TrialKept(answer)
+    }
+}
+
+impl From<service::TrialPaged> for Answer {
+    fn from(answer: service::TrialPaged) -> Self {
+        Self::TrialPaged(answer)
+    }
 }
 
 impl From<service::Agreed> for Answer {
@@ -1608,6 +1924,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Moved(answer) => frame.write(answer),
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
+            Self::TrialKept(answer) => frame.write(answer),
+            Self::TrialPaged(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
         }
     }
@@ -2003,6 +2321,10 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
+        ReceiverCommand::KeyRace(_) | ReceiverCommand::Beacons(_) => {
+            service::TrialKept::Refused(refusal).into()
+        }
+        ReceiverCommand::TrialPage(_) => service::TrialPaged::Refused(refusal).into(),
     }
 }
 
@@ -2093,6 +2415,8 @@ struct Kept<'a> {
     marks: AirMarks,
     /// The sender the host named.
     sender: Option<[u8; 6]>,
+    /// The trial's record.
+    trial: Option<&'static mut TrialBook>,
 }
 
 impl Kept<'_> {
@@ -2197,7 +2521,19 @@ struct RingDown {
 /// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up, the two banks' guards
 /// ended while the MAC's block is clocked, and the MAC home.
 async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
-    let RingUp { running, run } = up;
+    let RingUp { running, mut run } = up;
+    // MEASURE: every entry holds a key as the run ends.
+    for at in 0..25_u8 {
+        use oer_soc_espressif_esp32s31_hal::types::{MacCcmpKeyIdentity, MacSppMode};
+        let _installed = run.access().wifi_mac_hal().install_station_ccmp_entry(
+            at,
+            MacCcmpKeyIdentity::Pairwise {
+                peer: [2, 1, 1, 1, 1, at],
+            },
+            &TRIAL_KEY,
+            MacSppMode::Unauthenticated,
+        );
+    }
     let crate::receive::Stopped {
         bank,
         at,
@@ -2275,6 +2611,7 @@ async fn worker(
         first_words: None,
         stop_words: None,
         marks: AirMarks::default(),
+        trial: TRIAL.try_take(),
         sender: None,
     };
     let mut rest = RingRest {
@@ -2436,6 +2773,10 @@ async fn running<'x>(
                         first,
                         running,
                         reset,
+                        measured:
+                            oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::MEASURE_740
+                                .each_ref()
+                                .map(|cell| cell.load(core::sync::atomic::Ordering::Relaxed)),
                     },
                     _ => service::ResetWordsRead::NoTurn,
                 })
@@ -2517,6 +2858,21 @@ async fn running<'x>(
                 answer(id, || service::Expecting::Expecting)
             }
             ReceiverCommand::Window(request) => window_asked(id, request, kept).await,
+            ReceiverCommand::KeyRace(request) => {
+                let kept_now = apart!(trial(up.run.access(), kept, Trial::Race(request)));
+                answer(id, || kept_now)
+            }
+            ReceiverCommand::Beacons(request) => {
+                let kept_now = apart!(trial(up.run.access(), kept, Trial::Beacons(request)));
+                answer(id, || kept_now)
+            }
+            ReceiverCommand::TrialPage(request) => answer(id, || {
+                kept.trial
+                    .as_deref()
+                    .map_or(service::TrialPaged::Refused(Refusal::NoSuchPage), |book| {
+                        book.page(request.page)
+                    })
+            }),
             ReceiverCommand::Agreement(request) => {
                 let agreed = match kept.sender {
                     Some(sender) => agreement(up.run.access(), sender, request),

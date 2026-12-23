@@ -237,10 +237,75 @@ impl<R: LendsRadio> WifiOn<'_, R> {
         width: PhyChannelWidth,
     ) -> ResetMac<M> {
         let HaltedMac { access } = halted;
+        use core::sync::atomic::Ordering::Relaxed;
+        let put = |at: usize, value: u32| {
+            if let Some(cell) = MEASURE_740.get(at) {
+                cell.store(value, Relaxed);
+            }
+        };
+        let held = |at: u32| -> u32 {
+            (0..250_u32)
+                .map(|word| u32::from(measure_word(at + word * 4) != 0))
+                .sum()
+        };
+        const TABLE: u32 = 0x2010_4000 + 0x1800;
+        const ENABLE: u32 = 0x2010_4c40;
+        const WINDOW: u32 = 0x2010_4c70;
+        put(0, held(TABLE));
+        // A cause that is not raised, so that no handler runs of it.
+        let quiet = !measure_word(0x2010_4c44) & !measure_word(0x2010_4c48) & 0x19a8_79e0;
+        let one = quiet & quiet.wrapping_neg();
+        measure_write(ENABLE, one);
+        measure_write(WINDOW, 0x1230_0000);
+        put(1, measure_word(ENABLE));
+        put(2, measure_word(WINDOW));
         self.over.radio().reset_wifi_mac_block(width);
+        put(3, measure_word(ENABLE));
+        put(4, measure_word(WINDOW));
+        measure_write(ENABLE, 0);
+        measure_write(WINDOW, 0x2f00_0000);
+        put(5, held(TABLE));
         let mut mac = ResetMac { access };
+        let began = measure_cycles();
         mac.erase_keys();
+        put(6, measure_cycles().wrapping_sub(began));
+        put(7, held(TABLE));
+        put(8, measure_word(0x2010_7c08));
+        put(9, measure_word(0x2010_7c3c));
+        put(10, measure_word(0x2010_7c40));
+        put(11, one);
         mac
+    }
+}
+
+/// MEASURE: the last stop's reset.
+pub static MEASURE_740: [core::sync::atomic::AtomicU32; 12] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 12];
+
+fn measure_word(at: u32) -> u32 {
+    #[expect(unsafe_code, reason = "measure")]
+    // SAFETY: measure: a word of a clocked block.
+    unsafe {
+        (at as usize as *const u32).read_volatile()
+    }
+}
+
+fn measure_write(at: u32, value: u32) {
+    #[expect(unsafe_code, reason = "measure")]
+    // SAFETY: measure: as above.
+    unsafe {
+        (at as usize as *mut u32).write_volatile(value);
+    }
+}
+
+fn measure_cycles() -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    {
+        oer_portable_machine_riscv::cycle32()
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        0
     }
 }
 

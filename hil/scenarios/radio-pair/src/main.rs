@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 21] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -89,6 +89,14 @@ const CASES: [Case; 19] = [
         run: ring_full::ring_full,
     },
     Case {
+        name: "erased",
+        run: last::erased,
+    },
+    Case {
+        name: "hour",
+        run: last::hour,
+    },
+    Case {
         name: "move",
         run: move_channel::move_channel,
     },
@@ -139,7 +147,19 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 17] = [
+const DECIDED: [Case; 20] = [
+    Case {
+        name: "key-race-pairwise",
+        run: last::key_pairwise,
+    },
+    Case {
+        name: "key-race-group",
+        run: last::key_group,
+    },
+    Case {
+        name: "beacon-timestamp",
+        run: last::beacon_timestamp,
+    },
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -338,6 +358,7 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 mod figures;
 mod first_frame;
 mod keyed;
+mod last;
 mod level_restart;
 mod level_wait;
 mod move_channel;

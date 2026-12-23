@@ -90,6 +90,15 @@ oer_protocols_hil_protocol::messages! {
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
     topic ResetWordsRead = "radio-pair/reset-words-read";
+    endpoint KeyRace = "radio-pair/key-race" => TrialKept;
+    endpoint Beacons = "radio-pair/beacons" => TrialKept;
+    topic TrialKept = "radio-pair/trial-kept";
+    endpoint TrialPage = "radio-pair/trial-page" => TrialPaged;
+    topic TrialPaged = "radio-pair/trial-paged";
+    endpoint Sealed = "radio-pair/sealed" => SealedSent;
+    topic SealedSent = "radio-pair/sealed-sent";
+    endpoint BeaconRun = "radio-pair/beacon-run" => BeaconRan;
+    topic BeaconRan = "radio-pair/beacon-ran";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1564,6 +1573,8 @@ pub enum ResetWordsRead {
         running: TakenBack,
         /// After that stop's reset.
         reset: TakenBack,
+        /// MEASURE: `client::MEASURE_740`.
+        measured: [u32; 12],
     },
     /// No turn has stopped the MAC since the bring-up.
     NoTurn,
@@ -2442,6 +2453,176 @@ pub enum ToneArm {
     Armed,
 }
 
+/// Which key of the receiver's a trial clears, and which frames the sender
+/// seals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum KeyKind {
+    Pairwise,
+    Group,
+}
+
+/// The receiver's key of `kind` cleared and installed again `clears` times
+/// while the sender's sealed frames come.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeyRace {
+    pub kind: KeyKind,
+    pub clears: u8,
+}
+
+/// The sender's beacons collected for `millis`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Beacons {
+    pub millis: u32,
+}
+
+/// The answer to [`KeyRace`] and [`Beacons`]: what the pages hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialKept {
+    Kept {
+        clears: u16,
+        units: u16,
+        /// The sender's units that came, kept or not.
+        came: u32,
+        beacons: u16,
+        /// Other units.
+        other: u32,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// Page `page` of what a trial kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TrialPage {
+    pub page: u8,
+}
+
+/// The clears a page holds, the units and the beacons.
+pub const PAGE_CLEARS: usize = 8;
+pub const PAGE_UNITS: usize = 12;
+pub const PAGE_BEACONS: usize = 12;
+
+/// The answer to [`TrialPage`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TrialPaged {
+    Page {
+        clears: heapless::Vec<KeyClear, PAGE_CLEARS>,
+        units: heapless::Vec<KeyUnit, PAGE_UNITS>,
+        beacons: heapless::Vec<BeaconSeen, PAGE_BEACONS>,
+    },
+    Refused(Refusal),
+}
+
+/// One clear, by the MAC's local time.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeyClear {
+    /// Before the entry's clear and after its ordering fence.
+    pub before: u32,
+    pub after: u32,
+    /// Before and after its next installation.
+    pub installing: u32,
+    pub installed: u32,
+}
+
+/// One sealed unit as it came.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeyUnit {
+    /// The receive header's local time.
+    pub time: u32,
+    /// The octets the walker wrote.
+    pub written: u16,
+    /// The tail's two lengths, its state and its opaque octet.
+    pub signal: u16,
+    pub dump: u16,
+    pub state: u8,
+    pub opaque: u8,
+    /// The prefix's end state.
+    pub ended: u8,
+    /// Frame Control's second octet.
+    pub flags: u8,
+    pub sequence: u16,
+    /// The first octet of the body that is not the sender's plain text;
+    /// `u16::MAX` for none.
+    pub plain_to: u16,
+    /// The last octet of it that is.
+    pub plain_last: u16,
+}
+
+/// One beacon of the sender's as it came.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BeaconSeen {
+    pub time: u32,
+    pub mark: u16,
+    pub stamp: u64,
+}
+
+/// `frames` sealed Data frames of `length` octets of plain text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Sealed {
+    pub kind: KeyKind,
+    pub frames: u16,
+    pub length: u16,
+}
+
+/// The answer to [`Sealed`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum SealedSent {
+    Sent(KindEnds),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The most beacons a run sends.
+pub const BEACONS: usize = 20;
+
+/// Whether the MAC finds the channel busy as a beacon is published.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Medium {
+    Free,
+    /// Busy for the time in microseconds, then free.
+    Busy(u16),
+}
+
+/// Beacons on `queue`, on interface one, its TSF started before the first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BeaconRun {
+    pub queue: u8,
+    pub repeats: u8,
+    pub medium: Medium,
+    /// The first mark.
+    pub mark: u16,
+}
+
+/// One beacon's times by interface one's TSF, and the caller's value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BeaconSent {
+    pub before: u32,
+    pub published: u32,
+    pub released: u32,
+    pub ended: u32,
+    /// 1: a completion; 2: a collision; 3: a timeout; 4: silent.
+    pub end: u8,
+    /// Octets of the caller's value still in the buffer after the end.
+    pub kept: u8,
+}
+
+/// The answer to [`BeaconRun`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BeaconRan {
+    Ran(heapless::Vec<BeaconSent, BEACONS>),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The caller's Timestamp of the beacon marked `mark`.
+pub const fn caller_stamp(mark: u16) -> u64 {
+    0x5a5a_a5a5_c0de_0000 | mark as u64
+}
+
+/// Where a trial's beacon has its mark: in the element after the SSID and the
+/// rates.
+pub const BEACON_MARK_AT: usize = 36 + 2 + PROBE_SSID.len() + 3 + 2;
+
 oer_protocols_hil_agent::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -2461,6 +2642,8 @@ oer_protocols_hil_agent::service! {
         QueueWords(QueueWords) => command queue_words,
         QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
+        Sealed(Sealed) => command sealed,
+        BeaconRun(BeaconRun) => command beacon_run,
     }
 }
 
@@ -2491,6 +2674,9 @@ oer_protocols_hil_agent::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        KeyRace(KeyRace) => command key_race,
+        Beacons(Beacons) => command beacons,
+        TrialPage(TrialPage) => command trial_page,
     }
 }
 
