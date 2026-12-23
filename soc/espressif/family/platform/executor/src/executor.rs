@@ -260,8 +260,7 @@ fn signal_context<const SWI: u8>() -> bool {
 }
 
 /// Executor of the chip binding `B` polled in its software interrupt's
-/// handler, at that interrupt's level: the radio executor (P2) on
-/// `FROM_CPU` line 2.
+/// handler, at that interrupt's level.
 ///
 /// Its handler preempts lower levels; a higher level preempts it. Its tasks
 /// may start from another context than the one that polls them, so their

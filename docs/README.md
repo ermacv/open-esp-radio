@@ -20,8 +20,6 @@ one home; a page that needs it links there and does not repeat it.
   of its rules; read with [CLAUDE.md](../CLAUDE.md) before any task.
 - [Radio contracts](radio-contracts.md): the principles every radio contract follows.
 - [Time](time.md): clocks, stamps, alarms and their domains.
-- [Execution notifications](execution-wakes.md): executor contexts, signals,
-  wakers and the reviewed raw-waker inventory.
 - [Network](network.md): the network stack and the Wi-Fi egress boundary.
 - [Source policy](source-policy.md): what may enter the repository and how a
   recovered value records its source.
@@ -36,8 +34,6 @@ one home; a page that needs it links there and does not repeat it.
   [CLAUDE.md](../CLAUDE.md) and what holds it: the build, a stand run, a
   report, review or nothing.
 - [Hardware memory](hardware-memory.md): memory the hardware shares.
-- [Memory and stacks](memory.md): regions, placement, stack contracts and
-  image checks.
 
 A recovered fact lies beside what it tells of: in a chip's `registers/evidence/`
 and `vendor/` below [soc](../soc/), in a unit's `facts/` below [ip](../ip/).

@@ -1,4 +1,4 @@
-//! The stack policy of an image family (`stack.toml`, schema 6): the stacks
+//! The stack policy of an image family (`stack.toml`, schema 7): the stacks
 //! the gate bounds, each by the function that runs on it, the compiler move
 //! reporting limit, the margin above a proven bound and the guards below
 //! the stacks.

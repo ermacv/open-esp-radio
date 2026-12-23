@@ -109,9 +109,8 @@ policy, the layout seed, the variables the runtime's build sets or removes
 (runtime configuration), the caller's builder packages and
 extra policy files, the bundle directory (every build compiles in the checkout's
 `compile_cache()` of its instrumentation classes) and the checks (`Gates` of `oer-build-image-checks`): which
-run, what the interrupt checks require (`Required::Product`, or
-`Diagnostic` for diagnostic images), an optional audit of the runtime ELF (HIL's
-observer placement), and which requested checks must pass (`Enforced`).
+run, what the interrupt checks require (`Required`), an optional audit of the
+runtime ELF by the caller, and which requested checks must pass (`Enforced`).
 `Enforced::All` enforces every requested check, including the caller's audit;
 `Only(BTreeSet<Check>)` enforces only the named built-in checks;
 `Reported` turns failures into warnings containing `reported only`.
@@ -136,7 +135,7 @@ D/I window. This grants no executable-flash exception.
 
 | Caller | Enforcement | Required checks |
 | --- | --- | --- |
-| `cargo fw build`, including `--analysis` | `Only({Interrupts, Stack, Copies})` | Interrupt stacks, task stacks and the bootstrap's, and the runtime's large copies; frames and panic budgets in runtime/bootstrap are reports |
+| `cargo fw build` | `Only({Interrupts, Stack, Copies})` | Interrupt stacks, task stacks and the bootstrap's, and the runtime's large copies; frames and panic budgets in runtime/bootstrap are reports |
 | `cargo fw run` | `Reported` | None |
 | The images the stand's harness builds | `Reported` | None |
 
@@ -164,11 +163,9 @@ link. `runtime-stack.txt` names the source of each size. The stack check after
 the link refuses a declared stack smaller than the part of its need the analysis
 knows; the part it does not know is reported. The task stacks' guard is the image's
 choice, `stack-guard = "placed"` (the default) or `"declined"`. Any other
-value of these keys is an error. HIL retains its
-`Product`/`Diagnostic` interrupt policy according to image class: diagnostic
-images report strict/executor-task code placement violations and breaches of the
-hardware class as warnings; other images
-enforce them.
+value of these keys is an error. Every image asks the interrupt checks for
+`Required::Product`, which refuses strict code and an executor's tasks outside their
+places and a breach of the hardware class.
 
 The chip profile's boot kind selects the pipeline:
 
@@ -181,7 +178,7 @@ An application package names the highest hot level it takes,
 `[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
 takes; absent, none). A probe declares it the same way. The pipeline
 passes it to the image linker, which places those levels in SRAM
-([code placement](../../../docs/memory.md#code-placement)); the image's
+([placement and stacks](../linker/README.md#placement-and-stacks)); the image's
 record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
 
 An application package may declare instrumentation classes in its manifest,
@@ -217,7 +214,7 @@ An image build fills an `ImageBundle` (format and contents:
 [`oer-build-image-bundle`](../bundle/README.md)) with the files below the bundle's
 own, and records `purpose: Flash` or `Analysis`.
 
-Every link using the staged runtime script (`-Truntime/link.x` from
+Every link using the staged runtime script (`-Truntime.x` from
 `configure_runtime`) requires an `OER_IMAGE_INTERRUPTS` specification and
 runs the final check's analysis after the first link. It links once more
 to place strict cached code in SRAM and size IRQ stacks independently by hart
@@ -325,12 +322,12 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml` (schema 6), extended
-by the HIL target's policy. A secondary hart runs only in an image that
+The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml` (schema 7), one for
+every image. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
-runs on it from its top (its root, by symbol), its storage (a sized symbol, or a
-linker script's bottom and top symbols); the bootstrap's stack also names
+runs on it from its top (its root, by symbol); its bounds are the names of the
+family's facts. The bootstrap's stack also names
 `minimum_free_bytes`, which the root's worst-case call chain
 (`Analysis::bound_with`) must leave free. A runtime stack keeps no such
 reserve: its bound sizes it. The runtime's root is `runtime_main` on the boot hart's task stack, which
@@ -365,10 +362,9 @@ shared runtime analysis, using the chip profile's `[rom]` ELF and reviewed
 summaries and its `[memory]` map and `[interrupts]` contract. The ROM comes
 from the chip's pinned vendor artifacts; a missing or changed ROM is an error.
 The analysis reports every hart as a bound or `partial + ?` with its holes;
-the gate's policy, `Required`, decides what passes: `Product` (product images)
-fails unless every bound is known, `Diagnostic` (diagnostic image classes,
-whose observers the product does not carry) also passes a `partial + ?` hart
-with a warning. Either way the bound, or the proven part, must fit the usable stack
+the gate's policy, `Required`, decides what passes: `Product`, which every image
+asks for, fails unless every bound is known; `Diagnostic`, which none asks for,
+also passes a `partial + ?` hart with a warning. Either way the bound, or the proven part, must fit the usable stack
 with the contract's margin, and every table entry's slot symbol and the
 handler it calls must lie in SRAM (the slot's own direct calls: a call site no
 inlined function owns, by the DWARF). A hart with a bound is `proven`, or
@@ -451,7 +447,7 @@ its table entries' (`oer_soc_espressif_family_interrupt_table::Class`): the leve
 entry is the executor's, every other level is hardware. Only an executor's
 level has a task boundary; it comes from
 the executor's task poll sites (`task_poll_sites`) through `Analysis::reached_cut`; each level
-uses the same interrupt routes as its stack bound. Strict code, including the
+uses the same resolutions as its stack bound. Strict code, including the
 exception and panic paths, must lie in SRAM/ROM; executor tasks may also use PSRAM,
 while cached flash fails on both sides under `Required::Product`.
 `Required::Diagnostic` reports these placement violations and code outside
@@ -581,7 +577,7 @@ Run host regressions with `cargo test -p oer-build-image-build`.
 
 ## Size summaries and verdicts
 
-App builds (including `--analysis`) and HIL image builds publish the image's
+App builds and HIL image builds publish the image's
 record, `report.json` ([image record](../report/README.md)), next to
 `runtime.elf` and `bootstrap.elf`, listed in `bundle.json`'s reports: the
 build's provenance, each ELF's memory, and each requested check's verdict

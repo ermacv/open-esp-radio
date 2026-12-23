@@ -69,7 +69,8 @@ zero guard bytes for every hart). Hart 0's stack is rounded to hart 1's
 placed guard so that the guard is aligned; what limits a stack is the SRAM, and stacks that do
 not fit fail with their figures. The SRAM left for strict code is counted
 from the selected sizes, so the placeholder does not change the result.
-Guard coverage and unknown reachable frames are reported, never gates.
+Guard coverage and unknown reachable frames are reported in the guard table, never
+gates.
 A hart whose interrupt stack the image policy declares
 unused (`[core.N.interrupt_stack] unused = true`), or a launch template the
 image does not declare in its `harts`, gets 0 bytes in both links and takes
@@ -79,7 +80,7 @@ Before the first link it writes the runtime's two parts beside the
 specification, which it adds to the linker's search path
 (`oer_build_chip_render::parts`): `image.x`, from the image's `hot` level,
 an output section `.hot.<N>.text` in SRAM a level the image takes, the
-same in both links ([code placement](../../../docs/memory.md#code-placement));
+same in both links ([`#[hot]`](../../../portable/memory/hot/src/lib.rs));
 and `link.x`, each hart's stack sizes and guards (the image's allocations
 or the policy's analysis placeholders) with no strict section.
 
@@ -94,7 +95,7 @@ third link.
 The final ELF carries the actual guard size, including zero; the runtime arms
 only a present guard. Linker assertions and checks enforce the NAPOT alignment
 of each present guard. `Interrupt guards` reports negative spare and unknown frames
-without failing build, run or analysis.
+without failing a build or a run.
 The first MTVT table requires 256-byte alignment, so `.isr.text` starts on
 that boundary; the gap after `.isr.stack` is at most 255 bytes and is not
 included in either section.

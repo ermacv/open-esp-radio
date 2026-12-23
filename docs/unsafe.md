@@ -413,5 +413,5 @@ stretch and no callback over PAC types.
 (`mem::forget`). A leaked owner leaves its memory lent, its cell held or its line
 as it is, and gives nothing back; memory the hardware may still reach returns only
 by a release proof. When a level is taken down, and how, is the
-[architecture](architecture.md#execution)'s, and where memory lies is
-[memory](memory.md)'s.
+[architecture](architecture.md#execution)'s, and where memory lies is the
+[staged layout](../soc/espressif/family/contracts/layout/README.md)'s.

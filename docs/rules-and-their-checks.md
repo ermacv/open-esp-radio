@@ -49,7 +49,7 @@ fails it, and so does a stale entry.
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
 | | The image's check `copies`, which `cargo fw build` requires: no copy of a constant size above `max_copy_bytes` (2048) in a function a root reaches ([image checks](../build/image/checks/README.md)) | build |
 | | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, forced to a warning in every chip package by the chip target's Clippy step (`--force-warn`) and listed there | report |
-| One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
+| One owner | `sync_impls.rs`: every `unsafe impl Sync`/`Send` is listed by its file and its type (`SHARED`); `wakes.rs`: the files that name an ordinary waker's cell, each with its mentions | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `await_holding_lock`, `await_holding_refcell_ref` | build |
 | | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`) in an image's code; the host's code, the testing packages and tests are outside the ban | build |

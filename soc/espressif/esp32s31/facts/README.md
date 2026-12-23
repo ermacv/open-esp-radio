@@ -7,7 +7,7 @@
 | `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-build-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`) and the flash fitted on it | `oer-build-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-build-chip-facts` |
-| `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-build-chip-profile` (`policy`), the image stack check |
+| `stack.toml` | the chip's stack policy, of every image | `oer-build-chip-profile` (`policy`), the image stack check |
 
 No image calls into the ROM: the part script declares no ROM symbol, the
 ROM layer names no entry point and no function summary, and the image's

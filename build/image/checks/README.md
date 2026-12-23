@@ -2,10 +2,11 @@
 
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
-contracts; `cargo fw build`, including analysis builds, enforces the
-`interrupts` check and reports frame sizes and panic inventories. Proven task
-and bootstrap stack bounds and mandatory placement prerequisites remain gates.
-Stack guards are reported, never a gate, in build, run and analysis: insufficient
+contracts; `cargo fw build` enforces the checks `interrupts`, `stack` and `copies`
+and reports the others: frames, panic inventories, `placement`. What a link refuses
+is a gate for every build: a runtime stack that it can size from nothing, and
+strict code left in cached memory ([linker](../linker/README.md)).
+Stack guards are reported, never a gate: insufficient
 exception-plus-frame coverage and unknown reachable frames produce report rows.
 The IRQ bound plus the image's margin remains a gate against the stack's
 linked allocation, excluding its guard. The guard is the stack policy's,
@@ -78,7 +79,7 @@ bytes. The bootstrap links no starter.
 image that declares it. `cargo fw probe` emits reachability reports only, including for
 runtime-linked binaries.
 
-An image's `stack.toml` (schema 6) may name exact exceptions:
+The chip's stack policy (`stack.toml`) may name exact exceptions:
 
 ```toml
 [[frame_exceptions.runtime]] # or frame_exceptions.bootstrap
@@ -207,11 +208,11 @@ target of every budget. Counts above or below the budget produce warnings;
 no panic count fails a build, including with `Enforced::All`. Missing or
 malformed budget declarations are configuration errors. New runtime panics
 remain forbidden by the code rules. Variants of
-one package (`--analysis`, HIL classes) share its budget, the maximum of
+one package (its levels of optimization) share its budget, the maximum of
 their counts. `runtime-panics.txt` and `bootstrap-panics.txt` give the
 counts and budgets by layer and for `hardware`, each root's sites by layer, and every site with
 its caller, entry and the roots that reach it. `cargo fw build` prints both
-ELFs' frame and panic reports, including `--analysis`.
+ELFs' frame and panic reports.
 
 Beside the panic report, the runtime ELF's copy report
 `runtime-copies.txt` lists every direct call or tail jump into `memcpy` or
@@ -326,7 +327,7 @@ margin that no longer fits, fails without another link.
 Strict code has no manual function-section annotations. The staged platform
 places its assembly entry and trap code in SRAM;
 hot code (`#[hot(N)]`) is the image's choice of levels, written by the image
-linker in the image's part `image.x` ([code placement](../../../docs/memory.md#code-placement)).
+linker in the image's part `image.x` ([placement and stacks](../linker/README.md#placement-and-stacks)).
 The post-build interrupt check
 verifies the final ELF.
 

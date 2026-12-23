@@ -79,7 +79,8 @@ nothing the adoption wrote: it consumes pre-admission authority and returns the 
 with that same hart. [Interrupt-table](../../interrupt-table/README.md) owns
 binding and its `Bound`/`Silent` event authority.
 
-Stage-two code, ordinary data and task stacks use PSRAM. Interrupt entries,
+Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
+`[memory] stacks` names (the S31's: PSRAM). Interrupt entries,
 hot code, critical state, DMA and interrupt stacks use internal SRAM; image
 checks enforce placement. Each interrupt stack is painted on first install.
 `stacks::current_hart_interrupt_stack_free_bytes` accepts only initialized

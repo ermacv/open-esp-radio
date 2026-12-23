@@ -512,9 +512,7 @@ the proof; indirect and mutual recursion remain unresolved.
 
 `interrupt_stacks` bounds each hart's interrupt stack (`Stacks`): one
 interrupt per level the hart takes (its table entries' levels), each the worst hardware-vector entry's frame plus its
-handler's bound, where the dispatcher's calls through the source table reach
-only the handlers the table routes to that hart at that level; an exception
-on top. A level's bound is unknown when its handler's is.
+handler's bound; an exception on top. A level's bound is unknown when its handler's is.
 
 The sum over levels rests on the CLIC: an interrupt preempts only above both
 the threshold and the running level `mintstatus.mil`, which the hardware sets
@@ -552,8 +550,8 @@ predecessor map.
 `Bound::reached`, stopping at transfers whose instruction sites are in `cut`.
 The function owning a cut site remains reached. `task_poll_sites` obtains the
 task poll sites from `Resolutions`; their direct targets are task roots. The
-image gate uses each hart/level's own `Stacks::resolutions_for`, including
-its interrupt routes, for both the bound and the cut. A function reachable
+image gate uses the image's one set of resolutions for both the bound and the
+cut. A function reachable
 without crossing a task poll remains strict even if a task also calls it.
 
 The nesting rule's other half, each source at its table level for good, is

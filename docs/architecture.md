@@ -108,6 +108,7 @@ MIC's input) it takes from the codec, so it holds no header offsets.
 | --- | --- |
 | Cold start: the order of the bootstrap's steps and who owns each device | [bootstrap](../soc/espressif/family/platform/bootstrap/README.md) |
 | Adoption by stage two, traps, stacks, retained faults, a secondary hart's launch | [runtime](../soc/espressif/family/platform/runtime/README.md) |
+| What lies in which memory, and how each stack is sized | [staged layout](../soc/espressif/family/contracts/layout/README.md), [image linker](../build/image/linker/README.md#placement-and-stacks) |
 | What an application may name, and how its program begins | [oer](../oer/README.md) |
 | Wi-Fi: which package does what | [protocols/ieee80211](../protocols/ieee80211/README.md) |
 | The installation of a port, from its start to its release | [installation machine](../protocols/ieee80211/core/installation/README.md) |
@@ -175,7 +176,7 @@ levels and timers are counted against every radio and both harts.
 
 - **A level's task alone holds its machine**, by `&mut`. What commands it is one object
   on the application's level, called its owner, and the two talk through a private
-  hand-over ([wakes](execution-wakes.md)). A handler never shares a lock with a task,
+  hand-over ([hand-over](../portable/memory/hand-over/README.md)). A handler never shares a lock with a task,
   and nothing enters a critical section: the runtime gives none, and a crate that
   asks for one does not link.
 - **A level's task gives the CPU up** only by waiting, for its event or for a hardware
@@ -212,7 +213,7 @@ levels and timers are counted against every radio and both harts.
   cached data, which the image check refuses; what an entry reaches there before its
   poll it reports. The check counts the panic sites each root reaches and bounds each
   stack: a proven bound sizes it with the image's margin, and a stack without the proof
-  takes the size its image declares ([memory and stacks](memory.md),
+  takes the size its image declares ([image linker](../build/image/linker/README.md#placement-and-stacks),
   [image checks](../build/image/checks/README.md)).
 
 ## Ownership
@@ -523,10 +524,12 @@ no other subsystem.
 
 ## Tools
 
-Only the image pipeline builds images, for `cargo fw` and for a scenario's harness. A HIL
-image must pass every check, `cargo fw build` the interrupt check, `cargo fw run` none;
-the bootstrap's placement is a gate for all, and sizes, frames and panics are always
-reports ([image build](../build/image/build/README.md)). Every command that touches a board
+Only the image pipeline builds images, for `cargo fw` and for a scenario's harness.
+`cargo fw build` must pass the checks of the interrupt stacks, the task stacks and large
+copies; `cargo fw run` and the harness report every check. What a link refuses (a stack
+that it can size from nothing, strict code left in cached memory), the harts'
+containment and the bootstrap's placement are gates for all; sizes, frames and panics
+are always reports ([image build](../build/image/build/README.md)). Every command that touches a board
 leases it from the one LAB service ([lab](../lab/README.md)). Vendor binaries are read with Blobray and run beside our
 procedures over the same device models
 ([the comparison](../tools/vendor/run/README.md)). What each program is for says
@@ -552,6 +555,5 @@ and its verdict ([hil](../hil/README.md)).
 
 [Repository layout](repository-layout.md) · [unsafe](unsafe.md) ·
 [source policy](source-policy.md) · [hardware memory](hardware-memory.md) ·
-[memory and stacks](memory.md) · [notifications](execution-wakes.md) ·
 [radio contracts](radio-contracts.md) · [time](time.md) · [network](network.md) ·
 [hardware errata](hardware-errata.md) · [protocol naming](protocol-naming.md)

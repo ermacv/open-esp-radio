@@ -1,13 +1,12 @@
-//! Static typed signals from an interrupt handler to one task of an
-//! interrupt-mode executor, never through that executor's waker.
+//! Static typed signals to one task of an executor, from an interrupt handler or
+//! another task, never through that executor's waker.
 //!
 //! An [`IrqSignal`] is a `static` of the image bound to its executor by a
-//! [`SignalExecutor`], which only an interrupt-mode executor provides. Its
-//! interrupt side ([`IrqSignal::raise`]) ORs facts into one atomic word with
-//! Release and, only when a fact is new, pends the executor: it raises the
-//! executor's software interrupt and invokes no waker. Everything else
-//! happens in the executor's own context: the executor's handler, before it
-//! polls, walks its signals ([`service`]), swaps each word to
+//! [`SignalExecutor`], which both executors provide, the one in thread mode and the
+//! one in an interrupt. Its raising side ([`IrqSignal::raise`]) ORs facts into one atomic word with
+//! Release and, only when a fact is new, pends the executor and invokes no waker.
+//! Everything else happens in the executor's own context: before it polls, the
+//! executor walks its signals ([`service`]), swaps each word to
 //! zero with Acquire into the facts its task has yet to take and wakes the
 //! task there by its executor's task handle ([`SignalExecutor::Task`]), a
 //! direct call with no `Waker` vtable; the task registers that handle and
@@ -52,7 +51,7 @@ use oer_portable_machine_mmio::SourceNumber;
 
 use crate::{Entered, ExecutionContext};
 
-/// The interrupt-mode executor a signal belongs to.
+/// The executor a signal belongs to.
 ///
 /// Its execution context owns the signal/list memory. Scheduling operations
 /// run only after checked entry to that context; they do not grant memory

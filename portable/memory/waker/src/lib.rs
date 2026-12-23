@@ -12,8 +12,11 @@
 //! and has no retry loop of its own. That bound is algorithmic: an atomic
 //! operation may be a retried reservation in machine code.
 //!
-//! Registration wakes its own task when it finds a wake in progress, so a
-//! consumer above a preempted producer must use `oer_portable_memory_hand_over::PriorityWaker`.
+//! Registration wakes its own task when it finds a wake in progress. A consumer that
+//! interrupted its producer in the middle of that wake would wake itself without end,
+//! and the producer would never go on. So a consumer that may interrupt its producer
+//! takes no such cell, but `oer_portable_memory_hand_over::PriorityWaker` or a notify
+//! that stores no waker.
 
 mod cell;
 
@@ -32,8 +35,14 @@ const WAKING: usize = 0b10;
 
 /// One task's waker.
 ///
-/// The cell holds at most one waker. Registrations do not run concurrently
-/// with each other: a registration that finds another in progress does nothing.
+/// The cell holds one waker. A registration by another waker takes the place of the
+/// one before it, which is dropped and not woken. So two waits share a cell only
+/// where a waker of either wakes both. That they are of one task does not give this:
+/// a combinator may hand each of its futures a waker of its own. An exclusive borrow
+/// keeps a cell to one wait; who registers through a shared one keeps to it himself.
+///
+/// Registrations do not run concurrently with each other: a registration that finds
+/// another in progress does nothing.
 /// Producers publish their input before [`wake`](Self::wake); the consumer
 /// registers before it checks that input. A waker's clone and drop run with
 /// the cell held, so they must not call into it.

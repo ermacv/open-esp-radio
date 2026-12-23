@@ -664,7 +664,8 @@ mod transmit;
 
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
-/// The application's question for the radio back.
+/// The application's question for the radio back. Both ends are tasks of the
+/// application's executor, so an ordinary waker tells either.
 static RELEASE: static_cell::StaticCell<
     oer_portable_memory_hand_over::exchange::Exchange<Release, ()>,
 > = static_cell::StaticCell::new();

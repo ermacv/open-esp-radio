@@ -55,7 +55,8 @@ enum Stage {
 
 /// A level task's static place: its stage, its start's slot, its future's storage, the pend of
 /// its line (a level waker's data is the slot's address) and the one-slot
-/// hand-over of its end, which carries the output.
+/// hand-over of its end, which carries the output to a task that the level interrupts and
+/// never the other way: an ordinary waker tells it.
 ///
 /// Its type is its host's, so no other host has it: what a proof or an entry
 /// of one host says is about this place alone.
