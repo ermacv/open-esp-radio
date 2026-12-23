@@ -59,9 +59,9 @@ pub enum PowerEvents {
 impl<M: MacPlacement> BankEnable for MacPowerInterruptRegisters<M> {
     type Mask = PowerEvents;
 
-    /// What an earlier run latched is cleared first.
+    /// What an earlier run latched is cleared first, by one sample of it.
     fn publish(&mut self, events: PowerEvents) {
-        self.clear_all_power_interrupts();
+        self.clear_standing_power_interrupts();
         match events {
             PowerEvents::StationTbtt => self.enable_station_tbtt_interrupt(),
         }

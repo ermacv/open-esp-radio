@@ -82,7 +82,10 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     };
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt::new(
+            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
+                oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
+            ),
+            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::new(
                 oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
             ),
         ),

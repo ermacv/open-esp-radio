@@ -2796,6 +2796,11 @@ status = "POWER_INTERRUPT_STATUS"
 clear = "CLEAR"
 sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
 
+[[interrupt-pairs]]
+status = "RAW"
+clear = "CLEAR"
+sources = ["BLOB_S31_PWR_FIQ_BANK_FORWARDING_20261027", "HW8_S31_WIFI_TSF_MASK_20261026"]
+
 [review.entity."WORD_0034_OPAQUE"]
 sources = ["HW9_S31_LP_CLEAR34_20261027", "HW16_S31_LP_DELIVERY_20261026"]
 

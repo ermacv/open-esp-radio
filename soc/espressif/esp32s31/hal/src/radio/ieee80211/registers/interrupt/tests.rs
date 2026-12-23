@@ -157,7 +157,7 @@ fn the_power_bank_enables_the_station_tbtt_alone() {
         .power_interrupt
         .enable_station_tbtt_interrupt();
     let changes = before.changes(&after);
-    assert_eq!(values(&changes, "power_interrupt"), [1 << 3]);
+    assert_eq!(values(&changes, "power_interrupt_enable"), [1 << 3]);
     assert_eq!(changes.len(), 1);
 }
 
@@ -177,19 +177,38 @@ fn masking_a_bank_writes_the_zero_enable_and_clears_nothing() {
     let changes = before.changes(&after);
     // One enable word per bank, each now zero; no clear word is stored.
     assert_eq!(values(&changes, "interrupt_enable"), [0]);
-    assert_eq!(values(&changes, "power_interrupt"), [0]);
+    assert_eq!(values(&changes, "power_interrupt_enable"), [0]);
     assert_eq!(changes.len(), 2);
 }
 
+/// What stands in RAW is stored into the clear word, no lane more; STATUS,
+/// which a mask empties, is not asked.
 #[test]
-fn clearing_power_stores_the_zero_enable_then_the_whole_clear_word() {
-    let before = HostWords::filled(0x5a5a_5a5a);
+fn clearing_power_masks_the_bank_and_acknowledges_what_stands_in_raw() {
+    const STANDING: u32 = 0x0002_0018;
+    let raw = oer_soc_espressif_esp32s31_pac::modem_pwr::raw::OFFSET / size_of::<u32>();
+    let mut before = HostWords::filled(0);
+    before.power_interrupt_enable.fill(u32::MAX);
+    before.power_interrupt_events[raw] = STANDING;
     let mut after = before.clone();
-    after.owners().power_interrupt.clear_all_power_interrupts();
+    after
+        .owners()
+        .power_interrupt
+        .clear_standing_power_interrupts();
     let changes = before.changes(&after);
-    assert!(values(&changes, "interrupt_enable").is_empty());
-    assert!(values(&changes, "interrupt_events").is_empty());
-    assert_eq!(values(&changes, "power_interrupt"), [0, u32::MAX]);
+    assert_eq!(values(&changes, "power_interrupt_enable"), [0]);
+    assert_eq!(
+        changes
+            .iter()
+            .filter(|(part, _, _)| *part == "power_interrupt_events")
+            .map(|(_, offset, value)| (*offset, *value))
+            .collect::<std::vec::Vec<_>>(),
+        [(
+            oer_soc_espressif_esp32s31_pac::modem_pwr::clear::OFFSET,
+            STANDING
+        )]
+    );
+    assert_eq!(changes.len(), 2);
 }
 
 #[test]

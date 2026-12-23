@@ -60,7 +60,6 @@ clear a handler strobes is its HAL type's to say (`SystimerAlarm0` strobes
 comparator 0's alone). The timer groups are a unit (`ip/espressif/timg`): its
 crate has their registers and divisions, and the PAC their two instances, the
 sources of their interrupts and the claim of the divisions that have an owner.
-Of the modem power block's bank one part still holds all four words.
 
 The watchdog partition owns each group's clock/reset word. Runtime startup
 selects XTAL and enables T0 through the watchdog owner's narrow operation,

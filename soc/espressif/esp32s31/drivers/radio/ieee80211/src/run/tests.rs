@@ -205,11 +205,37 @@ fn a_run_opens_the_power_bank_without_what_was_latched() {
     over(READY, 0, |log, parts| {
         let MacParts { mut power, .. } = parts;
         let mut steps = writes_of(log, || power.mask_all_power_interrupts());
-        steps.extend(writes_of(log, || power.clear_all_power_interrupts()));
+        steps.extend(writes_of(log, || power.clear_standing_power_interrupts()));
         steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
         let from = log.accesses().len();
         let open = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
         assert_eq!(writes(log, from), steps);
+        drop(open);
+    });
+}
+
+/// The order of an opening: the bank masked, then one sample of what stands,
+/// then that sample alone cleared, then the run's own event enabled.
+#[test]
+fn an_opening_clears_what_it_sampled_after_the_mask() {
+    over(READY, 0x5a5a_5a5a, |log, parts| {
+        let MacParts { mut power, .. } = parts;
+        let masked = Masked::take(&mut power);
+        let from = log.accesses().len();
+        let open = masked.publish(PowerEvents::StationTbtt);
+        let made = log.accesses().split_off(from);
+        let [_, mask, sample, clear, _, enable] = made.as_slice() else {
+            panic!("the mask, the sample, its clear and the enable: {made:?}");
+        };
+        assert_eq!((mask.direction, mask.value), (Direction::Write, 0));
+        assert_eq!(sample.direction, Direction::Read);
+        assert_ne!(sample.offset, mask.offset);
+        assert_eq!(
+            (clear.direction, clear.value),
+            (Direction::Write, sample.value)
+        );
+        assert_eq!(enable.offset, mask.offset);
+        assert_ne!(enable.value, 0);
         drop(open);
     });
 }
