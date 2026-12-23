@@ -20,3 +20,19 @@ fn a_header_is_the_frame_s_fields_and_the_offset_of_its_body() {
     // A frame shorter than the body the header was read with.
     assert_eq!(RxHeader::of(&decoded, &frame[..3]), None);
 }
+
+/// Every place there is has room, in the order they came; one that is among
+/// them already stays where it is.
+#[test]
+fn a_service_lists_every_place_once() {
+    let mut staged = StagedPlaces::EMPTY;
+    assert!(staged.places().is_empty());
+    let mut order: std::vec::Vec<_> = Index::<PLACES>::every().into_iter().rev().collect();
+    for place in &order {
+        staged.push(*place);
+    }
+    staged.push(Index::FIRST);
+    staged.push(order.remove(7));
+    let places = Index::<PLACES>::every().into_iter().rev();
+    assert!(staged.places().iter().copied().eq(places.map(Index::to_u8)));
+}
