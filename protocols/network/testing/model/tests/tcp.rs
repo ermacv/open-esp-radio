@@ -227,7 +227,7 @@ fn at(millis: u64) -> Instant {
 /// The end of our connection, and how many milliseconds it all took.
 fn run(case: Case, seed: u64) -> (End, u64) {
     with_local_network(|right| {
-        let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
+        let mut storage = [const { BlockPlace::<SIZE>::uninit() }; POOL];
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
         let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
             ConnectionStorage::place(Box::leak(Box::new_uninit()));

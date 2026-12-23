@@ -49,7 +49,7 @@ struct Three<'n, B> {
 }
 
 fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three<'n, B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
     let (pool, brand) = claim(right, memory);
     let interface =
         Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();

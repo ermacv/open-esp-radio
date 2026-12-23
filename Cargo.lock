@@ -1283,6 +1283,11 @@ name = "oer"
 version = "0.1.0"
 dependencies = [
  "oer-portable-records-diagnostics",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-network-contracts-ethernet",
+ "oer-protocols-network-core",
+ "oer-protocols-network-runtime",
+ "oer-protocols-network-wire",
  "oer-soc-espressif-esp32s31-entry",
  "oer-soc-espressif-family-entry",
 ]
@@ -1947,6 +1952,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-network"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-scenarios-network",
+ "oer-hil-services-ethernet",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-embassy",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
+ "static_cell",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-boot-smoke"
 version = "0.1.0"
 dependencies = [
@@ -2273,6 +2299,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-network"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-services-ethernet",
+ "oer-portable-time-values",
+ "oer-protocols-hil-protocol",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-network-contracts-ethernet",
+ "oer-protocols-network-core",
+ "oer-protocols-network-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-profile-shares"
 version = "0.1.0"
 dependencies = [
@@ -2324,6 +2365,19 @@ dependencies = [
 name = "oer-hil-services-ecc-facts"
 version = "0.1.0"
 dependencies = [
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
+ "postcard",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-ethernet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard",
@@ -3184,6 +3238,7 @@ dependencies = [
 name = "oer-protocols-network-runtime"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "embassy-futures",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3561,6 +3616,8 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-embassy",
  "oer-portable-time-values",
+ "oer-protocols-network-core",
+ "oer-protocols-network-runtime",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",

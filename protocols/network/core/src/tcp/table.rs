@@ -223,11 +223,11 @@ pub type Opened<
 /// ```compile_fail,E0382
 /// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let second = claim_with_tcp(right, blocks, table, terms, secret);
@@ -239,7 +239,7 @@ pub type Opened<
 /// ```
 /// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);

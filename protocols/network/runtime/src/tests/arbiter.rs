@@ -26,7 +26,7 @@ fn granted<'n, B: 'n>(socket: &mut TestSocket<'n, B>) -> Option<Block<'n, B, SIZ
 #[test]
 fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
         let (pool, brand) = claim(right, memory);
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();

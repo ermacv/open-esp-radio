@@ -304,7 +304,7 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
 #[test]
 fn a_network_without_connections_is_of_the_same_type() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface =

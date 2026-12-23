@@ -11,6 +11,9 @@ description = "The ESP32-S31's application entry: its boot sequence, interrupt l
 [features]
 ## The USB Serial/JTAG console as the application's byte stream.
 console = []
+## The network core's types for an image's networks: the image's right to their
+## brands and the clock of what they count.
+network = ["dep:oer-protocols-network-core", "dep:oer-protocols-network-runtime"]
 ## The task group (`entry!(main, group = setup)`), with the networks it
 ## starts, on its own hart where the chip has a second core. Without it a
 ## task group runs on the application's executor: both are product
@@ -38,6 +41,8 @@ oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runt
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-records-trace = { path = "../../../../portable/records/trace" }
 embassy-time = { workspace = true }
+oer-protocols-network-core = { path = "../../../../protocols/network/core", optional = true }
+oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime", optional = true }
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }

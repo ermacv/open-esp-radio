@@ -1,9 +1,7 @@
 extern crate std;
 
 use super::*;
-use core::future::Future;
-use core::pin::pin;
-use core::task::{Context, Poll, Waker};
+use core::task::Waker;
 
 fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
     pin!(future).poll(&mut Context::from_waker(Waker::noop()))
@@ -37,4 +35,22 @@ fn each_end_receives_what_the_other_sent_in_order() {
 
     assert_eq!(poll_once(second.send(300)), Poll::Ready(()));
     assert_eq!(poll_once(application.receive()), Poll::Ready(300));
+}
+
+/// A task that waits for more than one end polls it: ready says what the calls
+/// without a wait would find.
+#[test]
+fn a_polled_end_says_what_it_would_find() {
+    static CHANNEL: Channel<u8, u16, 1> = Channel::new();
+    let mut application = CHANNEL.take_application().unwrap();
+    let mut second = CHANNEL.take_second().unwrap();
+    let mut cx = Context::from_waker(Waker::noop());
+
+    assert!(second.poll_receive_ready(&mut cx).is_pending());
+    assert!(application.poll_send_ready(&mut cx).is_ready());
+    assert_eq!(application.try_send(1), Ok(()));
+    assert!(application.poll_send_ready(&mut cx).is_pending());
+    assert!(second.poll_receive_ready(&mut cx).is_ready());
+    assert_eq!(second.try_receive(), Some(1));
+    assert!(application.poll_send_ready(&mut cx).is_ready());
 }

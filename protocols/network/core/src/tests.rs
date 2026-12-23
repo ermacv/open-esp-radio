@@ -292,7 +292,7 @@ fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
     claim(
         right,
         std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::new() }; BLOCKS],
+            [const { BlockPlace::<SIZE>::uninit() }; BLOCKS],
         )),
     )
 }

@@ -8,10 +8,6 @@ repository.workspace = true
 description = "A sans-IO network core: interfaces, neighbors, IPv4, UDP and TCP"
 readme = "README.md"
 
-[features]
-# An image's rights to its networks, made by a test.
-test-support = []
-
 [dependencies]
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }

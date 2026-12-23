@@ -98,7 +98,7 @@ fn medium(peers: &[PeerSpec]) -> Medium {
 }
 
 fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) -> Owner<'n, B, N> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; N]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; N]));
     let (pool, brand) = claim(right, memory);
     NetworkOwner::new(brand, interface(), pool, medium.clone())
 }

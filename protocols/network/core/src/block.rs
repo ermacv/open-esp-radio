@@ -35,7 +35,7 @@ pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
 /// ```compile_fail,E0499
 /// # use oer_protocols_network_core::{BlockPlace, Brand, NetworkClaim, claim};
 /// fn twice<A: Brand, B: Brand>(first: NetworkClaim<A>, second: NetworkClaim<B>) {
-///     let mut storage = [const { BlockPlace::<64>::new() }; 1];
+///     let mut storage = [const { BlockPlace::<64>::uninit() }; 1];
 ///     drop(claim(first, &mut storage));
 ///     drop(claim(second, &mut storage));
 /// }
@@ -46,8 +46,8 @@ pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
 /// ```
 /// # use oer_protocols_network_core::{BlockPlace, Brand, NetworkClaim, claim};
 /// fn each<A: Brand, B: Brand>(first: NetworkClaim<A>, second: NetworkClaim<B>) {
-///     let mut storage = [const { BlockPlace::<64>::new() }; 1];
-///     let mut other = [const { BlockPlace::<64>::new() }; 1];
+///     let mut storage = [const { BlockPlace::<64>::uninit() }; 1];
+///     let mut other = [const { BlockPlace::<64>::uninit() }; 1];
 ///     drop(claim(first, &mut storage));
 ///     drop(claim(second, &mut other));
 /// }
@@ -68,29 +68,15 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
 
 /// One block's place in a pool's storage. It holds nothing until a pool claims
 /// it: the pool makes the block where it lies, so no storage is ever built
-/// elsewhere and moved in.
-#[derive(Debug)]
-pub struct BlockPlace<'m, const SIZE: usize>(MaybeUninit<Placed<'m, SIZE>>);
-
-impl<const SIZE: usize> BlockPlace<'_, SIZE> {
-    /// A place of no pool yet.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self(MaybeUninit::uninit())
-    }
-}
-
-impl<const SIZE: usize> Default for BlockPlace<'_, SIZE> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// elsewhere and moved in. An array of them, `BlockPlace::uninit()` each, may lie
+/// in memory the boot zeroes.
+pub type BlockPlace<'m, const SIZE: usize> = MaybeUninit<Placed<'m, SIZE>>;
 
 /// What lies in a place: a block's octets, and what the block and its pool know
 /// of it. The pool has it while the block is free, and the block while it is
 /// out.
 #[derive(Debug)]
-struct Placed<'m, const SIZE: usize> {
+pub struct Placed<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
     /// How many octets the block holds, and the group it counts toward: set
     /// when it is taken, and read by the block that was.
@@ -303,7 +289,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     fn new(storage: &'m mut [BlockPlace<'m, SIZE>; BLOCKS]) -> Self {
         let mut free = Chain::End;
         for place in storage {
-            free.push(place.0.write(Placed {
+            free.push(place.write(Placed {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: GroupIndex::SHARED,

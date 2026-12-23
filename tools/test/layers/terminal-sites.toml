@@ -270,6 +270,9 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 # hil/images/aes/src/entry.rs
 "hil/images/aes/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"] }
 
+# hil/images/network/src/entry.rs
+"hil/images/network/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/network", classes = ["rust-panic", "cpu-exception"] }
+
 # soc/espressif/esp32s31/entry/src/lib.rs
 "soc/espressif/esp32s31/entry/src/lib.rs:crate::start:terminal-entry:start:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot"] }
 "soc/espressif/esp32s31/entry/src/lib.rs:crate::fail:terminal-entry:fail:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"] }
