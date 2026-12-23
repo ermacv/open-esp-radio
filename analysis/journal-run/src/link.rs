@@ -78,6 +78,13 @@ fn assignments(script: &str) -> Result<Vec<Assignment>, LinkError> {
         rest = comment.split_once("*/").map_or("", |(_, after)| after);
     }
     code.push_str(rest);
+    // A line's comment, by which the vendor leaves out a name its library
+    // patches.
+    let code: String = code
+        .lines()
+        .map(|line| line.split_once("//").map_or(line, |(before, _)| before))
+        .collect::<Vec<_>>()
+        .join("\n");
     code.split(';')
         .map(str::trim)
         .filter(|statement| !statement.is_empty() && !statement.starts_with("PROVIDE"))
@@ -452,6 +459,7 @@ mod tests {
     fn a_script_s_assignments_are_read_and_what_yields_or_is_commented_out_is_not() {
         let read = assignments(
             "/* Functions */\nleaf = 0x2f801000;\n/* patched = 0x2f801004; */\n\
+             //patched_too = 0x2f801006;\n\
              PROVIDE( given = 0x2f801008 );\ntable = 0x2f07fc3c;\n",
         )
         .unwrap();
