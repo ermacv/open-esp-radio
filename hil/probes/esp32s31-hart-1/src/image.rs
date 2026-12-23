@@ -263,10 +263,7 @@ impl Bench<'_> {
                             asking = end;
                             self.crossed.ready().await.send(crossed);
                         }
-                        Err(Late) => {
-                            const REASON: &str = STUCK;
-                            program_fault(self.cores, name!(REASON; 32))
-                        }
+                        Err(Late) => self.stuck(),
                     }
                 }
                 Some(Order::Miss(asked)) => {
@@ -279,10 +276,7 @@ impl Bench<'_> {
                             asking = end;
                             self.missed.ready().await.send(missed);
                         }
-                        Err(Late) => {
-                            const REASON: &str = STUCK;
-                            program_fault(self.cores, name!(REASON; 32))
-                        }
+                        Err(Late) => self.stuck(),
                     }
                 }
                 Some(Order::Hang) => break asking.hang(),
@@ -311,6 +305,12 @@ impl Bench<'_> {
 
     fn after(&self, time: Duration) -> Instant {
         self.timer.now().saturating_add(time)
+    }
+
+    /// A run did not end in time, so the program ends.
+    fn stuck(self) -> ! {
+        const REASON: &str = STUCK;
+        program_fault(self.cores, name!(REASON; 32))
     }
 
     /// Hart 1 did not answer, so the program ends.
