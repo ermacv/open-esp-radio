@@ -206,8 +206,8 @@ runtime and the bootstrap with the classes' cfgs (`oer_trace`,
 `oer_debug_control`, `oer_fault_injection`, `oer_cpu_load`, `oer_profile`) in a compile cache of their own
 (`target/fw/cargo-<class>-…`); an image that declares none compiles none, in
 `target/fw/cargo`. Probes are no class: `cargo fw probe` sets
-`cfg(oer_probe)` for its own builds alone, no production crate reads it, no
-crate has a probe feature, and production has no item only a probe uses.
+`cfg(oer_probe)` for its own builds alone, no production crate reads it, and no
+crate has a probe feature.
 
 A feature of the application package may bring classes of its own, in a
 table of its name beside the package's list:

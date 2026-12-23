@@ -96,7 +96,12 @@ context is taken; the standard asks for `LEAST_CONTEXTS`, three, and fewer is
 the composition's departure), and `receive` a station's reading of a data MPDU. `ccmp`'s
 `CcmpPacketNumberStep` is how far a key's transmit PN advances per MPDU.
 `qos` classifies outgoing Ethernet frames into user priorities and access
-categories and downgrades an access category under admission control.
+categories and downgrades an access category under admission control. The marking is a
+request; the station decides the final priority before it takes a number: a link without QoS
+sends best effort, and a category whose admission control is mandatory is closed to the
+station, which holds no admission, so the frame takes the canonical priority of the next
+lower open category. That priority names the frame's TID, its sequence space and its access
+category together. A changed ACM applies to the next MSDU; a numbered one keeps its TID.
 `rate_selection::RateSelection::learn` routes a terminal's sample to the
 record of its frame class (probe, control, data), only for a current link's
 completion that carries one. `monitor` selects the frames a monitor keeps

@@ -1,7 +1,7 @@
 # Radio protocol terminology
 
-This reference defines technical names and namespace conventions. The
-[architecture](architecture.md) defines concrete code owners.
+This reference defines technical names and namespace conventions. Which package does
+what in Wi-Fi says [protocols/ieee80211](../protocols/ieee80211/README.md).
 
 ## Protocol families
 
