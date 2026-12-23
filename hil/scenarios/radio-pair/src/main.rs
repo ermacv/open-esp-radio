@@ -34,7 +34,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 21] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -89,14 +89,6 @@ const CASES: [Case; 21] = [
         run: ring_full::ring_full,
     },
     Case {
-        name: "erased",
-        run: last::erased,
-    },
-    Case {
-        name: "hour",
-        run: last::hour,
-    },
-    Case {
         name: "move",
         run: move_channel::move_channel,
     },
@@ -147,7 +139,15 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 20] = [
+const DECIDED: [Case; 22] = [
+    Case {
+        name: "erased",
+        run: last::erased,
+    },
+    Case {
+        name: "hour",
+        run: last::hour,
+    },
     Case {
         name: "key-race-pairwise",
         run: last::key_pairwise,
