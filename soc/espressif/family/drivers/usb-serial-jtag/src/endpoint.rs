@@ -49,12 +49,12 @@ impl<E: SignalExecutor, R: EndpointRegisters> Endpoint<E, R> {
 
     /// Moves the facts raised so far into the endpoint.
     async fn take_facts(&mut self) {
-        poll_fn(|cx| {
-            let Ok(facts) = self.signal.take() else {
-                return elsewhere(cx);
-            };
-            self.facts |= facts;
-            Poll::Ready(())
+        poll_fn(|cx| match self.signal.take() {
+            Ok(facts) => {
+                self.facts |= facts;
+                Poll::Ready(())
+            }
+            Err(_) => elsewhere(cx),
         })
         .await;
     }

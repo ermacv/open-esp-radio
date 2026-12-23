@@ -15,7 +15,6 @@ oer-protocols-hil-agent = { path = "../../protocols/hil/agent", default-features
 # The console and the boot evidence run on the chip target only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-soc-espressif-esp32s31-composition = { path = "../../soc/espressif/esp32s31/composition" }
-oer-soc-espressif-esp32s31-hal = { path = "../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-interrupt-table = { path = "../../soc/espressif/family/interrupt-table" }
 oer-hil-services-profile = { path = "../services/profile" }

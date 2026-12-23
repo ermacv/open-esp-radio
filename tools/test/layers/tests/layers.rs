@@ -8346,15 +8346,10 @@ const NO_STEP: &str = "no step: name it in the plan";
 /// refusal, a cell filled once), by file with their count. The list only
 /// shrinks.
 const CLAIMS: &[(&str, usize, &str)] = &[
-    (
-        "soc/espressif/esp32s31/composition/src/start.rs",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_IMAGES),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_IMAGES),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        6,
+        5,
         BY_RADIO_PROBES,
     ),
     (
@@ -8389,7 +8384,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
-        8,
+        7,
         BY_RADIO_PROBES,
     ),
     (

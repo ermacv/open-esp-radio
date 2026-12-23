@@ -14,11 +14,8 @@ use oer_protocols_hil_protocol::base::{
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
     exception::Observed,
+    platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
-};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::entropy::{Entropy, EntropyError, EntropyRegisters},
-    system::cycles::CycleCounter,
 };
 use oer_soc_espressif_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
 
@@ -78,13 +75,8 @@ impl console::Transport for Usb<'_> {
 /// `boot-identity`: the generator's health test failed, and its flag stays set until
 /// the next boot resets it, so that nothing is asked twice. The image ends by it: a
 /// stand whose boots cannot be told apart gives wrong verdicts.
-pub fn boot_identity(entropy: EntropyRegisters, cycles: CycleCounter) -> Result<u64, Name<32>> {
-    let mut words = Entropy::new(entropy, cycles);
-    let mut word = || {
-        words
-            .random()
-            .map_err(|EntropyError::HealthTest| name!("boot-identity"; 32))
-    };
+pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
+    let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
     Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
 }
 

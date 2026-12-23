@@ -13,7 +13,9 @@ use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31, reset_causes,
+    Esp32s31,
+    platform::Entropy,
+    reset_causes,
     start::{self, Chip, Hart0Tasks, StartFault},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::AesInterrupt;
@@ -71,7 +73,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // No entry of the table binds the AES interrupt: its blocks are polled.
     let silent = hart.router().silent::<AesInterrupt>();
     // The pads stay held by this frame, which lives as long as the program.

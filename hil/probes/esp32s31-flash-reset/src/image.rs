@@ -12,7 +12,9 @@ use oer_hil_services_flash_reset::{
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31, reset_causes,
+    Esp32s31,
+    platform::Entropy,
+    reset_causes,
     start::{self, Chip, Hart0Tasks, StartFault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
@@ -51,7 +53,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = oer_hil_agent::boot_identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;

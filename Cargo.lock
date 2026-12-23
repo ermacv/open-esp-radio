@@ -1885,7 +1885,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "oer-soc-espressif-esp32s31-composition",
- "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
 ]
