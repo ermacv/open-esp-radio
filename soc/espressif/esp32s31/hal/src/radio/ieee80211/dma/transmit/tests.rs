@@ -184,10 +184,12 @@ fn a_link_writes_the_next_descriptor_s_address_and_the_last_link_zero() {
 #[test]
 fn a_rewrite_lends_the_mpdu_and_leaves_the_entry_and_the_control_word() {
     let mut installation = installation();
-    installation.lay(Index::FIRST, TxMic::None, frame(2));
+    let psdu = installation.lay(Index::FIRST, TxMic::None, frame(2));
     let before = words(&installation);
     let entry = installation.buffers.at[0].entry;
-    installation.mpdu(Index::FIRST)[1] |= 0x08;
+    let mpdu = installation.mpdu(Index::FIRST, psdu);
+    assert_eq!(mpdu.len(), MPDU, "what was laid, not the room");
+    mpdu[1] |= 0x08;
     assert_eq!(installation.buffers.at[0].mpdu[1], 2 | 0x08);
     assert_eq!(installation.buffers.at[0].entry, entry);
     assert_eq!(words(&installation), before);
@@ -197,8 +199,10 @@ fn a_rewrite_lends_the_mpdu_and_leaves_the_entry_and_the_control_word() {
 fn a_buffer_s_bytes_are_its_entry_its_mpdu_and_its_tail_as_they_lie() {
     let mut installation = installation();
     let second = Index::<COUNT>::residue(1);
-    installation.lay(second, TxMic::Ccmp128, frame(3));
-    installation.mpdu(second)[0] = 9;
+    let psdu = installation.lay(second, TxMic::Ccmp128, frame(3));
+    let mpdu = installation.mpdu(second, psdu);
+    assert_eq!(mpdu.len(), MPDU, "without the MIC's room");
+    mpdu[0] = 9;
     let bytes = installation.bytes(second);
     assert_eq!(bytes.entry, &installation.buffers.at[1].entry);
     assert_eq!(bytes.mpdu[0], 9);

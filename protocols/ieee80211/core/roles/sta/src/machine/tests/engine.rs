@@ -346,16 +346,17 @@ impl DataEngine for Meeting<'_, '_> {
         spp: oer_protocols_ieee80211_wire::security::Spp,
     ) {
         linked!(self, |linked| {
-            let KeyPlace::Empty(empty) = linked.key() else {
-                panic!("no key is there");
-            };
             let key = NewKey {
                 peer,
                 key,
                 spp,
                 step: oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
             };
-            let _ = empty.install(key, &mut turn!(self, now));
+            let _ = match linked.key() {
+                KeyPlace::Empty(empty) => empty.install(key, &mut turn!(self, now)),
+                KeyPlace::Installed(installed) => installed.renew(key, &mut turn!(self, now)),
+                KeyPlace::Writing(_) => panic!("one write at a time"),
+            };
         });
     }
 
@@ -633,6 +634,47 @@ fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
             world.hears(at(133), &retry_message3(&ptk, 2, 0x99), engine);
             assert_eq!(engine.went()[went..], [(6, true, 1)]);
             assert!(engine.losses.0.is_empty());
+        });
+    });
+}
+
+/// The access point renews the pairwise key: Messages 2 and 4 go under the old
+/// key, the engine puts the new one in its place, and data goes on under it,
+/// its packet numbers from the first, none of it lost.
+#[test]
+fn data_goes_on_under_a_renewed_pairwise_key() {
+    use super::renewal::{message1 as renewing, message3 as renewed};
+    meeting(|engine| {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            world.join_over(0, engine, &wpa2_beacon(), &association_response(0));
+            world.hears(at(32), &message1(), engine);
+            world.hears(at(33), &retry_message3(&handshake_keys(), 2, 0x99), engine);
+            assert!(world.station.is_connected());
+            engine.offer(at(40), 1);
+            engine.offer(at(41), 2);
+            assert_eq!(engine.went(), [(1, true, 1), (2, true, 2)]);
+            let first = engine.port.pairwise_installed();
+
+            world.hears(at(50), &renewing(3), engine);
+            engine.offer(at(50), 3);
+            assert_eq!(engine.port.pairwise_installed(), first);
+            world.hears(at(51), &renewed(4, 2, 0x77), engine);
+            assert_eq!(engine.withheld.len(), 2, "Messages 2 and 4, protected");
+            let second = engine.port.pairwise_installed();
+            assert!(second.is_some());
+            assert_ne!(second, first);
+
+            engine.offer(at(60), 4);
+            assert_eq!(engine.went()[2..], [(3, true, 3), (4, true, 1)]);
+            assert!(engine.losses.0.is_empty());
+            engine.hear(at(61), &protected_received(from_access_point(9, 0x41), 1));
+            assert_eq!(engine.net.received.len(), 1);
+
+            world.command(at(70), 2, StaCommand::Disconnect).unwrap();
+            world.run_over(at(70), Some(engine));
+            assert!(world.station.keys.clear());
+            assert_eq!(engine.port.pairwise_installed(), None);
         });
     });
 }

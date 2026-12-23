@@ -24,7 +24,11 @@ role, and `every_package_has_the_role_its_path_says` fails on it. Two
 packages are not yet what their folder says (`ROLES_BESIDE_THE_PATH`, each
 with the task that ends it). A protocol's leaf says its part (`wire`,
 `cipher`, `model`, `runtime`, otherwise a core; `contracts/*` a contract, but
-for `contracts/lower-mac`, whose role `port` a backend fulfils).
+for `contracts/lower-mac`, whose role `port` a backend fulfils). A contract holds what one
+side installs and the other programs, apart from the codecs and the cores: it takes
+`portable/` and no core. Two carry more, whose values they carry: the lower MAC's the
+codecs, the security contract, the radio's contracts and the regulatory tables, and the
+network's Ethernet contract its two codecs.
 
 | Role | Its path | Direct normal dependencies allowed |
 | --- | --- | --- |

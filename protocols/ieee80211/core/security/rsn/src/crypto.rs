@@ -266,19 +266,16 @@ impl Ptk {
     }
 
     /// The connected state's KCK and KEK (the KEK retained only for an
-    /// authenticated Group Message 1), without the installed temporal key.
-    pub(crate) fn into_connected_keys(mut self) -> (RsnKeyConfirmationKey, Kek) {
-        let keys = (
+    /// authenticated Group Message 1), without the installed temporal key,
+    /// which goes with this value.
+    pub(crate) const fn connected_keys(&self) -> (RsnKeyConfirmationKey, Kek) {
+        (
             RsnKeyConfirmationKey {
                 akm: self.akm,
                 kck: self.kck.second_owner(),
             },
             self.kek.second_owner(),
-        );
-        // Do not retain a second software copy of the installed temporal key
-        // until this value happens to leave scope.
-        self.zeroize();
-        keys
+        )
     }
 }
 

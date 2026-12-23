@@ -120,6 +120,9 @@ pub enum ReorderCause {
     /// A frame took the last place of the pool: this agreement's hole was
     /// the oldest, and it stopped waiting.
     LastPlace,
+    /// The key the agreement's frames came under is replaced: every hole was
+    /// given up.
+    KeyReplaced,
     /// Every cell of the owner's holds a frame: the received one goes back.
     Full,
 }
@@ -549,6 +552,30 @@ impl<
             }
         }
         *peer.slot(&mut self.replies) = [Owed::Nothing; TIDS];
+    }
+
+    /// The key the frames of `peer` came under is about to be replaced: its
+    /// agreements stay and retain nothing. Their holes are given up, what
+    /// waited behind them is released in order ([`Self::pop_ready`]), for the
+    /// caller to deliver under that key's numbers, and their windows begin
+    /// after it.
+    ///
+    /// No key ends an agreement: its DELBA, its inactivity and the
+    /// association's end do (IEEE Std 802.11-2020, 10.25.4, 11.5.4).
+    pub fn give_up_holes(
+        &mut self,
+        peer: Index<PEERS>,
+        events: &mut impl EventSink<RxBlockAckEvent<PEERS>>,
+    ) {
+        for index in 0..BANKS {
+            if let Some(active) = self.banks.get_mut(index).and_then(active_mut)
+                && active.peer == peer
+                && let lane = active.lane()
+                && let Some(release) = active.session.give_up_holes()
+            {
+                self.released(&release, lane, ReorderCause::KeyReplaced, events);
+            }
+        }
     }
 
     /// Take one Block Ack Action of a receive agreement, `from` its peer:

@@ -74,6 +74,11 @@ mod aes;
 pub use aes::{AesAccelerator, AesClock, AesEngine, AesStop, CryptoClocksOn, CryptoViews};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 
+#[cfg(feature = "network")]
+mod network;
+#[cfg(feature = "network")]
+pub use network::{Cycles, Networks, TheImage};
+
 #[cfg(feature = "console")]
 mod console;
 #[cfg(feature = "console")]
@@ -268,8 +273,15 @@ where
     }
 }
 
-/// What the group owns: with `group`, hart 1's counters.
+/// What the group owns: the rights to its networks, and with `group` hart 1's
+/// counters.
 pub struct GroupPeripherals {
+    /// The rights to the brands of the image's networks.
+    #[cfg(feature = "network")]
+    pub networks: Networks,
+    /// The clock of what the networks count.
+    #[cfg(feature = "network")]
+    pub cycles: Cycles,
     /// Hart 1's cycle and instruction counters ([`cpu::Cpu1`]).
     #[cfg(feature = "group")]
     pub cpu: cpu::Cpu1,
@@ -281,8 +293,8 @@ pub struct GroupPeripherals {
 /// boot runs: on hart 0, the application's executor, or with the `group`
 /// feature on hart 1's own executor, which hart 1 runs alone.
 ///
-/// `N` is the networks the group started: [`NoNet`], since no network
-/// role is built.
+/// `N` is the networks the group started ([`GroupBoot::network`]): [`NoNet`]
+/// for none.
 pub struct GroupBoot<N = NoNet> {
     net: N,
 }
@@ -295,8 +307,23 @@ impl GroupBoot {
 }
 
 impl<N: NetTask> GroupBoot<N> {
-    /// End the group: run the future `future` builds beside its IP
-    /// service. The library calls `future` where the future stays, so the
+    /// Run the network `serve` builds the future of, in a task of its own beside
+    /// the group's future, for good. The setup makes the network's service in its
+    /// place and gives it to this once, by its reference. The library calls
+    /// `serve` where the future stays. An error ends the image, as the
+    /// application's.
+    pub fn network<C, F>(self, serve: C) -> GroupBoot<(N, Net<C>)>
+    where
+        C: FnOnce() -> F + 'static,
+        F: core::future::Future<Output = AppResult>,
+    {
+        GroupBoot {
+            net: (self.net, Net(serve)),
+        }
+    }
+
+    /// End the group: run the future `future` builds beside its
+    /// networks. The library calls `future` where the future stays, so the
     /// future is never moved.
     pub fn run<C, F>(self, future: C) -> GroupRun<C, N>
     where
@@ -441,8 +468,25 @@ impl NetTask for NoNet {
     }
 }
 
-/// Two networks of the group, served together in one task: the group's
-/// network signal wakes it for either.
+/// A network's task, by what builds its future.
+#[doc(hidden)]
+pub struct Net<C>(C);
+
+impl<C, F> NetTask for Net<C>
+where
+    C: FnOnce() -> F + 'static,
+    F: core::future::Future<Output = AppResult>,
+{
+    async fn serve(self) {
+        let Self(serve) = self;
+        match serve().await {
+            Ok(never) => match never {},
+            Err(error) => fail(error.name()),
+        }
+    }
+}
+
+/// The networks of the group, served together in one task.
 impl<A: NetTask, B: NetTask> NetTask for (A, B) {
     async fn serve(self) {
         let first = core::pin::pin!(self.0.serve());
@@ -495,6 +539,9 @@ pub enum Error {
     Entropy,
     /// A channel's end was refused.
     Channel(ChannelError),
+    /// A network's service ended: its port failed, or its setup refused.
+    #[cfg(feature = "network")]
+    Network,
     /// The console could not take the USB Serial/JTAG block.
     #[cfg(feature = "console")]
     Console,
@@ -516,6 +563,8 @@ impl Error {
             Self::Storage => oer_portable_records_diagnostics::name!("sdk-storage"; 32),
             Self::Entropy => oer_portable_records_diagnostics::name!("sdk-entropy"; 32),
             Self::Channel(_) => oer_portable_records_diagnostics::name!("sdk-channel"; 32),
+            #[cfg(feature = "network")]
+            Self::Network => oer_portable_records_diagnostics::name!("sdk-network"; 32),
             #[cfg(feature = "console")]
             Self::Console => oer_portable_records_diagnostics::name!("sdk-console"; 32),
         }
@@ -556,6 +605,8 @@ pub fn start<S: Started, H: GroupStarted>(
     let Some(root) = Root::take() else {
         fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
+    #[cfg(feature = "network")]
+    let networks = Networks::of(TheImage::of(&root));
     let (hardware, _psram, adopted) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         Esp32s31,
         _,
@@ -633,9 +684,17 @@ pub fn start<S: Started, H: GroupStarted>(
         .into_parts();
     // On hart 0 the group runs here; with `group` on hart 1, below.
     #[cfg(not(feature = "group"))]
-    let (net, second) = hart1(GroupPeripherals {}, GroupBoot::new())
-        .unwrap_or_else(|error| fail(error.name()))
-        .into_parts();
+    let (net, second) = hart1(
+        GroupPeripherals {
+            #[cfg(feature = "network")]
+            networks,
+            #[cfg(feature = "network")]
+            cycles: Cycles::new(),
+        },
+        GroupBoot::new(),
+    )
+    .unwrap_or_else(|error| fail(error.name()))
+    .into_parts();
     #[cfg(feature = "group")]
     let _ = hart1;
     // Without a radio executor the application executor writes the timer.
@@ -692,6 +751,8 @@ pub fn start<S: Started, H: GroupStarted>(
                 irq: software.irq1,
                 wake: interrupts.hart1_wake,
                 alarm: interrupts.hart1_alarm,
+                #[cfg(feature = "network")]
+                networks,
             },
         )
     };

@@ -696,7 +696,7 @@ harts' pending sources and debug status.
 
 `retained` holds records in memory selected for best-effort reset retention;
 the reset source determines whether bytes survive. `NOLOAD` only excludes
-startup initialization ([fatal/reset limits](architecture.md#fatal-decisions-and-reset)). A
+startup initialization ([the terminal path's guarantees](../soc/espressif/family/platform/runtime/README.md#what-the-terminal-path-guarantees)). A
 `RetainedCell<T: bytemuck::AnyBitPattern>` reads what the previous boot left
 as a `T`, so every bit pattern must be a value; `try_lock` hands the record
 to one holder at a time without waiting, and its claim lives in a section
@@ -867,7 +867,7 @@ retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is
 unmeasured. It supplies no software retained-fault contract.
-Each retained codec has its own claim and consumption rules ([fatal/reset limits](architecture.md#fatal-decisions-and-reset)).
+Each retained codec has its own claim and consumption rules ([runtime](../soc/espressif/family/platform/runtime/README.md)).
 
 ## Active-owner lifetime
 
@@ -887,6 +887,6 @@ cleanup on Drop, including before first poll. Sans-IO lifecycle and slot code
 only report typed failures; they do not invoke the hardware cleanup policy.
 
 Task boundaries, cancellation and rendezvous do not weaken the same ownership
-or quiescence obligations. The wider execution and
-memory-placement contracts are in the
-[architecture](architecture.md).
+or quiescence obligations. The wider contracts of execution are in the
+[architecture](architecture.md#execution), those of placement in
+[memory and stacks](memory.md).

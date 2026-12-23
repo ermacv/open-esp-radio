@@ -19,6 +19,7 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | Image | Services |
 | --- | --- |
 | [`hil-aes`](images/aes/README.md) | AES |
+| [`hil-network`](images/network/README.md) | Ethernet |
 
 The images, scenarios and services of the old Wi-Fi path are at the tag
 `legacy-unbuilt-2026-12-08` ([repository layout](../docs/repository-layout.md)).
@@ -26,6 +27,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | Scenario | Image | Checks |
 | --- | --- | --- |
 | [`aes`](scenarios/aes/README.md) | [`hil-aes`](images/aes/README.md) | The product hardware RFC 3394 key unwrap against the RFC's known answer and an independent host wrap |
+| [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |
 | [`radio-pair`](scenarios/radio-pair/README.md) | the probes [`esp32s31-rx-ring`](probes/esp32s31-rx-ring/README.md) (receiver) and [`esp32s31-case-c-sender`](probes/esp32s31-case-c-sender/README.md) (sender) | The receive ring's cases R1 to R4 over case C's frames, each boot's snapshots and receive counters kept for `radio-pair-compare` |
 | [`ecc-facts`](scenarios/ecc-facts/README.md) | the probe [`esp32s31-ecc-facts`](probes/esp32s31-ecc-facts/README.md) | The ECC accelerator's times and answers against the host's own curve, its borders, a calculation cut in the middle, its interrupt, and AES beside it; every answer is a measure of the results file |
 | [`profile-shares`](scenarios/profile-shares/README.md) | the probe [`esp32s31-profile-shares`](probes/esp32s31-profile-shares/README.md) | Whether a profile by the sampler says the known shares of two functions |

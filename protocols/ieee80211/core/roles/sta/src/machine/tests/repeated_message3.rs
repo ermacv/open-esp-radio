@@ -11,7 +11,7 @@ fn exchange_terminals() -> [Outcome; 5] {
     ]
 }
 
-fn response_counters(world: &World<'_>, from: usize) -> Vec<u64> {
+pub(super) fn response_counters(world: &World<'_>, from: usize) -> Vec<u64> {
     world.frames[from..]
         .iter()
         .map(|frame| {

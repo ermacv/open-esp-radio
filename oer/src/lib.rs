@@ -25,6 +25,8 @@
 //!   and idle account, in every build.
 
 pub use oer_soc_espressif_family_entry::channel;
+#[cfg(feature = "network")]
+pub mod network;
 pub mod print;
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]

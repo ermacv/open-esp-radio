@@ -541,7 +541,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
     right: NetworkClaim<B>,
     interface: Interface,
 ) -> Bench<'n, B, C> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
     let (pool, brand) = claim(right, memory);
     let line = LocalPort::default();
     let owner = NetworkOwner::new(brand, interface, pool, line.clone());

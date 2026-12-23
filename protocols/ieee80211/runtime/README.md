@@ -9,20 +9,14 @@ machine](../core/installation/README.md) out, for every role and every
 test. It answers each ask on the port, or on the data plane, at once,
 passes each message and end on to its party (`Parties`), and returns the
 step's rest. It is a loop of one `match` with no field, and the only caller
-of the port's transitions in the repository, by type: six of the eight
-take a proof and two the stop's right, which only the machine holds.
+of the port's life transitions in the repository, by type: each takes a right
+that only the machine holds, and the stop takes the stop's right, which the
+step lends.
 
-Two answers of the port carry an owner that is not the machine's, and
-`drive` splits them: a reinstall's `Installed` goes to the controller in
-the one call that delivers the restart's end (`Parties::reinstalled`),
-and a release's device stays with the binding that holds the port. What a
-cleanup frees goes to the caller's sink. The machine gets what is left.
+A begun start, retune or stop is polled in the same turn: the port's answer to
+the poll is the machine's. A release's hardware stays with the binding that holds
+the port. The data's places stay with the data for the installation's life: at
+each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`).
 
-A retirement's memory has two halves, and neither may be lost: `drive`
-asks the binding (`Parties::memory_whole`) only with the port's proof
-that the network's units are home in hand, and the binding answers the
-whole memory or nothing, so a half that came is never dropped while the
-other is out.
-
-Its test, `tests/drive.rs`, runs `drive` over the reference model: a
-release's memory step in both orders of its two answers.
+Its test, `tests/drive.rs`, runs `drive` over the reference model: a release's memory step
+waits for the network's units.

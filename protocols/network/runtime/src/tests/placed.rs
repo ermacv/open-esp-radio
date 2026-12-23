@@ -4,11 +4,11 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
-use oer_protocols_network_core::{ConnectionStorage, First, ImageNetwork};
+use oer_protocols_network_core::{ConnectionStorage, ImageNetwork};
 
 use crate::{LendingLanes, ReturnLane, SeatStorage, SocketLanes, StopLane, down_lane, up_lane};
 
-type Brand = ImageNetwork<First>;
+type Brand = ImageNetwork<()>;
 const SIZE: usize = 256;
 
 type Zeroed<T> = ZeroedStatic<MaybeUninit<T>>;

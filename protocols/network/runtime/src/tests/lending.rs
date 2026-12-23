@@ -95,7 +95,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     WirePort,
     crate::boundary::Sender<'n, (), 1>,
 ) {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
+    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
     let (mut pool, brand) = claim(right, memory);
     pool.loans().pool(buffers, reserve).unwrap();
     let interface =
@@ -337,7 +337,7 @@ fn a_late_return_reaches_the_next_service_that_adopted_the_socket() {
 #[test]
 fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
         let (mut pool, brand) = claim(right, memory);
         pool.loans().pool(2, 1).unwrap();
         let interface =

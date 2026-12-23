@@ -11,7 +11,7 @@ use crate::{BlockPlace, Interface, claim, with_local_network};
 
 #[test]
 fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
-    let mut storage = [const { BlockPlace::<64>::new() }; 2];
+    let mut storage = [const { BlockPlace::<64>::uninit() }; 2];
     with_local_network(|right| {
         let (_pool, brand) = claim(right, &mut storage);
         let interface = Interface::new(

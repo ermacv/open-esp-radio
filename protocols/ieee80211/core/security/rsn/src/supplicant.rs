@@ -18,7 +18,7 @@ use crate::{
     element::{RsnElementError, validate_rsn_element},
     frames::{
         OwnedAssociationSecurityIes, OwnedRsnIe, RsnFrameError, RsnGroupKeys, RsnIgtk, RsnTxFrame,
-        parse_group_gtk_key_data, parse_gtk_key_data,
+        SecureBit, parse_group_gtk_key_data, parse_gtk_key_data,
     },
     keys::RsnKeyInstall,
     state::RsnStateError,
@@ -28,7 +28,7 @@ use oer_portable_crypto_modes::rfc3394::{self, KeyUnwrapError};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
-use oer_protocols_ieee80211_wire::eapol::KeyInformation;
+use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -177,7 +177,7 @@ pub struct RsnStaKeyInstallRequest {
 }
 
 impl RsnStaKeyInstallRequest {
-    pub const fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
+    pub const fn replay_counter(&self) -> ReplayCounter {
         self.group.replay_counter()
     }
     pub const fn plain_key_data_len(&self) -> usize {
@@ -203,14 +203,14 @@ impl RsnStaKeyInstallRequest {
 /// The group half of a Message 3's installation. It holds no pairwise key.
 #[must_use]
 pub struct RsnStaGroupInstall {
-    replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    replay_counter: ReplayCounter,
     plain_key_data_len: usize,
     group: RsnKeyInstall,
     igtk: Option<RsnIgtk>,
 }
 
 impl RsnStaGroupInstall {
-    pub const fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
+    pub const fn replay_counter(&self) -> ReplayCounter {
         self.replay_counter
     }
     pub const fn plain_key_data_len(&self) -> usize {
@@ -310,6 +310,24 @@ pub enum RsnConnectedSupplicantError<S> {
     RetainedSecurityIes(RsnFrameError),
     /// The AES engine refused a MIC's key or block.
     Engine(S),
+    /// A frame of the pairwise key's renewal is refused; the renewal is as it
+    /// was.
+    Renewal(RsnStateError),
+    /// A renewal's Message 3 is the authenticator's and gives no usable keys:
+    /// the association ends.
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, a) (elements that differ).
+    RenewalEnded(RsnStaEnd<S>),
+}
+
+impl<S> From<RsnStaError<S>> for RsnConnectedSupplicantError<S> {
+    fn from(error: RsnStaError<S>) -> Self {
+        match error {
+            RsnStaError::Rejected(error) => Self::Renewal(error),
+            RsnStaError::InvalidFrame(error) => Self::InvalidFrame(error),
+            RsnStaError::RetainedSecurityIes(error) => Self::RetainedSecurityIes(error),
+            RsnStaError::Engine(error) => Self::Engine(error),
+        }
+    }
 }
 
 /// Why the connected supplicant refused a frame or the key data of an
@@ -357,14 +375,14 @@ impl<S> From<RsnFrameError> for RsnConnectedProcessError<S> {
 /// that follows ([`Self::installed`]).
 #[must_use = "install its keys and send the response"]
 pub struct RsnGroupKeyInstallRequest<const N: usize> {
-    replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    replay_counter: ReplayCounter,
     group: RsnKeyInstall,
     igtk: Option<RsnIgtk>,
     response: RsnTxFrame<N>,
 }
 
 impl<const N: usize> RsnGroupKeyInstallRequest<N> {
-    pub const fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
+    pub const fn replay_counter(&self) -> ReplayCounter {
         self.replay_counter
     }
 
@@ -375,6 +393,12 @@ impl<const N: usize> RsnGroupKeyInstallRequest<N> {
     /// The IGTK of an association that protects its management frames.
     pub const fn igtk(&self) -> Option<&RsnIgtk> {
         self.igtk.as_ref()
+    }
+
+    /// The response, to send before the keys are installed: a renewed pairwise
+    /// key's ([`RsnPairwiseRenewal`]).
+    pub const fn response(&self) -> &RsnTxFrame<N> {
+        &self.response
     }
 
     /// The keys are installed: the response to send. The replay frontier
@@ -395,7 +419,7 @@ impl<const N: usize> RsnGroupKeyInstallRequest<N> {
 /// frontier.
 pub struct RsnGroupKeyFrame<const N: usize> {
     frame: crate::OwnedEapolFrame<N>,
-    replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    replay_counter: ReplayCounter,
 }
 
 impl<const N: usize> RsnGroupKeyFrame<N> {
@@ -404,7 +428,7 @@ impl<const N: usize> RsnGroupKeyFrame<N> {
         self.frame.invalidate_for_test();
     }
 
-    pub fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
+    pub fn replay_counter(&self) -> ReplayCounter {
         self.replay_counter
     }
 
@@ -419,6 +443,14 @@ pub enum RsnConnectedAction<const N: usize> {
     /// [`RsnConnectedSupplicant::prepare_group_key_install`] unwraps.
     GroupKeyData(RsnGroupKeyFrame<N>),
     Retransmit(RsnTxFrame<N>),
+}
+
+/// What a Message 3 is to a connected supplicant.
+pub enum RsnConnectedMessage3<const N: usize> {
+    /// The completed one again, or under a larger counter.
+    Repeat(RsnConnectedAction<N>),
+    /// The Message 3 of a renewal: the keys to install after its Message 4.
+    Renewed(RsnPairwiseRenewal<N>),
 }
 
 /// Bounded binding to the exact authenticated Message 3 which installed the
@@ -439,11 +471,11 @@ struct RsnCompletedMessage3 {
     /// Sent in clear in every EAPOL-Key frame (IEEE Std 802.11-2020,
     /// 12.7.2): erasing it guards nothing.
     #[zeroize(skip)]
-    replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+    replay_counter: ReplayCounter,
     /// The ANonce, sent in clear in Messages 1 and 3 (IEEE Std 802.11-2020,
     /// 12.7.2, 12.7.6.2, 12.7.6.4): erasing it guards nothing.
     #[zeroize(skip)]
-    authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+    authenticator_nonce: Nonce,
     mic: [u8; 16],
 }
 
@@ -509,18 +541,46 @@ enum RsnCompletedKeyMessage {
 
 /// WPA2 state which must survive for the complete connected association.
 ///
-/// It retains only PTK-derived authentication material and replay state. PMK
-/// and association retry policy remain owned by the outer station lifecycle.
+/// It retains only PTK-derived authentication material, the association's
+/// facts and replay state. The PMK, from which a renewed pairwise key is
+/// derived ([`Self::on_message1`]), and the association's retry policy remain
+/// owned by the outer station lifecycle.
 pub struct RsnConnectedSupplicant {
-    authenticator: Eui48,
+    association: Association,
     key_confirmation: RsnKeyConfirmationKey,
     key_encryption: Kek,
-    authenticator_security_ies: OwnedAssociationSecurityIes,
     /// The Message 3 whose keys are taken, which a repeat must match.
     completed_message3: RsnCompletedMessage3,
     /// The last key message whose keys were taken: the replay frontier.
     frontier: Frontier,
-    group_management: Option<GroupManagementCipher>,
+    renewal: Renewal,
+}
+
+/// Whether the authenticator renews the pairwise key.
+enum Renewal {
+    None,
+    /// Its Message 1 was taken and answered: Message 3 is awaited. The keys
+    /// in use stay until it comes.
+    Keyed {
+        keyed: Keyed,
+        supplicant_nonce: Nonce,
+    },
+}
+
+/// A renewed pairwise key of a verified Message 3.
+///
+/// Message 4 ([`RsnGroupKeyInstallRequest::response`]) is sent first, under
+/// the key in use, and the keys are installed after it: the authenticator
+/// changes its own at Message 4.
+///
+/// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, e) to g) (the supplicant sends
+/// Message 4 and then sets the keys), and 12.7.6.5 (the authenticator).
+#[must_use = "send its Message 4, then install its keys"]
+pub struct RsnPairwiseRenewal<const N: usize> {
+    /// The new pairwise key.
+    pub pairwise: RsnKeyInstall,
+    /// The group keys, and Message 4.
+    pub group: RsnGroupKeyInstallRequest<N>,
 }
 
 /// The last key message whose keys were taken
@@ -530,7 +590,7 @@ enum Frontier {
     Message3,
     /// A Group Message 1 after it, which a repeat must match.
     Group {
-        replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
+        replay_counter: ReplayCounter,
         completed: RsnCompletedGroupMessage1,
     },
 }
@@ -538,33 +598,118 @@ enum Frontier {
 impl RsnConnectedSupplicant {
     #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_security_ies_for_test(&mut self) {
-        self.authenticator_security_ies.invalidate_for_test();
+        self.association
+            .authenticator_security_ies
+            .invalidate_for_test();
     }
 
     /// The replay frontier: the counter of the last key message whose keys
     /// were taken.
-    pub const fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
+    pub const fn replay_counter(&self) -> ReplayCounter {
         match &self.frontier {
             Frontier::Message3 => self.completed_message3.replay_counter,
             Frontier::Group { replay_counter, .. } => *replay_counter,
         }
     }
 
-    /// Authenticate a repeat of Message 3 without producing pairwise work.
+    /// Take a Message 1, with which the authenticator renews the pairwise
+    /// key: a PTK of `pmk` and `supplicant_nonce`, a nonce used for nothing
+    /// before, and the Message 2 to send. A repeat of the Message 1 taken last
+    /// answers the same Message 2, under the nonce that one had. The keys in
+    /// use stay in use.
+    ///
+    /// Message 1 carries no MIC: its caller takes one from the authenticator
+    /// alone, by the protection of the frame that brought it.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.6.2 (the counter is above every one
+    /// used, and each new Message 1 has a new SNonce) and 12.7.2, field d) (the
+    /// last-seen counter does not move before a MIC is verified).
+    #[inline(never)]
+    pub fn on_message1<const N: usize, E: Aes128Engine>(
+        &mut self,
+        frame: &crate::OwnedEapolFrame<N>,
+        pmk: &Pmk,
+        supplicant_nonce: Nonce,
+        engine: &mut E,
+    ) -> Result<RsnTxFrame<N>, RsnConnectedSupplicantError<E::Stop>> {
+        let refused = |error| Err(RsnConnectedSupplicantError::Renewal(error));
+        if frame.interface() != RsnInterface::Station {
+            return refused(RsnStateError::WrongInterface);
+        }
+        if frame.peer() != self.association.authenticator {
+            return refused(RsnStateError::WrongPeer);
+        }
+        let key = frame.key_frame()?;
+        if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
+            return refused(RsnStateError::UnsupportedDescriptorVersion);
+        }
+        if key.message() != crate::EapolKeyMessage::PairwiseMessage1 {
+            return refused(RsnStateError::UnsupportedMessage);
+        }
+        if key.nonce().is_zero() || supplicant_nonce.is_zero() {
+            return refused(RsnStateError::ZeroNonce);
+        }
+        if key.replay_counter() <= self.replay_counter() {
+            return refused(RsnStateError::StaleReplayCounter);
+        }
+        if let Renewal::Keyed {
+            keyed,
+            supplicant_nonce,
+        } = &self.renewal
+        {
+            if key.replay_counter() < keyed.message1_replay {
+                return refused(RsnStateError::StaleReplayCounter);
+            }
+            if key.replay_counter() == keyed.message1_replay
+                && key.nonce() == keyed.authenticator_nonce
+            {
+                return Ok(self.association.message2(
+                    key,
+                    *supplicant_nonce,
+                    &keyed.ptk,
+                    engine,
+                )?);
+            }
+        }
+        let (keyed, message2) = self
+            .association
+            .message1(key, supplicant_nonce, pmk, engine)?;
+        self.renewal = Renewal::Keyed {
+            keyed,
+            supplicant_nonce,
+        };
+        Ok(message2)
+    }
+
+    /// Authenticate a Message 3. One of the renewal under way gives its keys
+    /// ([`RsnConnectedMessage3::Renewed`]); any other repeats the completed one
+    /// and produces no pairwise work.
     /// An exact repeat reuses M4. A larger counter authenticates and unwraps
     /// the new GTK/IGTK while retaining the installed PTK and its frontiers.
     pub fn on_message3<const N: usize, E: Aes128Engine>(
         &mut self,
         frame: crate::OwnedEapolFrame<N>,
         engine: &mut E,
-    ) -> Result<RsnConnectedAction<N>, RsnConnectedSupplicantError<E::Stop>> {
+    ) -> Result<RsnConnectedMessage3<N>, RsnConnectedSupplicantError<E::Stop>> {
         if frame.interface() != RsnInterface::Station {
             return Err(RsnConnectedSupplicantError::WrongInterface);
         }
-        if frame.peer() != self.authenticator {
+        if frame.peer() != self.association.authenticator {
             return Err(RsnConnectedSupplicantError::WrongPeer);
         }
         let key = frame.key_frame()?;
+        if let Renewal::Keyed { keyed, .. } = &self.renewal
+            && key.nonce() == keyed.authenticator_nonce
+        {
+            let renewal = renewed(&self.association, key, keyed, engine)?;
+            // From here on the supplicant authenticates and unwraps under the
+            // new PTK, whose temporal key is yet to be installed.
+            (self.key_confirmation, self.key_encryption) = keyed.ptk.connected_keys();
+            self.completed_message3 = RsnCompletedMessage3::capture(key);
+            self.frontier = Frontier::Message3;
+            self.renewal = Renewal::None;
+            return Ok(RsnConnectedMessage3::Renewed(renewal));
+        }
         self.completed_message3
             .validate_fields(self.key_confirmation.akm(), key)?;
         key.verify_mic_with_confirmation_key(&self.key_confirmation, engine)
@@ -578,17 +723,20 @@ impl RsnConnectedSupplicant {
             }
             let response = RsnTxFrame::message4(
                 self.key_confirmation.akm(),
-                self.authenticator,
+                self.association.authenticator,
                 key.replay_counter(),
             )
             .authenticate_with_confirmation_key(&self.key_confirmation, engine)
             .map_err(RsnConnectedSupplicantError::Engine)?;
-            return Ok(RsnConnectedAction::Retransmit(response));
+            return Ok(RsnConnectedMessage3::Repeat(
+                RsnConnectedAction::Retransmit(response),
+            ));
         }
         if key.replay_counter() <= self.replay_counter() {
             return Err(RsnConnectedSupplicantError::StaleReplayCounter);
         }
         self.request_group_unwrap(frame)
+            .map(RsnConnectedMessage3::Repeat)
     }
 
     /// Authenticate one Group Message 1.
@@ -605,7 +753,7 @@ impl RsnConnectedSupplicant {
         if frame.interface() != RsnInterface::Station {
             return Err(RsnConnectedSupplicantError::WrongInterface);
         }
-        if frame.peer() != self.authenticator {
+        if frame.peer() != self.association.authenticator {
             return Err(RsnConnectedSupplicantError::WrongPeer);
         }
         let key = frame.key_frame()?;
@@ -646,7 +794,7 @@ impl RsnConnectedSupplicant {
             }
             let response = RsnTxFrame::group_message2(
                 self.key_confirmation.akm(),
-                self.authenticator,
+                self.association.authenticator,
                 replay_counter,
             )
             .authenticate_with_confirmation_key(&self.key_confirmation, engine)
@@ -707,27 +855,29 @@ impl RsnConnectedSupplicant {
             crate::EapolKeyMessage::PairwiseMessage3 => (
                 parse_gtk_key_data(
                     plain,
-                    self.authenticator_security_ies
+                    self.association
+                        .authenticator_security_ies
                         .rsn_ie()
                         .map_err(RsnConnectedSupplicantError::RetainedSecurityIes)?,
-                    self.authenticator_security_ies
+                    self.association
+                        .authenticator_security_ies
                         .rsnxe()
                         .map_err(RsnConnectedSupplicantError::RetainedSecurityIes)?,
-                    self.group_management,
+                    self.association.group_management,
                 ),
                 RsnCompletedKeyMessage::Pairwise(RsnCompletedMessage3::capture(key)),
                 RsnTxFrame::message4(
                     self.key_confirmation.akm(),
-                    self.authenticator,
+                    self.association.authenticator,
                     replay_counter,
                 ),
             ),
             crate::EapolKeyMessage::GroupMessage1 => (
-                parse_group_gtk_key_data(plain, self.group_management),
+                parse_group_gtk_key_data(plain, self.association.group_management),
                 RsnCompletedKeyMessage::Group(RsnCompletedGroupMessage1::capture(key)),
                 RsnTxFrame::group_message2(
                     self.key_confirmation.akm(),
-                    self.authenticator,
+                    self.association.authenticator,
                     replay_counter,
                 ),
             ),
@@ -767,14 +917,12 @@ impl RsnConnectedSupplicant {
     }
 }
 
-/// One station's four-way handshake with the access point it associated
-/// with: a sum by phase whose steps run the handshake's cryptography in
-/// place, over the engine each step is lent.
-pub struct RsnStaHandshake {
+/// What an association fixes for each of its four-way handshakes: the first,
+/// and those that renew its pairwise key.
+struct Association {
     akm: Akm,
     local: Eui48,
     authenticator: Eui48,
-    supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
     /// The station's Association RSN element and RSNXE, which Message 2
     /// echoes.
     association_security_ies: OwnedAssociationSecurityIes,
@@ -783,6 +931,132 @@ pub struct RsnStaHandshake {
     /// The group management cipher, when both RSN elements advertise MFPC:
     /// management frames are protected.
     group_management: Option<GroupManagementCipher>,
+}
+
+/// A handshake whose Message 1 was taken, to its Message 3.
+struct Keyed {
+    ptk: Ptk,
+    authenticator_nonce: Nonce,
+    message1_replay: ReplayCounter,
+}
+
+/// The group keys of a verified Message 3.
+struct OpenedMessage3 {
+    keys: RsnGroupKeys,
+    plain_key_data_len: usize,
+}
+
+/// Why a Message 3 gave no keys.
+enum Message3Refused<S> {
+    /// It is refused, and changes nothing: the real one may still come.
+    Refused(RsnStaError<S>),
+    /// It is the authenticator's, and its key data is not usable: the
+    /// handshake ends.
+    End(RsnStaEnd<S>),
+}
+
+impl<S> From<RsnStateError> for Message3Refused<S> {
+    fn from(error: RsnStateError) -> Self {
+        Self::Refused(RsnStaError::Rejected(error))
+    }
+}
+
+impl Association {
+    /// The PTK and Message 2 of the Message 1 `key`.
+    fn message1<const N: usize, E: Aes128Engine>(
+        &self,
+        key: EapolKeyFrame<'_>,
+        supplicant_nonce: Nonce,
+        pmk: &Pmk,
+        engine: &mut E,
+    ) -> Result<(Keyed, RsnTxFrame<N>), RsnStaError<E::Stop>> {
+        let ptk = pmk.derive_ptk(
+            self.akm,
+            PtkContext {
+                authenticator_address: self.authenticator,
+                supplicant_address: self.local,
+                authenticator_nonce: key.nonce(),
+                supplicant_nonce,
+            },
+        );
+        let message2 = self.message2(key, supplicant_nonce, &ptk, engine)?;
+        let keyed = Keyed {
+            ptk,
+            authenticator_nonce: key.nonce(),
+            message1_replay: key.replay_counter(),
+        };
+        Ok((keyed, message2))
+    }
+
+    /// Message 2 answering the Message 1 `key`, its MIC computed under `ptk`
+    /// on `engine`.
+    fn message2<const N: usize, E: Aes128Engine>(
+        &self,
+        key: EapolKeyFrame<'_>,
+        supplicant_nonce: Nonce,
+        ptk: &Ptk,
+        engine: &mut E,
+    ) -> Result<RsnTxFrame<N>, RsnStaError<E::Stop>> {
+        RsnTxFrame::message2_with_security_ies(
+            self.akm,
+            self.authenticator,
+            key.replay_counter(),
+            supplicant_nonce,
+            SecureBit::of(key.key_info()),
+            &self.association_security_ies,
+        )
+        .authenticate(ptk, engine)
+        .map_err(RsnStaError::Engine)
+    }
+
+    /// Verify the Message 3 `key` against `keyed`, unwrap its key data and
+    /// parse it, all on `engine`. It changes nothing.
+    fn message3<E: Aes128Engine>(
+        &self,
+        key: EapolKeyFrame<'_>,
+        keyed: &Keyed,
+        engine: &mut E,
+    ) -> Result<OpenedMessage3, Message3Refused<E::Stop>> {
+        check_message3_fields(self.akm, key, &keyed.authenticator_nonce)?;
+        if key.replay_counter() <= keyed.message1_replay {
+            return Err(RsnStateError::StaleReplayCounter.into());
+        }
+        match key.check_mic(&keyed.ptk, engine) {
+            Ok(()) => {}
+            // A forged Message 3 is refused and stores nothing; the real one
+            // may still come.
+            Err(MicFailure::Mismatch) => return Err(RsnStateError::InvalidMic.into()),
+            Err(MicFailure::Engine(error)) => {
+                return Err(Message3Refused::Refused(RsnStaError::Engine(error)));
+            }
+        }
+        let retained = |error| Message3Refused::Refused(RsnStaError::RetainedSecurityIes(error));
+        let rsn_ie = self.authenticator_security_ies.rsn_ie().map_err(retained)?;
+        let rsnxe = self.authenticator_security_ies.rsnxe().map_err(retained)?;
+        // The step's own place for the key data, lent to the unwrap.
+        let mut buffer = RsnKeyData::new();
+        let plain = unwrap_key_data(engine, keyed.ptk.kek(), key.key_data(), &mut buffer)
+            .map_err(|error| Message3Refused::End(error.into_end()))?;
+        let keys = parse_gtk_key_data(plain, rsn_ie, rsnxe, self.group_management)
+            .map_err(|error| Message3Refused::End(RsnStaEnd::KeyData(error)))?;
+        Ok(OpenedMessage3 {
+            keys,
+            plain_key_data_len: plain.len(),
+        })
+    }
+
+    /// Message 4 of `replay_counter`, not authenticated yet.
+    fn message4<const N: usize>(&self, replay_counter: ReplayCounter) -> RsnTxFrame<N> {
+        RsnTxFrame::message4(self.akm, self.authenticator, replay_counter)
+    }
+}
+
+/// One station's four-way handshake with the access point it associated
+/// with: a sum by phase whose steps run the handshake's cryptography in
+/// place, over the engine each step is lent.
+pub struct RsnStaHandshake {
+    association: Association,
+    supplicant_nonce: Nonce,
     phase: Phase,
 }
 
@@ -792,12 +1066,7 @@ enum Phase {
     AwaitingMessage1,
     /// A Message 1 was accepted: its PTK, through Message 3 and the keys'
     /// installation.
-    Keyed {
-        ptk: Ptk,
-        authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-        message1_replay: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-        stage: Stage,
-    },
+    Keyed { keyed: Keyed, stage: Stage },
 }
 
 /// What exists beside the PTK.
@@ -812,7 +1081,9 @@ enum Stage {
 impl RsnStaHandshake {
     #[cfg(any(test, feature = "test-support"))]
     pub fn invalidate_security_ies_for_test(&mut self) {
-        self.authenticator_security_ies.invalidate_for_test();
+        self.association
+            .authenticator_security_ies
+            .invalidate_for_test();
     }
 
     /// A handshake of the association whose security IEs the station sent,
@@ -821,7 +1092,7 @@ impl RsnStaHandshake {
     pub fn new(
         local: Eui48,
         authenticator: Eui48,
-        supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
+        supplicant_nonce: Nonce,
         association_security_ies: &[u8],
         authenticator_rsn_ie: &[u8],
         authenticator_rsnxe: &[u8],
@@ -854,13 +1125,15 @@ impl RsnStaHandshake {
             OwnedAssociationSecurityIes::try_copy(&authenticator_rsn_ie, authenticator_rsnxe)
                 .map_err(RsnStaNewError::Frame)?;
         Ok(Self {
-            akm: own.akm(),
-            local,
-            authenticator,
+            association: Association {
+                akm: own.akm(),
+                local,
+                authenticator,
+                association_security_ies,
+                authenticator_security_ies,
+                group_management,
+            },
             supplicant_nonce,
-            association_security_ies,
-            authenticator_security_ies,
-            group_management,
             phase: Phase::AwaitingMessage1,
         })
     }
@@ -868,7 +1141,7 @@ impl RsnStaHandshake {
     /// The group management cipher, when the association protects its
     /// management frames.
     pub const fn group_management(&self) -> Option<GroupManagementCipher> {
-        self.group_management
+        self.association.group_management
     }
 
     /// Take one EAPOL-Key frame of the access point with the association's
@@ -889,11 +1162,11 @@ impl RsnStaHandshake {
         if frame.interface() != RsnInterface::Station {
             return Err(RsnStaError::Rejected(RsnStateError::WrongInterface));
         }
-        if frame.peer() != self.authenticator {
+        if frame.peer() != self.association.authenticator {
             return Err(RsnStaError::Rejected(RsnStateError::WrongPeer));
         }
         let key = frame.key_frame()?;
-        if key.key_info().descriptor_version() != self.akm.key_descriptor_version() {
+        if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
             return Err(RsnStaError::Rejected(
                 RsnStateError::UnsupportedDescriptorVersion,
             ));
@@ -919,26 +1192,25 @@ impl RsnStaHandshake {
         match &self.phase {
             Phase::AwaitingMessage1 => {}
             Phase::Keyed {
-                ptk,
-                authenticator_nonce,
-                message1_replay,
+                keyed,
                 stage: Stage::AwaitingMessage3,
             } => {
-                if replay == *message1_replay && nonce == *authenticator_nonce {
+                if replay == keyed.message1_replay && nonce == keyed.authenticator_nonce {
                     // A repeat of the accepted Message 1: Message 2 again.
-                    let frame = message2(self.facts(replay), ptk, engine)?;
-                    return Ok(RsnStaEapol::Transmit(frame));
+                    return self
+                        .association
+                        .message2(key, self.supplicant_nonce, &keyed.ptk, engine)
+                        .map(RsnStaEapol::Transmit);
                 }
-                if replay < *message1_replay {
+                if replay < keyed.message1_replay {
                     return Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter));
                 }
             }
             Phase::Keyed {
-                message1_replay,
+                keyed,
                 stage: Stage::Installing { .. },
-                ..
             } => {
-                return if replay <= *message1_replay {
+                return if replay <= keyed.message1_replay {
                     Ok(RsnStaEapol::None)
                 } else {
                     Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
@@ -947,23 +1219,14 @@ impl RsnStaHandshake {
         }
         // A new Message 1: its PTK and Message 2, built before the phase
         // changes, so that a refused MIC changes nothing.
-        let ptk = pmk.derive_ptk(
-            self.akm,
-            PtkContext {
-                authenticator_address: self.authenticator,
-                supplicant_address: self.local,
-                authenticator_nonce: nonce,
-                supplicant_nonce: self.supplicant_nonce,
-            },
-        );
-        let frame = message2(self.facts(replay), &ptk, engine)?;
+        let (keyed, message2) =
+            self.association
+                .message1(key, self.supplicant_nonce, pmk, engine)?;
         self.phase = Phase::Keyed {
-            ptk,
-            authenticator_nonce: nonce,
-            message1_replay: replay,
+            keyed,
             stage: Stage::AwaitingMessage3,
         };
-        Ok(RsnStaEapol::Transmit(frame))
+        Ok(RsnStaEapol::Transmit(message2))
     }
 
     fn on_message3<const N: usize, E: Aes128Engine>(
@@ -971,71 +1234,35 @@ impl RsnStaHandshake {
         key: EapolKeyFrame<'_>,
         engine: &mut E,
     ) -> Result<RsnStaEapol<N, E::Stop>, RsnStaError<E::Stop>> {
-        let Self {
-            akm,
-            authenticator,
-            authenticator_security_ies,
-            group_management,
-            phase,
-            ..
-        } = self;
-        let Phase::Keyed {
-            ptk,
-            authenticator_nonce,
-            message1_replay,
-            stage,
-        } = phase
-        else {
+        let Phase::Keyed { keyed, stage } = &mut self.phase else {
             return Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage));
         };
-        let replay = key.replay_counter();
+        let replay_counter = key.replay_counter();
         match stage {
             Stage::AwaitingMessage3 => {}
             Stage::Installing { completed } => {
-                return if replay == completed.replay_counter {
+                return if replay_counter == completed.replay_counter {
                     Ok(RsnStaEapol::None)
-                } else if replay < completed.replay_counter {
+                } else if replay_counter < completed.replay_counter {
                     Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
                 } else {
                     Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
                 };
             }
         }
-        check_message3_fields(*akm, key, authenticator_nonce).map_err(RsnStaError::Rejected)?;
-        if replay <= *message1_replay {
-            return Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter));
-        }
-        match key.check_mic(ptk, engine) {
-            Ok(()) => {}
-            // A forged Message 3 is refused and stores nothing; the real one
-            // may still come.
-            Err(MicFailure::Mismatch) => {
-                return Err(RsnStaError::Rejected(RsnStateError::InvalidMic));
-            }
-            Err(MicFailure::Engine(error)) => return Err(RsnStaError::Engine(error)),
-        }
-        let rsn_ie = authenticator_security_ies
-            .rsn_ie()
-            .map_err(RsnStaError::RetainedSecurityIes)?;
-        let rsnxe = authenticator_security_ies
-            .rsnxe()
-            .map_err(RsnStaError::RetainedSecurityIes)?;
-        // The step's own place for the key data, lent to the unwrap.
-        let mut buffer = RsnKeyData::new();
-        let plain = match unwrap_key_data(engine, ptk.kek(), key.key_data(), &mut buffer) {
-            Ok(plain) => plain,
-            Err(error) => return Ok(RsnStaEapol::End(error.into_end())),
+        let OpenedMessage3 {
+            keys: RsnGroupKeys { gtk, igtk },
+            plain_key_data_len,
+        } = match self.association.message3(key, keyed, engine) {
+            Ok(opened) => opened,
+            Err(Message3Refused::Refused(error)) => return Err(error),
+            Err(Message3Refused::End(end)) => return Ok(RsnStaEapol::End(end)),
         };
-        let RsnGroupKeys { gtk, igtk } =
-            match parse_gtk_key_data(plain, rsn_ie, rsnxe, *group_management) {
-                Ok(keys) => keys,
-                Err(error) => return Ok(RsnStaEapol::End(RsnStaEnd::KeyData(error))),
-            };
         let request = RsnStaKeyInstallRequest {
-            pairwise: RsnKeyInstall::pairwise(RsnInterface::Station, *authenticator, [0; 8], ptk),
+            pairwise: pairwise_install(&self.association, &keyed.ptk),
             group: RsnStaGroupInstall {
-                replay_counter: replay,
-                plain_key_data_len: plain.len(),
+                replay_counter,
+                plain_key_data_len,
                 group: RsnKeyInstall::group(
                     RsnInterface::Station,
                     &gtk,
@@ -1060,78 +1287,76 @@ impl RsnStaHandshake {
     ) -> Result<RsnStaConnected<N>, RsnStaEnd<E::Stop>> {
         let RsnStaInstalled(()) = installed;
         let Self {
-            akm,
-            authenticator,
-            authenticator_security_ies,
-            group_management,
-            phase,
-            ..
+            association, phase, ..
         } = self;
         let Phase::Keyed {
-            ptk,
+            keyed: Keyed { ptk, .. },
             stage: Stage::Installing { completed },
-            ..
         } = phase
         else {
             return Err(RsnStaEnd::Unrequested);
         };
-        let message4 = RsnTxFrame::message4(akm, authenticator, completed.replay_counter)
+        let message4 = association
+            .message4(completed.replay_counter)
             .authenticate(&ptk, engine)
             .map_err(RsnStaEnd::Engine)?;
-        let (key_confirmation, key_encryption) = ptk.into_connected_keys();
+        let (key_confirmation, key_encryption) = ptk.connected_keys();
         Ok(RsnStaConnected {
             supplicant: RsnConnectedSupplicant {
-                authenticator,
+                association,
                 key_confirmation,
                 key_encryption,
-                authenticator_security_ies,
                 completed_message3: completed,
                 frontier: Frontier::Message3,
-                group_management,
+                renewal: Renewal::None,
             },
             message4,
         })
     }
-
-    /// What Message 2 of `replay` is built from beside its PTK.
-    fn facts(
-        &self,
-        replay: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    ) -> Message2Facts<'_> {
-        Message2Facts {
-            akm: self.akm,
-            authenticator: self.authenticator,
-            supplicant_nonce: self.supplicant_nonce,
-            replay,
-            security_ies: &self.association_security_ies,
-        }
-    }
 }
 
-/// What Message 2 is built from beside its PTK.
-struct Message2Facts<'a> {
-    akm: Akm,
-    authenticator: Eui48,
-    supplicant_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-    replay: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    security_ies: &'a OwnedAssociationSecurityIes,
-}
-
-/// Message 2 of `facts`, its MIC computed under `ptk` on `engine`.
-fn message2<const N: usize, E: Aes128Engine>(
-    facts: Message2Facts<'_>,
-    ptk: &Ptk,
+/// The keys and Message 4 of the Message 3 `key`, which ends the renewal
+/// `keyed` began.
+fn renewed<const N: usize, E: Aes128Engine>(
+    association: &Association,
+    key: EapolKeyFrame<'_>,
+    keyed: &Keyed,
     engine: &mut E,
-) -> Result<RsnTxFrame<N>, RsnStaError<E::Stop>> {
-    RsnTxFrame::message2_with_security_ies(
-        facts.akm,
-        facts.authenticator,
-        facts.replay,
-        facts.supplicant_nonce,
-        facts.security_ies,
+) -> Result<RsnPairwiseRenewal<N>, RsnConnectedSupplicantError<E::Stop>> {
+    let replay_counter = key.replay_counter();
+    let OpenedMessage3 {
+        keys: RsnGroupKeys { gtk, igtk },
+        ..
+    } = match association.message3(key, keyed, engine) {
+        Ok(opened) => opened,
+        Err(Message3Refused::Refused(error)) => return Err(error.into()),
+        Err(Message3Refused::End(end)) => {
+            return Err(RsnConnectedSupplicantError::RenewalEnded(end));
+        }
+    };
+    let response = association
+        .message4(replay_counter)
+        .authenticate(&keyed.ptk, engine)
+        .map_err(RsnConnectedSupplicantError::Engine)?;
+    Ok(RsnPairwiseRenewal {
+        pairwise: pairwise_install(association, &keyed.ptk),
+        group: RsnGroupKeyInstallRequest {
+            replay_counter,
+            group: RsnKeyInstall::group(RsnInterface::Station, &gtk, *key.key_receive_sequence()),
+            igtk,
+            response,
+        },
+    })
+}
+
+/// The pairwise key of `ptk`, to install.
+fn pairwise_install(association: &Association, ptk: &Ptk) -> RsnKeyInstall {
+    RsnKeyInstall::pairwise(
+        RsnInterface::Station,
+        association.authenticator,
+        [0; 8],
+        ptk,
     )
-    .authenticate(ptk, engine)
-    .map_err(RsnStaError::Engine)
 }
 
 /// Whether Message 3's fields are those of an authenticator's Message 3 for
@@ -1139,7 +1364,7 @@ fn message2<const N: usize, E: Aes128Engine>(
 fn check_message3_fields(
     akm: Akm,
     key: EapolKeyFrame<'_>,
-    authenticator_nonce: &oer_protocols_ieee80211_wire::eapol::Nonce,
+    authenticator_nonce: &Nonce,
 ) -> Result<(), RsnStateError> {
     if key.key_info() != crate::state::pairwise_message3_key_info(akm) {
         return Err(RsnStateError::InvalidMessage3KeyInfo);

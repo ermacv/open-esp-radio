@@ -119,7 +119,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   at run time is debt to remove, never a precedent to repeat.
 - **A machine stays on its task.** A machine (a state whose
   operations have an order: a driver, a role, the PHY) is made,
-  lives and is taken down on one task. Its handle, its proofs and
+  lives and is taken down on one task. The boot alone, which runs
+  before any task does, may make a machine in its place and give
+  its handle to its task, once. After that its handle, its proofs and
   its views never cross a task, a level or a hart. What crosses is
   a datum, whose whole state is who holds it: a command, an answer,
   a buffer's handle, a part at rest (before its machine is made,

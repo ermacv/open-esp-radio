@@ -162,6 +162,7 @@ fn message2_is_bound_to_its_peer_nonce_and_association_ies() {
         Eui48::new([2; 6]),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(7),
         oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]),
+        crate::frames::SecureBit::Clear,
         &security_ies,
     );
     assert_eq!(m2.peer(), Eui48::new([2; 6]));

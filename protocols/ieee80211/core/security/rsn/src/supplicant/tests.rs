@@ -141,15 +141,21 @@ fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let completed_message3 = RsnCompletedMessage3::capture(message3.key_frame().unwrap());
-    let (key_confirmation, key_encryption) = ptk.into_connected_keys();
+    let (key_confirmation, key_encryption) = ptk.connected_keys();
     RsnConnectedSupplicant {
-        authenticator: Eui48::new(AP),
+        association: Association {
+            akm: crate::Akm::Psk,
+            local: Eui48::new(LOCAL),
+            authenticator: Eui48::new(AP),
+            association_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
+            authenticator_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
+            group_management: None,
+        },
         key_confirmation,
         key_encryption,
-        authenticator_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
         completed_message3,
         frontier: Frontier::Message3,
-        group_management: None,
+        renewal: Renewal::None,
     }
 }
 
@@ -292,7 +298,7 @@ fn invalid_message3_mic_is_refused_and_valid_retry_can_install() {
 fn connected_exact_duplicate_message3_retransmits_authenticated_m4() {
     let (mut connected, duplicate, ptk) = completed_connected();
 
-    let RsnConnectedAction::Retransmit(message4) = connected
+    let RsnConnectedMessage3::Repeat(RsnConnectedAction::Retransmit(message4)) = connected
         .on_message3(duplicate, &mut SoftwareAes128)
         .unwrap()
     else {
@@ -1090,7 +1096,7 @@ fn retained_authenticator_ies_fail_locally_during_connected_key_install() {
     let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let message3 = encrypted_message3(&ptk, [0; 8], plain.as_bytes());
     let retry = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| bytes[16] = 3);
-    let RsnConnectedAction::GroupKeyData(waiting) =
+    let RsnConnectedMessage3::Repeat(RsnConnectedAction::GroupKeyData(waiting)) =
         connected.on_message3(retry, &mut SoftwareAes128).unwrap()
     else {
         panic!()
@@ -1474,3 +1480,5 @@ fn a_completed_message3_erases_its_mic_and_keeps_the_fields_sent_in_clear() {
     );
     assert_eq!(completed.authenticator_nonce, ANONCE);
 }
+
+mod renewal;

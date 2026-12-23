@@ -530,6 +530,14 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         Ok(released)
     }
 
+    /// Stop waiting for every hole: what is retained is released in order, and
+    /// the window begins after it. `None`: nothing is retained.
+    pub fn give_up_holes(&mut self) -> Option<RxReorderRelease<WINDOW>> {
+        let released = self.reorder.give_up_holes()?;
+        self.gap = GapWait::Idle;
+        Some(released)
+    }
+
     /// A forward BAR releases retained MPDUs through the requested start,
     /// then the contiguous run. Stale BARs leave the gap timer unchanged.
     pub fn block_ack_request(

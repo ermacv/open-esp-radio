@@ -114,6 +114,23 @@ returns `false`; a fatal note still reaches the host.
 | --- | --- |
 | `ApplicationEnd`/`GroupEnd::send` or `receive` | the value not sent stays with the caller; a received value is never lost: it stays in the queue until a receive returns it |
 
+## A network (`network`)
+
+The feature `network` gives an image the network core and its runtime as
+`oer::network` (`core`, `runtime`, `ethernet` for its port, `wire` for addresses
+and headers), and its group what a network needs of the image:
+
+| `GroupPeripherals` | What |
+| --- | --- |
+| `networks` | The image's one right to name its networks: `networks.next()` gives the right to the first, of brand `ImageNetwork<TheImage>`, and the rights after it. The library makes it from the chip's root, which is taken once |
+| `cycles` | The hart's cycle counter, as the clock of what a network counts (`Counters::split`) |
+
+The group's setup makes the network's service in a static the boot zeroes and
+gives it to a task of its own, `GroupBoot::network(serve)`, before it ends with
+`GroupBoot::run`. An error of that task ends the image, as the application's
+does. With `group` the network, its service and whoever holds its sockets are on
+hart 1. [`hil-network`](../hil/images/network/README.md) is the image that does it.
+
 ## Channels
 
 `static LINK: Channel<A, B, N>` links the application's future and the
@@ -122,7 +139,8 @@ a queue of `N` (`A` and `B` are `Send`). The boot takes the application's
 end (`LINK.application(&mut boot)`), which splits the channel; the second
 boot takes its end after it (`LINK.second(&mut boot1)`). Each end is taken
 once (`Error::Channel`). `send` waits for room and `receive` for a value;
-`try_send` and `try_receive` do not wait. An end stays with the future that
+`try_send` and `try_receive` do not wait, and `poll_receive_ready` and
+`poll_send_ready` serve a task that waits for more than the channel. An end stays with the future that
 polls it (`!Send`).
 
 ## A hart's counters (`oer::cpu`)
@@ -138,6 +156,14 @@ there; each stays on its hart.
 | `Cpu0::idle`, `Cpu1::idle` (`cpu-load` class) | the hart's idle account: its microseconds in the executor's wait for an interrupt since boot and its wakes, read on the hart that writes it |
 
 The counts run on: a reader takes a window's two ends and their difference.
+
+## What an image depends on
+
+An example and a HIL image are built on it alike: a HIL image takes the same entry and
+drivers, and adds the features it needs, explicit settings and its services' handlers. An
+image on the entry depends on nothing the entry places (the composition, the platform, the
+interrupt table) beside it, which the layer tests check. A probe selects its entries,
+levels and tasks through the composition itself.
 
 ## Limits
 
