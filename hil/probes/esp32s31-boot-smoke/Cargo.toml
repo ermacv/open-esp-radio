@@ -44,4 +44,5 @@ runtime = { firmware = 4 }
 bootstrap = { unnamed = 2 }
 
 [dependencies]
+oer-portable-crypto-modes = { path = "../../../portable/crypto/modes" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

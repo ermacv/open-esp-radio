@@ -1,5 +1,5 @@
 //! Adopt a descriptor a launcher passed across `exec` (systemd's socket
-//! activation of the LAB service).
+//! activation).
 //!
 //! The launcher leaves the descriptor open, not close-on-exec, at the
 //! handoff's number; the program adopts it exactly once, before it starts a
@@ -22,6 +22,8 @@ use crate::Result;
 /// and every variable of the launch environment the program clears.
 #[derive(Clone, Copy, Debug)]
 pub struct LaunchHandoff {
+    /// What the descriptor is, for a refusal.
+    pub name: &'static str,
     pub descriptor: RawFd,
     pub marker: &'static str,
     pub environment: &'static [&'static str],
@@ -36,30 +38,26 @@ impl LaunchHandoff {
     pub fn adopt(&self, expected_marker: &str) -> Result<File> {
         let marker = std::env::var(self.marker).unwrap_or_default();
         if marker != expected_marker {
-            return Err(format!(
-                "the LAB service's socket activation: {} does not name this process",
-                self.marker
-            )
-            .into());
+            return Err(
+                format!("{}: {} does not name this process", self.name, self.marker).into(),
+            );
         }
         if ADOPTED.swap(true, Ordering::AcqRel) {
-            return Err("the LAB service's activation socket was already adopted".into());
+            return Err(format!("{}: already adopted", self.name).into());
         }
         for variable in self.environment {
             // SAFETY: the program calls `adopt` before starting threads, so no
             // other thread reads or writes the environment concurrently.
             unsafe { std::env::remove_var(variable) };
         }
-        adopt_at(self.descriptor)
+        adopt_at(self.name, self.descriptor)
     }
 }
 
 /// Own the inherited descriptor `number` and close it on any later `exec`.
-fn adopt_at(number: RawFd) -> Result<File> {
+fn adopt_at(name: &str, number: RawFd) -> Result<File> {
     if std::fs::symlink_metadata(format!("/proc/self/fd/{number}")).is_err() {
-        return Err(
-            format!("the LAB service's socket activation passed no descriptor {number}").into(),
-        );
+        return Err(format!("{name}: no descriptor {number} was passed").into());
     }
     // SAFETY: the descriptor is open (checked above) and was passed to this
     // process for this owner by its launcher; `adopt` admits one caller through

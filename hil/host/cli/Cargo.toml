@@ -9,6 +9,7 @@ publish = false
 description = "`cargo hil`: list the HIL scenarios of the workspace and run one; it knows no scenario"
 
 [dependencies]
+oer-lab-client = { path = "../../../lab/client" }
 oer-os-process = { path = "../../../os/process" }
 oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
 clap = { workspace = true, features = ["derive"] }

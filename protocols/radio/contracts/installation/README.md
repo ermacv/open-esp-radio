@@ -1,7 +1,7 @@
-# Radio port vocabulary
+# What the radios' contracts share
 
-`oer-protocols-radio-contracts-installation` holds the vocabulary radio ports share: an
-installation's parts, issued once, and the radio clock.
+`oer-protocols-radio-contracts-installation` holds an installation's parts,
+issued once, and the radio clock.
 
 | Value | Meaning |
 | --- | --- |

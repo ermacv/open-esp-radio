@@ -677,7 +677,15 @@ fn image_file(path: &str) -> bool {
 fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
     let root = fs.canonicalize(root).expect("source root");
     let mut files = Vec::new();
-    for directory in ["soc", "examples", "hil", "oer", "portable", "protocols"] {
+    for directory in [
+        "portable",
+        "ip",
+        "protocols",
+        "soc",
+        "oer",
+        "examples",
+        "hil",
+    ] {
         sources(fs, &root.join(directory), &mut files);
     }
     let packages: BTreeSet<_> = files
@@ -917,7 +925,15 @@ fn proof_differences(cited: &BTreeSet<String>, proofs: &BTreeSet<String>) -> Vec
 fn every_hardware_proof_is_cited_at_its_site_and_every_citation_has_a_proof() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut files = Vec::new();
-    for directory in ["soc", "hil", "oer", "portable", "protocols"] {
+    for directory in [
+        "portable",
+        "ip",
+        "protocols",
+        "soc",
+        "oer",
+        "examples",
+        "hil",
+    ] {
         sources(&Host, &root.join(directory), &mut files);
     }
     let cited = files

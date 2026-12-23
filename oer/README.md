@@ -89,7 +89,7 @@ uses them. There `CryptoClocksOn::lend` gives AES's clock, and
 (`AesEngine`, an `oer_portable_crypto_contracts_engine::block::Aes128Engine`). It stays in that task:
 each block waits on its `STATE` flag within its settle,
 and an operation borrows the engine for the length of its call
-(`oer_portable_crypto_contracts_engine::rfc3394::unwrap`), so no operation outlives it and nothing
+(`oer_portable_crypto_modes::rfc3394::unwrap`), so no operation outlives it and nothing
 waits on another holder. The AES interrupt stays silent.
 
 `Console::open` takes the USB Serial/JTAG block from the early writer and

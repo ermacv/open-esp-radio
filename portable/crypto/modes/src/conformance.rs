@@ -11,11 +11,8 @@
 //! call it with the engine; an engine that breaks a case panics with what it
 //! observed, so the test fails.
 
-use crate::{
-    Aes128Key,
-    block::Aes128Engine,
-    rfc3394::{KeyUnwrapError, unwrap},
-};
+use crate::rfc3394::{KeyUnwrapError, unwrap};
+use oer_portable_crypto_contracts_engine::{Aes128Key, block::Aes128Engine};
 
 /// The key-encryption key of RFC 3394 §4.1.
 pub const RFC3394_4_1_KEK: [u8; 16] = [

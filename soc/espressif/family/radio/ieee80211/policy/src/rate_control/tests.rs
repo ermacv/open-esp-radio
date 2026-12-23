@@ -1021,8 +1021,8 @@ fn the_last_record_of_every_table_is_the_slowest() {
     }
 }
 
+use crate::rate_record::RateScheduleKind;
 use crate::rate_record::RateScheduleRef;
-use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 
 #[test]
 fn a_dot11g_link_begins_at_its_metric_s_record() {

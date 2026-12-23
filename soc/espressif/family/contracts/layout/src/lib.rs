@@ -26,7 +26,7 @@
 //!
 //! [`boot`] names the one hart that boots; [`boot_stage`] the word that
 //! keeps the last stage a boot reached; [`memory`] owns the address map
-//! type; [`stage_two`] the image header and payload checksum that the
+//! type; [`stage_two`] the image header and the place of its checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
 //! zeroes; [`section!`] the input section names the code writes, each one a
 //! row of the family's links places. The links read the same layout from the

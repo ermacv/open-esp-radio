@@ -184,7 +184,10 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/family/contracts/layout",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/executor",
-    "portable/memory/",
+    "portable/memory/dma",
+    "portable/memory/hand-over",
+    "portable/memory/placement",
+    "portable/memory/waker",
     "portable/machine/mmio",
     "portable/machine/riscv",
     "soc/espressif/family/interrupt-table",
@@ -218,8 +221,8 @@ fn the_boundary_is_named_by_package_or_domain() {
         "soc/espressif/esp32s31/drivers/radio/ieee80211",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "portable/records/trace",
-        "portable/embassy/net",
         "portable/time/embassy",
+        "portable/memory/hot",
         "portable/interrupt-table",
         "os/files",
         "hil/host/link",
@@ -266,11 +269,14 @@ fn every_declared_layer_is_a_known_one() {
 
 /// Whether the package at `path` must declare it is sans-IO: every package
 /// under `protocols/`, those of a unit beside the SoC ([`beside_the_soc`]),
-/// and every one under `portable/` above the unsafe boundary.
+/// and every one under `portable/` above the unsafe boundary but the models,
+/// which stand in for the hardware in a test.
 fn must_be_sans_io(root: &Path, path: &str) -> bool {
     path.starts_with("protocols/")
         || beside_the_soc(root, path)
-        || (path.starts_with("portable/") && !below_the_boundary(path))
+        || (path.starts_with("portable/")
+            && role(path) != Some(Role::TestSupport)
+            && !below_the_boundary(path))
 }
 
 #[test]
@@ -1262,20 +1268,15 @@ enum ProtocolRole {
 }
 
 fn protocol_role(path: &str) -> Option<ProtocolRole> {
-    if ROLES
-        .iter()
-        .any(|(listed, role)| *listed == path && *role == Role::HilBinding)
-    {
-        return None;
-    }
     let protocol = path.strip_prefix("protocols/")?;
     if ["radio", "network", "hil", "bridges"].contains(&protocol.split('/').next()?) {
         return None;
     }
     let leaf = protocol.rsplit('/').next()?;
     match (protocol.rsplit('/').nth(1), leaf) {
-        // The port is the contract its backends implement; it keeps its role.
-        (Some("contracts"), "port") => return Some(ProtocolRole::Port),
+        // The contract with what lies below the protocol's software, which a
+        // chip's driver or a host model fulfils.
+        (Some("contracts"), "lower-mac") => return Some(ProtocolRole::Port),
         (Some("contracts"), _) => return Some(ProtocolRole::Contract),
         (Some("testing"), "conformance") => return Some(ProtocolRole::Conformance),
         _ => {}
@@ -1285,16 +1286,14 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
         "hil" => return None,
         "wire" => ProtocolRole::Wire,
         "cipher" => ProtocolRole::Cipher,
-        "port" => ProtocolRole::Port,
         "model" => ProtocolRole::Model,
         "runtime" => ProtocolRole::Runtime,
         _ => ProtocolRole::Core,
     })
 }
 
-/// The layer of a workspace package (`docs/architecture.md`, Layers). Chip
-/// and HIL packages take theirs from [`ROLES`], never from a path suffix; the
-/// other packages follow their root and, in `protocols/`, their leaf.
+/// The layer of a workspace package (`docs/architecture.md`, Layers), which
+/// its path says ([`role_of_path`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Role {
     /// Values, tables and pure functions about the hardware, without access
@@ -1354,7 +1353,7 @@ enum Role {
     /// `protocols/bridges/*`: the one place two protocols' codecs meet.
     Bridge,
     Portable,
-    /// `portable/embassy/*`, the adapters of protocol boundaries.
+    /// `portable/time/embassy`, the adapter of the executor's clock.
     EmbassyAdapter,
     /// `portable/machine/mmio` and `portable/machine/riscv`: volatile register access and
     /// architectural instructions.
@@ -1380,152 +1379,30 @@ enum Role {
     Tool,
 }
 
-/// The role of every chip and HIL package. A package under `soc/`,
-/// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
-const ROLES: &[(&str, Role)] = &[
-    ("soc/espressif/family/drivers/efuse", Role::Facts),
-    ("soc/espressif/esp32s31/knowledge", Role::Facts),
-    ("soc/espressif/esp32s31/pac", Role::Pac),
-    ("soc/espressif/esp32s31/hal", Role::Hal),
-    ("soc/espressif/family/registers/analog-i2c", Role::Facts),
+/// The packages whose path does not say their role yet, with what ends it.
+/// The list only shrinks.
+const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
     (
-        "soc/espressif/family/radio/ieee80211/receive-keeper",
+        "soc/espressif/esp32s31/drivers/aes",
         Role::HardwareDriver,
+        "tasks/715: the driver over its block, as the other drivers",
     ),
-    (
-        "soc/espressif/family/radio/ieee80211/receive-list",
-        Role::HardwareDriver,
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/transmit-book",
-        Role::HardwareDriver,
-    ),
-    ("soc/espressif/family/boot", Role::HardwareDriver),
-    ("soc/espressif/family/radio/coex", Role::HardwareDriver),
-    (
-        "soc/espressif/family/radio/modem-clock",
-        Role::HardwareDriver,
-    ),
-    ("soc/espressif/family/radio/power", Role::HardwareDriver),
-    ("soc/espressif/family/radio/phy", Role::HardwareDriver),
-    (
-        "soc/espressif/family/drivers/usb-serial-jtag",
-        Role::HardwareDriver,
-    ),
-    (
-        "soc/espressif/family/drivers/system-timer",
-        Role::HardwareDriver,
-    ),
-    ("soc/espressif/family/drivers/pmu", Role::HardwareDriver),
-    (
-        "soc/espressif/esp32s31/drivers/radio/phy",
-        Role::HardwareDriver,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/ieee80211",
-        Role::ChipAdapter,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/session",
-        Role::ChipAdapter,
-    ),
-    ("soc/espressif/esp32s31/drivers/aes", Role::HardwareDriver),
-    ("soc/espressif/esp32s31/drivers/ecc", Role::IpDriver),
-    ("soc/espressif/esp32s31/ip/cache/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/hp-alive-sys/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/pmu/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/hp-sys/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/lp-ana/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/lp-wdt/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/memspi2/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/memspi3/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/spi-mem-c/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/spi1-mem-c/block", Role::Ip),
-    ("soc/espressif/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
-    ("soc/espressif/esp32s31/testing/models", Role::ChipModels),
-    ("soc/espressif/esp32s31/drivers/cpu-clock", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/psram", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/flash", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/brownout", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/cache", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/lp-clocks", Role::IpDriver),
-    ("soc/espressif/esp32s31/drivers/watchdog", Role::IpDriver),
-    // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
-    // select each attempt's rate and protection" places this family policy
-    // above the backend with the cores.
     (
         "soc/espressif/family/radio/ieee80211/policy",
         Role::CoreSidePolicy,
+        "tasks/725, 5: the selection of a rate takes what it needs of it",
     ),
-    (
-        "soc/espressif/family/interrupt-table",
-        Role::PlatformContract,
-    ),
-    (
-        "soc/espressif/family/contracts/platform",
-        Role::PlatformContract,
-    ),
-    (
-        "soc/espressif/family/contracts/layout",
-        Role::PlatformContract,
-    ),
-    ("soc/espressif/family/platform/executor", Role::Platform),
-    ("soc/espressif/family/platform/bootstrap", Role::Platform),
-    ("soc/espressif/family/platform/runtime", Role::Platform),
-    ("soc/espressif/esp32s31/platform/board", Role::Platform),
-    ("soc/espressif/esp32s31/bootstrap", Role::Image),
-    ("soc/espressif/esp32s31/platform/layout", Role::Platform),
-    ("soc/espressif/esp32s31/composition", Role::Composition),
-    ("oer", Role::Sdk),
-    ("soc/espressif/family/entry", Role::Sdk),
-    ("soc/espressif/esp32s31/entry", Role::Sdk),
-    ("protocols/hil/protocol", Role::HilProtocol),
-    ("protocols/hil/agent", Role::HilAgent),
-    ("hil/agent", Role::HilSdkAgent),
-    ("hil/images/aes", Role::HilImage),
-    ("hil/services/aes", Role::HilBinding),
-    ("hil/services/radio-pair", Role::HilBinding),
-    ("hil/services/ecc-facts", Role::HilBinding),
-    ("hil/services/profile", Role::HilBinding),
-    ("hil/services/profile-shares", Role::HilBinding),
-    ("hil/services/timer-facts", Role::HilBinding),
-    ("hil/services/hart-extensions", Role::HilBinding),
-    ("hil/services/flash-reset", Role::HilBinding),
-    ("hil/scenarios/aes", Role::Tool),
-    ("hil/scenarios/radio-pair", Role::Tool),
-    ("hil/scenarios/ecc-facts", Role::Tool),
-    ("hil/scenarios/profile-shares", Role::Tool),
-    ("hil/scenarios/timer-facts", Role::Tool),
-    ("hil/scenarios/hart-extensions", Role::Tool),
-    ("hil/scenarios/flash-reset", Role::Tool),
-    // The register journal's record, memories and comparison: the HAL's
-    // `test-support` names it for the device models it gives its own and
-    // the radio crates' tests.
-    ("portable/machine/model", Role::TestSupport),
-    ("portable/time/model", Role::TestSupport),
 ];
 
-/// Roles fixed before their package exists, with what creates it. When the
-/// package joins the workspace its entry moves to [`ROLES`].
-const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
-
-/// The groups of `portable/`, a question each: what data is said in, what the
-/// surroundings give, what is told outside, who computes and by which contract,
-/// where memory lies and who may touch it, how the processor is spoken to.
-const PORTABLE_GROUPS: [&str; 6] = ["values", "ports", "records", "crypto", "memory", "machine"];
-
-/// Whether `path` is a package that [`ROLES`] must name.
-fn listed_role_required(path: &str) -> bool {
-    path.starts_with("soc/")
-        || path.starts_with("protocols/hil/")
-        || (path.starts_with("hil/")
-            && !path.starts_with("hil/probes/")
-            && !path.starts_with("hil/host/"))
-        || path.rsplit('/').next() == Some("hil")
-}
+/// The groups of `portable/`, a subject and its question each: what data is
+/// said in, what time it is and who waits, how the processor is spoken to,
+/// where memory lies and who may touch it, how a device beside the chip is
+/// spoken to, what is computed and by whom, what is told outside. A subject's
+/// interfaces are its `contracts/`, what stands in for it in a test its
+/// `model`.
+const PORTABLE_GROUPS: [&str; 7] = [
+    "values", "time", "machine", "memory", "bus", "crypto", "records",
+];
 
 /// Whether `path` is an image package: an example, a HIL image or probe, or
 /// a chip's bootstrap.
@@ -1538,39 +1415,67 @@ fn image_path(path: &str) -> bool {
             && path.ends_with("/bootstrap"))
 }
 
+/// The role of the package at `path`: what its path says, or its row of
+/// [`ROLES_BESIDE_THE_PATH`].
 fn role(path: &str) -> Option<Role> {
-    // A unit's directory holds its parts; its model is the component
-    // `model`, by the path and never by the package's name.
-    match path.split('/').collect::<Vec<_>>().as_slice() {
-        ["soc", _, _, "ip", _, "model"] => return Some(Role::BlockModel),
-        ["ip", _, _, "block"] => return Some(Role::Unit),
-        ["ip", _, _, "model"] => return Some(Role::UnitModel),
-        _ => {}
-    }
-    if let Some(role) = ROLES
+    ROLES_BESIDE_THE_PATH
         .iter()
-        .copied()
-        .chain(AWAITED_ROLES.iter().map(|(path, role, _)| (*path, *role)))
-        .find_map(|(listed, role)| (listed == path).then_some(role))
-    {
-        return Some(role);
-    }
-    if listed_role_required(path) {
-        return None;
-    }
-    let mut parts = path.split('/');
-    Some(match (parts.next(), parts.next()) {
-        (Some("protocols"), Some("radio" | "network")) => Role::SharedVocabulary,
-        (Some("protocols"), Some("bridges")) => Role::Bridge,
-        (Some("protocols"), _) => Role::Protocol(protocol_role(path)?),
-        // Each group of `portable/` answers one question, and a package lies
-        // in one; a function's place is a library's, not an instruction.
-        (Some("portable"), Some("machine")) if parts.next() != Some("hot") => Role::HardwareAccess,
-        (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
-        (Some("portable"), Some(group)) if PORTABLE_GROUPS.contains(&group) => Role::Portable,
-        (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools" | "build" | "analysis" | "board" | "lab"), _)
-        | (Some("hil"), Some("host")) => Role::Tool,
+        .find_map(|(listed, role, _)| (*listed == path).then_some(*role))
+        .or_else(|| role_of_path(path))
+}
+
+/// The role a path says: a folder is what its code knows, so its place is
+/// its role. A path no rule knows has none, whatever its last word is.
+fn role_of_path(path: &str) -> Option<Role> {
+    let parts = path.split('/').collect::<Vec<_>>();
+    Some(match parts.as_slice() {
+        // A unit's or a block's directory holds its parts.
+        ["ip", _, _, "block"] => Role::Unit,
+        ["ip", _, _, "model"] => Role::UnitModel,
+        ["soc", _, _, "ip", _, "block"] => Role::Ip,
+        ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
+        // What every chip of a vendor's family shares.
+        ["soc", _, "family", "registers", _] => Role::Facts,
+        ["soc", _, "family", "boot"]
+        | ["soc", _, "family", "drivers", _]
+        | ["soc", _, "family", "radio", ..] => Role::HardwareDriver,
+        // The interrupt table is a contract and the mechanism that makes its
+        // proofs: what a driver asks for and what gives it are one package.
+        ["soc", _, "family", "contracts", _] | ["soc", _, "family", "interrupt-table"] => {
+            Role::PlatformContract
+        }
+        // One chip.
+        ["soc", _, _, "knowledge"] => Role::Facts,
+        ["soc", _, _, "pac"] => Role::Pac,
+        ["soc", _, _, "hal"] => Role::Hal,
+        // The radio's drivers stand on the HAL until its blocks have
+        // devices; what serves a protocol's port is an adapter.
+        ["soc", _, _, "drivers", "radio", "phy"] => Role::HardwareDriver,
+        ["soc", _, _, "drivers", "radio", ..] => Role::ChipAdapter,
+        ["soc", _, _, "drivers", _] => Role::IpDriver,
+        ["soc", _, _, "composition"] => Role::Composition,
+        ["soc", _, _, "bootstrap"] => Role::Image,
+        ["soc", _, _, "testing", "models"] => Role::ChipModels,
+        // Either.
+        ["soc", _, _, "platform", _] => Role::Platform,
+        ["soc", _, _, "entry"] | ["oer"] => Role::Sdk,
+        ["protocols", "hil", "protocol"] => Role::HilProtocol,
+        ["protocols", "hil", "agent"] => Role::HilAgent,
+        ["protocols", "radio" | "network", ..] => Role::SharedVocabulary,
+        ["protocols", "bridges", ..] => Role::Bridge,
+        ["protocols", ..] => Role::Protocol(protocol_role(path)?),
+        ["portable", _, "model"] => Role::TestSupport,
+        ["portable", "time", "embassy"] => Role::EmbassyAdapter,
+        // The names of an ISA are a library's, not an instruction.
+        ["portable", "machine", "isa"] => Role::Portable,
+        ["portable", "machine", ..] => Role::HardwareAccess,
+        ["portable", group, ..] if PORTABLE_GROUPS.contains(group) => Role::Portable,
+        ["hil", "agent"] => Role::HilSdkAgent,
+        ["hil", "services", _] => Role::HilBinding,
+        ["hil", "images", _] => Role::HilImage,
+        ["hil", "probes", _] | ["examples", ..] => Role::Image,
+        ["hil", "scenarios" | "host", _]
+        | ["tools" | "build" | "analysis" | "board" | "lab" | "os", ..] => Role::Tool,
         _ => return None,
     })
 }
@@ -1768,7 +1673,8 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
-            ) || (to == Role::Portable && !to_path.starts_with("portable/ports/"))
+            ) || (to == Role::Portable
+                && !waits_by_its_dependencies(&format!("oer-{}", to_path.replace('/', "-"))))
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -1854,54 +1760,35 @@ fn backends_and_models_do_not_reach_protocol_cores_or_runtimes() {
 }
 
 #[test]
-fn every_chip_and_hil_package_has_a_listed_role() {
+fn every_package_has_the_role_its_path_says() {
     let paths = workspace_package_paths()
         .into_values()
         .collect::<BTreeSet<_>>();
-    let unlisted = paths
+    let without = paths
         .iter()
         .filter(|path| role(path).is_none())
-        .cloned()
         .collect::<Vec<_>>();
-    assert!(unlisted.is_empty(), "packages without a role: {unlisted:?}");
-    let stale = ROLES
-        .iter()
-        .map(|(path, _)| *path)
-        .filter(|path| !paths.contains(*path))
-        .collect::<Vec<_>>();
-    assert!(stale.is_empty(), "roles of no package: {stale:?}");
-    let arrived = AWAITED_ROLES
-        .iter()
-        .map(|(path, _, _)| *path)
-        .filter(|path| paths.contains(*path))
-        .collect::<Vec<_>>();
-    assert!(arrived.is_empty(), "move into ROLES: {arrived:?}");
-    let listed = ROLES
-        .iter()
-        .map(|(path, _)| *path)
-        .chain(AWAITED_ROLES.iter().map(|(path, _, _)| *path))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        listed.len(),
-        listed.iter().collect::<BTreeSet<_>>().len(),
-        "a package is listed twice"
-    );
+    assert!(without.is_empty(), "paths without a role: {without:?}");
+    for (path, role, step) in ROLES_BESIDE_THE_PATH {
+        assert!(paths.contains(*path), "a role of no package: {path}");
+        assert_ne!(role_of_path(path), Some(*role), "its path says it: {path}");
+        assert!(step.starts_with("tasks/"), "no step: {path}");
+    }
 }
 
 #[test]
-fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
+fn a_role_follows_from_the_path_alone() {
     for prefix in ["protocols/example"] {
         for (directory, protocol) in [
             ("wire", ProtocolRole::Wire),
             ("cipher", ProtocolRole::Cipher),
-            ("port", ProtocolRole::Port),
             ("model", ProtocolRole::Model),
             ("runtime", ProtocolRole::Runtime),
             ("mac", ProtocolRole::Core),
             ("controller", ProtocolRole::Core),
             ("contracts/security", ProtocolRole::Contract),
             ("contracts/keys", ProtocolRole::Contract),
-            ("contracts/port", ProtocolRole::Port),
+            ("contracts/lower-mac", ProtocolRole::Port),
             ("testing/conformance", ProtocolRole::Conformance),
             ("testing/model", ProtocolRole::Model),
             ("core/upper-mac", ProtocolRole::Core),
@@ -1947,7 +1834,9 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         ("portable/memory/placement", Some(Role::Portable)),
         ("portable/machine/mmio", Some(Role::HardwareAccess)),
         ("portable/machine/riscv", Some(Role::HardwareAccess)),
-        ("portable/embassy/net", Some(Role::EmbassyAdapter)),
+        ("portable/time/embassy", Some(Role::EmbassyAdapter)),
+        ("portable/machine/model", Some(Role::TestSupport)),
+        ("portable/machine/isa", Some(Role::Portable)),
         (
             "soc/espressif/family/radio/ieee80211/policy",
             Some(Role::CoreSidePolicy),
@@ -1956,9 +1845,17 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
             "soc/espressif/esp32s31/composition",
             Some(Role::Composition),
         ),
-        // A new chip package has no role until it is listed, whatever its
-        // directory says.
+        ("soc/espressif/esp32s31/bootstrap", Some(Role::Image)),
+        (
+            "soc/espressif/family/platform/bootstrap",
+            Some(Role::Platform),
+        ),
+        ("portable/time/model", Some(Role::TestSupport)),
+        ("os/process", Some(Role::Tool)),
+        // A folder no rule knows gives no role, whatever its last word is.
         ("soc/espressif/esp32s31/new/driver", None),
+        ("portable/new/wire", None),
+        ("new/hal", None),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-boot-smoke", Some(Role::Image)),
@@ -2249,11 +2146,21 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
     }
 }
 
-/// What a package that must not wait may not depend on: the ports of time
-/// and the settle. A core takes time as a value and never reads a clock,
-/// waits on a timer or holds the CPU.
+/// The subjects of `portable/` whose contracts a wait can stand behind: those
+/// of time (the clock and its timers, the settle) and of a bus (a command
+/// port). The others answer within the call: an event sink nothing, a cipher's
+/// engine and the random octets their result.
+const WAITING_CONTRACTS: [&str; 2] = [
+    "oer-portable-time-contracts-",
+    "oer-portable-bus-contracts-",
+];
+
+/// What a package that must not wait may not depend on: a core takes time as
+/// a value and never reads a clock, waits on a timer or holds the CPU.
 fn waits_by_its_dependencies(name: &str) -> bool {
-    name.starts_with("oer-portable-ports-")
+    WAITING_CONTRACTS
+        .iter()
+        .any(|subject| name.starts_with(subject))
 }
 
 /// The packages that must not wait whose normal or build dependencies name
@@ -2286,8 +2193,13 @@ fn a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle() {
     for path in [
         "portable/time/contracts/clock",
         "portable/time/contracts/settle",
+        "portable/bus/contracts/command-port",
     ] {
         assert!(packages.contains_key(path), "{path}");
+        assert!(
+            waits_by_its_dependencies(&format!("oer-{}", path.replace('/', "-"))),
+            "{path}"
+        );
     }
     let violations = waiting_dependencies(&packages, &workspace["workspace"]);
     assert!(violations.is_empty(), "{violations:?}");
@@ -2670,9 +2582,19 @@ policy = { package = "oer-soc-espressif-family-radio-ieee80211-policy", version 
     );
 }
 
+/// The contracts that name a future or a waker: two whose sides wake one
+/// another (a chip's driver tells the installation's task, a device tells the
+/// network's), and the one that runs an installation under its brand, whose
+/// body is a future.
+const CONTRACTS_THAT_WAKE: [&str; 3] = [
+    "protocols/ieee80211/contracts/lower-mac",
+    "protocols/network/contracts/ethernet",
+    "protocols/radio/contracts/installation",
+];
+
 /// Whether the protocol package at `path` must never wait: every package
-/// under `protocols/` but a runtime, a port, a model, an agent, a package
-/// under `testing/` and the radio port. They take inputs and return
+/// under `protocols/` but a runtime, a model, an agent, a package under
+/// `testing/` and [`CONTRACTS_THAT_WAKE`]. They take inputs and return
 /// actions as values; the set is computed, so a new core is covered the day
 /// it appears.
 fn must_not_wait(path: &str) -> bool {
@@ -2680,9 +2602,9 @@ fn must_not_wait(path: &str) -> bool {
         return false;
     };
     let leaf = below.rsplit('/').next().unwrap_or(below);
-    !["runtime", "port", "model", "agent"].contains(&leaf)
+    !["runtime", "model", "agent"].contains(&leaf)
         && !below.split('/').any(|part| part == "testing")
-        && path != "protocols/radio/contracts/installation"
+        && !CONTRACTS_THAT_WAKE.contains(&path)
 }
 
 /// The production files of a package that must not wait which still do,
@@ -2990,7 +2912,7 @@ fn protocol_cores_never_wait_outside_their_tests() {
 }
 
 #[test]
-fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
+fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not_wait() {
     for core in [
         "protocols/ieee80211/core/upper-mac",
         "protocols/ieee80211/wire",
@@ -3188,7 +3110,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
                 || path == "soc/espressif/esp32s31/entry"
         }
         "embassy-time-driver" => path == "soc/espressif/family/platform/executor",
-        "trouble-host" => path == "portable/embassy/trouble" || image_path(path),
+        "trouble-host" => image_path(path),
         "bt-hci" => false,
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
@@ -3602,13 +3524,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "embassy-time-driver",
             vec!["soc/espressif/family/platform/executor"],
         ),
-        (
-            "trouble-host",
-            vec![
-                "portable/embassy/trouble",
-                "hil/probes/esp32s31-peer-overdue",
-            ],
-        ),
+        ("trouble-host", vec!["hil/probes/esp32s31-peer-overdue"]),
         ("bt-hci", vec![]),
     ] {
         for path in allowed {
@@ -3618,7 +3534,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             );
         }
         for path in [
-            "portable/embassy/other",
+            "portable/time/contracts/clock",
             "protocols/ieee80211/runtime",
             "soc/espressif/esp32s31/hal",
             "lab/fixture-helpers",
@@ -3650,6 +3566,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "hil/services/aes",
         "hil/probes/esp32s31-case-c-sender",
         "portable/crypto/contracts/engine",
+        "portable/crypto/modes",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -3679,6 +3596,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "ip/espressif/ecc/block",
         "hil/probes/esp32s31-timer-facts",
         "portable/crypto/contracts/engine",
+        "portable/crypto/modes",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -3690,13 +3608,13 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
         ("soc/espressif/family/radio/ieee80211/policy", false),
-        ("soc/espressif/family/drivers/efuse", false),
+        ("soc/espressif/family/registers/analog-i2c", false),
         ("soc/espressif/esp32s31/pac", false),
         ("soc/espressif/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
-        ("portable/embassy/net", true),
+        ("portable/time/embassy", true),
         ("hil/probes/esp32s31-peer-overdue", true),
         ("lab/fixture-helpers", true),
     ] {
@@ -3947,9 +3865,8 @@ fn family_reaches_a_chip(from: &Member, to: &Member) -> bool {
 }
 
 fn portable_reaches_a_protocol_or_a_chip(from: &Member, to: &Member) -> bool {
-    let embassy = from.path.starts_with("portable/embassy/");
     from.path.starts_with("portable/")
-        && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("soc/"))
+        && (to.path.starts_with("protocols/") || to.path.starts_with("soc/"))
 }
 
 /// A package that is no host tool depends on no host tool (role `Tool`,
@@ -3968,8 +3885,7 @@ const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
 /// dependency: it is the family below them.
 const FAMILY_BELOW_THE_CHIPS: &[Deviation] = &[];
 
-/// `portable` depends on no protocol and no chip; `portable/embassy` alone
-/// adapts protocol boundaries.
+/// `portable` depends on no protocol and no chip.
 const PORTABLE_BELOW_THE_PROTOCOLS: &[Deviation] = &[];
 
 #[test]
@@ -4138,6 +4054,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
 /// host's half of the checks on hardware.
 fn on_the_developers_machine(path: &str) -> bool {
     [
+        "os/",
         "tools/",
         "build/",
         "analysis/",
@@ -4207,7 +4124,6 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         ("oer-analysis-elf", "analysis/elf"),
         ("oer-portable-time-values", "portable/time/values"),
         ("oer-os-files", "os/files"),
-        ("oer-portable-machine-model", "portable/machine/model"),
         ("oer-tools-test-layers", "tools/test/layers"),
         (
             "oer-soc-espressif-esp32s31-hal",
@@ -4249,7 +4165,6 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-build-chip-profile",
             "oer-tools-test-layers",
             "oer-os-files",
-            "oer-portable-machine-model",
         ] {
             assert_eq!(
                 of("analysis/riscv-execute", manifest(table, &[refused])).len(),
@@ -4276,6 +4191,236 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         )
         .is_empty()
     );
+}
+
+/// The computer's system is under all host code but the analyzer's: a package of `os/` knows
+/// nothing of the repository but `portable/` and `os/`, by any edge.
+#[test]
+fn the_computers_system_takes_portable_alone() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let found = root_breaches(
+        "os/",
+        |path| path.starts_with("os/") || path.starts_with("portable/"),
+        &packages(&root),
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// The roots in the order of what their code knows: the chip's, from nothing
+/// outside to an application, then the computer's, from its system to
+/// several roots at once; `hil/` holds both sides of a check.
+const ROOTS: [&str; 13] = [
+    "portable",
+    "ip",
+    "protocols",
+    "soc",
+    "oer",
+    "examples",
+    "os",
+    "analysis",
+    "build",
+    "board",
+    "lab",
+    "hil",
+    "tools",
+];
+
+/// The place of the root of `path` in [`ROOTS`].
+fn root_place(path: &str) -> Option<usize> {
+    let root = path.split('/').next()?;
+    ROOTS.iter().position(|known| *known == root)
+}
+
+/// Whether the code of `from` uses code that knows more than it does: a
+/// package of a later root. A recipe is a relation of its own.
+fn uses_a_later_root(from: &Member, to: &Member) -> bool {
+    root_place(&from.path) < root_place(&to.path)
+}
+
+/// What knows less is used by what knows more, never the reverse: a package
+/// uses its own root and those before it (CLAUDE.md, "Where code goes").
+#[test]
+fn a_package_uses_its_own_root_and_those_before_it() {
+    let members = workspace_members();
+    let unknown = members
+        .iter()
+        .map(|member| &member.path)
+        .filter(|path| root_place(path).is_none())
+        .collect::<Vec<_>>();
+    assert!(unknown.is_empty(), "packages of no root: {unknown:?}");
+    let found = forbidden_edges(&members, uses_a_later_root);
+    assert!(found.is_empty(), "{found:?}");
+    let edges = [
+        member("portable/a", "a", Built::Library, &["b"]),
+        member("soc/b", "b", Built::Library, &["a", "c"]),
+        member("os/c", "c", Built::Library, &["a"]),
+        member("tools/d", "d", Built::Library, &["a", "b", "c", "e"]),
+        member("lab/e", "e", Built::Library, &["d"]),
+    ];
+    assert_eq!(
+        forbidden_edges(&edges, uses_a_later_root),
+        BTreeSet::from(
+            [
+                ("portable/a", "soc/b"),
+                ("soc/b", "os/c"),
+                ("lab/e", "tools/d")
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
+
+/// What runs a package's compile-fail cases: it knows no package, and its users
+/// are tests alone.
+const UI_CASES: &str = "tools/test/ui-cases";
+
+/// A test against the order of the roots, with what removes it.
+const TESTS_ON_A_LATER_ROOT: [(&str, &str); 1] = [(
+    "protocols/ieee80211/core/datapath [dev-dependencies]: \
+     oer-soc-espressif-family-radio-ieee80211-transmit-book \
+     (soc/espressif/family/radio/ieee80211/transmit-book)",
+    "tasks/731, 1: the test of the two together lies with the book, which knows more",
+)];
+
+/// A test joins what it tests, so it lies with the one that knows more: tests
+/// keep the order of the roots too, but for the runner of compile-fail cases.
+#[test]
+fn a_package_s_tests_keep_the_order_of_the_roots() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let (packages, paths) = (packages(&root), workspace_package_paths());
+    let found = packages
+        .iter()
+        .flat_map(|(from, manifest)| {
+            let tests = scoped_dependencies(manifest, &workspace["workspace"], "dev-dependencies");
+            disallowed_workspace_dependencies(&tests, &paths, |_, to| {
+                to == UI_CASES || root_place(to) <= root_place(from)
+            })
+            .into_iter()
+            .map(move |breach| format!("{from} [dev-dependencies]: {breach}"))
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        found,
+        TESTS_ON_A_LATER_ROOT
+            .iter()
+            .map(|(edge, _)| (*edge).to_owned())
+            .collect()
+    );
+}
+
+/// The image's maker names a chip's bootstrap by the chip's id alone, so only
+/// the tree says whether there is such a package.
+#[test]
+fn a_chip_s_bootstrap_is_the_package_the_image_s_maker_names() {
+    let paths = workspace_package_paths();
+    let staged = oer_build_chip_profile::Profile::all(&Host, &root())
+        .expect("the chips' profiles")
+        .into_iter()
+        .filter(|profile| profile.facts.staged.is_some())
+        .map(|profile| (profile.facts.id.clone(), profile.bootstrap_package()))
+        .collect::<Vec<_>>();
+    assert!(!staged.is_empty());
+    for (chip, package) in staged {
+        assert_eq!(
+            paths.get(&package),
+            Some(&format!("soc/espressif/{chip}/bootstrap")),
+            "{package}"
+        );
+    }
+}
+
+/// The folders at `depth` that use one another in a circle: each with the
+/// others it reaches and is reached from. A package less deep is its own
+/// folder.
+fn folder_circles(members: &[Member], depth: usize) -> BTreeSet<BTreeSet<String>> {
+    let folder = |path: &str| path.split('/').take(depth).collect::<Vec<_>>().join("/");
+    let mut uses = BTreeMap::<String, BTreeSet<String>>::new();
+    for (from, to) in forbidden_edges(members, |_, _| true) {
+        let (from, to) = (folder(&from), folder(&to));
+        if from != to {
+            uses.entry(from).or_default().insert(to);
+        }
+    }
+    let reached = uses
+        .keys()
+        .map(|start| {
+            let mut seen = BTreeSet::new();
+            let mut next = vec![start];
+            while let Some(from) = next.pop() {
+                for to in uses.get(from).into_iter().flatten() {
+                    if seen.insert(to.clone()) {
+                        next.push(to);
+                    }
+                }
+            }
+            (start.clone(), seen)
+        })
+        .collect::<BTreeMap<_, _>>();
+    reached
+        .iter()
+        .filter(|(folder, reaches)| reaches.contains(*folder))
+        .map(|(folder, reaches)| {
+            reaches
+                .iter()
+                .filter(|to| reached.get(*to).is_some_and(|back| back.contains(folder)))
+                .cloned()
+                .collect()
+        })
+        .collect()
+}
+
+/// The words for an interface that is no `contracts/`.
+const OTHER_WORDS_FOR_A_CONTRACT: [&str; 6] =
+    ["port", "ports", "interface", "interfaces", "api", "traits"];
+
+/// An interface that two sides agree on, so that neither knows the other, is
+/// a package under `contracts/` and is called by no other word.
+#[test]
+fn an_interface_is_a_contract_by_name() {
+    let other = |path: &str| {
+        path.split('/')
+            .any(|part| OTHER_WORDS_FOR_A_CONTRACT.contains(&part))
+    };
+    let found = workspace_package_paths()
+        .into_values()
+        .filter(|path| other(path))
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "{found:?}");
+    assert!(other("protocols/example/port") && other("ip/v/interfaces/example"));
+    // The hardware's own name is no word for an interface.
+    assert!(!other("portable/bus/contracts/command-port"));
+}
+
+/// Cargo refuses a circle of packages and sees none of folders: no two
+/// folders of one level use each other in a circle, at any level.
+#[test]
+fn no_folders_of_one_level_use_one_another_in_a_circle() {
+    let members = workspace_members();
+    let deepest = members
+        .iter()
+        .map(|member| member.path.split('/').count())
+        .max()
+        .unwrap_or_default();
+    for depth in 1..=deepest {
+        let circles = folder_circles(&members, depth);
+        assert!(circles.is_empty(), "at level {depth}: {circles:?}");
+    }
+    // Four packages without a circle, two of whose folders have one.
+    let members = [
+        member("a/x", "ax", Built::Library, &["by"]),
+        member("a/z", "az", Built::Library, &[]),
+        member("b/y", "by", Built::Library, &["az"]),
+        member("c", "c", Built::Library, &["ax", "by"]),
+    ];
+    assert_eq!(
+        folder_circles(&members, 1),
+        BTreeSet::from([BTreeSet::from(["a".to_owned(), "b".to_owned()])])
+    );
+    assert!(folder_circles(&members, 2).is_empty());
 }
 
 /// Whether a package under `board/` may depend on the workspace package at
@@ -4313,30 +4458,20 @@ fn a_board_needs_no_laboratory() {
 }
 
 /// Whether a package under `build/` may depend on the workspace package at
-/// `path`: what an image is made with stands on the analyzer, `portable/` and
-/// the two domains under all host code. What only its tests take lies in
-/// `tools/test/`.
+/// `path`: what an image is made with stands on the analyzer, the computer's
+/// system and `portable/`; its tests also on the compile-fail cases' runner.
 fn build_may_take(path: &str) -> bool {
-    [
-        "build/",
-        "analysis/",
-        "portable/",
-        "os/",
-        "build/repository/",
-        "tools/test/",
-    ]
-    .iter()
-    .any(|root| path.starts_with(root))
+    ["build/", "analysis/", "portable/", "os/"]
+        .iter()
+        .any(|root| path.starts_with(root))
+        || path == "tools/test/ui-cases"
 }
 
-/// The edges from `build/` into a chip's code. The staged format's checksum,
-/// which the image is packed with and the chip checks, goes when `tasks/709`
-/// changes the format; the other two are tests that hold what the tool renders
-/// against what the chip's code has.
-const BUILD_ON_A_CHIP: [&str; 3] = [
+/// The edges from `build/` into a chip's code: a test that holds what the tool
+/// renders against what the chip's code has.
+const BUILD_ON_A_CHIP: [&str; 2] = [
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
-    "build/image/build [dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
 ];
 
 /// How an image comes of facts and code needs no board, no laboratory and no
@@ -4371,16 +4506,18 @@ fn portable_group(path: &str) -> Option<&str> {
 }
 
 /// Whether a package of `portable/` at `from` may stand on the one at `to`:
-/// on what data is said in, and on its own group; the adapter on any.
+/// on what data is said in, and on its own group; the registers' model, whose
+/// devices take time, on the time's too.
 fn group_may_take(from: &str, to: &str) -> bool {
     let group = portable_group(to);
     group.is_none()
         || group == Some("values")
         || group == portable_group(from)
-        || portable_group(from) == Some("embassy")
+        || (from == "portable/machine/model" && group == Some("time"))
 }
 
-/// Each group of `portable/` stands on `values/` and on itself.
+/// Each group of `portable/` stands on `values/` and on itself, but for the
+/// registers' model.
 #[test]
 fn a_group_of_portable_stands_on_values_and_itself() {
     let found = forbidden_edges(&with_build_edges(workspace_members()), |from, to| {
@@ -4389,35 +4526,33 @@ fn a_group_of_portable_stands_on_values_and_itself() {
     assert!(found.is_empty(), "{found:?}");
     for (from, to, may) in [
         (
+            "portable/bus/byte-registers",
+            "portable/values/bounded",
+            true,
+        ),
+        (
             "portable/time/contracts/clock",
             "portable/time/values",
             true,
         ),
         ("portable/memory/hand-over", "portable/memory/waker", true),
-        (
-            "portable/time/values",
-            "portable/time/contracts/clock",
-            false,
-        ),
+        ("portable/machine/model", "portable/time/model", true),
+        ("portable/machine/mmio", "portable/time/values", false),
+        ("portable/values/bounded", "portable/time/values", false),
         ("portable/records/trace", "portable/machine/mmio", false),
-        (
-            "portable/time/embassy",
-            "portable/time/contracts/clock",
-            true,
-        ),
+        ("portable/crypto/modes", "portable/memory/hand-over", false),
     ] {
         assert_eq!(group_may_take(from, to), may, "{from} -> {to}");
     }
 }
 
-/// `portable/` holds its groups and, until step 17, the one adapter.
 #[test]
 fn a_library_of_portable_lies_in_a_group() {
     let outside = packages(&root())
         .into_keys()
         .filter(|path| portable_group(path).is_some_and(|group| !PORTABLE_GROUPS.contains(&group)))
         .collect::<Vec<_>>();
-    assert_eq!(outside, ["portable/time/embassy"]);
+    assert!(outside.is_empty(), "{outside:?}");
 }
 
 /// What a recipe may not reach: what fetches from a network, reads a vendor's
@@ -4525,7 +4660,7 @@ fn the_espressif_family_depends_on_no_chip() {
 }
 
 #[test]
-fn portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters() {
+fn portable_depends_on_no_protocol_and_no_chip() {
     let found = forbidden_edges(&workspace_members(), portable_reaches_a_protocol_or_a_chip);
     let differences = deviation_differences(&found, PORTABLE_BELOW_THE_PROTOCOLS);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
@@ -4708,7 +4843,7 @@ fn a_deviation_list_fails_on_a_new_edge_and_on_an_edge_that_is_gone() {
 
 /// A chip or HIL package's direct normal dependency that its role does not
 /// allow ([`role_allows`]). A package without a role fails
-/// `every_chip_and_hil_package_has_a_listed_role` instead.
+/// `every_package_has_the_role_its_path_says` instead.
 fn outside_its_role(from: &Member, to: &Member) -> bool {
     match (role(&from.path), role(&to.path)) {
         (Some(from_role), Some(to_role)) => !role_allows(from_role, to_role, &to.path),
@@ -4717,11 +4852,7 @@ fn outside_its_role(from: &Member, to: &Member) -> bool {
 }
 
 /// Direct normal edges against [`role_allows`], with what removes each.
-const OUTSIDE_THE_ROLES: &[Deviation] = &[(
-    "soc/espressif/esp32s31/hal",
-    "protocols/radio/contracts/coex",
-    "the port in the radio's task; receive: radio/coex merges into the HAL",
-)];
+const OUTSIDE_THE_ROLES: &[Deviation] = &[];
 
 #[test]
 fn every_chip_and_hil_package_depends_only_on_what_its_role_allows() {
@@ -5419,7 +5550,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
                 "protocols/ieee80211/contracts/lower-mac",
                 false,
             ),
-            (Role::EmbassyAdapter, "portable/embassy/net", false),
+            (Role::EmbassyAdapter, "portable/time/embassy", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
@@ -5481,7 +5612,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Sdk, "oer", true),
             (Role::HilBinding, "protocols/ieee80211/hil", true),
             (Role::HilSdkAgent, "hil/agent", true),
-            (Role::EmbassyAdapter, "portable/embassy/net", true),
+            (Role::EmbassyAdapter, "portable/time/embassy", true),
             (
                 Role::Composition,
                 "soc/espressif/esp32s31/composition",
@@ -5819,15 +5950,11 @@ const FIRMWARE_SOURCES_INCLUDED: &[Deviation] = &[];
 fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
-    for directory in [
-        "protocols",
-        "portable",
-        "soc",
-        "tools",
-        "analysis",
-        "board",
-        "oer",
-    ] {
+    // The images lie in the two roots left out.
+    for directory in ROOTS
+        .into_iter()
+        .filter(|root| !["examples", "hil"].contains(root))
+    {
         firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
@@ -6652,12 +6779,13 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
 }
 
 /// Whether a package's production sources are library code an image may
-/// reach, for the `dyn` scan: every package under `portable/`,
+/// reach, for the `dyn` scan: every package under `portable/`, `ip/`,
 /// `protocols/`, `soc/`, `hil/images`, `hil/services` and `hil/agent`, and
 /// the entry `oer`.
 fn reaches_images(path: &str) -> bool {
     [
         "portable/",
+        "ip/",
         "protocols/",
         "soc/",
         "hil/images/",
@@ -6681,6 +6809,7 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[];
 fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for library in [
         "portable/time/values",
+        "ip/espressif/aes/block",
         "protocols/network/core",
         "soc/espressif/esp32s31/hal",
         "oer",
@@ -7137,8 +7266,6 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
         &[
             "oer-portable-time-contracts-clock",
             "oer-portable-time-values",
-            "oer-protocols-ieee80211-core-upper-mac",
-            "oer-protocols-ieee80211-runtime",
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
@@ -7313,10 +7440,10 @@ fn path_owner(tokens: &[TokenTree], at: usize) -> Option<String> {
     (punct_at(tokens, at - 2, ':') && punct_at(tokens, at - 1, ':')).then_some(owner)
 }
 
-/// The packages of the scans of production code: `protocols/`, `soc/`,
-/// `portable/` and the entry, but testing packages and models.
+/// The packages of the scans of production code: `portable/`, `ip/`,
+/// `protocols/`, `soc/` and the entry, but testing packages and models.
 fn product_code(path: &str) -> bool {
-    (["protocols/", "soc/", "portable/"]
+    (["portable/", "ip/", "protocols/", "soc/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
         || path == "oer")
@@ -9519,6 +9646,10 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_PUMP,
     ),
     (
+        "soc/espressif/family/radio/ieee80211/receive-list/src/lib.rs::Walk.anomaly",
+        "tasks/731, 2: a walk that goes on and one that stopped are two states of it; seen since the crate lies with the radio's code",
+    ),
+    (
         "soc/espressif/esp32s31/drivers/radio/ieee80211/src/transmit.rs::TxAir.anomaly",
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
     ),
@@ -10758,31 +10889,31 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a message: the image builds its answer once and publishes it",
     ),
     (
-        "portable/crypto/contracts/engine/src/conformance.rs",
+        "portable/crypto/modes/src/conformance.rs",
         "clippy::disallowed_macros",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/contracts/engine/src/conformance.rs",
+        "portable/crypto/modes/src/conformance.rs",
         "clippy::expect_used",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/contracts/engine/src/conformance.rs",
+        "portable/crypto/modes/src/conformance.rs",
         "clippy::indexing_slicing",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/contracts/engine/src/conformance.rs",
+        "portable/crypto/modes/src/conformance.rs",
         "clippy::panic",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/contracts/engine/src/conformance.rs",
+        "portable/crypto/modes/src/conformance.rs",
         "clippy::unwrap_used",
         1,
         "unknown, to read",
@@ -12830,7 +12961,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
 ];
 
 /// Direct PAC authority is admitted by exact package path or by the role
-/// [`ROLES`] gives a package, never by suffix.
+/// [`role_of_path`] gives a package.
 mod pac_authority {
     use std::path::Path;
 

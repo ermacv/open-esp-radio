@@ -12,7 +12,7 @@
 //! is padded in the held-back block's, and finishing erases all three on
 //! every exit; the returned tag is the caller's.
 
-use crate::block::{Block, BlockEngine};
+use oer_portable_crypto_contracts_engine::block::{Block, BlockEngine};
 use zeroize::Zeroize;
 
 const BLOCK: usize = 16;

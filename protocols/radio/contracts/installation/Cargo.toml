@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The vocabulary every radio port shares: an installation's parts, issued once, and the radio clock"
+description = "What the contracts of every radio share: an installation's parts, issued once, and the radio clock"
 readme = "README.md"
 
 [dependencies]

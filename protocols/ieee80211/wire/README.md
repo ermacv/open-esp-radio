@@ -27,8 +27,8 @@ from its named HE MAC and PHY capability fields (`he::he_capability_ie`).
 The chip's RX-report SIG-B streams live in the S31 MAC.
 
 Production code forbids unsafe and denies every sans-IO panic lint, including
-`disallowed_methods` and `disallowed_macros`. Its local Clippy configuration
-retains the common workspace bans and the complete sans-IO catalogue. Tests
+`disallowed_methods` and `disallowed_macros`; the root's `clippy.toml` holds
+the catalogue. Tests
 may assert; shared `test-support` builds keep the production code's policy.
 Fixed fields retain array widths through compile-time offset admission.
 Counted RSN lists retain complete borrowed byte spans and yield fixed arrays.

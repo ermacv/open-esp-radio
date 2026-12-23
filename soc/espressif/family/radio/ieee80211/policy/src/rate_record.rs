@@ -1,10 +1,35 @@
 //! Opaque rate-schedule records and the hardware inputs the family's
 //! association rate control selects.
 
-use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
-
 /// Octets in an opaque rate record supplied by the family policy.
 pub const RATE_SCHEDULE_RECORD_SIZE: usize = 12;
+
+/// The format family of a rate-schedule record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum RateScheduleKind {
+    // Deliberately sparse internal tags keep LLVM from materializing a
+    // nine-pointer jump table in internal SRAM.  These values never cross the
+    // source-owned schedule identity.
+    /// OFDM control exchange record.
+    BarOfdm = 0x03,
+    /// Basic OFDM record.
+    BasicOfdm = 0x19,
+    /// HE record.
+    Dot11Ax = 0x2f,
+    /// DSSS/CCK record.
+    Dot11B = 0x44,
+    /// Non-HT OFDM record.
+    Dot11G = 0x62,
+    /// HT record.
+    Dot11N = 0x83,
+    /// Espressif LR record.
+    Lora = 0xa1,
+    /// Dedicated P2P OFDM record.
+    P2pDot11G = 0xc8,
+    /// Dedicated P2P HT record.
+    P2pDot11N = 0xf1,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// Immutable record identity supplied by the family rate policy; contains no retry state.

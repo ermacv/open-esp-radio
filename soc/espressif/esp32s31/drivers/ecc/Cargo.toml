@@ -21,9 +21,9 @@ oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-cl
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
+oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-ip-espressif-ecc-model = { path = "../../../../../ip/espressif/ecc/model" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
-oer-portable-crypto-contracts-engine = { path = "../../../../../portable/crypto/contracts/engine", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-portable-time-model = { path = "../../../../../portable/time/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }

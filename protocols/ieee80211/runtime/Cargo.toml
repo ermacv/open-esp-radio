@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps out on the lower-MAC port"
+description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps out on the lower MAC"
 readme = "README.md"
 
 [dependencies]

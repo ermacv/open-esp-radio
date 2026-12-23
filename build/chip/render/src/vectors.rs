@@ -178,6 +178,44 @@ pub fn clic_bits(vectors: &Vectors) -> String {
     )
 }
 
+/// The HAL's pending owners, `PendingBanks`: a read-only owner of the pending
+/// sources a hart of the chip's, the choice of a hart's, and the two macros
+/// that make them, of the chip's parts and of a host test's words. `pac` is the
+/// name of the chip's PAC, whose recipe asks.
+pub fn pending_banks(vectors: &Vectors, pac: &str) -> String {
+    let harts = 0..vectors.harts;
+    let of = |row: &dyn Fn(u32) -> String| harts.clone().map(row).collect::<String>();
+    let placements =
+        of(&|hart| format!("P{hart}: Placement = At<instances::InterruptCore{hart}>,\n"));
+    let owners = of(&|hart| {
+        format!("hart{hart}: {pac}::interrupt_core::InterruptCore{hart}Status<P{hart}>,\n")
+    });
+    let bounds = of(&|hart| format!("P{hart}: Placement,"));
+    let names = of(&|hart| format!("P{hart},"));
+    let choices = of(&|hart| {
+        format!("crate::system::platform::Hart::H{hart} => pending_in(&self.hart{hart}, source),\n")
+    });
+    let statuses = of(&|hart| format!("pending_status!(InterruptCore{hart}Status);\n"));
+    let taken = of(&|hart| format!("hart{hart}: $parts.interrupt_core{hart}_status,\n"));
+    let words = of(&|hart| format!("hart{hart},"));
+    let hosts = of(&|hart| {
+        format!(
+            "hart{hart}: {pac}::interrupt_core::InterruptCore{hart}Status::host(hart{hart}).expect(\"host pending bank\"),\n"
+        )
+    });
+    format!(
+        "struct PendingBanks<\n{placements}> {{\n{owners}}}\n\
+         impl<{bounds}> PendingBanks<{names}> {{\n\
+         fn is_pending(&self, hart: crate::system::platform::Hart, source: SourceNumber) -> bool {{\n\
+         match hart {{\n{choices}}}\n}}\n}}\n\
+         {statuses}\
+         macro_rules! take_pending {{ ($parts:ident) => {{ PendingBanks {{\n{taken}}} }}; }}\n\
+         #[cfg(test)]\nmacro_rules! host_pending {{ ($words:expr) => {{{{\n\
+         let [{words}] = $words;\n\
+         $crate::system::platform::interrupt_controller::PendingBanks {{\n{hosts}}}\n}}}}; }}\n"
+    )
+}
+
 /// The runtime's Rust constants: the interrupt table's `LINES` and the
 /// words of one hart's table; the hart geometry is [`crate::hart_geometry`]'s.
 pub fn rust(vectors: &Vectors) -> Result<String> {

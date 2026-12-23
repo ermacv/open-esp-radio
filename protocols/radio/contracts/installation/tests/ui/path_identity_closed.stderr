@@ -1,8 +1,8 @@
 warning: unused import: `LocalId`
- --> tests/ui/path_identity_closed.rs:2:32
+ --> tests/ui/path_identity_closed.rs:2:50
   |
 2 | use oer_protocols_radio_contracts_installation::{LocalId, PathIdentity};
-  |                                ^^^^^^^
+  |                                                  ^^^^^^^
   |
   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
 

@@ -64,9 +64,8 @@ pub enum Moved {
     /// The environment variables that place the directory, in the order its
     /// path's builder reads them.
     Variables(&'static [&'static str]),
-    /// The checkout's build directory (`target/`): the directory lies where
-    /// the checkout lies, and no variable moves it.
-    Checkout,
+    /// The directory named: the lock lies in it, and no variable moves it.
+    With(&'static str),
     /// A fixed system path: nothing the user sets moves it, so the
     /// directory itself must be local.
     Fixed,
@@ -81,9 +80,12 @@ impl std::fmt::Display for Moved {
                  file system",
                 variables.join(", ")
             ),
-            Self::Checkout => f.write_str(
-                "it is in the checkout's target/: keep the checkout on a local file system",
-            ),
+            Self::With(directory) => {
+                write!(
+                    f,
+                    "it lies in {directory}: keep that on a local file system"
+                )
+            }
             Self::Fixed => f.write_str("nothing moves it: the directory itself must be local"),
         }
     }

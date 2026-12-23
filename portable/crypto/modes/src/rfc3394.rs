@@ -14,7 +14,7 @@
 //! view's drop, before the call returns, and a refusal clears the whole
 //! buffer. Received data reaches the unwrap; nothing here panics on it.
 
-use crate::{
+use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::{Aes128Engine, BlockEngine},
 };

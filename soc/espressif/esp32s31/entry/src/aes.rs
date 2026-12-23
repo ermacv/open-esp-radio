@@ -11,7 +11,7 @@ use super::{AesPeripheral, Boot, CryptoPeripheral, Error};
 /// The accelerator as a synchronous AES-128 engine
 /// (`oer_portable_crypto_contracts_engine::block::Aes128Engine`): each block waits on its `STATE`
 /// flag within its settle, and the AES interrupt stays silent. An operation
-/// borrows it for the length of its call (`oer_portable_crypto_contracts_engine::rfc3394::unwrap`),
+/// borrows it for the length of its call (`oer_portable_crypto_modes::rfc3394::unwrap`),
 /// so it is free again on return.
 pub type AesEngine<'a> = oer_soc_espressif_esp32s31_composition::crypto::AesEngine<'a>;
 

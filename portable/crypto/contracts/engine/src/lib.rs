@@ -1,10 +1,3 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -18,14 +11,12 @@
     )
 )]
 
-//! The AES-128 key owner, the engine contract and the mode algorithms over it.
+//! What a protocol and whoever computes for it agree on: the AES-128 key's
+//! owner, the engine, an operation on a curve and the source of random octets.
 //!
-//! An operation is a function over what its caller lends it for the call: the
-//! engine ([`block::Aes128Engine`]), the key ([`Aes128Key`]) and the buffer
-//! it works in place. [`ccm`], [`cmac`] and [`rfc3394`] each hold the one copy
-//! of their algorithm, over a block engine that may stop
-//! ([`block::BlockEngine`]); a key unwrap answers its plaintext as a slice
-//! of the buffer, and a refusal clears what it must.
+//! A step of a protocol is lent the engine ([`block::Aes128Engine`]) and the
+//! key ([`Aes128Key`]) for a call; what is computed over the two is
+//! `oer-portable-crypto-modes`'. An engine may stop.
 //!
 //! [`curve`] is the other form: an operation on P-256 takes longer than a
 //! step may hold its task, so it is a request and its completion.
@@ -37,16 +28,8 @@
 extern crate std;
 
 pub mod block;
-pub mod ccm;
-pub mod cmac;
-mod compare;
-#[cfg(any(test, feature = "test-support"))]
-pub mod conformance;
 pub mod curve;
 pub mod random;
-pub mod rfc3394;
-#[cfg(test)]
-mod test_engine;
 
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -65,6 +48,3 @@ impl Aes128Key {
         &self.0
     }
 }
-
-#[cfg(test)]
-mod tests;

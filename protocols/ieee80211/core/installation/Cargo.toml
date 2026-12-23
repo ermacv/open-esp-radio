@@ -11,7 +11,6 @@ readme = "README.md"
 [dependencies]
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
-oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 
 [lints]
 workspace = true

@@ -13,8 +13,6 @@ build = "build.rs"
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
-oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
-bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 heapless = "0.9.3"
@@ -25,11 +23,9 @@ oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
-embedded-io-async = "0.7.0"
 oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
-oer-portable-records-trace = { path = "../../../portable/records/trace" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma" }
@@ -57,7 +53,6 @@ oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" 
 
 [dev-dependencies]
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
-oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 
 [build-dependencies]
 oer-build-chip-render = { path = "../../../build/chip/render" }
@@ -74,7 +69,6 @@ buffers-64 = []
 
 [lints]
 workspace = true
-
 
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run radio-pair`'s.

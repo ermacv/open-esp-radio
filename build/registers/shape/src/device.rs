@@ -954,8 +954,9 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) -> Result<(),
                 direction: Direction::In,
                 bits: DataBits::Named(DummyName::Caller),
             }) => {
-                parameters
-                    .push("last_bit: Index<{ oer_portable_bus_contracts_command_port::INPUT_WORDS * 32 }>");
+                parameters.push(
+                    "last_bit: Index<{ oer_portable_bus_contracts_command_port::INPUT_WORDS * 32 }>",
+                );
                 "Data::In { last_bit }".to_owned()
             }
             Some(DataEntry {

@@ -22,6 +22,7 @@
     )
 )]
 pub mod artifacts;
+pub mod esp_idf;
 pub mod provenance;
 
 use oer_os_files::{FileSystem, Kind};

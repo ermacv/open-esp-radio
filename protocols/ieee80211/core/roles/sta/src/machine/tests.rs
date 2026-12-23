@@ -5348,13 +5348,10 @@ impl KeyBytes {
 fn software_wrap(
     kek: &oer_protocols_ieee80211_core_security_rsn::Kek,
     plaintext: &[u8],
-) -> Result<
-    KeyBytes,
-    oer_portable_crypto_contracts_engine::rfc3394::KeyWrapError<core::convert::Infallible>,
-> {
+) -> Result<KeyBytes, oer_portable_crypto_modes::rfc3394::KeyWrapError<core::convert::Infallible>> {
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
-    oer_portable_crypto_contracts_engine::rfc3394::wrap(
+    oer_portable_crypto_modes::rfc3394::wrap(
         &mut oer_portable_crypto_software_aes::SoftwareAes128,
         &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(kek.as_bytes()),
         buffer,

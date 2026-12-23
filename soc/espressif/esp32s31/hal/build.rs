@@ -1,5 +1,5 @@
-//! Generate the controller geometry from the same facts as runtime vectors.
-use std::fmt::Write;
+//! The interrupt controller's geometry and its pending owners, from the facts
+//! the runtime's vectors are made of (`oer_build_chip_render::vectors`).
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -16,61 +16,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         oer_build_chip_render::vectors::rust(&geometry)?
             + &oer_build_chip_render::vectors::clic_bits(&geometry),
     )?;
-    std::fs::write(out.join("pending.rs"), pending_banks(geometry.harts)?)?;
+    std::fs::write(
+        out.join("pending.rs"),
+        oer_build_chip_render::vectors::pending_banks(&geometry, "oer_soc_espressif_esp32s31_pac"),
+    )?;
     Ok(())
-}
-
-/// Every pending owner and selection arm follows the facts' complete geometry.
-fn pending_banks(harts: u32) -> Result<String, std::fmt::Error> {
-    let mut rust = String::from("struct PendingBanks<\n");
-    for hart in 0..harts {
-        writeln!(
-            rust,
-            "P{hart}: Placement = At<instances::InterruptCore{hart}>,"
-        )?;
-    }
-    rust.push_str("> {\n");
-    for hart in 0..harts {
-        writeln!(
-            rust,
-            "hart{hart}: oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore{hart}Status<P{hart}>,"
-        )?;
-    }
-    rust.push_str("}\nimpl<");
-    for hart in 0..harts {
-        write!(rust, "P{hart}: Placement,")?;
-    }
-    rust.push_str("> PendingBanks<");
-    for hart in 0..harts {
-        write!(rust, "P{hart},")?;
-    }
-    rust.push_str("> {\nfn is_pending(&self, hart: crate::system::platform::Hart, source: SourceNumber) -> bool {\nmatch hart {\n");
-    for hart in 0..harts {
-        writeln!(
-            rust,
-            "crate::system::platform::Hart::H{hart} => pending_in(&self.hart{hart}, source),"
-        )?;
-    }
-    rust.push_str("}\n}\n}\n");
-    for hart in 0..harts {
-        writeln!(rust, "pending_status!(InterruptCore{hart}Status);")?;
-    }
-    rust.push_str("macro_rules! take_pending { ($parts:ident) => { PendingBanks {\n");
-    for hart in 0..harts {
-        writeln!(rust, "hart{hart}: $parts.interrupt_core{hart}_status,")?;
-    }
-    rust.push_str("} }; }\n");
-    rust.push_str("#[cfg(test)]\nmacro_rules! host_pending { ($words:expr) => {{\nlet [");
-    for hart in 0..harts {
-        write!(rust, "hart{hart},")?;
-    }
-    rust.push_str("] = $words;\n$crate::system::platform::interrupt_controller::PendingBanks {\n");
-    for hart in 0..harts {
-        writeln!(
-            rust,
-            "hart{hart}: oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore{hart}Status::host(hart{hart}).expect(\"host pending bank\"),"
-        )?;
-    }
-    rust.push_str("}\n}}; }\n");
-    Ok(rust)
 }

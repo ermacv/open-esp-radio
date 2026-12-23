@@ -24,6 +24,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Where the lock of a build's output or of its compile cache lies.
+pub(crate) const IN_THE_CHECKOUT: Moved = Moved::With("the checkout (its target/)");
+
 /// A lock this crate asks for, as a value: its lock file `path` (or the
 /// files of which any one serves), the mode and what places the file's
 /// directory. The thin lines ([`lease`], [`slot`],
@@ -179,7 +182,7 @@ fn lease_request(output: &Path) -> Result<Request<PathBuf>> {
     Ok(Request {
         path: parent.join(format!(".{name}.build.lease")),
         mode: Mode::Exclusive,
-        moved: Moved::Checkout,
+        moved: IN_THE_CHECKOUT,
     })
 }
 

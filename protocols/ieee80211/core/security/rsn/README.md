@@ -29,7 +29,7 @@ execute its typed transmit and key-install requests.
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
 the software AES-128 engine is `oer-portable-crypto-software-aes`'s, and the CCM,
-AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-contracts-engine`'s. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
+AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-modes`'. `bip`, `management_ccmp` and the EAPOL-Key MIC of PSK-SHA256
 and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
 call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by

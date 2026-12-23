@@ -1,8 +1,8 @@
 //! Block engines of the mode tests: RustCrypto AES-128 and one that refuses
 //! from a chosen block on.
 
-use crate::block::{Block, BlockEngine, EngineStopped};
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
+use oer_portable_crypto_contracts_engine::block::{Block, BlockEngine, EngineStopped};
 
 pub(crate) const REFUSAL: EngineStopped = EngineStopped;
 

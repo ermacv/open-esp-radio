@@ -226,5 +226,5 @@ mod tests {
     }
 
     /// A grace that must not pass in a test.
-    const LONG: Grace = crate::grace::ENDS_A_STAND_SESSION;
+    const LONG: Grace = crate::grace::tests::LONG;
 }

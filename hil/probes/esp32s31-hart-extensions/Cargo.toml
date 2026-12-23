@@ -26,7 +26,6 @@ oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/fam
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform", features = ["esp32s31"] }
 oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }

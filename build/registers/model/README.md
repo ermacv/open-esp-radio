@@ -558,7 +558,7 @@ catalogs. Every check here runs on load and fails with a typed
 A type lies in one of two places. A block of the chip's own, and one that
 has no facts of its own yet, is a file of `types`. A **unit** is a directory
 `ip/<vendor>/<unit>` of `units`, whose facts name no chip
-([shape](../shape/README.md#a-unit-s-directory)): its type is one of the
+([shape](../shape/README.md#a-units-directory)): its type is one of the
 model's, its sources are its own, and its registers and divisions are
 rendered by its own crate. Its instances are the root's, as any other's, and
 loading refuses one that

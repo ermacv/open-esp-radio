@@ -2,7 +2,7 @@
 
 Bound an operation's work and the tool's heap, and read their failures.
 
-[Choose a task](../../README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
+[Choose a task](../../../blobray-README.md#choose-a-task) · [All command references](../../README.md#reference-navigation).
 
 ## Cooperative control and failure diagnostics
 

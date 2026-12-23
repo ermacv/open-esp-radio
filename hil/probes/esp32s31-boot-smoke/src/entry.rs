@@ -1,12 +1,8 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_crypto_contracts_engine::{
-    Aes128Key,
-    block::EngineStopped,
-    rfc3394::{KeyUnwrapError, unwrap},
-};
+use oer_portable_crypto_contracts_engine::{Aes128Key, block::EngineStopped};
+use oer_portable_crypto_modes::rfc3394::{KeyUnwrapError, unwrap};
 use oer_portable_time_embassy::EmbassyClock;
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::AesEngine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
@@ -20,6 +16,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::{
 };
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
+use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::peer::liveness::{self, Beat, Period, Responder, Supervisor};
 use oer_soc_espressif_family_platform_executor::peer::{Obligations, PeerClient, PeerError, PeerServer, PostError};
 use oer_soc_espressif_family_platform_executor::{AlarmGrant, Executor, InterruptExecutor};

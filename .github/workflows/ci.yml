@@ -140,7 +140,7 @@ jobs:
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
@@ -162,14 +162,14 @@ jobs:
               | select(.name != "oer-protocols-network-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-model"
                 and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
           # with their cfgs, as `cargo fw` builds it.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -229,7 +229,7 @@ jobs:
           # The clippy step checks the instrumented images, with their cfgs.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p " + .name' <<<"$meta"
           }

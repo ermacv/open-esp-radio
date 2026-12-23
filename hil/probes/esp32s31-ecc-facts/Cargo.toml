@@ -18,7 +18,6 @@ oer-hil-agent = { path = "../../agent" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
-oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
@@ -30,7 +29,6 @@ oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
-oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform", features = ["esp32s31"] }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 

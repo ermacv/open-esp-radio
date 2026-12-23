@@ -7,6 +7,7 @@
 //! `soc/espressif/family/contracts/layout/fixtures/stage-two.txt`, so they agree.
 use crate::Result;
 use oer_build_chip_facts::StageTwo;
+use oer_portable_values_checksum::RecordCrc32;
 use std::{fs, path::Path};
 
 /// The little-endian word at byte `offset` of `bytes`.
@@ -16,17 +17,10 @@ fn word(bytes: &[u8], offset: u32) -> Option<u32> {
     Some(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 
-/// The stage-two contract's payload CRC
-/// ([`oer_soc_espressif_family_contracts_layout::stage_two::payload_crc32`]) of
-/// `payload`, whose checksum field the chip's contract places at
+/// The checksum of `payload`, whose field the chip's contract places at
 /// `crc_offset`.
 fn payload_crc32(payload: &[u8], crc_offset: u32) -> Result<u32> {
-    Ok(
-        oer_soc_espressif_family_contracts_layout::stage_two::payload_crc32(
-            payload,
-            usize::try_from(crc_offset)?,
-        ),
-    )
+    Ok(RecordCrc32::of(payload, usize::try_from(crc_offset)?))
 }
 
 /// Store the payload CRC in the stage-two runtime image at `path` and

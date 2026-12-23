@@ -24,8 +24,7 @@ oer-build-chip-boot-chain = { path = "../../chip/boot-chain" }
 # The link of a chip's runtime the image linker gets for an image on the
 # application entry.
 oer-build-chip-render = { path = "../../chip/render" }
-# The stage-two contract the writer packs for: its payload CRC.
-oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
+oer-portable-values-checksum = { path = "../../../portable/values/checksum" }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 oer-os-files = { path = "../../../os/files" }
 oer-os-process = { path = "../../../os/process" }

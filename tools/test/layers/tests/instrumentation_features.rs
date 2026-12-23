@@ -22,7 +22,7 @@ use std::{
 };
 
 /// The trees of libraries; images and tools build programs, not shared code.
-const LIBRARY_TREES: [&str; 3] = ["soc/", "protocols/", "portable/"];
+const LIBRARY_TREES: [&str; 4] = ["portable/", "ip/", "protocols/", "soc/"];
 
 /// Words of a feature name, split at `-` and `_`, that name observation,
 /// cost measurement, forcing knobs or their storage.

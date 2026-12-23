@@ -1,7 +1,7 @@
 error[E0080]: evaluation panicked: two Executor entries share a level and hart
   --> tests/ui/table_two_executors.rs:6:9
    |
- 6 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: two Executo...
+ 6 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: two Executor entries...
  7 | |             lines: FAKE_LINES,
  8 | |             handler_attributes: [];
  9 | |             contexts { first: 1; second: 2; }

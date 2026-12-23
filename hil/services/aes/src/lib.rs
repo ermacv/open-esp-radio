@@ -20,8 +20,8 @@
 use oer_portable_crypto_contracts_engine::{
     Aes128Key,
     block::{Aes128Engine, EngineStopped},
-    rfc3394::{KeyUnwrapError, unwrap},
 };
+use oer_portable_crypto_modes::rfc3394::{KeyUnwrapError, unwrap};
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 

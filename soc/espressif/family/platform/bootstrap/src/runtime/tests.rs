@@ -164,7 +164,7 @@ fn image() -> [u8; 64] {
         payload_crc32: 0,
     };
     payload[..stage_two::HEADER_BYTES].copy_from_slice(&header.to_le_bytes());
-    let crc = stage_two::payload_crc32(&payload, stage_two::CRC_OFFSET);
+    let crc = RecordCrc32::of(&payload, stage_two::CRC_OFFSET);
     payload[stage_two::CRC_OFFSET..stage_two::CRC_OFFSET + 4].copy_from_slice(&crc.to_le_bytes());
     payload
 }

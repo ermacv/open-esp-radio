@@ -121,8 +121,10 @@ fn our_code_declares_no_rom_function() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut declarations = Declarations::default();
     for directory in [
-        "soc/espressif/esp32s31",
-        "soc/espressif/family",
+        "portable",
+        "ip",
+        "protocols",
+        "soc",
         "oer",
         "examples",
         "hil",

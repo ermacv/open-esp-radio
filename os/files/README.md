@@ -28,13 +28,12 @@ the host.
   directory that exists; a write cut short leaves a part, which the next
   write replaces;
 - `create_directories`: a directory chain created, and with
-  `Durability::Synced` synced link by link (the board journal's);
+  `Durability::Synced` synced link by link;
 - `jsonl`: JSON Lines logs whose records are committed by their newline.
   `read_strict` answers the committed records, refusing a committed line
   that does not parse; `read_lossy` skips such lines; neither reads the
   bytes after the last newline as a record. `append` and `retain_newest`
-  are the board journal's (`oer_lab_arbiter::journal`), its one
-  caller: `append` cuts a torn tail back to the last newline first, keeps
+  are a log's one writer's: `append` cuts a torn tail back to the last newline first, keeps
   the cut bytes beside the log as `<log>.torn-at-<offset>-<unix ms>` and
   answers the cut (`Repair`); it takes a `Durability`, `Synced` (the record
   synced, a new log's name and the directories made for it too; a failed

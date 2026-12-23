@@ -9,12 +9,13 @@ use core::mem::size_of;
 
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 use oer_soc_espressif_family_contracts_layout::{
     Layout,
-    stage_two::{Header as RuntimeHeader, PayloadCrc},
+    stage_two::{CRC_OFFSET, Header as RuntimeHeader},
 };
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::EarlyText;
@@ -496,7 +497,7 @@ fn payload_crc32<const BLOCK: usize>(
     payload: &[u8],
     mut check: impl FnMut() -> Result<(), StageError>,
 ) -> Result<u32, StageError> {
-    let mut crc = PayloadCrc::new();
+    let mut crc = RecordCrc32::with_field_at(CRC_OFFSET);
     for (index, byte) in payload.iter().enumerate() {
         if index.is_multiple_of(BLOCK) {
             check()?;

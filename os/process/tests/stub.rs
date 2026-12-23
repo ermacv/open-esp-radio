@@ -53,7 +53,7 @@ type Checked = Result<(), String>;
 type Case = (&'static str, fn(Parent) -> Checked);
 
 /// A grace that must not pass in a case.
-const LONG: Grace = grace::ENDS_A_STAND_SESSION;
+const LONG: Grace = grace::RELEASES_ON_SIGTERM.above(Duration::from_secs(55));
 
 /// The bytes a printing role writes: more than a pipe holds.
 const PRINTED: usize = 1 << 20;

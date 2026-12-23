@@ -246,8 +246,8 @@ before sampling and after success, and no peripheral takeover authority.
 `oer-soc-espressif-family-drivers-system-timer` owns latch settling and LO/HI/LO verification: 64
 VALID polls per settle and 16 verification rounds, preserving the unverified
 floor. HAL implements only strobe/VALID/LO/HI atoms. The executor reaches the
-owned counter through `platform-port` and its binding requires the family's
-latch port. The generic `Monotonic::start_initial_latch_check` explicitly
+owned counter through the family's `contracts/platform` and its binding requires the
+family's latch port. The generic `Monotonic::start_initial_latch_check` explicitly
 names the initial bounded check, before a `BootDeadline` exists. The reset
 bootstrap binding calls it after opening the timer clock; the runner starts its common
 deadline over the returned monotonic clock.

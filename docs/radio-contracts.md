@@ -1,10 +1,11 @@
-# Radio ports
+# Radio contracts
 
-A radio port is the contract between the protocol logic of one radio
-protocol and the backend that executes it: a chip, a family driver or a host
-model. Everything above a port is written once for every backend; everything
-below it is the backend's. The ports are not frozen; this page states the
-principles the port crates follow. The shared vocabulary is in
+A radio contract is what the logic of one radio protocol and the backend that
+executes it agree on, so that neither knows the other: a chip, a family driver
+or a host model is behind it. It is a package under `contracts/`; its traits
+are called ports in the code. Everything above a port is written once for every
+backend; everything below it is the backend's. The contracts are not frozen;
+this page states the principles they follow. The shared vocabulary is in
 [`oer-protocols-radio-contracts-installation`](../protocols/radio/contracts/installation/README.md), the Wi-Fi port in
 [`oer-protocols-ieee80211-contracts-lower-mac`](../protocols/ieee80211/contracts/lower-mac/README.md).
 

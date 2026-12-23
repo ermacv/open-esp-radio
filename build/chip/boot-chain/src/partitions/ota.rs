@@ -3,6 +3,8 @@
 //! erased label, the image state and the CRC-32 of the sequence number;
 //! the second stage boots slot (sequence - 1) modulo the number of slots.
 
+use oer_portable_values_checksum::Crc32;
+
 /// The bytes of the OTA data partition's image.
 pub const OTA_DATA_BYTES: usize = 0x2000;
 
@@ -30,16 +32,12 @@ pub fn ota_selection(slot: u8) -> [u8; OTA_DATA_BYTES] {
     image
 }
 
-/// The entry's CRC-32 of `bytes`, as the second stage checks it.
+/// The entry's CRC-32 of `bytes`, as the second stage checks it: its register
+/// starts at zero.
 fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0_u32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
-    }
-    crc ^ u32::MAX
+    let mut crc = Crc32::from_register(0);
+    bytes.iter().for_each(|byte| crc.push(*byte));
+    crc.finish()
 }
 
 #[cfg(test)]

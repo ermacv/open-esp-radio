@@ -21,6 +21,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// The listening socket systemd hands over (`sd_listen_fds`): descriptor 3,
 /// for the process `LISTEN_PID` names.
 const ACTIVATION: LaunchHandoff = LaunchHandoff {
+    name: "the LAB service's socket activation",
     descriptor: 3,
     marker: "LISTEN_PID",
     environment: &["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"],

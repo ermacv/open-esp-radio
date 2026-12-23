@@ -29,7 +29,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     let lock = process::lock::FileLock::acquire(
         &out.join("build.lock"),
         process::lock::Mode::Exclusive,
-        process::lock::Moved::Checkout,
+        process::lock::Moved::With("the checkout (its target/)"),
     )?;
     let seed = fs::read(root.join("lab/linux-net/udhcpc.config"))?;
     let compiler = process::output(

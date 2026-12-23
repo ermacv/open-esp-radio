@@ -43,7 +43,7 @@ const FAILS: &str = "this role ends by itself, as a failed test";
 const FAILED: i32 = 101;
 
 /// A grace that must not pass in a test.
-const LONG: Grace = grace::ENDS_A_STAND_SESSION;
+const LONG: Grace = grace::tests::LONG;
 
 /// The arguments that run only the `role` test.
 const ROLE_ONLY: [&str; 4] = [

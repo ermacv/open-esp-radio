@@ -1,11 +1,13 @@
 use crate::{
-    Aes128Key,
-    block::{Aes128Engine, Block, BlockEngine, EngineStopped},
     conformance::{self, RFC3394_4_1_CIPHERTEXT, RFC3394_4_1_KEK, RFC3394_4_1_KEY_DATA},
     rfc3394::{KeyUnwrapError, KeyWrapError, unwrap, wrap},
     test_engine,
 };
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
+use oer_portable_crypto_contracts_engine::{
+    Aes128Key,
+    block::{Aes128Engine, Block, BlockEngine, EngineStopped},
+};
 
 /// RustCrypto AES-128 as the synchronous block primitive.
 struct Rust;

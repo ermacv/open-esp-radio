@@ -41,9 +41,10 @@ tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
+# The tests' own hart and signals: the same packages with their `test-support`.
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
-oer-soc-espressif-family-platform-runtime = { path = "../runtime" }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table", features = ["test-support"] }
+oer-soc-espressif-family-platform-runtime = { path = "../runtime" }
 oer-portable-time-model = { path = "../../../../../portable/time/model" }
 
 [lints]

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Reviewed knowledge identity and applicability contracts"
+description = "Reviewed identities, where they apply and the classes of evidence for them"
 
 [dependencies]
 hex = { workspace = true }

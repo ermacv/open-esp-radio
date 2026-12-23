@@ -13,10 +13,10 @@
 
 use core::num::{NonZeroU16, NonZeroU32};
 
+use crate::rate_record::RateScheduleKind;
 use crate::rate_record::RateScheduleRef;
 use crate::rate_schedule::schedule_state;
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 use oer_protocols_ieee80211_contracts_lower_mac::{BlockAckSnr, LinkMetric, SnrSample};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     AmpduUnavailable, BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer,

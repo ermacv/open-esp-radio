@@ -32,6 +32,7 @@ unavailable summaries of executable inputs and incomplete signature audits. See 
 | [`oer-analysis-riscv-analysis`](riscv-analysis/README.md) | The bounded control-flow and value analysis of one function |
 | [`oer-analysis-riscv-program`](riscv-program/README.md) | The view of one static RV32 image: segments, image memory, code symbols and executable sections |
 | [`oer-analysis-journal-run`](journal-run/README.md) | A function of an image laid out from its ELF, run on a bus onto a journal over device models, and two journals compared in two planes; a consumer of the layer, not part of Blobray |
+| [`oer-analysis-lineage`](lineage/README.md) | The functions of an archive's revisions paired from the oldest to the newest; a consumer of `function-identity`, not part of Blobray |
 | [`oer-build-image-stack`](../build/image/stack/README.md) | Worst-case stack bounds of a static image; a consumer of the layer, not part of Blobray |
 
 The layer is Blobray's ISA layer: Blobray's application depends on the

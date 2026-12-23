@@ -724,7 +724,7 @@ fixture helpers, which link `oer-os-process`, do not link `serialport`.
 
 ## Firmware and platform code below the boundary
 
-The platform crates (the boards and `soc/espressif/family/staged-*`), the bootstrap images
+The platform crates (the board's and `soc/espressif/family/platform/{bootstrap,runtime}`), the bootstrap images
 (`soc/espressif/esp32s31/bootstrap`) and the probe images (`hil/probes/*`) own the
 target ABI and placement, so they hold unsafe code that no crate above them
 needs:

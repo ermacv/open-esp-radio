@@ -132,7 +132,7 @@ pub(crate) fn compile_cache_request(cache: &Path) -> crate::exclusion::Request<P
     crate::exclusion::Request {
         path: cache.join("build.lock"),
         mode: oer_os_process::lock::Mode::Exclusive,
-        moved: oer_os_process::lock::Moved::Checkout,
+        moved: crate::exclusion::IN_THE_CHECKOUT,
     }
 }
 

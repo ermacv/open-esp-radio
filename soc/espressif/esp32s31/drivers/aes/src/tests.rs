@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, generic_array::GenericArray};
-use oer_portable_crypto_contracts_engine::{
+use oer_portable_crypto_modes::{
     conformance::{self, RFC3394_4_1_CIPHERTEXT, RFC3394_4_1_KEK, RFC3394_4_1_KEY_DATA},
     rfc3394::{KeyUnwrapError, unwrap},
 };

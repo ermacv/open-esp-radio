@@ -10,7 +10,6 @@ readme = "README.md"
 
 [dependencies]
 oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
-heapless = "0.9.3"
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }

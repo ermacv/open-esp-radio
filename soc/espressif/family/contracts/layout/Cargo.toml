@@ -6,11 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Staged-boot layout contract of the Espressif chips: address map type, stage-two header and checksum, zeroed sections and the linker binding"
+description = "Staged-boot layout contract of the Espressif chips: address map type, stage-two header, zeroed sections and the linker binding"
 
 [build-dependencies]
 oer-build-chip-facts = { path = "../../../../../build/chip/facts" }
 oer-build-chip-render = { path = "../../../../../build/chip/render" }
+
+[dev-dependencies]
+oer-portable-values-checksum = { path = "../../../../../portable/values/checksum" }
 
 [lints]
 workspace = true

@@ -32,6 +32,7 @@ oer-protocols-radio-contracts-installation = { path = "../../../../radio/contrac
 oer-protocols-radio-regulatory = { path = "../../../../radio/regulatory" }
 
 [dev-dependencies]
+oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes" }
 oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/software/aes" }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }

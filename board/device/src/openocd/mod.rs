@@ -31,7 +31,7 @@ impl Openocd {
         Self::locate_in(
             &oer_os_files::Host,
             parent,
-            &oer_os_files::xdg::esp_idf_cache()?.join("idf-tools"),
+            &oer_build_pins_artifacts::esp_idf::cache()?.join("idf-tools"),
         )
     }
 

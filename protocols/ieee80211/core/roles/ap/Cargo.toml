@@ -19,6 +19,7 @@ oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
 
 [dev-dependencies]
+oer-portable-crypto-modes = { path = "../../../../../portable/crypto/modes" }
 oer-portable-crypto-software-aes = { path = "../../../../../portable/crypto/software/aes" }
 oer-portable-crypto-software-curve = { path = "../../../../../portable/crypto/software/curve" }
 oer-protocols-ieee80211-core-datapath = { path = "../../datapath" }

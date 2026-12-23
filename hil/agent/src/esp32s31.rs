@@ -1,4 +1,4 @@
-//! The HIL console over the platform runtime's USB console on the
+//! The HIL console over the chip's USB console on the
 //! ESP32-S31: the one mount of probes and of images on the entry alike.
 
 pub mod profile;

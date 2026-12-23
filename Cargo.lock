@@ -1497,6 +1497,7 @@ dependencies = [
  "oer-board-identity",
  "oer-build-chip-facts",
  "oer-build-image-bundle",
+ "oer-build-pins-artifacts",
  "oer-os-files",
  "oer-os-process",
  "oer-os-serial",
@@ -1519,6 +1520,7 @@ version = "0.1.0"
 dependencies = [
  "md-5 0.11.0",
  "oer-build-chip-facts",
+ "oer-portable-values-checksum",
  "oer-portable-values-wire",
  "serde",
  "toml",
@@ -1580,7 +1582,7 @@ dependencies = [
  "oer-os-process",
  "oer-portable-machine-isa",
  "oer-portable-values-bounded",
- "oer-soc-espressif-family-contracts-layout",
+ "oer-portable-values-checksum",
  "rustix",
  "serde",
  "serde_json",
@@ -1878,6 +1880,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-build-repository-checkout",
+ "oer-lab-client",
  "oer-os-process",
  "rustix",
  "serde_json",
@@ -1949,6 +1952,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-render",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
@@ -1967,8 +1971,6 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "embedded-io-async",
  "heapless",
  "oer-build-chip-render",
  "oer-hil-agent",
@@ -1981,14 +1983,12 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-records-diagnostics",
- "oer-portable-records-trace",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-embassy",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-contracts-security",
@@ -2031,13 +2031,11 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-embassy",
  "oer-portable-time-values",
- "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-platform-board",
- "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2074,7 +2072,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
  "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-boot",
- "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2100,7 +2097,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-platform-board",
- "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2147,7 +2143,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-platform-board",
- "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2159,8 +2154,6 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-rx-ring"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "embedded-io-async",
  "heapless",
  "oer-build-chip-render",
  "oer-hil-agent",
@@ -2171,14 +2164,12 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
- "oer-portable-records-trace",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-embassy",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
- "oer-protocols-hil-protocol",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-regulatory",
@@ -2318,6 +2309,7 @@ dependencies = [
  "embassy-futures",
  "heapless",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
  "postcard-schema",
@@ -2697,10 +2689,18 @@ dependencies = [
 name = "oer-portable-crypto-contracts-engine"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-values-bounded",
+ "zeroize",
+]
+
+[[package]]
+name = "oer-portable-crypto-modes"
+version = "0.1.0"
+dependencies = [
  "aes",
  "ccm",
  "cmac",
- "oer-portable-values-bounded",
+ "oer-portable-crypto-contracts-engine",
  "zeroize",
 ]
 
@@ -2710,6 +2710,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "zeroize",
 ]
 
@@ -2867,6 +2868,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-portable-values-checksum"
+version = "0.1.0"
+
+[[package]]
 name = "oer-portable-values-wire"
 version = "0.1.0"
 dependencies = [
@@ -2922,11 +2927,8 @@ dependencies = [
 name = "oer-protocols-ieee80211-contracts-lower-mac"
 version = "0.1.0"
 dependencies = [
- "heapless",
- "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
- "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-wire",
@@ -2942,7 +2944,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-tools-test-ui-cases",
- "tempfile",
  "zeroize",
 ]
 
@@ -2988,7 +2989,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-protocols-ieee80211-contracts-lower-mac",
- "oer-protocols-radio-contracts-installation",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2997,6 +2997,7 @@ name = "oer-protocols-ieee80211-core-roles-ap"
 version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
  "oer-portable-memory-placement",
@@ -3017,6 +3018,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
  "oer-portable-memory-placement",
@@ -3045,9 +3047,9 @@ name = "oer-protocols-ieee80211-core-security-cipher"
 version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-values-bounded",
- "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-wire",
@@ -3064,6 +3066,7 @@ dependencies = [
  "heapless",
  "hmac",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
  "oer-portable-time-values",
@@ -3087,7 +3090,6 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-upper-mac"
 version = "0.1.0"
 dependencies = [
- "heapless",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
@@ -3199,31 +3201,16 @@ name = "oer-protocols-network-testing-model"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
- "heapless",
- "oer-portable-crypto-software-aes",
  "oer-portable-memory-hand-over",
  "oer-portable-records-contracts-events",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
- "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-contracts-lower-mac",
- "oer-protocols-ieee80211-core-arbiter",
- "oer-protocols-ieee80211-core-roles-sta",
- "oer-protocols-ieee80211-core-security-cipher",
- "oer-protocols-ieee80211-core-security-rsn",
- "oer-protocols-ieee80211-core-upper-mac",
- "oer-protocols-ieee80211-runtime",
- "oer-protocols-ieee80211-testing-model",
- "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
- "oer-protocols-radio-contracts-installation",
- "oer-protocols-radio-regulatory",
- "oer-soc-espressif-family-radio-ieee80211-policy",
  "smoltcp",
 ]
 
@@ -3316,6 +3303,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-time-contracts-settle",
  "oer-soc-espressif-esp32s31-hal",
  "zeroize",
@@ -3506,21 +3494,16 @@ dependencies = [
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-memory-hot",
- "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
- "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-phy",
  "oer-tools-test-ui-cases",
- "pin-project-lite",
  "tempfile",
 ]
 
@@ -3589,19 +3572,16 @@ name = "oer-soc-espressif-esp32s31-hal"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "critical-section",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-bus-byte-registers",
- "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
- "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
  "oer-portable-time-contracts-clock",
@@ -3610,8 +3590,6 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-protocols-radio-contracts-coex",
- "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
@@ -3643,8 +3621,6 @@ dependencies = [
  "oer-soc-espressif-family-radio-phy",
  "oer-soc-espressif-family-radio-power",
  "oer-tools-test-ui-cases",
- "pin-project",
- "serde_json",
  "static_cell",
 ]
 
@@ -3675,7 +3651,6 @@ name = "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block"
 version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
- "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
 ]
 
@@ -3721,7 +3696,6 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -3764,7 +3738,6 @@ dependencies = [
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -3825,7 +3798,6 @@ dependencies = [
  "oer-portable-bus-contracts-command-port",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-model",
  "oer-soc-espressif-esp32s31-pac",
@@ -3920,6 +3892,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-portable-values-checksum",
 ]
 
 [[package]]
@@ -3967,7 +3940,6 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-memory-waker",
- "oer-portable-values-bounded",
  "static_cell",
 ]
 
@@ -4000,6 +3972,7 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-checksum",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
@@ -4043,7 +4016,6 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-records-diagnostics",
- "oer-portable-records-trace",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
@@ -4053,7 +4025,6 @@ dependencies = [
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-tools-test-ui-cases",
- "tempfile",
 ]
 
 [[package]]
@@ -4070,7 +4041,6 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
- "oer-portable-values-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-upper-mac",
@@ -4115,9 +4085,6 @@ dependencies = [
 [[package]]
 name = "oer-soc-espressif-family-radio-phy"
 version = "0.1.0"
-dependencies = [
- "oer-soc-espressif-family-registers-analog-i2c",
-]
 
 [[package]]
 name = "oer-soc-espressif-family-radio-power"
@@ -4302,30 +4269,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "pin-project"
-version = "1.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2466b2336ed02bcdca6b294417127b90ec92038d1d5c4fbeac971a922e0e0924"
-dependencies = [
- "pin-project-internal",
-]
-
-[[package]]
-name = "pin-project-internal"
-version = "1.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c96395f0a926bc13b1c17622aaddda1ecb55d49c8f1bf9777e4d877800a43f8b"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pin-utils"

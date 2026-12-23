@@ -1,6 +1,7 @@
 # oer-soc-espressif-esp32s31-drivers-radio-ieee80211
 
-The ESP32-S31 Wi-Fi port over the HAL: its receive side over the receive
+The ESP32-S31 Wi-Fi driver over the HAL, which fulfils the lower MAC's
+contract: its receive side over the receive
 ring, its transmit device (`transmit`) and the MAC's run (`run`).
 
 - **The keeper** (`keep`) is a level task's future: the task of its own

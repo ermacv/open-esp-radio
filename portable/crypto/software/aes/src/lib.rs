@@ -67,7 +67,7 @@ mod tests {
 
     #[test]
     fn the_software_engine_passes_the_key_unwrap_conformance_cases() {
-        oer_portable_crypto_contracts_engine::conformance::key_unwrap_rfc3394(&mut SoftwareAes128);
+        oer_portable_crypto_modes::conformance::key_unwrap_rfc3394(&mut SoftwareAes128);
     }
 
     /// FIPS-197 Appendix C.1: AES-128 one way and back.

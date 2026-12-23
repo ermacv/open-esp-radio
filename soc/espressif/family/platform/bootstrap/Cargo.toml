@@ -12,6 +12,7 @@ oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contr
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-values-checksum = { path = "../../../../../portable/values/checksum" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-soc-espressif-family-boot = { path = "../../boot" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }

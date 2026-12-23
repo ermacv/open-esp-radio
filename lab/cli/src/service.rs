@@ -185,7 +185,7 @@ pub(crate) fn command(
 
 /// How long a stopped command has to end before it is killed: it may be a
 /// tool that ends a session on the stand.
-const GRACE: Grace = oer_os_process::grace::RUNS_A_SESSION_ENDER;
+const GRACE: Grace = oer_lab_client::grace::RUNS_A_SESSION_ENDER;
 
 /// Why a leased command is ended.
 enum Why {

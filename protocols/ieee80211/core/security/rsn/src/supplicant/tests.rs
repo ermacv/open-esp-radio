@@ -61,9 +61,9 @@ fn installed(request: RsnStaKeyInstallRequest) -> RsnStaInstalled {
     group.installed()
 }
 
-const REFUSED: oer_portable_crypto_contracts_engine::rfc3394::KeyUnwrapError<
+const REFUSED: oer_portable_crypto_modes::rfc3394::KeyUnwrapError<
     oer_portable_crypto_contracts_engine::block::EngineStopped,
-> = oer_portable_crypto_contracts_engine::rfc3394::KeyUnwrapError::Engine(
+> = oer_portable_crypto_modes::rfc3394::KeyUnwrapError::Engine(
     oer_portable_crypto_contracts_engine::block::EngineStopped,
 );
 
@@ -1024,7 +1024,7 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::KeyUnwrap(
-            oer_portable_crypto_contracts_engine::rfc3394::KeyUnwrapError::IntegrityCheckFailed
+            oer_portable_crypto_modes::rfc3394::KeyUnwrapError::IntegrityCheckFailed
         ))
     ));
 
@@ -1141,10 +1141,10 @@ impl KeyBytes {
 fn software_wrap(
     kek: &[u8; 16],
     plaintext: &[u8],
-) -> Result<KeyBytes, oer_portable_crypto_contracts_engine::rfc3394::KeyWrapError<Infallible>> {
+) -> Result<KeyBytes, oer_portable_crypto_modes::rfc3394::KeyWrapError<Infallible>> {
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
-    oer_portable_crypto_contracts_engine::rfc3394::wrap(
+    oer_portable_crypto_modes::rfc3394::wrap(
         &mut oer_portable_crypto_software_aes::SoftwareAes128,
         &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(kek),
         buffer,

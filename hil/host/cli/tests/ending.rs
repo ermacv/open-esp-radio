@@ -14,7 +14,7 @@
 //! hangs the case instead of failing it. No check depends on how long
 //! anything took.
 
-use oer_os_process::{Parent, Program, Stream, grace, stub::Role};
+use oer_os_process::{Parent, Program, Stream, stub::Role};
 use rustix::{
     fd::OwnedFd,
     process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open},
@@ -130,7 +130,7 @@ fn the_tool(parent: Parent) -> ExitCode {
     let Ok(mut scenario) = role_program("scenario") else {
         return ExitCode::FAILURE;
     };
-    oer_hil_host_cli::owned(parent, &mut scenario, grace::ENDS_A_STAND_SESSION)
+    oer_hil_host_cli::owned(parent, &mut scenario, oer_lab_client::grace::ENDS_A_SESSION)
         .map_or(ExitCode::FAILURE, |ran| ran.code)
 }
 

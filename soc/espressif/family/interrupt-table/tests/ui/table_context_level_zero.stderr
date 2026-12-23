@@ -1,7 +1,7 @@
 error[E0080]: evaluation panicked: a context's level is no level a line can hold
   --> tests/ui/table_context_level_zero.rs:7:9
    |
- 7 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: a context's...
+ 7 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: a context's level is...
  8 | |             lines: FAKE_LINES,
  9 | |             handler_attributes: [];
 10 | |             contexts { radio: 3; idle: $level; }

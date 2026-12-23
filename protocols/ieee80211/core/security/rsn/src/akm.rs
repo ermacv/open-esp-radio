@@ -86,7 +86,7 @@ impl AkmKeys for Akm {
             }
             Self::PskSha256 | Self::Sae => {
                 let keyed = engine.load(kck.aes_key())?;
-                oer_portable_crypto_contracts_engine::cmac::tag(keyed, message)
+                oer_portable_crypto_modes::cmac::tag(keyed, message)
             }
         }
     }
@@ -111,16 +111,16 @@ impl AkmKeys for Akm {
                 let keyed = engine
                     .load(kck.aes_key())
                     .map_err(crate::MicFailure::Engine)?;
-                oer_portable_crypto_contracts_engine::cmac::verify(keyed, message, mic).map_err(
-                    |error| match error {
-                        oer_portable_crypto_contracts_engine::cmac::CmacVerifyError::InvalidTag => {
+                oer_portable_crypto_modes::cmac::verify(keyed, message, mic).map_err(|error| {
+                    match error {
+                        oer_portable_crypto_modes::cmac::CmacVerifyError::InvalidTag => {
                             crate::MicFailure::Mismatch
                         }
-                        oer_portable_crypto_contracts_engine::cmac::CmacVerifyError::Engine(
-                            stop,
-                        ) => crate::MicFailure::Engine(stop),
-                    },
-                )
+                        oer_portable_crypto_modes::cmac::CmacVerifyError::Engine(stop) => {
+                            crate::MicFailure::Engine(stop)
+                        }
+                    }
+                })
             }
         }
     }

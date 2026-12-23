@@ -1,6 +1,6 @@
 //! Pinned hostapd preparation for the Linux fixture software; never owns a
 //! radio. Built into `target/hil/hostapd` from the recipe in
-//! `hil/host/linux-net/hostapd`.
+//! `lab/linux-net/hostapd`.
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

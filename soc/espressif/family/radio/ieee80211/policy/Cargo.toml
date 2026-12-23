@@ -16,7 +16,6 @@ oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/w
 oer-protocols-ieee80211-core-upper-mac = { path = "../../../../../../protocols/ieee80211/core/upper-mac" }
 oer-protocols-network-wire = { path = "../../../../../../protocols/network/wire" }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
-oer-portable-values-wire = { path = "../../../../../../portable/values/wire" }
 
 [dev-dependencies]
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }

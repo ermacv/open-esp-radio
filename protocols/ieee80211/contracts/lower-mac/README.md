@@ -1,8 +1,8 @@
-# IEEE 802.11 port contract
+# The contract with a lower MAC
 
-`oer-protocols-ieee80211-contracts-lower-mac` declares the radio port between
-portable Wi-Fi MAC logic and the backend that puts frames on the air, as
-[the architecture](../../../../docs/architecture.md#radio-ports) describes
+`oer-protocols-ieee80211-contracts-lower-mac` is what portable Wi-Fi MAC logic
+and the backend that puts frames on the air agree on; its trait is the port, as
+[the architecture](../../../../docs/architecture.md#radio-contracts) describes
 it. It holds only the interaction with the peripheral and the
 representation of the data that crosses it: rights, outcomes and facts.
 Wire codecs live in `oer-protocols-ieee80211-wire`, policy in the cores

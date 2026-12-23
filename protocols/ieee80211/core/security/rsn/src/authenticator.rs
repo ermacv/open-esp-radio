@@ -21,10 +21,8 @@ use crate::{
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
-use oer_portable_crypto_contracts_engine::{
-    block::Aes128Engine,
-    rfc3394::{self, KeyWrapError},
-};
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_modes::rfc3394::{self, KeyWrapError};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;

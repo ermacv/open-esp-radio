@@ -12,7 +12,7 @@
 //! encrypts erases the partly encrypted body. Intermediate blocks are erased
 //! on every exit.
 
-use crate::block::{Block, BlockEngine};
+use oer_portable_crypto_contracts_engine::block::{Block, BlockEngine};
 use zeroize::Zeroize;
 
 const BLOCK: usize = 16;

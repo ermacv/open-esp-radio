@@ -46,7 +46,7 @@ flowchart TD
     Restore --> Fault
 ```
 
-[Registration](src/calibration/registration.rs) calibrates in full every
+[Registration](src/target_port/registration.rs) calibrates in full every
 time: no retained calibration seeds it. The registered state's results are
 read through the guard as a diagnostic snapshot (`calibration_snapshot`).
 Runtime tracking is not a substitute for reset or retained-sleep wakeup
@@ -56,7 +56,7 @@ replay.
 
 | Owner | Responsibility | Boundary |
 | --- | --- | --- |
-| [Calibration](src/calibration/registration.rs), [analog](src/analog.rs), [RX](src/rx.rs), [TX](src/tx.rs) | Finite measurements, searches, ordered hardware actions and their results | No network sockets or protocol scheduling policy |
+| [Calibration](src/target_port/registration.rs), [analog](src/analog.rs), [RX](src/rx.rs), [TX](src/tx.rs) | Finite measurements, searches, ordered hardware actions and their results | No network sockets or protocol scheduling policy |
 | [PHY state](src/state.rs) | Configuration, calibration results and temperature references | Values do not grant register access |
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking](src/tracking.rs) and [waits](src/wait.rs) | The tracking pass's measure, decide and execute; the PHY's waits on the caller's timer | No independent RF arbitration |
@@ -519,7 +519,7 @@ Finite execution limits are separate from those timing mechanisms:
 
 | Mechanism | Established bound | Limitation |
 | --- | --- | --- |
-| [Direct bus polling](src/wait/poll.rs) and [the port's error](src/port_error.rs) | Finite observations per PBus/I2C operation; typed failure on exhaustion | Requires each MMIO access to return; nested operations have separate observation budgets |
+| [Direct bus polling](src/wait/poll.rs) and [the PHY's fault](src/fault.rs) | Finite observations per PBus/I2C operation; typed failure on exhaustion | Requires each MMIO access to return; nested operations have separate observation budgets |
 | [DC/IQ estimator](src/calibration/estimator.rs) | Finite readiness samples, then measurement/start cleanup on missing-ready | Cleanup and settle calls must themselves return |
 | [Calibration procedures](src/target_port/calibration.rs) | Finite gain-state loops | Loop counts do not bound IRQ interference or a stalled bus access |
 | [RFPLL search](src/analog/rfpll/procedure.rs) | Both search directions terminate after finite samples, including unrecognized status values | Each sample invokes synchronous bus and settle operations |

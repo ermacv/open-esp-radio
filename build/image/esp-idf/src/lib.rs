@@ -256,7 +256,7 @@ fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Resu
 
 /// The host-wide cache of ESP-IDF trees and tools.
 pub fn cache_directory() -> Result<PathBuf> {
-    oer_os_files::xdg::esp_idf_cache()
+    oer_build_pins_artifacts::esp_idf::cache()
 }
 
 /// Directory name of the tree prepared for `pins`: the IDF revision and a
@@ -634,7 +634,7 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
     let mut lock = FileLock::acquire(
         &cache.join(".lock"),
         Mode::Exclusive,
-        Moved::Variables(&oer_os_files::xdg::ESP_IDF_CACHE_VARIABLES),
+        Moved::Variables(&oer_build_pins_artifacts::esp_idf::CACHE_VARIABLES),
     )?;
     let (tree, overrides) = prepare_tree(parent, &cache, &pins)?;
     let revision = oer_build_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;

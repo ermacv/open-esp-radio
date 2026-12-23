@@ -29,7 +29,7 @@ fn a_compile_cache_is_used_by_one_build_at_a_time_through_its_own_lock() {
         Request {
             path: cache.join("build.lock"),
             mode: Mode::Exclusive,
-            moved: Moved::Checkout,
+            moved: IN_THE_CHECKOUT,
         }
     );
     assert_ne!(
@@ -79,7 +79,7 @@ fn an_output_s_lease_is_exclusive_and_lies_beside_it() {
     let request = lease_request(output).unwrap();
     // One build holds the output: a second is refused, not admitted beside it.
     assert_eq!(request.mode, Mode::Exclusive);
-    assert_eq!(request.moved, Moved::Checkout);
+    assert_eq!(request.moved, IN_THE_CHECKOUT);
     let lease = request.path;
     // Beside the output, not in it: a build empties its output.
     assert_eq!(lease, Path::new("/checkout/target/fw/.station.build.lease"));

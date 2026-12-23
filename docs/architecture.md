@@ -48,15 +48,16 @@ the end go deeper.
 
 ```text
 application          credentials, the network core, sockets
-  protocol runtime   one async loop per role set, over the protocol's port
+  protocol runtime   one async loop per role set, over the protocol's contract
   protocols          sans-IO state machines: frames, MAC, RSN, station, AP,
-  radio port         lifecycle and capacity vocabulary shared by the ports
+  contracts          what a protocol and a backend agree on; the parts of an
+                     installation and the radio clock, shared by them
 image                boot (chosen peripherals and services), application tasks
   application entry  `oer` over `soc/<vendor>/<soc>/entry`: peripherals taken once,
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
-  composition        the chip's composition (`platform/runtime`)
+  composition        how the chip's parts are joined (`soc/<vendor>/<soc>/composition`)
   chip adapters      ESP32-S31 Wi-Fi backend
   drivers            block and subsystem operations: PHY (calibration,
                      tracking, channel, TX power; Rust port of libphy), boot
@@ -103,7 +104,7 @@ arming step of the runtime watchdogs, which the chip composition's binding
 gives (the chip's `drivers/watchdog`), before publishing interrupt owners. Both HAL root splits return
 unstarted owners without startup effects. The platform-runtime adoption runner
 uses that driver through the chip composition's binding, then reports retained
-records, adopts the board's existing mapping through the platform-layout contract
+records, adopts the board's existing mapping through the staged layout's contract
 and installs the interrupt context. Only then can it publish a `Runtime`.
 The opaque `Prepared` phase lets an image report startup after console
 installation while keeping hardware private until mapping/context adoption.
@@ -116,9 +117,10 @@ handoff or fabricated mapping proof; there is no second sequence. Neither path
 repeats cold boot or reconfigures CPU clocks, the MMU or PSRAM. Runtime SYSTIMER
 owners transfer unchanged to the executor, which retains its latch check.
 
-Every chip and HIL package has one explicit role in `oer-tools-test-layers`, never
-derived from its path; the role names the level and its allowed direct
-dependencies ([layer tests](../tools/test/layers/README.md)).
+A folder is what its code knows ([repository layout](repository-layout.md)), so
+a package's role follows from its path and is written nowhere else; the role
+names the level and its allowed direct dependencies
+([layer tests](../tools/test/layers/README.md#roles)).
 
 | Level | Roles | May | May not |
 | --- | --- | --- | --- |
@@ -147,7 +149,7 @@ normal path. HIL has `HilProtocol` (framing and message skeleton), `HilAgent` (t
 device library), `HilBinding` (the dictionary of one HIL service: its
 requests, answers and, where it is generic, its handler over a product
 contract) and `HilImage`, an application of the entry (`Sdk`) with
-the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
+the chip's HIL agent (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
 layer tests that only shrinks, and so are the HAL's files and directories
 that decide (the Wi-Fi DMA's machines, the PHY's
 calibration machines, the domain's transactions),
@@ -157,24 +159,28 @@ Wi-Fi is split into `wire` (over-the-air formats), `contracts/` (the
 backend port and the installed-protection contract), the sans-IO cores under
 `core/` (`upper-mac`, `datapath` (the data plane, the link's numbering and the
 transmit queues) and `arbiter`, the security transforms and handshakes in
-`security/`, the `roles/` station and access point, and `extensions/`), a
+`security/`, the `roles/` station and access point, and `installation`), a
 `runtime`, and `testing/` (the backend conformance suite and the reference
 model), which no product package depends on. A backend depends on its
 protocol's port, wire formats, protocol contracts and implemented `cipher`
 only. A protocol contract (`protocols/<protocol>/contracts/*`) owns what a
 protocol installs and a backend programs, apart from the codecs and the
-cores; it depends on portable support alone. The IEEE 802.11 security
+cores; it takes `portable/` and no core. Two carry more: the lower MAC's takes
+the codecs, the security contract, the radio's contracts and the regulatory
+tables, whose values it carries, and the network's Ethernet contract its two
+codecs. The IEEE 802.11 security
 contract owns the CCMP-128 temporal key: no `Clone` or owned extraction,
 redacted `Debug`, and zeroized on its drop.
 
 Each format belongs to its codec. IEEE 802.11 codecs carry an MSDU as its
 fields: destination, source, the EtherType of its RFC 1042 LLC/SNAP header
-and its payload; they never read or write an Ethernet II header. Ethernet,
-VLAN, IP and transport fields are `protocols/network/wire`'s. IEEE 802.11
-packages reach them only through `protocols/bridges/ieee80211-ethernet`,
-which joins the two codecs and depends on nothing else; `oer-tools-test-layers`
-checks both rules. The network side's adapter reads and writes its Ethernet
-header through the network codec. IEEE 802.11 security transforms and MAC
+and its payload. The data plane is handed an MSDU behind its Ethernet II
+header, as the network gives it, and reads that header alone
+(`MsduHeader::parse`). VLAN, IP and transport fields are
+`protocols/network/wire`'s. IEEE 802.11 packages reach them only through
+`protocols/bridges/ieee80211-ethernet`, which joins the two codecs and depends
+on nothing else; `oer-tools-test-layers` checks both rules. The network side's
+adapter reads and writes its Ethernet header through the network codec. IEEE 802.11 security transforms and MAC
 consumers take what they authenticate or route from the IEEE 802.11 codec:
 the AAD and nonce of a protected MPDU, the Management MIC element, the
 EAPOL-Key MIC input and the address fields; they hold no header offsets.
@@ -190,18 +196,21 @@ access category together; the station's own EAPOL follows the same rule,
 management frames keep the Voice queue. A changed ACM applies to the next
 MSDU; a numbered one keeps its TID.
 
-Cryptographic operations shared by protocols have one contract each in
-`portable/crypto/contracts/engine` (`oer-portable-crypto-contracts-engine`). An operation is a function over what
+Cryptographic operations shared by protocols have one contract,
+`portable/crypto/contracts/engine` (`oer-portable-crypto-contracts-engine`), and one copy of
+each mode over it, `portable/crypto/modes` (`oer-portable-crypto-modes`: CCM, CMAC,
+RFC 3394). An operation is a function over what
 its caller lends it for the call: a synchronous engine, the key and the
 buffer it works in place (`rfc3394::unwrap`, which answers the plaintext as
-a slice of that buffer); no operation outlives the call. Mode algorithms (CCM, CMAC, RFC 3394) have one copy there, over a
+a slice of that buffer); no operation outlives the call. A mode works over a
 synchronous block engine that finishes each block on return or answers its
 stop, which carries nothing (`EngineStopped`; a software engine cannot stop,
 its stop is `Infallible`). A protocol's synchronous software primitive
 lives in its `cipher`. The chip composition chooses the engine as a static type.
 The S31 Typical AES engine lives in `soc/espressif/esp32s31/drivers/aes`, over the
 unit's atoms (`ip/espressif/aes`). Its gate, its reset and the source of its
-clock are the crypto clocks', a device of `ip/hp-sys-clkrst` that alone writes
+clock are the crypto clocks', a device of the chip's `hp-sys-clkrst`
+(`soc/espressif/esp32s31/ip/hp-sys-clkrst`) that alone writes
 their word: it is set up once from the crystal or the 240 MHz reference, and
 the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-composition`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
@@ -220,7 +229,7 @@ engine's record for its holder (`last_stop`); nothing else of the failure
 outlives the keyed view, and the next key starts the accelerator as the first
 did. Its one owner is the image that takes it from the library
 (`AesAccelerator::engine`) or boot-smoke's hart-1 task. An
-operation borrows it for the length of its call (`oer_portable_crypto_contracts_engine::rfc3394::unwrap`),
+operation borrows it for the length of its call (`oer_portable_crypto_modes::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.
 
@@ -255,8 +264,9 @@ Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They
 never await, so they run under any executor and in host tests with virtual
 time; the layer tests scan every package under `protocols/` but a runtime,
-a port, a model, an agent and a testing package for waiting, with a list of
-the files that still wait which only shrinks. Time's values
+a model, an agent, a testing package and the three contracts whose methods
+are woken for waiting, with a list of the files that still wait which only
+shrinks. Time's values
 (`oer-portable-time-values`: the instant and span of a clock's domain, the window,
 the relation of two domains) are every layer's, a codec's and a dictionary's
 included; its ports (`oer-portable-time-contracts-clock`: the monotonic `Clock` and `Timer`)
@@ -306,17 +316,18 @@ including aliases, optional entries and target-specific entries:
   core-side policy, facts, PAC and HAL roles.
 - `embassy-sync` and `bt-hci` have no home: no package of the workspace
   depends on either.
-- `embassy-time` belongs to `portable/time/embassy` and the application
-  entry (`oer`), which re-exports the executors' clock;
+- `embassy-time` belongs to `portable/time/embassy` and the chip's application
+  entry (`soc/<vendor>/<soc>/entry`), which re-exports the executors' clock;
   `embassy-time-driver` belongs to `soc/espressif/family/platform/executor`.
 
 A crate is sans-IO when its manifest says so: `layer = "sans-io"` in
 `[package.metadata.open-radio]`. The manifests are the one list; the layer
 tests (`tools/test/layers`) and CI's `mutants` job read it, and the sans-IO
 safety and panic rules cover every crate on it. Every package under
-`protocols/`, and every one under `portable/` but the unsafe homes, declares
-it, which the layer tests check. A crate elsewhere declares it when its ordinary dependency closure contains no
-PAC, HAL or mmio crate and not `oer-portable-machine-riscv` (the ISA string's reader
+`protocols/`, and every one under `portable/` but the unsafe homes and the
+registers' model, declares it, which the layer tests check. A crate elsewhere
+declares it when its ordinary dependency closure contains no PAC, HAL or mmio
+crate and not `oer-portable-machine-riscv` (the ISA string's reader
 `oer-portable-machine-isa` is portable data) and its root forbids unsafe code;
 the layer tests check both for every crate that declares it. Build and
 development dependencies do not determine this membership.
@@ -359,19 +370,17 @@ system-reset trigger.
 executor's binding `Esp32s31`, which images name in every executor type
 (`Executor<Esp32s31, 0>`), and the Wi-Fi fault records,
 which need both the HAL's types and the runtime's retained memory and fatal
-path. Its `platform` boundary supplies typed interrupt parts, runtime preparation,
-factory identity, entropy and timer installation. The reusable console
-binding keeps the existing driver/handler ownership. Trace clocks
-and unanswered request resets bind through that same platform.
+path. Its `platform::Entropy` owns the entropy the entry draws its seeds from,
+and the console's binding keeps the driver's and the handler's ownership.
 
 The application entry is three crates. `oer` is what an image uses: the
 chip's implementation selected by a feature (`esp32s31`) that the image
 pipeline sets from the board, its re-exports and `entry!`. A chip's
 `soc/<vendor>/<soc>/entry` implements it above the chip's composition
 (boot sequence, interrupt table, executors, service tasks, peripherals and
-the Wi-Fi, AES and console API); `soc/espressif/family/entry` holds what every chip's
-entry shares (boot identity, the typed channel between task groups, the IP
-service's status and the observation counters). A second chip adds its
+the AES and console API); `soc/espressif/family/entry` holds what every chip's
+entry shares (boot identity and the typed channel between task groups). A
+second chip adds its
 `soc/<vendor>/<soc>/entry` with the same API.
 
 An image built on it writes `entry!(main)`: the synchronous `main` runs once
@@ -397,8 +406,8 @@ values. The application runs on the boot hart.
 An example and a HIL image are built on the product API alike: a HIL image
 takes the same entry and drivers and runs its scenarios' logic on them,
 controlled at runtime by its host program, adding only the entry's features
-it needs (`console`, `observe`), explicit settings and the handlers of its
-services, which it serves through the HIL agent on the entry (`hil/agent`).
+it needs (`console`), explicit settings and the handlers of its
+services, which it serves through the HIL agent (`hil/agent`).
 An image on the entry depends on nothing the entry places (the composition,
 platform, interrupt table) besides it; `oer-tools-test-layers`
 checks these direct dependencies. Every HIL image is an image on the entry;
@@ -1456,10 +1465,11 @@ This section describes what the build holds.
   protect.
 - **Low-power clock** is a type (`LpClock<RcSlow | Xtal32k>`).
 
-## Radio ports
+## Radio contracts
 
-A port is the contract between a protocol's logic and a chip backend
-([radio ports](radio-ports.md), [time](time.md)). `oer-protocols-radio-contracts-installation` and the
+What a protocol's logic and a chip's backend agree on is a package under
+`contracts/`, whose traits are called ports
+([radio contracts](radio-contracts.md), [time](time.md)). `oer-protocols-radio-contracts-installation` and the
 protocol ports are not frozen; they grow with the protocols, each change with
 its model and conformance case.
 
@@ -1472,7 +1482,7 @@ its model and conformance case.
   their radio's owner on P1, called by the HIL console, and the radio's
   task on P2.
 - The Wi-Fi port is one owner, the task that holds it, whose contract is
-  cut by plane (on the S31 its receive side is the port crate,
+  cut by plane (on the S31 its receive side is the Wi-Fi driver,
   `soc/espressif/esp32s31/drivers/radio/ieee80211`): its types (`PortBase`: the
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
@@ -1659,7 +1669,8 @@ remaining cost while off is the observing image's alone.
 
 ## Tools
 
-- **Images.** Only `cargo fw` builds images (`build/image`); it runs the
+- **Images.** Only the image pipeline builds images (`build/image`), for
+  `cargo fw` and for the HIL harness, a scenario's; it runs the
   image checks (placement and stacks), reports frames and panics, and
   `cargo fw sizes` compares builds.
 - **Stand.** HIL scenarios (`cargo hil list`, `cargo hil run NAME`) start
@@ -1669,8 +1680,8 @@ remaining cost while off is the observing image's alone.
   hardware: `cargo hil`, `cargo fw` and `cargo stand` build against its
   client and the records it carries (`lab/client`,
   `lab/records`), `cargo stand` also against the scheduling library
-  whose directory it reads and imports (`lab/arbiter`), never against
-  the service; they lease from it and ask it for every
+  whose directory it reads and imports (`lab/arbiter`) and the service it
+  publishes and starts (`lab/service`); they lease from it and ask it for every
   operation; the tools are trusted, and their own commands stay their
   processes. A board's radio works only on its image's command: after a
   lease a board is reset into its image and is ready again, nothing proven.
@@ -1701,8 +1712,8 @@ results file.
 | Link | `hil/host/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
 | Harness | `hil/host/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
 | CLI | `hil/host/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
-| SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
-| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
+| Chip's agent | `hil/agent` | The agent on a chip's composition, below the application entry, so that a probe mounts it too: the HIL console over the chip's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
+| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on a chip's composition, one host program per scenario with its cases and verdict |
 
 A boot is named by the `boot_id` every frame carries. Its Hello also names
 the image (`image_crc32`, the stage-two payload CRC-32 the bundle records);
@@ -1740,5 +1751,5 @@ any case.
 [Repository layout](repository-layout.md) · [unsafe](unsafe.md) ·
 [source policy](source-policy.md) · [hardware memory](hardware-memory.md) ·
 [memory and stacks](memory.md) · [notifications](execution-wakes.md) ·
-[radio ports](radio-ports.md) · [time](time.md) · [network](network.md) ·
+[radio contracts](radio-contracts.md) · [time](time.md) · [network](network.md) ·
 [hardware errata](hardware-errata.md) · [protocol naming](protocol-naming.md)

@@ -1,7 +1,7 @@
 error[E0080]: evaluation panicked: an entry's line is no line a peripheral source can be routed to
   --> tests/ui/table_line_past_the_lines.rs:7:9
    |
- 7 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: an entry's ...
+ 7 | /         oer_soc_espressif_family_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: an entry's line is n...
  8 | |             lines: FAKE_LINES,
  9 | |             handler_attributes: [];
 10 | |             contexts { radio: 3; }

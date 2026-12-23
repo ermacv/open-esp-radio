@@ -20,7 +20,7 @@ EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor
   the engine is on, and off and on again is as the first time.
 - **What it waits with** is `Waits`, one port of its executor: the time, the
   word of the interrupt's handler, and the turn it gives the executor's other
-  tasks after each turn of a procedure. `platform/runtime`'s `EccWaits` is
+  tasks after each turn of a procedure. The composition's `EccWaits` is
   the form for an executor, on an `IrqSignal`. A level between the handlers
   and the application would need its own; none has this engine.
 - **The limit** of a calculation that raises the interrupt is 15 ms from the

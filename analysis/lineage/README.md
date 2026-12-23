@@ -5,40 +5,8 @@ archive to a later one whose functions carry generated names. It reads static
 archives of RISC-V relocatable objects, pairs the functions of every adjacent
 revision and composes those pairs from the oldest revision to the newest.
 
-```console
-cargo vendor-check lineage \
-  --repo ../esp32s31-bt-lib --library libbtdm_common.a \
-  --obfuscated-prefix r_sym_ \
-  --source https://github.com/espressif/esp32s31-bt-lib \
-  --out target/symbol-lineage/libbtdm_common.json \
-  --names target/symbol-lineage/libbtdm_common.toml \
-  --redefine-syms target/symbol-lineage/libbtdm_common.syms
-```
-
-## The ESP32-S31 Controller's names
-
-The pinned Controller archives of `esp32s31-bt-lib` carry generated names. The
-source names are in its first archive commit, `31c3094`, so the chain of every
-later revision is needed, and the pin, the last of them, is not enough: clone the
-[vendor's repository](https://github.com/espressif/esp32s31-bt-lib), check out
-the pinned revision (`soc/espressif/esp32s31/vendor/artifacts.toml`) and run, for
-`libble_app.a` and for `libbtdm_common.a` (`libbredr_app.a` has source names
-in every commit):
-
-```console
-cargo vendor-check lineage --repo <clone> --library libble_app.a \
-  --obfuscated-prefix r_sym_ --obfuscated-prefix sym_ \
-  --obfuscated-prefix brk_sym_ \
-  --source https://github.com/espressif/esp32s31-bt-lib \
-  --out target/symbol-lineage/libble_app.json \
-  --names target/symbol-lineage/libble_app.toml
-```
-
-It takes some twenty seconds a library. Later archives add the `sym_` and
-`brk_sym_` schemes to `r_sym_`. A name does not describe current behaviour:
-a statement about a function still comes from its current body. The name of a
-function without an entry is found by hand, and the reference that uses it
-says how.
+Its program is `cargo vendor-check lineage`
+([the vendor's names](../../tools/vendor/cli/README.md#names-carried-from-an-older-archive)).
 
 ## Revisions
 

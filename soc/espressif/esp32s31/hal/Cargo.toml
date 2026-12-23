@@ -41,12 +41,10 @@ oer-portable-machine-model = { path = "../../../../portable/machine/model", opti
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models", optional = true }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
-pin-project = "1.1.13"
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
 oer-portable-records-diagnostics = { path = "../../../../portable/records/diagnostics" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
-oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
 oer-soc-espressif-esp32s31-pac = { path = "../pac" }
@@ -61,13 +59,11 @@ oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../ip/lp-ana/block" }
 oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../ip/lp-wdt/block" }
 oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../ip/memspi2/block" }
 oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../ip/memspi3/block" }
-oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
 oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../ip/spi-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../ip/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../ip/iomux-mspi-pin/block" }
 oer-soc-espressif-family-radio-coex = { path = "../../family/radio/coex" }
 oer-soc-espressif-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
-oer-protocols-radio-contracts-coex = { path = "../../../../protocols/radio/contracts/coex" }
 oer-soc-espressif-family-radio-ieee80211-receive-list = { path = "../../family/radio/ieee80211/receive-list" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
@@ -79,8 +75,6 @@ oer-build-chip-render = { path = "../../../../build/chip/render" }
 
 [dev-dependencies]
 oer-portable-time-model = { path = "../../../../portable/time/model" }
-oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
-critical-section = { version = "1.2.0", features = ["std"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 # What `test-support` gives the crate's own tests: a package's tests build
@@ -90,7 +84,6 @@ oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", feat
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models" }
-serde_json = "=1.0.157"
 
 [lints]
 workspace = true

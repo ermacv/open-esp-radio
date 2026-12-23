@@ -2,11 +2,11 @@
 
 extern crate std;
 
+use crate::rate_record::RateScheduleKind;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
-use oer_protocols_ieee80211_contracts_lower_mac::backend::RateScheduleKind;
 use std::vec::Vec;
 
 use oer_protocols_ieee80211_contracts_lower_mac::{

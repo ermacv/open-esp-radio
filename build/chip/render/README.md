@@ -3,10 +3,9 @@
 The sources generated from the chip facts (`oer-build-chip-facts`). The
 model answers what they are generated from; this crate writes their text.
 It depends on the model, never the reverse: the readers of the model alone
-(the image checks, the lab, the pins, Blobray) do not build the renders.
-Its readers are the build scripts of the chip crates and probes, the image
-pipeline (`oer-build-image-build`, for the links) and `cargo registers
-generate`.
+(the pins, the boot chain, the chip profile, Blobray) do not build the renders.
+Its readers are the recipes of the chip crates and probes, the image pipeline
+with its checks and its stack analysis, and the register model.
 
 This crate turns the facts into the sources a person writing them could get
 wrong, each a pure function of the facts. Build scripts and the image pipeline
@@ -62,7 +61,7 @@ it.
   (`USED_HARTS`).
 - `stacks`: from the same geometry, the runtime's marker tables and exact vector coverage
   (the image checks' reviews, rendered in memory); handwritten ABI reviews live in
-  `platform/layout/stack-coverage-reviews.toml`. Every name of a hart's
+  `soc/espressif/family/contracts/layout/stack-coverage-reviews.toml`. Every name of a hart's
   runtime stacks and of their sizes is the model's `stacks`: this crate, the
   runtime's entry, the chip profile and the image checks take it from there.
 - No ROM function: a host test (`oer-tools-test-layers`) scans our S31,

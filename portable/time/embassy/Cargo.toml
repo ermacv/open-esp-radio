@@ -14,6 +14,7 @@ oer-portable-time-values = { path = "../values" }
 
 [dev-dependencies]
 embassy-time = { version = "0.5.1", features = ["generic-queue-64", "mock-driver"] }
+# What the mock driver's critical sections link.
 critical-section = { version = "1.2.0", features = ["std"] }
 
 [lints]

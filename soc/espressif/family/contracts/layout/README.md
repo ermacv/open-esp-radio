@@ -3,7 +3,7 @@
 `oer-soc-espressif-family-contracts-layout` is the chip-neutral contract of the staged
 boot: the `Layout` type, in which each chip's layout crate
 (`soc/<vendor>/<soc>/platform/layout`) generates its address map from the chip facts
-(`oer-build-chip-facts`), the stage-two image header and checksum, the
+(`oer-build-chip-facts`), the stage-two image header with the place of its checksum, the
 input sections the boot zeroes. It is a `no_std` library without hardware
 access, shared by the bootstrap, the stage-two runtime and the chip
 layouts. The links read the same facts through each chip's rendered
@@ -24,7 +24,7 @@ through its header failure path.
 | Module | Owns |
 | --- | --- |
 | `memory` | `Region` and `Layout`: SRAM, Flash XIP, PSRAM and retained regions, the second-stage loader bound, the bootstrap PSRAM probe page, the MMU page, the image headers before the bootstrap's text, the handoff SRAM margin, the stage-two PSRAM window, stack sizes and hart count |
-| `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the payload CRC-32 with the checksum field read as zero |
+| `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the place of the payload's CRC-32 (`CRC_OFFSET`), which `oer-portable-values-checksum`'s `RecordCrc32` computes with that field read as zero |
 | `handoff` | The stage-two handoff proof, a board's mapping adoption and `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
 | `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
 | `section!` | The input section names the code writes, rendered from the family's link rows by this crate's recipe (`build.rs`) into its build directory: an arm a name an output places, and none for a name no row places |

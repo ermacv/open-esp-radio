@@ -1,6 +1,6 @@
 //! The receiver's receive port over its ring: the keeper as the level task
 //! of line 20 (P3), the queues and latches between it and the radio task,
-//! and the types the port crate's operations run over.
+//! and the types the driver crate's operations run over.
 
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::Handle;
@@ -55,7 +55,7 @@ oer_soc_espressif_family_platform_executor::level_task! {
     } = keeper_future;
 }
 
-/// The keeper's future: the port crate's keeper over the HAL's ring, pinned
+/// The keeper's future: the driver crate's keeper over the HAL's ring, pinned
 /// where it is made; each poll of it stamped by the probe.
 #[define_opaque(KeeperRun)]
 fn keeper_future<'a>(

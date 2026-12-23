@@ -38,7 +38,7 @@ Every table and storage is published by its DMA addresses in a
 [`DmaSpace`](space.rs): `ChipDma` on the chip, where a field's address is its
 DMA address, and the host models' `HostDma` (test support), where it is
 `HOST_ARENA_BASE` plus the field's offset. Every storage is placed
-([`Placed`](../../dma_static.rs)): the receive ring's table is projected once
+([`Placed`](../../../system/memory/dma_static.rs)): the receive ring's table is projected once
 (`RxTable::place`), its buffers are an arena over a placed static, and a
 transmit installation takes its space when it claims its placed place
 (`TxInstallation::claim::<S>`). The

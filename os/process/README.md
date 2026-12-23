@@ -157,28 +157,20 @@ passed, or A dropped B), A is answered `Killed` while B's stubs only then
 read their owner's death and begin their children's SIGTERM and grace: B's
 children outlive A's answer by up to their own grace and the kill's settle
 of a second. The same holds whenever a tool leaves without its
-destructors. What reuses a board or a port right after `Ending::Killed`
-can meet them. The tools of this repository that nest:
+destructors. What reuses a device right after `Ending::Killed` can meet them.
 
-| A | B (A's grace for it) | B's children (their grace) |
-|---|---|---|
-| `cargo stand lease -- …` | the lease's command, e.g. `cargo hil run` (`RUNS_A_SESSION_ENDER`, 65 s) | `cargo hil`'s Cargo and scenario (`ENDS_A_STAND_SESSION`, 60 s) |
-| `cargo hil run` | Cargo running the scenario's harness, one group (`ENDS_A_STAND_SESSION`, 60 s) | the harness's own children: image builds' Cargo, `git` (`NOTHING_TO_RELEASE`, 1 s) |
-| `cargo stand lease -- cargo fw …` | Cargo running the image pipeline, one group (`RUNS_A_SESSION_ENDER`, 65 s) | the pipeline's Cargo builds (`NOTHING_TO_RELEASE`, 1 s), their compilers and build scripts in each build's group |
-
-On a terminal, `cargo stand lease` runs its command as a
-`foreground::Child` instead, with the same grace: no stub, and its
-`terminate` signals the command alone, SIGTERM and after 65 s SIGKILL. The
-command's own children in groups of their own are then ended as above
-(through their stubs: by the command's answering end within its grace, or
-at its SIGKILL by their owner's death); a process the command started in
-its own process group without this crate is not signalled at all.
+A tool that runs its command on a terminal, as a `foreground::Child`, has no
+stub for it: `terminate` signals the command alone, SIGTERM and after its
+grace SIGKILL. The command's own children in groups of their own are then
+ended as above (through their stubs: by the command's answering end within its
+grace, or at its SIGKILL by their owner's death); a process the command started
+in its own process group without this crate is not signalled at all.
 
 A child's grace is a fact of the program it runs: its spawn names a rung of
 `grace`, and its ends take none. The rungs are const items, each made from
-the one beneath it with a margin, so a tool's grace is at least that of the
-tool it runs: `NOTHING_TO_RELEASE` (1 s, `spawn`'s), `RELEASES_ON_SIGTERM`
-(5 s), `ENDS_A_STAND_SESSION` (60 s) and `RUNS_A_SESSION_ENDER` (65 s).
+the one beneath it with a margin (`Grace::above`), so a tool's grace is at
+least that of the tool it runs: `NOTHING_TO_RELEASE` (1 s, `spawn`'s) and
+`RELEASES_ON_SIGTERM` (5 s) here, a tool's own rung with that tool.
 
 A child that needs the terminal (`foreground::Child`) keeps the tool for
 its parent: it stays in the tool's process group, the terminal's foreground

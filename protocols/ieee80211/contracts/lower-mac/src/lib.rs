@@ -159,7 +159,6 @@ pub use monitor::{
     MonitorInjectionRate, MonitorInjectionRequest, MonitorTapPoint,
 };
 
-pub mod backend;
 mod by_category;
 pub use by_category::ByCategory;
 pub mod data;

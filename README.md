@@ -15,20 +15,28 @@ Not affiliated with or endorsed by Espressif Systems.
 
 ## Layout
 
-| Path | Contents |
+A folder is what its code knows: a package lies with the most specific thing it
+knows, and what knows less is used by what knows more, never the reverse
+([where things go](docs/repository-layout.md)).
+
+| Path | It knows |
 | --- | --- |
-| `build/` | how an image comes of facts and code: the chips' facts, the register model, the link, the image's pipeline and checks ([build](build/README.md)) |
-| `analysis/` | the analyzer of binaries, bound to no vendor and no chip ([Blobray](analysis/blobray-README.md)) |
-| `board/` | what the host does with one board plugged into it ([board](board/README.md)) |
+| **On the chip** | |
+| `portable/` | nothing outside: how a value is said, memory lent, a processor spoken to ([groups](docs/repository-layout.md#the-groups-of-portable)) |
+| `ip/` | one piece of hardware, whatever carries it: a SoC's block or a part beside it, with its facts, code and model |
+| `protocols/` | a standard or an agreement of two sides, sans-IO: Wi-Fi, what the radios share, network, HIL |
+| `soc/` | a chip: `<vendor>/<soc>/` its register model, PAC, HAL, PHY, drivers, bootstrap and application entry; `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts) |
+| `oer/` | what an application may ask: the application entry (`oer`), the chip selected by the build |
+| `examples/` | one application each |
+| **On the developer's computer** | |
+| `os/` | this computer's system: files, programs, a serial port, waits, a command line ([os](os/README.md)) |
+| `analysis/` | binaries, bound to no vendor and no chip ([Blobray](analysis/blobray-README.md)) |
+| `build/` | how an image is made of facts and code ([build](build/README.md)) |
+| `board/` | one board plugged into this computer ([board](board/README.md)) |
 | `lab/` | a laboratory's boards, their leases and equipment; nobody else needs it ([lab](lab/README.md)) |
-| `tools/` | the programs over these and the checks: `cargo fw`, the comparison with the vendor, the layer tests ([tools](tools/README.md)) |
-| `portable/` | `no_std` libraries bound to no hardware: values, ports, records, crypto, memory, the machine ([groups](docs/repository-layout.md#the-groups-of-portable)) |
-| `protocols/` | sans-IO protocols: Wi-Fi, the radio port, network, HIL ([layout](docs/repository-layout.md)) |
-| `ip/` | the pieces of hardware that name no chip: a SoC's blocks and the parts beside it, each with its facts, code and model ([layout](docs/repository-layout.md)) |
-| `soc/` | the hardware layers: `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts), `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, bootstrap and application entry |
-| `oer/` | the application entry (`oer`): what an image uses, the chip selected by the build |
-| `examples/` | examples on the entry |
-| `hil/` | checks on hardware: images on the entry, probes below it, their services, agent and host programs, `cargo hil` ([hil](hil/README.md)) |
+| `tools/` | several of these at once: `cargo fw`, the comparison with the vendor, the layer tests ([tools](tools/README.md)) |
+| **On both** | |
+| `hil/` | what is checked on hardware: images on the entry, probes below it, their services, agent and host programs, `cargo hil` ([hil](hil/README.md)) |
 | `docs/` | architecture, source policy, hardware errata and topic pages |
 
 ## Build
