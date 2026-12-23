@@ -45,9 +45,10 @@ const FILL: u32 = 0x5555_5555;
 const RANDOM: u8 = 14;
 /// The slow clock's calibration.
 const CALIBRATION: u8 = 21;
-/// A rate's two powers: its number and these.
+/// A rate's two powers: its number and these. The table's fields hold six bits,
+/// in which no two of the fifty-two are the same.
 const PRIMARY: u8 = 1;
-const ALTERNATE: u8 = 65;
+const ALTERNATE: u8 = 33;
 
 /// The addresses ours publishes at its end.
 const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -140,11 +141,11 @@ impl Member {
             // `sb a0, 0(a1)`: a priority is its event's number, stored where
             // the caller points; `c.li a0, 0`.
             Self::CoexPtiGet => [&0x00a5_8023_u32.to_le_bytes()[..], &answer(0), &RETURN].concat(),
-            // `c.addi a0, 1; sb a0, 0(a1); addi a0, a0, 64; sb a0, 1(a1)`.
+            // `c.addi a0, 1; sb a0, 0(a1); addi a0, a0, 32; sb a0, 1(a1)`.
             Self::PhyGetMaxPwr => [
                 &0x0505_u16.to_le_bytes()[..],
                 &0x00a5_8023_u32.to_le_bytes(),
-                &0x0405_0513_u32.to_le_bytes(),
+                &0x0205_0513_u32.to_le_bytes(),
                 &0x00a5_80a3_u32.to_le_bytes(),
                 &RETURN,
             ]
