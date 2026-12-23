@@ -293,7 +293,7 @@ fn a_reply_the_port_refuses_waits_and_retirement_brings_its_block_home() {
 #[test]
 fn an_interface_without_an_address_answers_no_echo() {
     run(
-        Interface::dhcp(Eui48::new(LOCAL), 1500, 1).unwrap(),
+        Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 1),
         |stack| {
             // No address yet: an echo to any address is no one's.
             let mut dropped = Dropped::default();

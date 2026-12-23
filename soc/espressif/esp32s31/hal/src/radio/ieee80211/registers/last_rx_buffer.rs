@@ -1,7 +1,7 @@
 //! The complete last-RX-buffer table initialization.
 
+use oer_ip_espressif_wifi_mac_block::registers::LastRxBuffer;
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacLastRxBuffer;
 
 use super::{MacPlacement, WifiRadioRegisters, element};
 
@@ -75,7 +75,7 @@ const LAST_RX_BUFFER_ENTRIES: [LastRxBufferEntry; 6] = [
 ];
 
 /// The PAC's whole-word `ENTRY_PARAMETER_B` step `step`.
-fn whole_word_step<P: Placement>(table: &mut WifiMacLastRxBuffer<P>, step: WholeWordStep) {
+fn whole_word_step<P: Placement>(table: &mut LastRxBuffer<P>, step: WholeWordStep) {
     match step {
         WholeWordStep::B0 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b0(),
         WholeWordStep::B1 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b1(),

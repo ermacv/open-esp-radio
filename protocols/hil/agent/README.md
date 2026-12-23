@@ -3,7 +3,7 @@
 `oer-protocols-hil-agent` holds the HIL target logic that does not
 depend on the chip: the request intake (`base`), the console and the
 image's handlers it calls (`console`, `serve`). The
-[HIL agent on the application entry](../../../hil/agent/README.md)
+[chip's HIL agent](../../../hil/agent/README.md)
 composes these modules with the library's executor and console. Host tests exercise the same compiled code the
 firmware links.
 
@@ -62,8 +62,9 @@ declares `traps = true` (the fault service) may ask for `After::Trap`, and
 `console::run` ends with the trap once the answer is written whole; a set
 without it cannot build one. The agent owns no hardware reset operation.
 
-`console::run` ends with a `RunFault` owning the endpoint on an invalid read
-length. Checkpoint and rate count overflows return typed faults before
+The chip's octets come through `console::Transport`: a read gives the part of the
+lent place it filled, and a write takes everything, so neither has an answer that
+could be wrong, and `console::run` ends by a trap or never. Checkpoint and rate count overflows return typed faults before
 mutation; images retain their observations and reset.
 
 The retained record is a value codec; placement and reset belong to the image.

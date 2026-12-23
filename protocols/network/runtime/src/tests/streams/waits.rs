@@ -505,5 +505,5 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
         "{at:?}: every block is home"
     );
     assert!(ended.seats.is_empty());
-    assert!(Kept::<_, Shares, SEATS>::of(&mut ended.retired.pool, holds).is_ok());
+    assert!(Kept::<_, Shares, SEATS>::again(&mut ended.retired.pool, holds).is_ok());
 }

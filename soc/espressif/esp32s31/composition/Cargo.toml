@@ -28,7 +28,6 @@ oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 
 # The executor runs on the chip target only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-embedded-io-async = "0.7.0"
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform" }

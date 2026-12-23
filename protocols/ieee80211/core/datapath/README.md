@@ -69,7 +69,7 @@ its own: every instant and every arena is its caller's. It holds today:
   received frames (`Receives`), and how it is lent the buffers it writes what it sends in
   (`Sends`, below);
 - `queues`: for whom the network has something to send (a bit a peer and a user
-  priority), and whose turn it is by the air each used (`TxQueues`). It holds no work;
+  priority), and whose turn it is by the air each took (`TxQueues`, below). It holds no work;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
   its reason, `DataLost`, and how an aggregate settled, `AggregateSettled`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
@@ -374,7 +374,8 @@ once.
   Admission control lowers one to another, and a peer without QoS has one queue for all.
   The mapping is read at each grant.
 - **A buffer lent counts as a frame laid.** `DataPlane::may_lend` says whether one may be
-  lent: the peer has a link, no other queue of the category waits or is written for, the
+  lent: the peer has a link, no other queue of the category that bars it waits or is
+  written for (**The air of a category**, below), the
   frames of the queue that wait and that are being written are fewer than its next
   publication takes (the port's subframes under an operational agreement on an HT link,
   one without), and the frame's sequence number lies inside the window. The engine adds:
@@ -393,6 +394,32 @@ once.
   stops answers each it holds, unused: a buffer that a dropped future held would be out
   for good.
 
+**The air of a category is shared by those that ask for it** (`TxQueues`). A queue asks
+while its data may go and something is still to go: something waits for it at the network and
+it may be granted a buffer, or a frame of it is being written or waits in the port. A held
+client asks for nothing, nor a named TID with an empty list, a protected link without its key,
+or a queue whose last frame is on the air. Each attempt that ended is charged to its queue and
+to its peer in that category, and who had less goes first.
+
+- **Who comes among them begins level with the least served of those that stayed**: by its
+  work, a release, a key or a new link. When nobody stayed, every account begins anew. So
+  nobody is owed the air that others took while it was empty or asleep.
+- **Nothing is forgiven.** Who comes back still owes what it had more, and the others' air
+  pays it off. An account is its place's: a new client in the place of one that left begins
+  with what is left of its debt, a few chains at most, once.
+- **Each category has its own accounts**, of both the peers and their TIDs. Under one account
+  over all categories a client that speaks, and takes little air, would stand far below those
+  that load best effort, and whoever came would be level with it and silence them.
+- It is levelled in one place, in every pass of the intake before its grants
+  (`TxQueues::level`), and an account is the difference to the least of those that stayed.
+
+**A client whose frames miss holds nobody.** One publication of a category is laid ahead, and
+another queue's frames that wait bar a grant; but not those of a queue that had more air. So a
+buffer is lent past them, while more than `LENT` are free. At the worst, with best effort's
+frames kept for many clients, `LENT` buffers are left of the port's `FRAMES`, as many as are
+ever lent at once: a higher category that asks has a whole loan of them. Only first
+publications, which take any free buffer, can leave it less, and they do so without this too.
+
 `DataPlane::lay` lays the frame a buffer holds (`TxPort::lay`): the front (the header
 from the template with the next sequence number of the TID, the CCMP header of the key's
 next packet number, LLC/SNAP) is written over the Ethernet header, by
@@ -403,8 +430,7 @@ is checked at compile time.
 `DataPlane::publish` asks the port, for each access category whose air is
 free, to publish one of its lists that wait, the one its caller chooses: the
 engine's choice is that of its queues, the least air used
-(`TxQueues::least_air`). A list that sends nothing now (its head has no plan)
-gives its turn to the next. The PPDU is as the caller's rate plan gives it
+(`TxQueues::least_air`). The PPDU is as the caller's rate plan gives it
 (`Publishing::Went`, or `Dropped` when none went and a frame that waited was
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when the rate policy gives it a rate and the record after the
@@ -422,11 +448,14 @@ its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
 aggregate's rate), so no answer is of a kind the plane did not ask. An
 aggregate's rate may be asked and not used, so a policy changes nothing by
-being asked; `None` for an aggregate sends the head as a single, and only a
-single's `None` leaves the list waiting. The
+being asked; `None` for an aggregate sends the head as a single. **A single always has a
+plan** (`Rates::single`): a linked peer has a rate that both sides have and the channel
+carries, or its association was refused, by the station
+(`StaAssociatedPeerError::NoCommonRate`) as by the access point (Status Code
+`DENIED_RATES`). A queue that could not go would hold its category, as the one with the least
+air. The
 plan is asked at each publication and each settlement, never kept: the
-frame's single transmissions pick its stage of the plan as it is now, and
-no plan sends nothing and keeps the frame. A frame withdrawn at a
+frame's single transmissions pick its stage of the plan as it is now. A frame withdrawn at a
 publication under its TID's agreement moves the window past it, to the
 number after its own: every number of the TID before the head's left the
 port settled, since a TID's frames lie in one list in order and no
@@ -447,7 +476,7 @@ aggregates the agreement's attempts (`AggregateRetry::attempts`), or
 their single transmissions the plan's (`RetryPlan::transmissions`), then
 dropped. The two counts are a frame's own and count only what may have
 reached a receiver: a member that leaves the aggregates starts its single
-plan at the first stage, and a frame with no plan now stays. A kept frame
+plan at the first stage. A kept frame
 is marked Retry once a transmission of it reached the air; a CTS timeout
 before its MPDU leaves it as it was. A drop under an agreement moves its
 window and owes a BlockAckReq. The debt lies in the window (`TxWindow`,

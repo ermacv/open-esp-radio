@@ -6,7 +6,7 @@
 //! transmission starts from: the highest
 //! access category any queue that may go holds; of the peers with such a queue of
 //! it, the one that had the least air; and of that peer's queues of it, the
-//! one that had the least air. Several TIDs of one peer earn it no more air
+//! one that had the least air. Several TIDs of one peer and category earn it no more air
 //! than one. Each attempt that ended is charged once, whole, to
 //! its queue and its peer. A transmission of one queue is the quantum.
 
@@ -183,6 +183,11 @@ impl<const PEERS: usize> QueueSet<PEERS> {
             .any(|tid| self.has(QueueId::new(peer, tid)))
     }
 
+    /// Whether any queue of `peer` and `category` is of the set.
+    fn in_category(self, peer: Peer<PEERS>, category: WmmAccessCategory) -> bool {
+        QueueId::of_category(peer, category).any(|queue| self.has(queue))
+    }
+
     /// Its queues.
     pub fn each(mut self) -> impl Iterator<Item = QueueId<PEERS>> {
         core::iter::from_fn(move || {
@@ -206,16 +211,36 @@ impl QueueId<1> {
 }
 
 /// What waits for the engine's queues, and the air each took.
+///
+/// **The accounts of an access category are compared among the queues that ask in it**: those
+/// that may go and have something still to go. Whoever comes among them, by its work, a
+/// release or a new link, begins level with the least served of those that stayed; when
+/// nobody stayed, every account begins anew. So nobody is owed the air that others took while
+/// it was away, and a wait has a bound. An account is a difference: the least of those that
+/// stayed is nought, and what a queue that is away owes falls as the others go on.
+///
+/// Each category has its own accounts and its own set, as each contends for the air by
+/// itself: one account of a peer over all of them would grow apart from another's without a
+/// bound, a peer's that speaks from one that loads, and a newcomer level with the first would
+/// silence the second.
 pub struct TxQueues<const PEERS: usize> {
     /// Where something may wait in the network's storage: a peer and the user priority
     /// asked for. Set by a raise and by an answer that says more waits; cleared by a
     /// grant and by the link's end.
     waits: QueueSet<PEERS>,
+    /// Who asked for a turn as the accounts were last levelled. [`Self::level`] alone writes
+    /// it.
+    asked: QueueSet<PEERS>,
     /// Per queue: the air its attempts
     /// took against the other queues of its peer and access category.
     served: [[u32; TIDS]; PEERS],
-    /// Per peer: the air its attempts took, against the other peers.
-    peer_served: [u32; PEERS],
+    /// Per peer: the air its attempts took in each category, against the other peers.
+    ///
+    /// The account is its place's: a new link in the place of one that left begins with what
+    /// is left of that one's debt. It is paid once, and is never more than a queue may owe
+    /// at all, a few chains. An account that began anew with each link would pay whoever
+    /// comes again and again.
+    peer_served: [[u32; 4]; PEERS],
     /// The dearest known attempt: what an attempt of unknown cost is
     /// charged.
     dearest: u32,
@@ -232,8 +257,9 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     pub const fn new() -> Self {
         Self {
             waits: QueueSet::EMPTY,
+            asked: QueueSet::EMPTY,
             served: [[0; TIDS]; PEERS],
-            peer_served: [0; PEERS],
+            peer_served: [[0; 4]; PEERS],
             dearest: 0,
         }
     }
@@ -242,8 +268,9 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{:?}|{}",
+            "{:?}|{:?}|{:?}|{:?}|{}",
             self.waits,
+            self.asked,
             self.served,
             self.peer_served,
             self.dearest
@@ -267,6 +294,52 @@ impl<const PEERS: usize> TxQueues<PEERS> {
         }
     }
 
+    /// `peer`'s link ended: nothing waits for it. Its accounts stay its place's.
+    pub fn left(&mut self, peer: Peer<PEERS>) {
+        for tid in WmmUserPriority::ALL {
+            self.waits.remove(QueueId::new(peer, tid));
+        }
+    }
+
+    /// Level the accounts: `asking` are the queues that may go and have something still to
+    /// go, now. A queue whose last frame is on the air asks for nothing.
+    pub fn level(&mut self, asking: QueueSet<PEERS>) {
+        let asked = core::mem::replace(&mut self.asked, asking);
+        for category in WmmAccessCategory::ALL {
+            let stayed = |peer: &Peer<PEERS>| {
+                asked.in_category(*peer, category) && asking.in_category(*peer, category)
+            };
+            let least = Peer::every()
+                .filter(stayed)
+                .map(|peer| *category.select(&peer.read(&self.peer_served)))
+                .min();
+            for served in &mut self.peer_served {
+                since(category.select_mut(served), least);
+            }
+            for peer in Peer::every() {
+                let least = QueueId::of_category(peer, category)
+                    .filter(|queue| asked.has(*queue) && asking.has(*queue))
+                    .map(|queue| self.air(queue))
+                    .min();
+                for queue in QueueId::of_category(peer, category) {
+                    since(queue.slot(&mut self.served), least);
+                }
+            }
+        }
+    }
+
+    /// The air `queue` took: its peer's in its category, then its own among its peer's. Who
+    /// took less goes first.
+    fn taken(&self, queue: QueueId<PEERS>) -> (u32, u32) {
+        let peer = queue.peer().read(&self.peer_served);
+        (*queue.category().select(&peer), self.air(queue))
+    }
+
+    /// Whether `queue` had less air than `other`, of the same category.
+    pub fn had_less(&self, queue: QueueId<PEERS>, other: QueueId<PEERS>) -> bool {
+        self.taken(queue) < self.taken(other)
+    }
+
     /// Of `among` the queue the next buffer is lent for or the next
     /// transmission starts from: of the highest access
     /// category there the peer that had the least air, and of its queues the
@@ -278,33 +351,11 @@ impl<const PEERS: usize> TxQueues<PEERS> {
             return among.first();
         }
         // The highest category any ready queue holds.
-        let rank = Peer::<PEERS>::every()
-            .flat_map(|peer| {
-                WmmUserPriority::ALL
-                    .into_iter()
-                    .map(move |tid| QueueId::new(peer, tid))
-            })
-            .filter(|queue| ready & queue.bit() != 0)
-            .map(|queue| rank(queue.tid()))
-            .max()?;
-        let mut best: Option<(u32, u32, QueueId<PEERS>)> = None;
-        for peer in Peer::<PEERS>::every() {
-            let peer_air = peer.read(&self.peer_served);
-            for tid in WmmUserPriority::ALL {
-                let queue = QueueId::new(peer, tid);
-                if ready & queue.bit() == 0 || self::rank(tid) != rank {
-                    continue;
-                }
-                let air = self.air(queue);
-                let better = best.is_none_or(|(best_peer, best_air, _)| {
-                    peer_air < best_peer || (peer_air == best_peer && air < best_air)
-                });
-                if better {
-                    best = Some((peer_air, air, queue));
-                }
-            }
-        }
-        best.map(|(_, _, queue)| queue)
+        let highest = among.each().map(|queue| rank(queue.tid())).max()?;
+        among
+            .each()
+            .filter(|queue| rank(queue.tid()) == highest)
+            .min_by_key(|queue| self.taken(*queue))
     }
 
     /// One attempt of `queue` ended, costing `cost`: its queue and its peer
@@ -324,74 +375,23 @@ impl<const PEERS: usize> TxQueues<PEERS> {
             }
             None => self.dearest.max(1),
         };
+        // An account is a difference of a few attempts: none comes near a `u32`'s end.
         let served = queue.slot(&mut self.served);
         *served = served.saturating_add(micros);
-        let served = queue.peer().slot(&mut self.peer_served);
+        let peer = queue.peer().slot(&mut self.peer_served);
+        let served = queue.category().select_mut(peer);
         *served = served.saturating_add(micros);
-        // Accounts are compared with each other only: once one nears its
-        // end, every account of its kind halves, which keeps their order
-        // (a < b gives a / 2 <= b / 2) in every category, so none saturates.
-        if self.peer_served.iter().any(|served| *served > u32::MAX / 2) {
-            for served in &mut self.peer_served {
-                *served >>= 1;
-            }
-        }
-        let tids = queue.peer().slot(&mut self.served);
-        if tids.iter().any(|served| *served > u32::MAX / 2) {
-            for served in tids {
-                *served >>= 1;
-            }
-        }
-    }
-
-    /// `peer`'s link ended, or its next begins: nothing waits for it, and its accounts
-    /// start anew, so that no later association of its place is charged for an earlier
-    /// one's air.
-    pub fn reset_peer(&mut self, peer: Peer<PEERS>) {
-        for tid in WmmUserPriority::ALL {
-            self.waits.remove(QueueId::new(peer, tid));
-        }
-        *peer.slot(&mut self.served) = [0; TIDS];
-        *peer.slot(&mut self.peer_served) = 0;
     }
 
     pub fn air(&self, queue: QueueId<PEERS>) -> u32 {
         queue.read(&self.served)
     }
+}
 
-    /// `queue` begins to hold work, beside `busy`, those that hold some: neither it nor
-    /// its peer takes credit
-    /// for air it did not ask for while idle. Each starts level with the
-    /// least served of its kind that holds work.
-    ///
-    /// A queue holds work while something waits for it, or the port holds a buffer lent
-    /// or a frame laid for it. The bits alone do not say it: a busy queue's falls at each
-    /// grant and rises with each frame that says more waits.
-    pub fn begins(&mut self, queue: QueueId<PEERS>, busy: QueueSet<PEERS>) {
-        let peer = queue.peer();
-        let category = rank(queue.tid());
-        let least_queue = WmmUserPriority::ALL
-            .into_iter()
-            .filter(|tid| *tid != queue.tid() && rank(*tid) == category)
-            .map(|tid| QueueId::new(peer, tid))
-            .filter(|other| busy.has(*other))
-            .map(|other| self.air(other))
-            .min();
-        if let Some(least) = least_queue {
-            let served = queue.slot(&mut self.served);
-            *served = (*served).max(least);
-        }
-        if !busy.of(peer) {
-            let least_peer = Peer::<PEERS>::every()
-                .filter(|other| busy.of(*other))
-                .map(|other| other.read(&self.peer_served))
-                .min();
-            if let Some(least) = least_peer {
-                let served = peer.slot(&mut self.peer_served);
-                *served = (*served).max(least);
-            }
-        }
-    }
+/// `account` counts from `least`, what the least served of those that stayed had, and what is
+/// below that is level with it; anew when nobody stayed.
+fn since(account: &mut u32, least: Option<u32>) {
+    *account = least.map_or(0, |least| account.saturating_sub(least));
 }
 
 /// An access category's precedence: voice first, then video, best effort,

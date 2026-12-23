@@ -50,7 +50,7 @@ fn an_owed_echo_reply_alone_keeps_the_core_from_idle() {
 #[test]
 fn an_owed_dhcp_message_alone_keeps_the_core_from_idle() {
     world_on!(
-        Interface::dhcp(Eui48::new(LOCAL), 1500, 0x5EED).unwrap(),
+        Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 0x5EED),
         |stack| {
             assert!(stack.idle(), "no link, no client yet");
             stack.port_mut().up = Some(1);

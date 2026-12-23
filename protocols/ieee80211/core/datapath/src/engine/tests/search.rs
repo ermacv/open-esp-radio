@@ -80,6 +80,42 @@ enum Ask {
     RemoveKey,
 }
 
+/// What a search must have reached, by its configuration: properties that hold of the
+/// worlds visited say nothing of those the world never offered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fact {
+    /// An aggregate went under an agreement.
+    AnAggregateWent,
+    /// An agreement's window was full, and an MSDU waited for it at the network.
+    TheWindowWasFull,
+    /// Of an aggregate some frames were acknowledged, and one that was not stayed.
+    PartOfAnAggregateStayed,
+    /// A frame that missed went again.
+    WentAgain,
+    /// A key's write waited for the chain on the air, and was told at its end.
+    WroteAtAChainsEnd,
+    /// The gate's closing waited for the chain on the air, and was told at its end.
+    ShutAtAChainsEnd,
+    /// A named TID's number was told at the end of its last frame.
+    NamedAtAChainsEnd,
+    /// What waited through a hold went with its release.
+    WentWithTheRelease,
+    /// A link ended while its chain was on the air.
+    UnlinkedUnderItsChain,
+    /// The data stopped while a chain was on the air.
+    StoppedUnderAChain,
+    /// A section owed a round.
+    OwedARound,
+    /// The network wrote a frame for a link that ended, or for data that stopped.
+    WrittenForNobody,
+    /// The network wrote a frame for a link that was held meanwhile.
+    WrittenForAHeldLink,
+    /// The network wrote a frame for a TID that was named meanwhile.
+    WrittenForANamedTid,
+    /// The network wrote a frame while its link's key was being written.
+    WrittenWhileTheKeyWas,
+}
+
 /// The named TID's place as its view shows it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Naming {
@@ -131,6 +167,14 @@ struct Before {
     hold: Option<usize>,
     /// Whether its number was told.
     told: bool,
+    closing: Awaited,
+    on_air: bool,
+    held: bool,
+    linked: bool,
+    /// The MSDUs that waited at the network.
+    offered: Vec<u32>,
+    /// The frames told as left behind so far.
+    left_behind: usize,
 }
 
 /// Whether the world asked for a write or the gate's closing and was not
@@ -196,6 +240,7 @@ struct World<'w, 'id> {
     named: Vec<(usize, u16)>,
     /// A told number no first transmission of its TID carried yet.
     carried: [Option<u16>; 2],
+    reached: Vec<Fact>,
     problems: Vec<&'static str>,
 }
 
@@ -255,6 +300,7 @@ impl<'w, 'id> World<'w, 'id> {
             next: [None; 2],
             named: Vec::new(),
             carried: [None; 2],
+            reached: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -492,12 +538,96 @@ impl<'w, 'id> World<'w, 'id> {
                 *written = mpdu_of(&self.around, id);
             }
         }
+        self.reach(&before, step);
         self.check_step(&before, step);
         self.check(rest);
     }
 
+    /// What this step reached.
+    fn reach(&mut self, before: &Before, step: Move) {
+        let ended = matches!(step, Move::Ended(_));
+        let chains = &self.around.port.published()[before.published..];
+        let ids = |frames: &[Vec<u8>]| -> Vec<u32> {
+            frames.iter().filter_map(|mpdu| named(mpdu)).collect()
+        };
+        let went: Vec<u32> = chains.iter().flat_map(|went| ids(&went.frames)).collect();
+        let aggregate = chains.iter().any(|went| went.single == Went::Aggregate);
+        let partly = matches!(step, Move::Ended(Answer::First | Answer::AllButFirst));
+        let laid = laid(&self.around);
+        let stayed = before.laid.iter().filter(|id| laid.contains(id));
+        let stayed = stayed.filter(|id| self.aired_of(**id) > 0).count() > 0;
+        let of = |tid: usize, ids: &[u32]| {
+            ids.iter()
+                .filter(|id| self.tids[**id as usize - 1] == tid)
+                .count()
+        };
+        let waiting = self.around.net.offered();
+        let full = (0..TIDS.len()).any(|tid| {
+            self.agreed[tid] && of(tid, &waiting) > 0 && of(tid, &laid) == usize::from(WINDOW)
+        });
+        let answered = step == Move::Answers;
+        let wrote = laid.iter().any(|id| before.offered.contains(id));
+        let facts = [
+            (Fact::AnAggregateWent, aggregate),
+            (Fact::TheWindowWasFull, full),
+            (Fact::PartOfAnAggregateStayed, partly && stayed),
+            (
+                Fact::WentAgain,
+                went.iter().any(|id| self.aired_of(*id) > 0),
+            ),
+            (
+                Fact::WroteAtAChainsEnd,
+                ended && before.keying == Awaited::Yes && self.keying == Awaited::No,
+            ),
+            (
+                Fact::ShutAtAChainsEnd,
+                ended && before.closing == Awaited::Yes && self.closing == Awaited::No,
+            ),
+            (Fact::NamedAtAChainsEnd, ended && !before.told && self.told),
+            (
+                Fact::WentWithTheRelease,
+                step == Move::Asked(Ask::Release) && !went.is_empty(),
+            ),
+            (
+                Fact::UnlinkedUnderItsChain,
+                step == Move::Asked(Ask::Unlink) && before.on_air,
+            ),
+            (
+                Fact::StoppedUnderAChain,
+                step == Move::Asked(Ask::StopData) && before.on_air,
+            ),
+            (Fact::OwedARound, self.owed == Rest::Round),
+            (
+                Fact::WrittenForNobody,
+                answered && self.left_behind() > before.left_behind,
+            ),
+            (
+                Fact::WrittenForAHeldLink,
+                answered && wrote && before.linked && before.held,
+            ),
+            (
+                Fact::WrittenForANamedTid,
+                answered && wrote && before.hold.is_some() && !before.told,
+            ),
+            (
+                Fact::WrittenWhileTheKeyWas,
+                answered && wrote && before.keying == Awaited::Yes,
+            ),
+        ];
+        let reached = facts.into_iter().filter(|(_, is)| *is);
+        self.reached.extend(reached.map(|(fact, _)| fact));
+    }
+
+    /// The frames told as left behind so far.
+    fn left_behind(&self) -> usize {
+        let seen = self.around.seen.0.iter();
+        seen.filter(|event| matches!(event, Event::Lost(DataLoss::LeftBehind)))
+            .count()
+    }
+
     /// What a step is checked against: the world before it.
-    fn before(&self) -> Before {
+    fn before(&mut self) -> Before {
+        let (held, linked) = (self.held(), self.linked());
         let laid = laid(&self.around);
         let quiet = !self.on_air();
         let kept = laid
@@ -519,6 +649,12 @@ impl<'w, 'id> World<'w, 'id> {
             single,
             hold: self.hold,
             told: self.told,
+            closing: self.closing,
+            on_air: self.on_air(),
+            held,
+            linked,
+            offered: self.around.net.offered(),
+            left_behind: self.left_behind(),
         }
     }
 
@@ -1067,6 +1203,7 @@ impl<'w, 'id> World<'w, 'id> {
 
 /// What a replayed path found at its last step.
 struct Visit {
+    reached: Vec<Fact>,
     problems: Vec<&'static str>,
     moves: Vec<Move>,
     key: String,
@@ -1083,6 +1220,7 @@ fn replay(path: &[Move], bounds: Bounds) -> Visit {
             world.apply(*step);
         }
         Visit {
+            reached: core::mem::take(&mut world.reached),
             problems: core::mem::take(&mut world.problems),
             moves: world.moves(),
             key: world.key(),
@@ -1097,6 +1235,7 @@ pub(super) struct Found {
     /// Steps taken: each a section from a state, checked.
     pub ways: usize,
     pub depth: usize,
+    reached: Vec<Fact>,
     pub problems: Vec<(&'static str, String)>,
 }
 
@@ -1105,6 +1244,7 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         nodes: 0,
         ways: 0,
         depth: 0,
+        reached: Vec::new(),
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
@@ -1113,6 +1253,11 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         let visit = replay(&path, bounds);
         found.ways += 1;
         found.depth = found.depth.max(path.len());
+        for fact in visit.reached {
+            if !found.reached.contains(&fact) {
+                found.reached.push(fact);
+            }
+        }
         for problem in visit.problems {
             if !found.problems.iter().any(|(seen, _)| *seen == problem) {
                 found.problems.push((problem, std::format!("{path:?}")));
@@ -1159,12 +1304,35 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
 /// times what they take, never a pinned figure.
 const ORDINARY_CEILING: usize = 200_000;
 const NAMED_CEILING: usize = 3_000_000;
-/// The fewest a search visits, far below what each takes: one that stops at its first
-/// steps, since the world no longer offers the next, would hold its properties of nothing.
-const FLOOR: usize = 2_000;
 
-/// Run the search at `bounds`, print its size, time and problems.
-fn run(bounds: Bounds, ceiling: usize) {
+/// What each search beside a network that answers at once must reach.
+const EVERY: [Fact; 11] = [
+    Fact::AnAggregateWent,
+    Fact::TheWindowWasFull,
+    Fact::PartOfAnAggregateStayed,
+    Fact::WentAgain,
+    Fact::WroteAtAChainsEnd,
+    Fact::ShutAtAChainsEnd,
+    Fact::NamedAtAChainsEnd,
+    Fact::WentWithTheRelease,
+    Fact::UnlinkedUnderItsChain,
+    Fact::StoppedUnderAChain,
+    Fact::OwedARound,
+];
+
+/// And one beside a network that answers later.
+const LATER: [Fact; 6] = [
+    Fact::WrittenForNobody,
+    Fact::WrittenForAHeldLink,
+    Fact::WrittenForANamedTid,
+    Fact::WrittenWhileTheKeyWas,
+    Fact::NamedAtAChainsEnd,
+    Fact::WroteAtAChainsEnd,
+];
+
+/// Run the search at `bounds`, print its size, time and problems, and hold that nothing was
+/// wrong and that each fact of `must` was reached.
+fn run(bounds: Bounds, ceiling: usize, must: &[Fact]) {
     let start = Clock::now();
     let found = search(bounds, ceiling);
     std::println!(
@@ -1177,12 +1345,13 @@ fn run(bounds: Bounds, ceiling: usize) {
     for (problem, path) in &found.problems {
         std::println!("PROBLEM {problem}\n    by {path}");
     }
+    std::println!("    reached {:?}", found.reached);
     assert!(found.problems.is_empty());
-    assert!(
-        found.nodes >= FLOOR,
-        "the search reached {} states",
-        found.nodes
-    );
+    let missing: Vec<&Fact> = must
+        .iter()
+        .filter(|fact| !found.reached.contains(fact))
+        .collect();
+    assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }
 
 /// The search at the model's bounds, in the ordinary test run.
@@ -1196,6 +1365,7 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
             pace: Pace::AtOnce,
         },
         ORDINARY_CEILING,
+        &EVERY,
     );
 }
 
@@ -1212,6 +1382,7 @@ fn every_order_beside_a_network_that_answers_later() {
             pace: Pace::Later,
         },
         ORDINARY_CEILING,
+        &LATER,
     );
 }
 
@@ -1229,6 +1400,7 @@ fn every_order_at_the_mutants_bounds() {
             pace: Pace::AtOnce,
         },
         NAMED_CEILING,
+        &EVERY,
     );
 }
 
@@ -1241,10 +1413,11 @@ fn every_order_at_the_windows_bounds() {
         Bounds {
             offers: 4,
             losses: 1,
-            requests: 4,
+            requests: 5,
             pace: Pace::AtOnce,
         },
         NAMED_CEILING,
+        &EVERY,
     );
 }
 
@@ -1261,5 +1434,6 @@ fn every_order_at_the_attempts_bounds() {
             pace: Pace::AtOnce,
         },
         NAMED_CEILING,
+        &EVERY,
     );
 }

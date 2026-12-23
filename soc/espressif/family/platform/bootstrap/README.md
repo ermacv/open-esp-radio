@@ -3,8 +3,8 @@
 `oer-soc-espressif-family-platform-bootstrap` owns flash entry, the application descriptor,
 payload validation, relocation and the non-returning stage-two handoff.
 It reaches the chip through `oer-soc-espressif-family-contracts-platform`; the S31 HAL
-implements that contract. The board crate supplies mapping adoption and
-links no runtime.
+implements that contract. The mapping it leaves is the second stage's ground: that
+stage holds no register of the PSRAM, of its cache or of its MMU.
 
 The boot chain is ROM → ESP-IDF bootloader → flash bootstrap → stage two.
 `cargo fw` encodes the pinned bootloader as DIO and the application as QIO,

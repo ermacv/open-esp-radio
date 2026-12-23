@@ -1,10 +1,10 @@
 //! The HIL services the image mounts, and the console's end of the network's
 //! wire.
 
-use oer::channel::End;
 use oer_hil_services_ethernet::{Came, Commander, Frame, Handed, Wire, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
 
+use crate::channel::End;
 use crate::port::DEPTH;
 
 oer_protocols_hil_agent::image_keys! {

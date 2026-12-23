@@ -74,7 +74,7 @@ impl fmt::Display for InitializedZeroSection {
 }
 
 /// A file of linker arguments, one per line, that the image pipeline hands
-/// the link of an image on the application entry: its chip's runtime layout,
+/// the link of an image on `oer`: its chip's runtime layout,
 /// which such an image's own build script does not set.
 pub const RUNTIME_LINK_ENV: &str = "OER_IMAGE_RUNTIME_LINK";
 

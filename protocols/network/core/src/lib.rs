@@ -114,7 +114,7 @@ mod tcp;
 
 pub use block::{
     Block, BlockPlace, BlockRefused, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
-    GroupsFull, Pool, claim,
+    GroupsFull, NewPool, Pool, claim,
 };
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
@@ -124,7 +124,7 @@ pub use dhcp::server::{
 pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};
 pub use diagnostics::Count;
 pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
-pub use interface::{Interface, InterfaceError, Ipv4};
+pub use interface::{Interface, Ipv4, Ipv4Refused, Mtu, ServingMtu};
 pub use loans::{Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, CommandId, CommandState, Configuration, Core, Datagram, DatagramSize,

@@ -12,13 +12,20 @@ impl Pads {
     }
 }
 
-pub struct Console(Endpoint<Executor<Esp32s31, 0>, hw::ConsoleEndpoint>);
+/// The console's byte stream, of a task of hart 0's executor.
+pub type Console = Endpoint<Executor<Esp32s31, 0>, hw::ConsoleEndpoint>;
 pub struct Binding(Interrupt<Executor<Esp32s31, 0>, hw::ConsoleInterrupt>);
+/// Why the early writer kept the block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unavailable {
     Empty,
     Busy,
     Taken,
+}
+/// The console did not open: why, and the interrupt's token back.
+pub struct NotOpened<I> {
+    pub why: Unavailable,
+    pub token: I,
 }
 impl Binding {
     pub const fn new<I, W>() -> Self
@@ -36,37 +43,23 @@ impl Binding {
         &'static self,
         router: &mut Router<impl Controller, H, T>,
         token: I,
-    ) -> Result<(Console, Pads), Unavailable>
+    ) -> Result<(Console, Pads), NotOpened<I>>
     where
         I: Entry<Part = hw::ConsoleInterrupt, Table = T>,
     {
-        let (endpoint, interrupt, pads) =
-            hw::retire_early_writer().map_err(|error| match error {
-                hw::RetireError::Empty => Unavailable::Empty,
-                hw::RetireError::Busy => Unavailable::Busy,
-                hw::RetireError::Taken => Unavailable::Taken,
-            })?;
+        let (endpoint, interrupt, pads) = match hw::retire_early_writer() {
+            Ok(parts) => parts,
+            Err(error) => {
+                let why = match error {
+                    hw::RetireError::Empty => Unavailable::Empty,
+                    hw::RetireError::Busy => Unavailable::Busy,
+                    hw::RetireError::Taken => Unavailable::Taken,
+                };
+                return Err(NotOpened { why, token });
+            }
+        };
         let bound = router.bind(token, interrupt);
-        Ok((
-            Console(Endpoint::new(endpoint, self.0.signal(), &bound)),
-            Pads(pads),
-        ))
-    }
-}
-impl embedded_io_async::ErrorType for Console {
-    type Error = oer_soc_espressif_family_drivers_usb_serial_jtag::Error;
-}
-impl embedded_io_async::Read for Console {
-    async fn read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
-        self.0.read(bytes).await
-    }
-}
-impl embedded_io_async::Write for Console {
-    async fn write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-        self.0.write(bytes).await
-    }
-    async fn flush(&mut self) -> Result<(), Self::Error> {
-        self.0.flush().await
+        Ok((Endpoint::new(endpoint, self.0.signal(), &bound), Pads(pads)))
     }
 }
 pub fn early(

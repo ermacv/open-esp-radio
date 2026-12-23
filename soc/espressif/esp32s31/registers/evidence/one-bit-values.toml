@@ -47,17 +47,5 @@ id = "ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/spi_mem_s_reg.h:385-388 (SPI_MEM_S_CLK_EQU_SYSCLK: 1, one-division mode, the bus clock equals the MSPI module clock), 1070-1074 (SPI_MEM_S_SCLK_EQU_SYSCLK: 1, spi_mem_clk equals the system clock; 0, it is divided from it) and spi_mem_c_reg.h:397-400 (SPI_MEM_C_CLK_EQU_SYSCLK, as the first)."
 
 [[sources]]
-id = "IEEE80211_HT_SIG2_BITS"
-description = "IEEE Std 802.11-2020, 19.3.9.4.3 and Table 19-11 (HT-SIG fields): Not Sounding is 0 for a sounding PPDU and 1 otherwise; FEC coding is 0 for BCC and 1 for LDPC; Short GI is 1 for the short guard interval in the data part and 0 otherwise."
-
-[[sources]]
-id = "IEEE80211_VHT_SIG_A2_SHORT_GI"
-description = "IEEE Std 802.11-2020, 21.3.8.3.3 and Table 21-12 (VHT-SIG-A2 B0, Short GI): 1 for the short guard interval in the data field, 0 otherwise."
-
-[[sources]]
-id = "IEEE80211_HE_SU_SIG_A1_FORMAT_UL"
-description = "IEEE Std 802.11ax-2021, 27.3.11.7.2 and Table 27-18 (HE-SIG-A1 of an HE SU PPDU): B0 Format is 1 for an HE SU or HE ER SU PPDU and 0 for an HE TB PPDU; B2 UL/DL is 1 for a PPDU sent to an AP and 0 for one sent by an AP."
-
-[[sources]]
 id = "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:488-500: psram_ctrlr_ll_set_bus_clock writes SPI_MEM_S_SCLK_EQU_SYSCLK (MSPI2) or SPI1_MEM_S_CLK_EQU_SYSCLK (MSPI3) alone for a divider of one and the divider's counts otherwise: one is the undivided clock."

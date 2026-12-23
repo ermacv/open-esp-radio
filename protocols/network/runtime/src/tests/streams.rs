@@ -18,8 +18,8 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_network_core::{
     BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
-    Connections, Delivery, End, Ending, Holds, ListenRefused, NoServer, Secret, TcpTerms,
-    claim_with_tcp,
+    Connections, Delivery, End, Ending, Holds, Ipv4, ListenRefused, Mtu, NoServer, Secret,
+    TcpTerms, claim_with_tcp,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -144,18 +144,15 @@ pub fn owner_at<'n, B: Brand + 'n>(
     let wire = WirePort::default();
     let interface = Interface::new(
         Eui48::new(station),
-        Ipv4Address::new(address),
-        24,
-        None,
-        1500,
-    )
-    .unwrap();
+        Ipv4::new(Ipv4Address::new(address), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
         ConnectionStorage::place(Box::leak(Box::new_uninit()));
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
-    let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
+    let owner = NetworkOwner::with_tcp(brand, interface, pool.plain(), wire.clone(), table);
     (owner, wire, holds)
 }
 
@@ -165,7 +162,7 @@ pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
 
 pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
-    let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
+    let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let (service, seats) =

@@ -1,12 +1,12 @@
 //! The CCMP key-table transactions over host memory.
 
-use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{
+use oer_ip_espressif_wifi_mac_block::registers::{
     context2_crypto_control, entry_key_word_0, entry_key_word_1, entry_key_word_2,
     entry_key_word_3, entry_key_word_4, entry_key_word_5, entry_key_word_6, entry_key_word_7,
     entry_peer_control, entry_peer_low, interface_control, key_valid_bitmap, policy_control,
     word_080c_opaque,
 };
+use oer_portable_values_bounded::Index;
 
 use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode};
 use crate::radio::ieee80211::registers::{HostWords, MacInterface, MacKeyEntryIndex};
@@ -69,7 +69,7 @@ fn the_cold_bypass_stores_each_interface_control_then_clears_two_words() {
         assert!(!(word.bit_8_opaque() || word.wep_mode()));
         assert_eq!(
             word.spp_amsdu(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu::Unauthenticated
+            oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu::Unauthenticated
         );
         assert!(word.bit_16_opaque() && word.mgmt_rx_crypto_enabled());
         assert!(!(word.bit_30_opaque() || word.sms4_mode()));
@@ -80,7 +80,7 @@ fn the_cold_bypass_stores_each_interface_control_then_clears_two_words() {
     assert!(!(context2.bit_8_opaque() || context2.wep_mode()));
     assert_eq!(
         context2.spp_amsdu(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu::Unauthenticated
+        oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu::Unauthenticated
     );
     assert!(!(context2.bit_30_opaque() || context2.sms4_mode()));
     assert_eq!(control.read_word_080c_opaque().bits_0_31_opaque(), 0);
@@ -109,7 +109,7 @@ fn an_association_enables_ccmp_with_its_spp_decision() {
     assert!(word.bit_8_opaque());
     assert_eq!(
         word.spp_amsdu(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu::Authenticated
+        oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu::Authenticated
     );
     assert!(word.bit_16_opaque() && word.mgmt_rx_crypto_enabled());
     assert!(!(word.wep_mode() || word.bit_30_opaque() || word.sms4_mode()));
@@ -141,7 +141,7 @@ fn a_context_two_association_keeps_the_station_and_ap_profiles() {
     assert!(context2.bit_8_opaque());
     assert_eq!(
         context2.spp_amsdu(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu::Authenticated
+        oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu::Authenticated
     );
     assert_eq!(context2.bits_0_1_opaque().get(), 3);
     assert!(context2.bit_16_opaque() && context2.bit_17_opaque());
@@ -210,7 +210,7 @@ fn a_pairwise_station_key_is_written_validated_and_enabled() {
     assert!(interface.bit_8_opaque());
     assert_eq!(
         interface.spp_amsdu(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::SppAmsdu::Unauthenticated
+        oer_ip_espressif_wifi_mac_block::registers::dictionaries::SppAmsdu::Unauthenticated
     );
 }
 

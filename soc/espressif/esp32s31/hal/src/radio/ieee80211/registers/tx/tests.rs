@@ -2,10 +2,12 @@
 //! what it keeps, and what it refuses.
 
 use super::*;
+use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
 use crate::radio::ieee80211::registers::HostWords;
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;
 use core::num::NonZeroU16;
+use oer_ip_espressif_wifi_mac_block::registers::control_n;
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
 
@@ -132,7 +134,7 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
     assert!(
         !plcp1.high_control_28()
             && plcp1.cbw40()
-                == oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::HtChannelWidth::Mhz20
+                == oer_ip_espressif_wifi_mac_block::registers::dictionaries::HtChannelWidth::Mhz20
     );
     assert_eq!(plcp1.high_control_31_30().get(), 0);
     let length = vectors.read_length_control(bank);
@@ -210,7 +212,7 @@ fn what_ended_is_read_of_the_four_queues_at_once() {
 /// generated mask.
 #[test]
 fn one_bit_up_ends_its_own_queue_alone() {
-    use oer_soc_espressif_esp32s31_pac::wifi_mac::{complete_state, queue_state};
+    use oer_ip_espressif_wifi_mac_block::registers::{complete_state, queue_state};
     /// A word: its offset, its four queues' bits and its end.
     type Word = (usize, [u32; 4], fn(MacTxQueueIndex) -> MacTxEnd);
     let completed = |queue| MacTxEnd::Completed(MacTxCompleted { queue });
@@ -282,9 +284,12 @@ fn valid_queue(memory: &mut HostWords, queue: MacTxQueueIndex, valid: bool) {
         .registers
         .mac
         .wifi_mac_tx_queue_control
-        .modify_control_n(queue::bank(queue), |writer| {
-            writer.assign_valid(valid).set_enable();
-        });
+        .modify_control_n(
+            queue::bank(queue),
+            |writer: &mut control_n::W<DmaWindow>| {
+                writer.assign_valid(valid).set_enable();
+            },
+        );
 }
 
 #[test]
@@ -427,7 +432,7 @@ fn every_non_ht_rate_selects_the_models_rate_of_the_same_speed_and_preamble() {
 /// the HT40 length word.
 #[test]
 fn every_ht_mcs_and_guard_interval_selects_the_models_ht_rate() {
-    use oer_soc_espressif_esp32s31_pac::wifi_mac::{data_length::Ht40Mcs, ht_signal::Mcs};
+    use oer_ip_espressif_wifi_mac_block::registers::{data_length::Ht40Mcs, ht_signal::Mcs};
     let table = [
         (
             MacHtMcs::Mcs0,
@@ -506,7 +511,7 @@ fn every_ht_mcs_and_guard_interval_selects_the_models_ht_rate() {
 /// whatever the guard interval, coding and DCM.
 #[test]
 fn every_he_mcs_selects_the_models_he_rate() {
-    use oer_soc_espressif_esp32s31_pac::wifi_mac::he_su_signal_a1::{GiLtf, Mcs};
+    use oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::{GiLtf, Mcs};
     let table = [
         (MacHeMcs::Mcs0, PlcpRate::HeMcs0, Mcs::Mcs0),
         (MacHeMcs::Mcs1, PlcpRate::HeMcs1, Mcs::Mcs1),
@@ -631,7 +636,7 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
         assert_eq!(signal.fec_coding(), FecCoding::Bcc);
         assert_eq!(
             signal.not_sounding(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding
+            oer_ip_espressif_wifi_mac_block::registers::ht_signal::NotSounding::NotSounding
         );
         assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
         // The three lanes alike, never below the vendor's least.
@@ -655,7 +660,7 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
 /// rate's and the program's fields into A1 and A2, for two sets of values.
 #[test]
 fn an_he_su_publication_carries_its_signal_a_fields() {
-    use oer_soc_espressif_esp32s31_pac::wifi_mac::{he_su_signal_a1, he_su_signal_a1::GiLtf};
+    use oer_ip_espressif_wifi_mac_block::registers::{he_su_signal_a1, he_su_signal_a1::GiLtf};
     for (mcs, signal_mcs, fec_coding, dcm, gi_ltf, format, count, bss_color, spatial_reuse) in [
         (
             MacHeMcs::Mcs9,

@@ -23,7 +23,7 @@ pub use oer_portable_records_diagnostics as __diagnostics;
 #[doc(hidden)]
 #[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
 pub fn line(line: oer_portable_records_diagnostics::Line) -> bool {
-    oer_soc_espressif_esp32s31_entry::console_line(line)
+    oer_soc_espressif_esp32s31_composition::console::early(&line.note()).is_whole()
 }
 
 /// Off the chip there is no console.

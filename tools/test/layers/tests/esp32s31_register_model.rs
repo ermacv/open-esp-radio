@@ -450,18 +450,6 @@ fn the_esp32s31_policy_loads_over_the_root() {
         .expect("the read-mask publication exists");
     assert_eq!(mask.fields, ["I2C_ANA_MST.ANA_CONF1.ANA_CONF1"]);
     assert_eq!(mask.whole_word_bits.value, 0xff00_0000);
-    // The TX completion acknowledgement writes its sample and the selected
-    // queue's consumed event.
-    let completion = file
-        .interrupt_snapshots
-        .iter()
-        .find(|snapshot| snapshot.name == "acknowledge_mac_tx_completion")
-        .expect("the completion snapshot exists");
-    assert_eq!(completion.consumed_fields.len(), 8);
-    assert_eq!(
-        owner("acknowledge_mac_tx_completion"),
-        ("WifiMacPeripherals", "WifiMacTxCommon")
-    );
     // Words no transaction reaches are unclaimed, not an owner's.
     assert!(matches!(
         policy.claim("MODEM_ETM.WORD_0144_OPAQUE"),
@@ -690,23 +678,14 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     // The irreducible acknowledgements render; ordinary transactions do not.
     for item in [
         "pub fn clear_all_mac_power_interrupts(&mut self)",
-        "pub fn sample_mac_interrupt(&self)",
-        "pub fn acknowledge_acknowledge_mac_tx_completion(",
         "pub fn frequency_parameter_0(&mut self)",
     ] {
         assert!(rendered.contains(item), "{item}");
     }
     assert!(!rendered.contains("fn configure_bluetooth_cte_six_buffer_limit"));
-    // The hardware facts the types state: typed DMA pointers, the RX
-    // window's prefix, the RX append doorbell, the analog-I2C host words
-    // written from zero and the console's own snapshot events.
+    // The hardware facts the types state: the analog-I2C host words written
+    // from zero and the console's own snapshot events.
     for item in [
-        "pub fn set_address(&mut self, value: oer_portable_memory_dma::DmaRef<super::super::layouts::WifiRxDmaDescriptor>) -> &mut Self",
-        "pub fn set_address_high_prefix(&mut self) -> &mut Self",
-        "self.0 = oer_portable_values_bounded::bits::U32::<12>::constant::<0x2f0>().place::<20>(self.0);",
-        "pub fn rx_control_append_descriptor_reload_pending(&self) -> bool",
-        "pub fn trigger_rx_control_append_descriptor_reload(&mut self)",
-        "pub fn modify_rx_control(&mut self, change: impl FnOnce(&mut rx_control::W))",
         "pub fn write_i2c0_ctrl(",
         "pub fn sample_usb_serial_jtag_interrupt(&self)",
         "pub const EVENTS: u32 = 0x0000000c;",
@@ -722,4 +701,62 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
         .find(|region| region.name == "dma-window")
         .expect("the S31 names its DMA window");
     assert_eq!((window.base, window.size), (0x2f00_0000, 0x8_0000));
+}
+
+/// The family's link requirement on the memory the radio's DMA reaches, that
+/// nothing lies at its origin, is what a pointer whose zero is none asks: the
+/// memory's first address is the one whose kept bits are zero.
+#[test]
+fn storage_the_dma_reaches_begins_past_an_origin_that_would_read_as_none() {
+    let model = model();
+    let asked = model
+        .units()
+        .values()
+        .flat_map(|placed| placed.unit.block().templates.values())
+        .flat_map(|register| &register.fields)
+        .filter_map(|field| field.pointer.as_ref())
+        .any(|pointer| pointer.encoding.zero_is_none);
+    let family = oer_build_chip_facts::sections::family().expect("the family's layers");
+    let required = family
+        .link
+        .requirements
+        .iter()
+        .find(|requirement| requirement.name == "dma")
+        .expect("the DMA's requirement")
+        .off_origin;
+    assert!(asked);
+    assert_eq!(required, asked);
+}
+
+/// The Wi-Fi MAC's unit renders the accesses its code stands on: a completion
+/// acknowledged by its sample and the queue it consumes, the walker's base as
+/// a reference into the instance's memory with the prefix of it, and the
+/// append's doorbell.
+#[test]
+fn the_wifi_mac_s_facts_render_its_accesses() {
+    let unit =
+        oer_build_registers_shape::unit::Unit::load(&Host, &root().join("ip/espressif/wifi-mac"))
+            .expect("the unit loads");
+    let completion = unit
+        .forms()
+        .snapshots
+        .iter()
+        .find(|snapshot| snapshot.name == "acknowledge_mac_tx_completion")
+        .expect("the completion snapshot exists");
+    assert_eq!(completion.consumed_fields.len(), 8);
+    let holder = |form: &str| unit.holder(form).map(|division| division.name.as_str());
+    assert_eq!(holder("acknowledge_mac_tx_completion"), Some("TxCommon"));
+    assert_eq!(holder("mac_interrupt"), Some("InterruptEvents"));
+    let rust = unit.render().expect("the unit renders");
+    for item in [
+        "pub fn sample_mac_interrupt(&self)",
+        "pub fn acknowledge_acknowledge_mac_tx_completion(",
+        "pub fn set_address(&mut self, value: oer_portable_memory_dma::DmaRef<super::layouts::WifiRxDmaDescriptor<M>>) -> &mut Self",
+        "pub fn set_address_high_prefix(&mut self) -> &mut Self",
+        "pub fn rx_control_append_descriptor_reload_pending(&self) -> bool",
+        "pub fn trigger_rx_control_append_descriptor_reload(&mut self)",
+        "pub fn modify_rx_control(&mut self, change: impl FnOnce(&mut rx_control::W))",
+    ] {
+        assert!(rust.contains(item), "{item}");
+    }
 }

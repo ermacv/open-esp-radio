@@ -1,27 +1,22 @@
-# ESP32-S31 SDK RPC image
+# HIL AES image
 
-The image of the radio-free scenarios ([AES](../../scenarios/aes/README.md)): an
-application of the entry (`oer`, with the feature
-`console` alone). Its boot takes the AES
-accelerator as the library's synchronous AES engine (`AesPeripheral::engine`)
-and the USB Serial/JTAG console (`Console::open`); the library holds the AES
-interrupt silent, places the console's interrupt and the executor, and
-records and resets on the image's behalf. The image declares no interrupt,
-DMA or service task of its own, starts no radio and transmits nothing on
-air. It runs the boot
-hart alone (`entry!(boot)`). `oer-tools-test-layers` checks that the image takes
-nothing the SDK places.
+The image of the radio-free scenario ([AES](../../scenarios/aes/README.md)). It depends on
+[`oer`](../../../oer/README.md) with the feature `console`. Its start (`start.rs`), which
+alone names the chip, makes the AES accelerator the program's synchronous engine, opens the
+USB Serial/JTAG console and gives the executor one future: the HIL agent. No entry of the
+interrupt table binds the AES interrupt, which stays silent. The image starts no radio and
+transmits nothing on air, and runs on hart 0.
 
 | Service | Handler |
 | --- | --- |
-| HIL base module | The [agent on the entry](../../agent/README.md); the boot evidence is the library's (`Boot::evidence`): hart 0's reset cause, the previous boot's panic, and its CPU exception as the post-mortem (`Fault::Exception`), which the library already printed and cleared |
-| [AES](../../services/aes/README.md) | One worker on the application executor owns the engine and answers the requests in order, each unwrapped to completion in its call (`oer_hil_services_aes::Engine` over `AesEngine`); a request while one waits is refused as `Busy` |
+| HIL base module | The [agent](../../agent/README.md); the boot evidence is what the start read before it took the chip over: hart 0's reset cause, the previous boot's panic, and its CPU exception as the post-mortem (`Fault::Exception`) |
+| [AES](../../services/aes/README.md) | The engine answers the requests in order, each unwrapped to completion in its call (`oer_hil_services_aes::Engine` over `AesEngine`); a request while one waits is refused as `Busy` |
 
 ## Faults
 
-A boot error and an application error record their named cause and reset
-the chip (the library's failure table); a console transport fault ends
-the application with `sdk-console`. The image builds in no credentials.
+A step of the start that refuses is recorded under its name and the chip reset. After it
+the image has no fault of its own: the agent ends by a trap a command asked for, or never.
+The image builds in no credentials.
 
 `cargo fw build hil-aes` builds it; the scenario's harness builds
 and flashes it.

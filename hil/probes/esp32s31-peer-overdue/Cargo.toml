@@ -10,7 +10,6 @@ description = "A staged image whose boot-hart client posts one watched request t
 build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }

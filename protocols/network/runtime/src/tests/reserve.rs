@@ -7,6 +7,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockPlace;
 use oer_protocols_network_core::NetEvent;
+use oer_protocols_network_core::{Ipv4, Mtu};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::*;
@@ -51,8 +52,11 @@ struct Three<'n, B> {
 fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three<'n, B> {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
     let (pool, brand) = claim(right, memory);
-    let interface =
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
     let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);

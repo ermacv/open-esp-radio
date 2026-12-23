@@ -16,7 +16,7 @@ with two interfaces has two instances, each with an address, neighbors,
 sockets and blocks of its own.
 
 One image has a network: [`hil-network`](../hil/images/network/README.md), whose
-Ethernet frames come from the host over the HIL console. The application entry
+Ethernet frames come from the host over the HIL console. `oer`
 has no Wi-Fi role in the built tree ([oer](../oer/README.md)), and the radio's
 two sides of a port (`NetDevice`, `OwnedTransmit`) are implemented by the host
 tests alone. What a composition gives an instance is what its types ask for:
@@ -30,15 +30,15 @@ tests alone. What a composition gives an instance is what its types ask for:
   (`ConfigurationWatch`). What has lanes is made where it stays, by its
   `place`: it carries ends of its own, which never leave the executor, so it
   is no value to move into a static. A place in a region the boot zeroes
-  (`ZeroedStatic<MaybeUninit<_>>`) asks nothing of its type and leaves nothing
+  (`Place<N, MaybeUninit<_>>`) asks nothing of its type and leaves nothing
   in the flash;
 - the interface: its address given (`Interface::new`), given and served with
   DHCP to others from a table the composition lends (`Interface::serving`), or
   leased by the core's DHCP client (`Interface::dhcp`), whose seed the image
   draws;
 - the task that polls `Service::run`. An image makes the service in its place
-  (`Service::place`) in its group's setup and gives it to that task once
-  (`GroupBoot::network`); who retires a service (`Service::retire`) makes it by
+  (`Service::place`) in its start and gives the executor the future that runs it;
+  who retires a service (`Service::retire`) makes it by
   value. A socket lives on its network's hart.
 
 Two ends:

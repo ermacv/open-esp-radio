@@ -4,7 +4,7 @@ use crate::radio::ieee80211::registers::interface_index;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{WifiMacBssidPolicy, WifiMacInterfaceAddress};
+use oer_ip_espressif_wifi_mac_block::registers::{BssidPolicy, InterfaceAddress};
 
 use crate::radio::ieee80211::registers::{MacInterface, MacPlacement, WifiRadioRegisters};
 
@@ -23,7 +23,7 @@ const COLD_RECEIVE_QUEUE_INTERFACES: [Option<MacInterface>; 4] = [
 /// Zero is the complete low-half replacement performed by the mode-zero cold
 /// leaf; high policy bits are preserved.
 fn clear_cold_interface_address<P: Placement>(
-    interfaces: &mut WifiMacInterfaceAddress<P>,
+    interfaces: &mut InterfaceAddress<P>,
     interface: MacInterface,
 ) {
     interfaces.modify_address_high(interface_index(interface), |w| {
@@ -133,11 +133,11 @@ const SNIFFER: Index<4> = Index::constant::<3>();
 ///
 /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`,
 /// size 0x5a.
-fn set_bssid<P: Placement>(bssids: &mut WifiMacBssidPolicy<P>, bank: Index<4>, bssid: [u8; 6]) {
+fn set_bssid<P: Placement>(bssids: &mut BssidPolicy<P>, bank: Index<4>, bssid: [u8; 6]) {
     let [b0, b1, b2, b3, b4, b5] = bssid;
     bssids.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
+            oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled,
         );
     });
     // The vendor's whole-word store of the low word: its one field covers
@@ -150,7 +150,7 @@ fn set_bssid<P: Placement>(bssids: &mut WifiMacBssidPolicy<P>, bank: Index<4>, b
     });
     bssids.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled,
         );
     });
 }
@@ -208,7 +208,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 } else {
                     bssids.modify_bssid_high(queue, |w| {
                         w.clear_interface_is_soft_ap()
-                            .set_address_check_enable(oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled);
+                            .set_address_check_enable(oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled);
                     });
                 }
                 filters.modify_policy(queue, |w| {
@@ -216,7 +216,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 });
                 bssids.modify_bssid_high(queue, |w| {
                     w.set_address_check_enable(
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
+                        oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled,
                     );
                 });
                 clear_cold_interface_address(interfaces, interface);
@@ -252,7 +252,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // Preserve all seven fresh-read RMW edges in blob order.
         filters.modify_policy(SNIFFER, |w| {
             w.set_auto_ack_disable(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::policy::AutoAckDisable::AutoAck,
+                oer_ip_espressif_wifi_mac_block::registers::policy::AutoAckDisable::AutoAck,
             );
         });
         filters.modify_policy(SNIFFER, |w| {
@@ -306,13 +306,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         bssids.modify_bssid_high(STATION, |w| {
             w.set_address_check_enable(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled,
             );
         });
         self.interface
             .modify_address_high(interface_index(MacInterface::Station), |w| {
                 w.set_rx_policy_enable(
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+                    oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled,
                 );
             });
 
@@ -451,12 +451,12 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         let (address_check, rx_policy) = match admission {
             ReceiveAdmission::Admitted => (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Enabled,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled,
             ),
             ReceiveAdmission::Closed => (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bssid_high::AddressCheckEnable::Disabled,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Disabled,
+                oer_ip_espressif_wifi_mac_block::registers::bssid_high::AddressCheckEnable::Disabled,
+                oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Disabled,
             ),
         };
         bssids.modify_bssid_high(bank, |w| {

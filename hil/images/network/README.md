@@ -1,26 +1,28 @@
 # HIL network image
 
 A network without a radio: its Ethernet frames come from the host over the HIL console. It
-is an application of the entry `oer` with the features `console` and `network`, and the
-first image with a network.
+depends on [`oer`](../../../oer/README.md) with the features `console` and `network`, and is
+the first image with a network.
 
-| Where | What runs |
+Its start (`start.rs`), which alone names the chip, places the network and gives hart 0's
+executor three futures:
+
+| Future | What runs |
 | --- | --- |
-| the application's future | the console: the [Ethernet service](../../services/ethernet/README.md)'s frames go to a `Channel`, and come from it |
-| the network's task | the network's service, over `HostPort`, the other end of that channel |
-| the group's future | an echo over UDP and one over TCP, both on port 7 (RFC 862), and who answers what the network counted |
+| the network | the network's service, over `HostPort`, one end of a `Channel` |
+| its users | an echo over UDP and one over TCP, both on port 7 (RFC 862), and who answers what the network counted |
+| the console | the [Ethernet service](../../services/ethernet/README.md)'s frames go to that channel, and come from it |
 
-`place.rs` holds the network's whole storage as one struct, in one static the boot zeroes,
-and makes the network there: 17 blocks of 1 536 octets, one datagram socket, one TCP seat
-and one stranger who may wait for it. The address comes by DHCP from the host.
+`place.rs` holds the network's whole storage as one struct, in one place of the program's
+that the boot zeroes, and makes the network there: 17 blocks of 1 536 octets, one datagram
+socket, one TCP seat and one stranger who may wait for it. The address comes by DHCP from
+the host. Every number of it is compared when the image is built.
 
-The setup makes the service in the boot and gives its reference to its task once. Nobody
-stops this network: its service ends by a fault of its port alone, and that ends the image
-with `sdk-network`. The seed of its transaction and sequence numbers is a constant, as its
-wire has one host, which is no stranger.
+Nobody stops this network: its service ends by a fault of its port alone, and that ends the
+image under the name `network`, in one function beside the start. The seed of its transaction
+and sequence numbers is a constant, as its wire has one host, which is no stranger.
 
-Everything but the boot itself (`entry.rs`) runs in the image's tests too, with the
-[scenario](../../scenarios/network/README.md)'s host on the other end of the wire. With the
-entry's feature `group` the network, its service and its echoes are on hart 1.
+Everything but the start runs in the image's tests too, with the
+[scenario](../../scenarios/network/README.md)'s host on the other end of the wire.
 
 `cargo fw build hil-network` builds it; the scenario's harness builds and flashes it.

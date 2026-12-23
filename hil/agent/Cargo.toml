@@ -19,8 +19,8 @@ oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family
 oer-soc-espressif-family-interrupt-table = { path = "../../soc/espressif/family/interrupt-table" }
 oer-hil-services-profile = { path = "../services/profile" }
 oer-portable-machine-riscv = { path = "../../portable/machine/riscv" }
+oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics" }
 oer-portable-time-values = { path = "../../portable/time/values" }
-embedded-io-async = "0.7.0"
 
 [lints]
 workspace = true

@@ -44,13 +44,13 @@ network's Ethernet contract its two codecs.
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
 | `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
-| `Sdk` | `entry` of a family or a chip, `oer` | as a composition, compositions and entries |
+| `Application` | `oer`, and a chip's `entry` | as a composition, compositions and entries |
 | `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilSdkAgent` | `hil/agent`, a chip's HIL agent | the entry, the composition, the platform and its contracts, HIL agent and protocol, portable, the instructions; the profile service |
+| `HilChipAgent` | `hil/agent`, a chip's HIL agent | the composition, the platform and its contracts, HIL agent and protocol, portable, the instructions; the profile service |
 | `HilBinding` | `hil/services/*` | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without the contracts a wait stands behind (`portable/time/contracts/*`, `portable/bus/contracts/*`) |
-| `HilImage` | `hil/images/*` | the application entry (each depends on it), the chip's HIL agent, HIL bindings, agent and protocol, portable, Embassy adapters |
+| `HilImage` | `hil/images/*` | `oer` (each depends on it), the chip's HIL agent, HIL bindings, agent and protocol, portable, Embassy adapters |
 | `Image` | `hil/probes/*`, `examples/*`, a chip's `bootstrap` | its own rules |
 | `TestSupport` | a `model` of `portable/` | portable, hardware access, the tests' time |
 | `Tool` | the computer's roots, `hil/host/*`, `hil/scenarios/*` | its own rules |
@@ -352,8 +352,7 @@ InvalidHart proof is conditional on the stated rev0 model, correct CSR
 observation and intact code/data. It proves no radio event ordering.
 
 Reset owners are admitted explicitly: HAL, chip composition, staged runtime,
-staged bootstrap, executor, the application entry (`oer`, on the
-image's behalf) and the image containing the site. An ordinary driver
+staged bootstrap, executor and the image containing the site. An ordinary driver
 or sans-IO source cannot gain an owner merely by adding a registry entry.
 
 The scan starts at library/binary roots below the chip's roots (`portable/`,

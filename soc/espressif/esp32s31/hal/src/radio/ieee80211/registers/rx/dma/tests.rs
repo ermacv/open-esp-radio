@@ -60,7 +60,7 @@ fn the_doorbell_sets_only_its_request_and_reads_back_pending() {
     let control = owners.rx_dma.dma.read_rx_control();
     assert_eq!(
         control.walker_enable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Disabled
+        oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Disabled
     );
     assert!(!control.timestamp_use_tsf());
     assert_eq!(control.beacon_memory_address_map(), 0);
@@ -81,7 +81,7 @@ fn the_walker_enable_edges_keep_every_other_control_bit() {
     let control = after.owners().rx_dma.dma.read_rx_control();
     assert!(
         (control.walker_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled)
+            == oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Enabled)
             && control.rxbuf_reload_use_hw_beacon_enable()
     );
     assert!(!control.append_descriptor_reload());
@@ -92,7 +92,7 @@ fn the_walker_enable_edges_keep_every_other_control_bit() {
     let control = owners.rx_dma.dma.read_rx_control();
     assert!(
         !(control.walker_enable()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled)
+            == oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Enabled)
             && control.rxbuf_reload_use_hw_beacon_enable()
     );
 }

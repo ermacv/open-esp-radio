@@ -2,7 +2,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_soc_espressif_esp32s31_pac::{self as pac, instances};
+use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, HostPlacement,
@@ -15,6 +15,12 @@ pub(crate) fn with_registers<R>(
     run: impl FnOnce(&mut RadioPhyRegisters<HostPlacement<'_>>) -> R,
 ) -> R {
     with_registers_memory(fill, run).0
+}
+
+/// The modules the parts lie in: the PAC's, and the MAC's unit's.
+mod modules {
+    pub(super) use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+    pub(super) use oer_soc_espressif_esp32s31_pac::*;
 }
 
 /// The memory of one owned part after a run, named by its owner field.
@@ -35,7 +41,7 @@ pub(crate) fn with_registers_memory<R>(
             ];
             let mut slots = $memory.iter_mut();
             $(
-                let $name = pac::$module::$part::host(
+                let $name = modules::$module::$part::host(
                     &mut slots.next().expect("one memory a part").1,
                 )
                 .expect("host memory holds the instance");
@@ -50,12 +56,12 @@ pub(crate) fn with_registers_memory<R>(
         phy_agc_oracle_wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx,
         phy_baseband_config_oracle_fe: fe::PhyBasebandConfigOracleFe,
         phy_baseband_config_oracle_wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb,
-        phy_baseband_config_oracle_wifi_mac: wifi_mac::PhyBasebandConfigOracleWifiMac,
+        phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate,
         phy_clock_oracle_fe: fe::PhyClockOracleFe,
         phy_clock_oracle_wifi_bb: wifi_bb::PhyClockOracleWifiBb,
         phy_frequency_channel_oracle_fe: fe::PhyFrequencyChannelOracleFe,
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb,
-        phy_frequency_channel_oracle_wifi_mac: wifi_mac::PhyFrequencyChannelOracleWifiMac,
+        phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
         pmu_radio: pmu::PmuRadio,
         pmu_active_ck_power: pmu::PmuActiveCkPower,

@@ -1,0 +1,429 @@
+schema = 1
+
+[layout]
+name = "WIFI_RX_CONTROL_PREFIX"
+description = """
+The fixed RX-control prefix the Wi-Fi MAC writes at the start of a received
+unit's first buffer: RSSI, PHY information and the local receive time. The
+dynamic tail follows it after the optional HE-SIG-B and channel information."""
+size = 56
+align = 1
+
+[layout.review]
+sources = ["BLOB_LIBPP_DBG_DUMP_RX_SIGB"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[layout.bytes]]
+name = "RSSI"
+offset = 0x00
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "7:0"
+writer = "hardware"
+description = "The frame's RSSI in dBm, a signed byte."
+
+[[layout.bytes]]
+name = "RATE"
+offset = 0x01
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "RATE"
+values = [{ name = "OFDM_48M", value = 0x08 }, { name = "OFDM_24M", value = 0x09 }, { name = "OFDM_12M", value = 0x0a }, { name = "OFDM_6M", value = 0x0b }, { name = "OFDM_54M", value = 0x0c }, { name = "OFDM_36M", value = 0x0d }, { name = "OFDM_18M", value = 0x0e }, { name = "OFDM_9M", value = 0x0f }]
+bits = "4:0"
+writer = "hardware"
+description = "The PHY rate code; for 802.11b the transmission rate, otherwise the RATE field of the L-SIG, its bit R1 in bit 0: the values name the OFDM rates of IEEE 802.11-2020 Table 17-6. SOURCE: ESP_WIFI_SYS_S31_RXCTRL (esp_wifi_he_types.h:180), IEEE80211_L_SIG_RATE."
+
+[[layout.bytes.fields]]
+name = "SIG_MODE"
+values = [{ name = "HT", value = 1 }]
+bits = "7:6"
+writer = "hardware"
+description = "Project-assigned name. The received PPDU's signal mode, as the libpp sig_mode diagnostic names it: one for an HT PPDU, whose HE_SIGA1 word is its HT-SIG. Which of two and three an HE PPDU reports is not established; BB_FORMAT names the HE formats. The public esp_wifi_rxctrl_t comments these bits reserved for its interface; the pinned libpp reads them."
+
+[[layout.bytes]]
+name = "RATE_CONTROL_FLAGS"
+offset = 0x03
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "RXMATCH0"
+bits = "4"
+writer = "hardware"
+description = "Reception matched interface 0; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes.fields]]
+name = "RXMATCH1"
+bits = "5"
+writer = "hardware"
+description = "Reception matched interface 1; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes.fields]]
+name = "RXMATCH2"
+bits = "6"
+writer = "hardware"
+description = "Reception matched interface 2; the vendor rate-control route also depends on the other match flags."
+
+[[layout.bytes]]
+name = "HE_SIGA1"
+offset = 0x04
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "31:0"
+writer = "hardware"
+description = "HE-SIG-A1, or HT-SIG for an HT PPDU, captured verbatim."
+
+[[layout.bytes]]
+name = "RXEND_STATE"
+offset = 0x08
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "7:0"
+writer = "hardware"
+description = "The reception end state: 0 successful, others a failure."
+
+[[layout.bytes]]
+name = "HE_SIGA2"
+offset = 0x09
+size = 2
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "15:0"
+writer = "hardware"
+description = "HE-SIG-A2 captured verbatim."
+
+[[layout.bytes]]
+name = "TIMESTAMP"
+offset = 0x0c
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "VALUE"
+bits = "31:0"
+writer = "hardware"
+description = "The MAC local time when the frame was received, a wrapping 32-bit value."
+
+[[layout.bytes]]
+name = "HE_MU_RU_SIZE"
+offset = 0x1a
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "RU_SIZE"
+bits = "1:0"
+writer = "hardware"
+description = "The HE-MU resource unit size."
+
+[[layout.bytes]]
+name = "HE_MU_RU_POSITION"
+offset = 0x1e
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "RU_POSITION"
+bits = "7:4"
+writer = "hardware"
+description = "The HE-MU resource unit position."
+
+[[layout.bytes]]
+name = "SINGLE_MPDU"
+offset = 0x1f
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "SINGLE_MPDU"
+bits = "0"
+writer = "hardware"
+description = "1: a VHT or HE single-MPDU A-MPDU (S-MPDU)."
+
+[[layout.bytes]]
+name = "BB_FORMAT"
+offset = 0x25
+size = 1
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "BB_FORMAT"
+values = [{ name = "DSSS_CCK", value = 0 }, { name = "OFDM", value = 1 }, { name = "HT", value = 2 }, { name = "VHT", value = 3 }, { name = "HE_SU", value = 4 }, { name = "HE_MU", value = 5 }, { name = "HE_ER_SU", value = 6 }, { name = "HE_TB", value = 7 }, { name = "VHT_MU", value = 11 }]
+bits = "7:4"
+writer = "hardware"
+description = "The PPDU format (11b, 11g, HT, VHT, HE SU, HE MU, HE ER SU, HE TB, VHT MU)."
+
+[[layout.bytes]]
+name = "CHANNEL_ESTIMATE"
+offset = 0x26
+size = 2
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "LENGTH"
+bits = "9:0"
+writer = "hardware"
+description = "The bytes of channel information (CSI) appended after the prefix and the HE-SIG-B bytes."
+
+[[layout.bytes.fields]]
+name = "VALID"
+bits = "10"
+writer = "hardware"
+description = "1: the channel information is valid."
+
+[[layout.bytes]]
+name = "HE_SIG_B"
+offset = 0x28
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "SELECTED_USER"
+bits = "20:0"
+writer = "hardware"
+description = "The selected HE-SIG-B user field."
+
+[[layout.bytes.fields]]
+name = "LENGTH_BITS"
+bits = "23:21"
+writer = "hardware"
+description = "The HE-SIG-B length's bits beyond whole bytes."
+
+[[layout.bytes.fields]]
+name = "LENGTH_BYTES"
+bits = "30:24"
+writer = "hardware"
+description = "The HE-SIG-B length's whole bytes."
+
+[[layout.bytes.fields]]
+name = "PRESENT"
+bits = "31"
+writer = "hardware"
+description = "1: the complete HE-SIG-B bytes follow the prefix."
+
+[[layout.bytes]]
+name = "HE_MU_COMMON"
+offset = 0x2c
+size = 4
+access = "owned"
+
+[[layout.bytes.fields]]
+name = "COMMON_INFO"
+bits = "30:10"
+writer = "hardware"
+description = "The HE-SIG-B common field."
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_DBG_DUMP_RX_SIGB"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RSSI"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RSSI.VALUE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE.RATE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "IEEE80211_L_SIG_RATE"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE.SIG_MODE"
+sources = ["BLOB_LIBPP_RX_SIG_MODE_20261108", "ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.HE_SIGA1"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_HE_SU_SIG", "ESP_WIFI_SYS_S31_HE_MU_SIG", "BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.HE_SIGA1.VALUE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_HE_SU_SIG", "ESP_WIFI_SYS_S31_HE_MU_SIG", "BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RXEND_STATE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RXEND_STATE.VALUE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.HE_SIGA2"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_HE_SU_SIG", "ESP_WIFI_SYS_S31_HE_MU_SIG", "BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.HE_SIGA2.VALUE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_HE_SU_SIG", "ESP_WIFI_SYS_S31_HE_MU_SIG", "BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.TIMESTAMP"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.TIMESTAMP.VALUE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "BLOB_LIBPP_MAC_LOCAL_TIME"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.SINGLE_MPDU"
+sources = ["BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.SINGLE_MPDU.SINGLE_MPDU"
+sources = ["BLOB_LIBPP_DBG_DUMP_RX_PPDU"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.BB_FORMAT"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_RX_BB_FORMAT"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.BB_FORMAT.BB_FORMAT"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "ESP_WIFI_SYS_S31_RX_BB_FORMAT"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.CHANNEL_ESTIMATE"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.CHANNEL_ESTIMATE.LENGTH"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.CHANNEL_ESTIMATE.VALID"
+sources = ["ESP_WIFI_SYS_S31_RXCTRL"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS"
+sources = ["BLOB_LIBPP_RX_RATE_ROUTE"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "partial"
+naming = "descriptive"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH0"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH1"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[review]]
+entity = "WIFI_RX_CONTROL_PREFIX.RATE_CONTROL_FLAGS.RXMATCH2"
+sources = ["VENDOR_WIFI_RX_IDENTITIES"]
+provenance = "derived"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"

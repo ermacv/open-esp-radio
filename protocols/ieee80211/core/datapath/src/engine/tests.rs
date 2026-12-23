@@ -38,6 +38,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
+mod air;
 mod client_keys;
 mod clients;
 mod grants;
@@ -420,10 +421,10 @@ impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
     fn single<const PEERS: usize>(
         &mut self,
         plan: PpduPlan<PEERS>,
-    ) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
+    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
         self.asked
             .push((plan.queue.peer().to_u8(), plan.queue.tid()));
-        Some(self.plan)
+        self.plan
     }
 
     fn aggregate<const PEERS: usize>(
@@ -2602,45 +2603,6 @@ fn an_access_point_forwards_no_eapol() {
         );
         assert_eq!(around.port.rooms_out().get(), 0, "each buffer came back");
         assert_eq!(laid(&around), [3]);
-    });
-}
-
-/// A link's accounts start anew at the next link of its peer: a single on
-/// the air when the link ended charges them at its end, after the unlink.
-#[test]
-fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
-    running::<AccessPointModel<2>, _>(|run| {
-        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
-        let (engine, mut around) = access_point(run, &mut slot, 4);
-        let queue = QueueId::new(Peer::new(0).unwrap(), WmmUserPriority::UP0);
-        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
-        around.port.set_air(BEST_EFFORT, Air::Hold);
-        let _ = engine.offered(&mut around.turn());
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Linked(linked) = data.peer(Peer::new(0).unwrap()) else {
-                panic!("the client is linked");
-            };
-            let _ = linked.unlink(&mut around.turn());
-        }
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert!(
-            engine.queues.air(queue) > 0,
-            "the end charged the ended link"
-        );
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(Peer::new(0).unwrap()) else {
-                panic!("the client is free");
-            };
-            let _ = free.link(
-                client_link(CLIENT_A),
-                Carrying::Carrying,
-                &mut around.turn(),
-            );
-        }
-        assert_eq!(engine.queues.air(queue), 0);
     });
 }
 

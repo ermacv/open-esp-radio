@@ -64,7 +64,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                 .set_tx_block_stop_request_high(
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control::TxBlockStopRequestHigh::StopAll
+                    oer_ip_espressif_wifi_mac_block::registers::control::TxBlockStopRequestHigh::StopAll
                         .into(),
                 );
         });
@@ -123,7 +123,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .clear_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
                 .set_tx_block_stop_request_high(
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::control::TxBlockStopRequestHigh::Run
+                    oer_ip_espressif_wifi_mac_block::registers::control::TxBlockStopRequestHigh::Run
                         .into(),
                 );
         });

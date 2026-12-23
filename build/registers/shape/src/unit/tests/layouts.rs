@@ -179,6 +179,55 @@ fn a_layout_cites_the_unit_s_sources_and_names_no_region_of_a_chip() {
     refused("size = 4", "size = 8", "do not cover the layout's size");
 }
 
+/// An address the hardware alone writes is read as its bits: the register's
+/// accessor asks no memory of its instance.
+#[test]
+fn an_address_the_hardware_writes_is_read_as_its_bits() {
+    let rendered = |class: &str| {
+        let text = TYPE
+            .replace(
+                "carries = [\"PULSE_RECORD.CONTROL\"]",
+                "pointer = { points-to = \"PULSE_RECORD\", placement = \"dma-window\", encoding = { width = 32, shift = 0 }, sources = [\"SRC\"] }",
+            )
+            .replace("class = \"plain\"", &format!("class = \"{class}\""));
+        let placed = RECORD.replace("align = 4", "align = 4\nplacement = [\"dma-window\"]");
+        let fs = files(Some(&placed));
+        fs.put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            text.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+        Unit::load(&fs, Path::new(DIRECTORY))
+            .expect("the unit loads")
+            .render()
+            .expect("the unit renders")
+    };
+    assert!(rendered("plain").contains("Reaches<M>"));
+    let read = rendered("read-only");
+    assert!(!read.contains("Reaches<M>"));
+    assert!(read.contains("pub fn read_record(&self)"), "{read}");
+}
+
+#[test]
+fn an_interrupt_pair_cites_the_unit_s_sources() {
+    let with = |source: &str| {
+        let fs = files(Some(RECORD));
+        let text = format!(
+            "{TYPE}\n[[interrupt-pairs]]\nstatus = \"RECORD\"\nclear = \"RECORD\"\nsources = [\"{source}\"]\n"
+        );
+        fs.put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            text.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+        Unit::load(&fs, Path::new(DIRECTORY))
+    };
+    assert!(with("SRC").is_ok());
+    let error = with("OTHER").expect_err("no source of the unit");
+    assert_eq!(error.entity, "PULSE.RECORD -> RECORD");
+    assert!(error.reason.contains("cites OTHER"), "{error}");
+}
+
 /// A register's address is of a layout of the unit's own, placed in the
 /// instance's memory.
 #[test]

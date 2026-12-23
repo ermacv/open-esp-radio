@@ -10,6 +10,7 @@ description = "The HIL image of a network whose Ethernet frames come over the HI
 [dependencies]
 oer = { path = "../../../oer", features = ["network"] }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
+oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
@@ -22,8 +23,6 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-featu
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-protocol = { workspace = true }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-time-embassy = { path = "../../../portable/time/embassy" }
-static_cell.workspace = true
 
 [dev-dependencies]
 oer-portable-memory-placement = { path = "../../../portable/memory/placement", features = ["test-support"] }

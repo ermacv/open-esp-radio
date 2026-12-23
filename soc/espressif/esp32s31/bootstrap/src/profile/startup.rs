@@ -1,4 +1,5 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
+use oer_portable_memory_placement::{Program, Rights};
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
@@ -57,8 +58,8 @@ impl BootProfile for S31 {
         oer_portable_values_bounded::bits::U32<9>,
     > = super::ENTROPY;
 
-    fn claim() -> Option<Root> {
-        Root::take()
+    fn claim(rights: Rights<Program>) -> Root {
+        Root::take(rights)
     }
     fn split(root: Root) -> Owners<Self> {
         let Bootstrap {

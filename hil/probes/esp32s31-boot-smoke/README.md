@@ -1,7 +1,7 @@
 # boot-smoke
 
-The smallest ESP32-S31 staged application adopts the bootstrap's PSRAM
-mapping, reports a valid panic left by the previous boot, starts hart 1 and
+The smallest ESP32-S31 staged application takes the
+chip, reports a valid panic left by the previous boot, starts hart 1 and
 checks it: one request, one AES known answer on hart 1's AES and its
 liveness. It declares `harts = ["boot", 1]`.
 

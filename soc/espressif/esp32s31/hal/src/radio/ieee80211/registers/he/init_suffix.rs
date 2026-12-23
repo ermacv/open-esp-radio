@@ -28,7 +28,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .wifi_mac_tx_queue_control
                 .modify_protection(element(physical), |w| {
                     w.set_software_cts(
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareCts::None,
+                        oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareCts::None,
                     );
                 });
         }
@@ -66,7 +66,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.clear_ac_empty_single_bsr();
         });
         init.modify_ersu_and_vht_control(|w| {
-            w.set_bsr_aci_high_comparison_method(oer_soc_espressif_esp32s31_pac::wifi_mac::ersu_and_vht_control::BsrAciHighComparisonMethod::Method1.into());
+            w.set_bsr_aci_high_comparison_method(oer_ip_espressif_wifi_mac_block::registers::ersu_and_vht_control::BsrAciHighComparisonMethod::Method1.into());
         });
     }
 

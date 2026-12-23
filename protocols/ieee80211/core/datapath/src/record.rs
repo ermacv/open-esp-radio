@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use crate::cost::{PsduOctets, aggregate_cost, single_cost};
@@ -244,8 +244,7 @@ pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> 
     /// The link's retry rule of a missed aggregate's frame, when a record is
     /// of its queue's link that still holds.
     current: C,
-    /// The transmissions a single's retry plan makes now; `None` while
-    /// the policy gives the queue no plan.
+    /// The transmissions a single's retry plan makes now.
     budget: T,
     events: &'a mut E,
     tally: Tally,
@@ -387,7 +386,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
         self.settled(record, BufferIs::Here)
@@ -426,7 +425,7 @@ where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
 {
     /// The chain's next frame, whose buffer is `buffer`: whether it leaves.
     fn settled(&mut self, record: &mut Frame, buffer: BufferIs) -> Delivery {
@@ -510,12 +509,9 @@ where
             _ if expired(record, now, edca.msdu_lifetime(self.queue.category())) => {
                 Some(DataLoss::Expired)
             }
-            // A single's plan: its transmissions ran out. A frame the
-            // policy gives no plan now stays; its lifetime or its link's
-            // end takes it.
-            Sent::Single { .. } => (self.budget)(self.queue)
-                .filter(|&transmissions| u16::from(record.singles) >= transmissions)
-                .map(|_| DataLoss::RetryLimit),
+            // A single's plan: its transmissions ran out.
+            Sent::Single { .. } => (u16::from(record.singles) >= (self.budget)(self.queue))
+                .then_some(DataLoss::RetryLimit),
             Sent::Aggregate { .. } => retry
                 .is_none_or(|retry| record.attempts >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
@@ -663,7 +659,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
-    T: FnMut(QueueId<PEERS>) -> Option<u16>,
+    T: FnMut(QueueId<PEERS>) -> u16,
     E: EventSink<DataEvent>,
 {
     port.settle(
@@ -716,18 +712,37 @@ where
 }
 
 /// The queues of `category` with a frame that waits in the port, or a buffer lent for one,
-/// of the peers whose data `goes`.
+/// of whatever peer.
 pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     category: WmmAccessCategory,
-    goes: impl Fn(Peer<PEERS>) -> bool,
 ) -> QueueSet<PEERS>
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
-    of_category(port, category, goes, |now| {
-        now.waiting().get() != 0 || now.lent.get() != 0
-    })
+    of_category(
+        port,
+        category,
+        |_| true,
+        |now| now.waiting().get() != 0 || now.lent.get() != 0,
+    )
+}
+
+/// The buffers of `port` that are free: neither laid, in a list or a chain, nor lent.
+pub(crate) fn free<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+) -> usize
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let laid = Peer::every().flat_map(|peer| {
+        let queues = WmmUserPriority::ALL.map(|tid| QueueId::new(peer, tid));
+        queues.map(|queue| port.queue(queue).laid.get())
+    });
+    laid.fold(
+        FRAMES.saturating_sub(port.rooms_out().get()),
+        usize::saturating_sub,
+    )
 }
 
 /// The queues of `category` that hold what `holds` asks, of the peers whose data `goes`.

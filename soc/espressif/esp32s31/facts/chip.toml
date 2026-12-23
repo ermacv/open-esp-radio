@@ -196,15 +196,14 @@ ranges = [
 ]
 
 # The image's interrupt layout: which level each context takes and which line
-# and hart each entry of the application entry's table uses. The application
-# entry's build substitutes these into its table. All control bits are levels,
+# and hart each entry of the table of the images on `oer` uses. That table's
+# build (`entry`) substitutes these into it. All control bits are levels,
 # so equal-level lines arbitrate by the family's tie-break and never preempt.
 # `radio_executor`, `keeper`, `radio` and `profile` are levels of the grid
 # with no entry in the built tree. The keeper's level lies between the radio's
 # executor and its handler: it runs one level task and nothing else.
 [interrupt-layout.contexts]
 app_wake = 1
-hart1_app = 1
 radio_executor = 2
 keeper = 3
 radio = 4
@@ -227,18 +226,6 @@ name = "console_usb"
 line = 42
 context = "app_wake"
 hart = 0
-
-[[interrupt-layout.entries]]
-name = "hart1_wake"
-line = 40
-context = "hart1_app"
-hart = 1
-
-[[interrupt-layout.entries]]
-name = "hart1_alarm"
-line = 41
-context = "hart1_app"
-hart = 1
 
 # Why the core last reset, which the host reads through JTAG after a power
 # cycle: the board lost power only if it reads a power-on reset. The field

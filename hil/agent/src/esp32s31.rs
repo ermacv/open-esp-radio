@@ -1,19 +1,20 @@
 //! The HIL console over the chip's USB console on the
-//! ESP32-S31: the one mount of probes and of images on the entry alike.
+//! ESP32-S31: the one mount of probes and of images on `oer` alike.
 
 pub mod profile;
 
-use core::convert::Infallible;
-
+use oer_portable_records_diagnostics::{Name, name};
 use oer_protocols_hil_agent::base::Intake;
-use oer_protocols_hil_agent::console::{self, Ended, Writer};
+use oer_protocols_hil_agent::console::{self, Writer};
 use oer_protocols_hil_agent::serve::{Run, Serve};
 use oer_protocols_hil_protocol::base::{
     BootEvidence, ExceptionFault, Fault, ImageKeySet, PlatformPanic, PostMortemCheckpoints,
     PostMortemSummary, ResetReason, TrapLine, TrapObservation, TrapState,
 };
 use oer_soc_espressif_esp32s31_composition::{
+    console::Console,
     exception::Observed,
+    platform::Entropy,
     reset_causes::{HpcoreResetCause, ResetCause},
 };
 use oer_soc_espressif_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
@@ -54,26 +55,47 @@ pub struct Records {
     pub previous_exception: Option<(PreviousException, Option<Observed>)>,
 }
 
-/// Serve the host over `console` (the image's USB console: the platform
-/// runtime's, or a probe's own endpoint) until the chip resets: the base
+/// The chip's console as the agent's transport.
+struct Usb<'a>(&'a mut Console);
+
+impl console::Transport for Usb<'_> {
+    async fn receive<'p>(&mut self, place: &'p mut [u8]) -> &'p [u8] {
+        self.0.receive(place).await
+    }
+
+    async fn send(&mut self, bytes: &[u8]) {
+        self.0.send(bytes).await;
+    }
+}
+
+/// This boot's identity, by which the host tells one boot from another: two words of
+/// the generator, never zero, which the link keeps for itself.
+///
+/// # Errors
+/// `boot-identity`: the generator's health test failed, and its flag stays set until
+/// the next boot resets it, so that nothing is asked twice. The image ends by it: a
+/// stand whose boots cannot be told apart gives wrong verdicts.
+pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
+    let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
+    Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
+}
+
+/// Serve the host over `console` (the chip's, or a probe's own of its type)
+/// until the chip resets: the base
 /// module from this boot's identity `boot` and `records`, the observations
 /// of the image's services set `R` on `mount`'s observing value in the step
 /// that decoded them, and its commands on the commanding value, one at a
-/// time. A command whose answer asks for a trap ends here, once written
-/// whole, on an illegal instruction: the runtime's exception path records the
+/// time. It ends for nothing but a command whose answer asks for a trap: here, once
+/// written whole, on an illegal instruction: the runtime's exception path records the
 /// exception and resets, and the next boot serves the record as its
 /// post-mortem.
-///
-/// # Errors
-/// `console_fault` when the console's transport broke its contract.
-pub async fn serve<C: embedded_io_async::Read + embedded_io_async::Write, R, O, D, E>(
-    console: C,
+pub async fn serve<R, O, D>(
+    console: &mut Console,
     boot: u64,
     records: &Records,
     image: Image,
     mount: Mount<'_, O, D>,
-    console_fault: E,
-) -> Result<Infallible, E>
+) -> !
 where
     R: Serve<O>,
     R::Command: Run<D>,
@@ -89,14 +111,17 @@ where
         observer,
         commander,
     } = mount;
-    match console::run::<EarlyUsb, R, O, D, C>(
-        writer, observer, commander, boot, console, &intake, &platform,
+    let _trap = console::run::<EarlyUsb, R, O, D, _>(
+        writer,
+        observer,
+        commander,
+        boot,
+        &mut Usb(console),
+        &intake,
+        &platform,
     )
-    .await
-    {
-        Ended::Fault(_fault) => Err(console_fault),
-        Ended::Trap(_) => oer_portable_machine_riscv::illegal_instruction(),
-    }
+    .await;
+    oer_portable_machine_riscv::illegal_instruction()
 }
 
 /// The boot evidence the base module serves, as the image read it.

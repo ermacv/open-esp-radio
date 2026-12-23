@@ -7,7 +7,8 @@ use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_network_core::{
-    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, Servers, Serving, Terms,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Mtu, Probe, Server, Servers, Serving,
+    ServingMtu, Terms,
 };
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x51];
@@ -80,9 +81,10 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
         Box::leak(Box::new(LeaseTable::new(terms)));
     with_local_network(|first| {
         with_local_network(|second| {
-            let access = Interface::serving(Eui48::new(LOCAL), 1500, table.server()).unwrap();
+            let access =
+                Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, table.server());
             let (mut access, access_wire, stop_access) = network(first, access);
-            let station = Interface::dhcp(Eui48::new(STATION), 1500, 5).unwrap();
+            let station = Interface::dhcp(Eui48::new(STATION), Mtu::ETHERNET, 5);
             let (mut station, station_wire, stop_station) = network(second, station);
             let watch = station.watch(Box::leak(Box::new(ConfigurationWatch::new())));
             let clock = VirtualClock::new();

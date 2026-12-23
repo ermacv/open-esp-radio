@@ -1,10 +1,10 @@
 //! The finite MAC BlockAck register leaves.
 
 use crate::types::MacTxQueueIndex;
+use oer_ip_espressif_wifi_mac_block::registers::BlockAck;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacBlockAck;
 
 use super::{
     MacExtraSoftApRxBlockAckEntryIndex, MacInterface, MacPlacement, MacRxBlockAckEntryIndex,
@@ -19,8 +19,8 @@ use super::{
 /// `TX_BLOCK_ACK_BITMAP_HIGH_Qn` (`BLOB_LIBPP_DBG_READ_RX_BA`), both read by
 /// `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
 pub const TX_BLOCK_ACK_BITMAP_BITS: u32 =
-    oer_soc_espressif_esp32s31_pac::wifi_mac::tx_block_ack_bitmap_low_q0::BITMAP_WIDTH
-        + oer_soc_espressif_esp32s31_pac::wifi_mac::tx_block_ack_bitmap_high_q0::BITMAP_WIDTH;
+    oer_ip_espressif_wifi_mac_block::registers::tx_block_ack_bitmap_low_q0::BITMAP_WIDTH
+        + oer_ip_espressif_wifi_mac_block::registers::tx_block_ack_bitmap_high_q0::BITMAP_WIDTH;
 
 /// Result sampled for one completed TX hardware queue.
 ///
@@ -156,7 +156,7 @@ const fn peer_words(peer: [u8; 6]) -> (u32, u16) {
 /// stores of one ordinary entry: peer head, then peer tail with interface
 /// and window, bits 31:25 zero.
 fn store_rx_block_ack_peer<P: Placement>(
-    block: &mut WifiMacBlockAck<P>,
+    block: &mut BlockAck<P>,
     entry: Index<8>,
     interface: MacInterface,
     peer: [u8; 6],
@@ -176,7 +176,7 @@ fn store_rx_block_ack_peer<P: Placement>(
 
 /// Zero both bitmap load words of one ordinary entry: the
 /// `clear_rx_block_ack_bitmap_low_load` and `..._high_load` zero writes.
-fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut WifiMacBlockAck<P>, entry: Index<8>) {
+fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: Index<8>) {
     block.modify_rx_block_ack_entry_bitmap_low_load(entry, |w| {
         w.set_bitmap(0);
     });
@@ -186,7 +186,7 @@ fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut WifiMacBlockAck<P>, 
 }
 
 /// The `clear_rx_block_ack_entry_control` zero write of one ordinary entry.
-fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut WifiMacBlockAck<P>, entry: Index<8>) {
+fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry: Index<8>) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.clear_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
@@ -199,7 +199,7 @@ fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut WifiMacBlockAck<P>
 
 /// The `request_rx_block_ack_entry_update` indexed bit set.
 fn request_rx_block_ack_entry_update<P: Placement>(
-    block: &mut WifiMacBlockAck<P>,
+    block: &mut BlockAck<P>,
     hardware_index: MacRxBlockAckEntryIndex,
 ) {
     let bit = rx_block_ack_update_bit(hardware_index);
@@ -212,7 +212,7 @@ fn request_rx_block_ack_entry_update<P: Placement>(
 /// The zero-based `rx_block_ack_active_control` store: enable, TID, write
 /// and valid set, every opaque field zero.
 fn publish_rx_block_ack_active_control<P: Placement>(
-    block: &mut WifiMacBlockAck<P>,
+    block: &mut BlockAck<P>,
     entry: Index<8>,
     tid: MacRxBlockAckTid,
 ) {
@@ -228,7 +228,7 @@ fn publish_rx_block_ack_active_control<P: Placement>(
 
 /// Zero both extra-SoftAP staging bitmap words: the
 /// `clear_extra_softap_rx_block_ack_bitmap_low` and `..._high` zero writes.
-fn clear_extra_softap_bitmap<P: Placement>(block: &mut WifiMacBlockAck<P>) {
+fn clear_extra_softap_bitmap<P: Placement>(block: &mut BlockAck<P>) {
     block.modify_extra_softap_rx_block_ack_bitmap_low(|w| {
         w.set_bitmap(0);
     });
@@ -238,7 +238,7 @@ fn clear_extra_softap_bitmap<P: Placement>(block: &mut WifiMacBlockAck<P>) {
 }
 
 /// Select one extra-SoftAP entry in the staging window.
-fn select_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>, index: U32<5>) {
+fn select_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>, index: U32<5>) {
     block.modify_extra_softap_rx_block_ack_control(|w| {
         w.set_index(index);
     });
@@ -246,8 +246,8 @@ fn select_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>, index
 
 /// Set or release the extra-SoftAP readback latch.
 fn set_extra_softap_latch<P: Placement>(
-    block: &mut WifiMacBlockAck<P>,
-    latch: oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch,
+    block: &mut BlockAck<P>,
+    latch: oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch,
 ) {
     block.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_readback_latch(latch);
@@ -255,7 +255,7 @@ fn set_extra_softap_latch<P: Placement>(
 }
 
 /// Pulse the extra-SoftAP commit bit: set, then clear.
-fn commit_extra_softap_entry<P: Placement>(block: &mut WifiMacBlockAck<P>) {
+fn commit_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>) {
     block.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_commit();
     });
@@ -441,7 +441,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
 
         commit_extra_softap_entry(block);
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
 
         // Preserve the complete vendor readback order. The values feed only
         // wifi_log in the blob and therefore do not cross this boundary.
@@ -455,7 +455,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
         let control = block.read_extra_softap_rx_block_ack_control();
 
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
 
         observed_peer_head == peer_head
             && peer_tail_and_policy.peer_address_tail() == peer_tail
@@ -490,9 +490,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) {
         let block = &mut self.mac.wifi_mac_block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
         block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
             w.set_sequence(starting_sequence.field());
         });
@@ -512,9 +512,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) {
         let block = &mut self.mac.wifi_mac_block_ack;
         select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Latched);
         let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, oer_soc_espressif_esp32s31_pac::wifi_mac::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(block, oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released);
         block.modify_extra_softap_rx_block_ack_control(|w| {
             w.clear_valid();
         });

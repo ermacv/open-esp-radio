@@ -1,0 +1,22 @@
+[package]
+name = "oer-ip-espressif-wifi-mac-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's Wi-Fi MAC: the registers and the structures in RAM its facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[lints]
+workspace = true

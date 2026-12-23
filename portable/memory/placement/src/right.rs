@@ -136,9 +136,7 @@ impl<N> Rights<N> {
 ///
 /// A value made here lies in the image whole, unless all of it is zero or
 /// uninitialized: one word that is not sends the static to the initialized data.
-/// A place that must cost the image nothing is declared by
-/// [`zeroed_static!`](crate::zeroed_static), whose section the link refuses with an
-/// octet that is not zero.
+/// [`zeroed`](crate::zeroed::zeroed) makes a value that costs the image nothing.
 #[derive(Zeroable)]
 #[zeroable(bound = "T: Zeroable")]
 pub struct Place<N, T> {

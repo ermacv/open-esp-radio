@@ -21,8 +21,8 @@ oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 # The vendor SDK's second stage and partition table the bundle places.
 oer-build-chip-boot-chain = { path = "../../chip/boot-chain" }
-# The link of a chip's runtime the image linker gets for an image on the
-# application entry.
+# The link of a chip's runtime the image linker gets for an image on
+# `oer`.
 oer-build-chip-render = { path = "../../chip/render" }
 oer-portable-values-checksum = { path = "../../../portable/values/checksum" }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }

@@ -17,7 +17,7 @@ use super::bench::{
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
-    ConnectRefused, ConnectionOptions, End, Ending, Interface, ListenRefused, NetworkOwner,
+    ConnectRefused, ConnectionOptions, End, Ending, Interface, ListenRefused, Mtu, NetworkOwner,
     Progress, Read, SendRefusal, WriteRefusal, with_local_network,
 };
 
@@ -224,7 +224,7 @@ fn a_retired_core_ends_its_connections() {
 #[test]
 fn a_connection_ends_with_its_address_and_not_with_an_outage() {
     for (address, ending) in [(OUR_IP, None), ([192, 0, 2, 77], Some(Ending::AddressLost))] {
-        let leased = Interface::dhcp(Eui48::new(LOCAL), 1500, 7).unwrap();
+        let leased = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 7);
         bench_on(leased, |b| {
             assert_eq!(
                 b.net.connect(at(0), remote(), OPTIONS, WHOLE),

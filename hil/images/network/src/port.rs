@@ -2,7 +2,6 @@
 
 use core::task::{Context, Poll};
 
-use oer::channel::End;
 use oer::network::EthernetHeader;
 use oer::network::ethernet::{
     CopyReason, EthernetFrameView, FrameMeta, FramePort, FrameSource, Holding, Keep, LinkSnapshot,
@@ -10,6 +9,8 @@ use oer::network::ethernet::{
 };
 use oer_hil_services_ethernet::Frame;
 use oer_portable_memory_hand_over::QueueNotify;
+
+use crate::channel::End;
 
 /// Frames under way each way.
 pub const DEPTH: usize = 4;

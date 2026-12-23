@@ -22,8 +22,8 @@
 //! subframes, one for a TID without an operational agreement; the frames a
 //! settlement kept count, and the hardware queue may be sending, so that the
 //! next chain is ready at this one's end. One publication lies so an access
-//! category: a TID waits while another of its category has frames that wait or
-//! are being written. What cannot be laid now waits in the network's storage ([`Waits`]).
+//! category: a TID waits while another of its category that bars it, as its caller says, has
+//! frames that wait or are being written. What cannot be laid now waits in the network's storage ([`Waits`]).
 //!
 //! [`DataPlane::publish`] asks the port to publish, an access category after
 //! another, the list of one of its TIDs with frames that wait, as its caller
@@ -485,9 +485,9 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 /// aggregate's rate. Each answers its own kind, so no answer is of a
 /// kind the plane did not ask.
 pub trait PlanRates<'id, K, const PEERS: usize> {
-    /// The plan of a single MPDU of `plan`; `None` when the policy gives
-    /// none now, and the list waits.
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> Option<RetryPlan<PortRate<'id, K>>>;
+    /// The plan of a single MPDU of `plan`: a linked peer has a rate that the channel
+    /// carries, so there is always one.
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
     /// The rates of an aggregate of `plan`; `None` when the policy sends no
     /// aggregate now, and the list's head goes as a single MPDU.
     ///
@@ -913,9 +913,10 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
 
     /// Whether a buffer may be lent for the next frame of `queue`, and how long its
     /// front is: `queue`'s link has it, one publication of an access category is laid
-    /// behind the chain it has out and no more, and the frame's sequence number lies
+    /// behind the chain it has out, and the frame's sequence number lies
     /// inside its TID's window. What is lent counts as what is laid: it comes back as
-    /// frames, in their order. `goes` tells the peers whose data goes.
+    /// frames, in their order. `bars` tells which other queues of the category hold it back
+    /// while a frame of theirs waits or is being written.
     ///
     /// # Errors
     ///
@@ -923,7 +924,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
     pub fn may_lend<'id, P, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        goes: impl Fn(Peer<PEERS>) -> bool,
+        bars: impl Fn(QueueId<PEERS>) -> bool,
         queue: QueueId<PEERS>,
     ) -> Result<FrontLength, Waits>
     where
@@ -937,11 +938,11 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
         // that the next chain is ready at the end of this one. Another queue
         // of its category with frames that wait, or that are being written, has the
         // next chain.
-        let mut others = engaged(port, queue.category(), goes);
+        let mut others = engaged(port, queue.category());
         others.remove(queue);
         let now = port.queue(queue);
         let lent = now.lent.get();
-        if !others.is_empty()
+        if others.each().any(bars)
             || now.waiting().get().saturating_add(lent) >= linked.publication_size(tid)
         {
             return Err(Waits::Queue);
@@ -1170,7 +1171,7 @@ impl<K: Ieee80211Capabilities, L, X, const PEERS: usize> DataPlane<K, L, X, PEER
                     queue,
                     kind: PpduKind::Single,
                 })
-                .map(|plan| plan.transmissions())
+                .transmissions()
         };
         let current = |queue: QueueId<PEERS>, record: &Frame| {
             self.linked(queue.peer())
@@ -1215,7 +1216,7 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
             port,
             Settling::Resting,
             &|_: QueueId<PEERS>, _: &Frame| Some(None),
-            |_: QueueId<PEERS>| None,
+            |_: QueueId<PEERS>| 0,
             events,
         );
         if ended.is_none() {
@@ -1232,7 +1233,7 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug)]
 enum Head {
-    /// The port has not asked yet, or the head goes alone or waits.
+    /// The port has not asked yet, or the head goes alone.
     Asked,
     /// The MSDU of the head, of this number, outlived its lifetime: nothing
     /// goes, and it is withdrawn.
@@ -1422,9 +1423,8 @@ where
             }
         }
         // The plan is asked at each publication: the head's singles pick its
-        // stage of the plan as it is now. No plan sends nothing and the head
-        // waits; a plan shorter now than the head's single transmissions has
-        // spent them, and the head is withdrawn.
+        // stage of the plan as it is now. A plan shorter now than the head's
+        // single transmissions has spent them, and the head is withdrawn.
         // A queue is a linked peer's, an individual address: each of its
         // frames solicits an Ack.
         let Some(stage) = self
@@ -1432,7 +1432,7 @@ where
             .single(PpduPlan {
                 queue,
                 kind: PpduKind::Single,
-            })?
+            })
             .stage_at(head.singles, TxResponse::Ack)
         else {
             self.head = Head::RetryLimit(head.sequence);

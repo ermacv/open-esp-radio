@@ -1,6 +1,6 @@
 # ESP32-S31
 
-The chip implementation, from its facts up to the application entry, on the
+The chip implementation, from its facts up to what an image on `oer` starts with, on the
 [family's skeleton](../family/README.md). A crate's directory is its layer.
 
 | Layer | Directory | Holds |
@@ -14,7 +14,7 @@ The chip implementation, from its facts up to the application entry, on the
 | Wi-Fi driver | [`drivers/radio/ieee80211/`](drivers/radio/ieee80211/README.md) | What fulfils the lower MAC's contract over the HAL: the ring's keeper, the MAC bank's handler |
 | Session | [`drivers/radio/session/`](drivers/radio/session/README.md) | The radio's session: the PHY's registration, Wi-Fi's level and the port's questions as one task's life |
 | Composition | [`composition/`](composition/README.md) | The image's chip platform and retained faults |
-| Application entry | [`entry/`](entry/README.md) | Boot, interrupt layout, executors and service tasks behind `oer` |
+| Interrupt table | [`entry/`](entry/README.md) | The one table of the images on `oer`, the console's opening |
 
 `hal/src/radio/` holds the radio's atoms; `drivers/radio/` holds the crates
 above them. [Coexistence](../family/radio/coex/README.md) policy is the family's.

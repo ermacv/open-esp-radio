@@ -49,7 +49,7 @@ fn a_grant_takes_the_bits_of_its_priorities_and_a_links_end_its_peers() {
     queues.granted(peer(0), Priorities::EMPTY.with(BE).with(BE3).with(VI));
     assert_eq!(queues.waits(), set([of(0, VO), of(1, BE)]));
     queues.wait(peer(0), BE);
-    queues.reset_peer(peer(0));
+    queues.left(peer(0));
     assert_eq!(queues.waits(), set([of(1, BE)]));
 }
 
@@ -75,8 +75,7 @@ fn the_highest_category_among_those_that_may_go_is_chosen() {
 
 /// Within one access category the queue that had the least air goes next,
 /// each attempt charged once; one of unknown cost is charged the dearest
-/// known, never nothing; a queue that begins to hold work takes no credit
-/// for its idle time.
+/// known, never nothing.
 #[test]
 fn within_a_category_the_least_served_queue_goes_next() {
     let mut queues = Station::new();
@@ -89,17 +88,13 @@ fn within_a_category_the_least_served_queue_goes_next() {
     }
     assert_eq!(served, [q(BE), q(BE3), q(BE), q(BE3)]);
     queues.charge(q(BE), estimated(3000));
+    queues.charge(q(BE3), estimated(5000));
     queues.charge(q(BE), TxEstimate::Unknown);
     assert_eq!(
         queues.least_air(both),
         Some(q(BE3)),
-        "BE took 3000 + 3000 more"
+        "BE took 3000 + 5000 more"
     );
-    queues.charge(q(BE), estimated(50_000));
-    queues.begins(q(BE3), set([q(BE)]));
-    let first = queues.least_air(both).unwrap();
-    queues.charge(first, estimated(1000));
-    assert_ne!(queues.least_air(both), Some(first), "the other goes next");
 }
 
 /// Two peers share the air by what their attempts cost, and a peer's
@@ -133,29 +128,26 @@ fn peers_share_the_air_and_several_tids_earn_a_peer_no_more() {
     assert!(air[0].abs_diff(air[1]) <= 2000, "{air:?}");
 }
 
-/// A queue that took the air alone for long keeps its account small, so a
-/// queue of its category that begins later shares the air with it rather
-/// than lose every tie to it: accounts never saturate.
+/// A queue that took the air alone for hours owes nothing for it: one of its category that
+/// comes later shares the air with it, and the accounts are the differences alone.
 #[test]
-fn a_long_lone_queue_s_account_stays_small_and_a_later_one_shares_the_air() {
-    for (lone, later, starved) in [(BE, BE3, None), (VO, WmmUserPriority::UP7, Some(BE))] {
-        let mut queues = Station::new();
-        let mut busy = set([q(lone)]);
-        if let Some(starved) = starved {
-            busy.insert(q(starved));
-        }
+fn a_long_lone_queue_and_a_later_one_share_the_air() {
+    for (lone, later) in [(of(0, BE), of(0, BE3)), (of(0, VO), of(1, VO))] {
+        let mut queues = Access::new();
+        let alone = set([lone]);
         for _ in 0..64 {
-            queues.charge(q(lone), estimated(u32::MAX / 8));
+            queues.level(alone);
+            queues.charge(lone, estimated(u32::MAX / 8));
         }
-        queues.begins(q(later), busy);
-        busy.insert(q(later));
+        let both = set([lone, later]);
         let mut served = Vec::new();
         for _ in 0..6 {
-            let queue = queues.least_air(busy).unwrap();
+            queues.level(both);
+            let queue = queues.least_air(both).unwrap();
             served.push(queue);
             queues.charge(queue, estimated(1000));
         }
-        let of_later = served.iter().filter(|queue| **queue == q(later));
+        let of_later = served.iter().filter(|queue| **queue == later);
         assert_eq!(of_later.count(), 3, "{served:?}");
     }
 }
@@ -170,76 +162,66 @@ fn an_attempt_is_charged_to_its_queue_and_its_peer_and_an_unknown_one_the_deares
     assert_eq!(queues.air(of(1, BE)), 140);
     queues.charge(of(1, VO), TxEstimate::Unknown);
     assert_eq!(queues.air(of(1, VO)), 100, "the dearest known");
-    assert_eq!(queues.peer_served, [0, 240, 0]);
+    assert_eq!(queues.peer_served[1], [140, 0, 0, 100], "each category's");
+    assert_eq!([queues.peer_served[0], queues.peer_served[2]], [[0; 4]; 2]);
     let mut fresh = Access::new();
     fresh.charge(of(0, BE), TxEstimate::Unknown);
     assert_eq!(fresh.air(of(0, BE)), 1, "never nothing");
 }
 
-/// Accounts halve together once one passes half their range, so their
-/// order holds and none saturates; below it nothing halves.
+/// Who comes among those that ask begins level with the least served of those that stayed,
+/// and what it owes already is not forgiven; the accounts count from that least one.
 #[test]
-fn the_accounts_of_a_kind_halve_together_once_one_passes_half_their_range() {
-    let half = u32::MAX / 2;
+fn who_comes_begins_level_with_the_least_served_of_those_that_stayed() {
     let mut queues = Access::new();
-    queues.charge(of(0, BE3), estimated(6));
-    queues.charge(of(2, BE), estimated(10));
-    queues.charge(of(0, BE), estimated(half - 6));
-    assert_eq!(queues.air(of(0, BE)), half - 6);
-    assert_eq!(queues.peer_served, [half, 0, 10], "at half: nothing halves");
-    queues.charge(of(0, BE), estimated(2));
-    assert_eq!(
-        queues.peer_served,
-        [(half + 2) >> 1, 0, 5],
-        "the peers halve"
-    );
-    assert_eq!(queues.air(of(0, BE)), half - 4, "no queue passed half");
-    assert_eq!(queues.air(of(0, BE3)), 6);
-    queues.charge(of(0, BE), estimated(4));
-    assert_eq!(queues.air(of(0, BE)), half, "at half: nothing halves");
-    queues.charge(of(0, BE), estimated(1));
-    assert_eq!(queues.air(of(0, BE)), (half + 1) >> 1, "the queues halve");
-    assert_eq!(queues.air(of(0, BE3)), 3, "the peer's other queue with it");
-    assert_eq!(
-        queues.air(of(2, BE)),
-        10,
-        "another peer's queues keep theirs"
-    );
-    assert_eq!(queues.peer_served[0], ((half + 2) >> 1) + 5);
+    let two = set([of(0, BE), of(1, BE)]);
+    queues.level(two);
+    queues.charge(of(0, BE), estimated(100));
+    queues.charge(of(1, BE), estimated(70));
+    queues.level(set([of(0, BE), of(1, BE), of(2, BE)]));
+    assert_eq!(accounts(&queues), [30, 0, 0], "2 had less: it is level");
+    // 2 goes at once, and comes back owing its 50.
+    queues.charge(of(2, BE), estimated(50));
+    queues.level(two);
+    queues.charge(of(1, BE), estimated(40));
+    queues.level(set([of(0, BE), of(1, BE), of(2, BE)]));
+    assert_eq!(accounts(&queues), [0, 10, 20], "0 stayed with 30");
 }
 
-/// A queue that begins to hold work starts level with the least served
-/// queue of its peer and category that holds some, never below its own;
-/// one of another category, or one that holds none, does not count.
+/// When nobody stayed, every account begins anew: who had the air alone and was empty for a
+/// moment owes nothing to who came in it.
 #[test]
-fn a_queue_that_begins_starts_level_with_the_least_served_busy_one() {
-    let mut queues = Station::new();
-    queues.charge(q(BE), estimated(100));
-    queues.begins(q(VO), set([q(BE)]));
-    assert_eq!(queues.air(q(VO)), 0, "another category does not count");
-    queues.begins(q(BE3), set([q(BE)]));
-    assert_eq!(queues.air(q(BE3)), 100, "level with UP0");
-    queues.charge(q(BE), estimated(100));
-    queues.begins(q(BE3), QueueSet::EMPTY);
-    assert_eq!(queues.air(q(BE3)), 100, "UP0 holds none: UP3 keeps its own");
-    queues.charge(q(BE3), estimated(900));
-    queues.begins(q(BE3), set([q(BE)]));
-    assert_eq!(queues.air(q(BE3)), 1000, "never below its own");
+fn when_nobody_stayed_every_account_begins_anew() {
+    let mut queues = Access::new();
+    queues.level(set([of(0, BE)]));
+    queues.charge(of(0, BE), estimated(50_000));
+    queues.level(set([of(1, BE)]));
+    queues.level(set([of(0, BE), of(1, BE)]));
+    assert_eq!(accounts(&queues), [0, 0, 0]);
 }
 
-/// A peer that begins to hold work starts level with the least served
-/// peer that holds some; one that held some already, or a peer that holds
-/// none, changes nothing.
+/// Each category is levelled by itself: a peer that speaks little and always is no measure of
+/// those that load, and a newcomer beside them is level with them.
 #[test]
-fn a_peer_that_begins_starts_level_with_the_least_served_busy_peer() {
+fn each_category_is_levelled_by_itself() {
     let mut queues = Access::new();
-    queues.charge(of(0, BE), estimated(100));
-    queues.charge(of(1, BE), estimated(50));
-    queues.begins(of(2, VO), set([of(0, BE)]));
-    assert_eq!(queues.peer_served, [100, 50, 100], "peer 1 holds none");
-    queues.charge(of(0, BE), estimated(100));
-    queues.begins(of(2, BE), set([of(0, BE), of(2, VO)]));
-    assert_eq!(queues.peer_served[2], 100, "peer 2 held some already");
+    let before = set([of(0, VO), of(1, BE)]);
+    for _ in 0..100 {
+        queues.level(before);
+        queues.charge(of(0, VO), estimated(10));
+        queues.charge(of(1, BE), estimated(1000));
+    }
+    let after = set([of(0, VO), of(1, BE), of(2, BE)]);
+    queues.level(after);
+    assert_eq!(accounts(&queues), [0, 0, 0]);
+    // The talker's own best effort comes level too.
+    queues.level(set([of(0, VO), of(0, BE), of(1, BE), of(2, BE)]));
+    assert!(!queues.had_less(of(0, BE), of(1, BE)));
+}
+
+/// The best effort accounts of the peers.
+fn accounts(queues: &Access) -> [u32; 3] {
+    queues.peer_served.map(|[best_effort, ..]| best_effort)
 }
 
 /// Within a category, the least served peer goes first, then its least
@@ -271,30 +253,30 @@ fn an_estimate_past_a_u32_is_charged_as_an_unknown_one() {
     let mut known = Access::new();
     known.charge(of(0, BE), TxEstimate::Estimated(largest));
     known.charge(of(2, BE), TxEstimate::Unknown);
-    assert_eq!(
-        known.air(of(2, BE)),
-        u32::MAX >> 1,
-        "the dearest known is u32::MAX, halved with its queue"
-    );
+    assert_eq!(known.air(of(2, BE)), u32::MAX, "the dearest known");
 }
 
-/// A reset starts the peer's whole account anew: the next association in
-/// its place does not pay for the last one's air, and starts level with
-/// the least served busy peer. The other peers' accounts stay.
+/// An account is its place's: the next link in a place begins with what is left of the last
+/// one's debt, pays it once, and shares the air from then on.
 #[test]
-fn a_reset_peer_s_account_starts_at_zero_and_its_next_association_pays_nothing_old() {
+fn a_new_link_pays_what_is_left_of_its_places_debt_once() {
     let mut queues = Access::new();
-    queues.charge(of(0, WmmUserPriority::UP7), estimated(1_000_000));
-    queues.charge(of(1, BE), estimated(1_000));
-    queues.reset_peer(peer(0));
-    assert_eq!(queues.peer_served, [0, 1_000, 0]);
-    assert_eq!(queues.air(of(0, WmmUserPriority::UP7)), 0);
-    // The next association: level with peer 1's 1 000, then peer 1 pays
-    // 500 more, so peer 0 goes first.
-    queues.begins(of(0, BE), set([of(1, BE)]));
-    queues.charge(of(1, BE), estimated(500));
+    let both = set([of(0, BE), of(1, BE)]);
+    queues.level(both);
+    queues.charge(of(0, BE), estimated(3000));
+    queues.left(peer(0));
+    queues.level(set([of(1, BE)]));
+    queues.charge(of(1, BE), estimated(1000));
+    let mut served = Vec::new();
+    for _ in 0..7 {
+        queues.level(both);
+        let queue = queues.least_air(both).unwrap();
+        served.push(queue.peer().to_u8());
+        queues.charge(queue, estimated(1000));
+    }
     assert_eq!(
-        queues.least_air(set([of(0, BE), of(1, BE)])),
-        Some(of(0, BE))
+        served,
+        [1, 1, 0, 1, 0, 1, 0],
+        "2000 are left, and paid once"
     );
 }

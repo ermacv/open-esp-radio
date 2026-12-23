@@ -5,6 +5,7 @@
 use super::super::probe::Probe;
 use super::*;
 use crate::{Stage, Ticks};
+use oer_protocols_network_core::{Ipv4, Mtu};
 
 /// A lent datagram held, a second refused for credit, the first dropped in
 /// a wait, a third lent on the returned credit and dropped: the counts, and
@@ -118,8 +119,11 @@ fn a_late_loan_counts_though_its_socket_is_held() {
         let mut ended = service.retire();
         let late = ended.sockets.each_mut().map(Option::take);
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let probe = Probe::on();

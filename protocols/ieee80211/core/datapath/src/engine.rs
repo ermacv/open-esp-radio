@@ -112,6 +112,7 @@ use crate::plane::{
     Starting, TxWindow, rest_port, withdraw_queue,
 };
 use crate::queues::{PeerSet, QueueId, QueueSet, TxQueues, rank};
+use crate::record::free;
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
 
 pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
@@ -120,13 +121,14 @@ pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sen
 /// each end. A generic parameter of its sections, so its set is closed.
 pub trait Rates<'id, K> {
     /// The plan of a single MPDU of a publication's `plan`, asked at each
-    /// publication (its stage) and settlement (its transmissions); `None`
-    /// when the policy gives none now, and the frame waits in its list until
-    /// a plan, its lifetime or its link's end.
-    fn single<const PEERS: usize>(
-        &mut self,
-        plan: PpduPlan<PEERS>,
-    ) -> Option<RetryPlan<PortRate<'id, K>>>;
+    /// publication (its stage) and settlement (its transmissions).
+    ///
+    /// There is always one. A linked peer has a rate that both sides have and the channel
+    /// carries: an association without one is refused as it is made. So a policy whose own
+    /// rates the channel carries none of ends with the slowest that it does. A queue that
+    /// could not go would hold its category: it has the least air, and its frame that waits
+    /// bars the others.
+    fn single<const PEERS: usize>(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>>;
 
     /// The rates of an aggregate of a publication's `plan`; `None` when the
     /// policy sends no aggregate now, and the list's head goes as a single
@@ -150,7 +152,7 @@ pub trait Rates<'id, K> {
 struct Planned<'a, R>(&'a mut R);
 
 impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K, PEERS> for Planned<'_, R> {
-    fn single(&mut self, plan: PpduPlan<PEERS>) -> Option<RetryPlan<PortRate<'id, K>>> {
+    fn single(&mut self, plan: PpduPlan<PEERS>) -> RetryPlan<PortRate<'id, K>> {
         self.0.single(plan)
     }
 
@@ -894,9 +896,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         turn.network.left(peer);
-        // Its accounts start anew again at its next link (`link`): what is still
-        // on the air charges them after this.
-        self.queues.reset_peer(peer);
+        self.queues.left(peer);
         self.disown(peer, turn.port);
         self.forget_fragments(peer);
         // A chain on the air settles at its end, its frames leaving without
@@ -936,9 +936,6 @@ where
         let ampdu = turn.port.ampdu_capabilities();
         let station = link.data.header.receiver();
         self.places.plane.link(peer, link, ampdu, kept);
-        // The peer's accounts start anew: what was on the air when its last
-        // link ended charged them after the unlink.
-        self.queues.reset_peer(peer);
         turn.network.linked(peer, station);
         self.intake(turn)
     }
@@ -1042,38 +1039,34 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         for raised in turn.network.raised().each() {
-            if self.queues.waits().has(raised) {
-                continue;
-            }
             let (peer, asked) = (raised.peer(), raised.tid());
             if self.places.plane.linked(peer).is_none() {
                 continue;
-            }
-            if let Some(tid) = self.places.plane.tid(peer, asked) {
-                let queue = QueueId::new(peer, tid);
-                let busy = self.busy(turn.port);
-                if !busy.has(queue) {
-                    self.queues.begins(queue, busy);
-                }
             }
             self.queues.wait(peer, asked);
         }
     }
 
-    /// The queues that hold work: something waits for one, a buffer is lent for it, or a
-    /// frame of it lies in the port.
-    fn busy(&self, port: &P) -> QueueSet<PEERS> {
-        let mut busy = self.waiting(|_| true);
-        for peer in Peer::every() {
+    /// The queues that ask for a turn: their data goes, and something waits for one that may
+    /// be lent a buffer, or a frame of it is being written or waits in the port.
+    fn asking(&self, port: &P) -> QueueSet<PEERS> {
+        let going = self.going();
+        let mut asking = QueueSet::EMPTY;
+        for queue in self.waiting(|peer| going.has(peer)).each() {
+            if self.takes_grants(going, queue) {
+                asking.insert(queue);
+            }
+        }
+        for peer in Peer::every().filter(|peer| going.has(*peer)) {
             for tid in WmmUserPriority::ALL {
                 let queue = QueueId::new(peer, tid);
                 let now = port.queue(queue);
-                if now.laid.get() != 0 || now.lent.get() != 0 {
-                    busy.insert(queue);
+                if now.waiting().get() != 0 || now.lent.get() != 0 {
+                    asking.insert(queue);
                 }
             }
         }
-        busy
+        asking
     }
 
     /// The queues something waits for, of the peers `goes` names: each priority the
@@ -1290,7 +1283,8 @@ where
         rest
     }
 
-    /// The intake: take the network's answers and what it raised and grant buffers, until
+    /// The intake: take the network's answers and what it raised, level the accounts of the
+    /// air among those that ask ([`TxQueues::level`]) and grant buffers, until
     /// it grants none, then publish; again while a publication did something. A round is owed
     /// when the budget ran out with more to grant.
     ///
@@ -1316,6 +1310,7 @@ where
             let granted = loop {
                 self.answers(turn);
                 self.raises(turn);
+                self.queues.level(self.asking(turn.port));
                 match self.grants(turn, &mut budget) {
                     Granting::Granted => {}
                     ended => break ended,
@@ -1351,29 +1346,42 @@ where
         linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
     }
 
+    /// Whether `queue` is one that buffers are granted for: its peer's data is one that is
+    /// `going`, its TID is not named, and a protected link has its key.
+    fn takes_grants(&self, going: PeerSet<PEERS>, queue: QueueId<PEERS>) -> bool {
+        let peer = queue.peer();
+        // A peer whose data waits is lent nothing, nor a TID that is named:
+        // its list empties.
+        let keyed = self.places.plane.link_of(peer).is_some_and(|link| {
+            link.header.protection() != LinkProtection::Ccmp
+                || peer.entry(&self.places.keys).is() == KeyIs::Installed
+        });
+        going.has(peer) && !self.named(queue) && keyed
+    }
+
     /// How long the front of `queue`'s next frame is, when a buffer may be granted for it:
-    /// its peer's data is one that is `going`, its TID is not named, a protected link has
-    /// its key, and the plane lends for it ([`DataPlane::may_lend`]).
+    /// it is one that takes grants, and the plane lends for it ([`DataPlane::may_lend`]).
+    ///
+    /// **A buffer is lent past the frames of a queue that had more air.** A peer whose frames
+    /// miss keeps them in the port through all their attempts, and would hold its category's
+    /// other peers as long. Such a loan leaves `LENT` buffers free, as many as are ever lent
+    /// at once: a higher category that asks finds a whole loan, or finds it taken by others'
+    /// first publications, as it would without this. A port of no more buffers than `LENT`
+    /// lends none so.
     fn grantable(
         &self,
         port: &P,
         going: PeerSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
-        let peer = queue.peer();
-        // A peer whose data waits is lent nothing, nor a TID that is named:
-        // its list empties.
-        if !going.has(peer) || self.named(queue) {
+        if !self.takes_grants(going, queue) {
             return None;
         }
-        let link = self.places.plane.link_of(peer)?;
-        if link.header.protection() == LinkProtection::Ccmp
-            && peer.entry(&self.places.keys).is() != KeyIs::Installed
-        {
-            return None;
-        }
-        let goes = |peer| going.has(peer);
-        self.places.plane.may_lend(port, goes, queue).ok()
+        let bars = |other: QueueId<PEERS>| {
+            let past = || self.queues.had_less(queue, other) && free(port) > LENT;
+            going.has(other.peer()) && !past()
+        };
+        self.places.plane.may_lend(port, bars, queue).ok()
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the

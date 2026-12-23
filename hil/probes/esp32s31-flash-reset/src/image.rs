@@ -12,7 +12,9 @@ use oer_hil_services_flash_reset::{
 use oer_portable_memory_placement::Place;
 use oer_portable_records_diagnostics::name;
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31, reset_causes,
+    Esp32s31,
+    platform::Entropy,
+    reset_causes,
     start::{self, Chip, Hart0Tasks, StartFault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
@@ -24,7 +26,6 @@ use oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART;
 use oer_soc_espressif_esp32s31_hal::system::root::FlashParts;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::EntryIndex;
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::Root;
 
 use crate::usb;
@@ -48,11 +49,11 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let previous = chip.previous();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
@@ -240,7 +241,7 @@ struct Host {
 /// The application level's task: the HIL console, which runs each request
 /// through the owner.
 async fn serve(host: &mut Host) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+    oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -250,12 +251,6 @@ async fn serve(host: &mut Host) {
             observer: &mut Observing,
             commander: &mut host.owner,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    StartFault::from(name!("console"; 32)).record_and_reset()
+    .await
 }
-
-/// The console's transport broke its contract.
-struct Broken;

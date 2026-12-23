@@ -203,7 +203,7 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
 /// The shared baseband word Wi-Fi writes: `RADIO_INIT_CONTROL`.
 pub struct SharedBasebandParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) shared_radio_init_control:
-        oer_soc_espressif_esp32s31_pac::wifi_mac::SharedRadioInitControl<P::WifiMac>,
+        oer_ip_espressif_wifi_mac_block::registers::RadioInit<P::WifiMac>,
 }
 
 /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`] over its
@@ -212,8 +212,8 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
     M: oer_portable_machine_mmio::Placement,
     B: oer_portable_machine_mmio::Placement,
 >(
-    channel: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<M>,
-    init: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::SharedRadioInitControl<M>,
+    channel: &mut oer_ip_espressif_wifi_mac_block::registers::ChannelOffset<M>,
+    init: &mut oer_ip_espressif_wifi_mac_block::registers::RadioInit<M>,
     agc: &oer_soc_espressif_esp32s31_pac::wifi_bb::PhyAgcOracleWifiBb<B>,
     width: crate::radio::phy::frequency::PhyChannelWidth,
 ) {
@@ -240,9 +240,8 @@ pub(crate) fn write_back_wifi_mac_foreign_words<
 mod foreign_word_tests {
     use super::write_back_wifi_mac_foreign_words;
     use crate::radio::phy::registers::FrequencyRegisters;
-    use oer_soc_espressif_esp32s31_pac::{
-        instances, wifi_bb::PhyAgcOracleWifiBb, wifi_mac::SharedRadioInitControl,
-    };
+    use oer_ip_espressif_wifi_mac_block::registers::RadioInit;
+    use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb::PhyAgcOracleWifiBb};
 
     #[test]
     fn the_write_back_sets_the_channels_nibble_wifis_constants_and_nothing_of_bluetooth() {
@@ -254,8 +253,7 @@ mod foreign_word_tests {
             {
                 let mut frequency =
                     FrequencyRegisters::host(&mut frequency_words).expect("host block");
-                let mut init =
-                    SharedRadioInitControl::host(&mut init_words).expect("the part's host words");
+                let mut init = RadioInit::host(&mut init_words).expect("the part's host words");
                 let agc = PhyAgcOracleWifiBb::host(&mut agc_words).expect("the part's host words");
                 let baseband = (
                     frequency

@@ -1,12 +1,22 @@
 //! The Wi-Fi MAC register owners and their operations.
 //!
 //! The owners hold the PAC's generated Wi-Fi MAC parts, taken from the
-//! partitions of `oer_soc_espressif_esp32s31_pac::take()`; every operation is a sequence of
+//! partitions of `oer_soc_espressif_esp32s31_pac::take`; every operation is a sequence of
 //! the parts' field accessors, each vendor step with its `SOURCE:`. The
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or host memory in a test, which runs the same operations.
 
-use oer_portable_machine_mmio::{At, Placement};
+use oer_ip_espressif_wifi_mac_block::registers::{
+    AntennaInit, BeaconIeCrc, BeamformingFeedbackTest, BeamformingReport, BlockAck, BssidPolicy,
+    CoexInit, ColdHandshake, Control, CoreEnable, CryptoControl, CsiDump, DiagnosticStatistics,
+    HeBufferStatus, HeColorCollision, HeInitPrefix, HeInitSuffix, HeMuEdcaTimer,
+    HeObssNarrowBandRu, HeTbDiagnostics, HeTbStatistics, HeTriggerRxDiagnostics, InterfaceAddress,
+    InternalTxBlockAck, KeyTable, LastRxBuffer, RxBssidList, RxCsiControl, RxCustomType, RxDma,
+    RxEndState, RxFilter, RxHangStatistics, RxPowerSave, RxRuntimeResults, RxStatistics,
+    StaBeaconFilter, TxCommon, TxCompletion, TxHighQueues, TxPowerInit, TxQueueControl,
+    TxQueueVector, TxStatistics, TxrxCallbacks, TxrxPrefix, TxrxSuffix,
+};
+use oer_portable_machine_mmio::{At, Placement, Reaches};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -21,23 +31,9 @@ use oer_soc_espressif_esp32s31_pac::{
     },
     wifi_bb::WifiPhyRateOracleWifiBb,
     wifi_bb_brx::WifiPhyRateOracleWifiBbBrx,
-    wifi_mac::{
-        WifiMacAntennaInit, WifiMacBeaconIeCrc, WifiMacBeamformingFeedbackTest,
-        WifiMacBeamformingReport, WifiMacBlockAck, WifiMacBssidPolicy, WifiMacCoexInit,
-        WifiMacColdHandshake, WifiMacControl, WifiMacCoreEnable, WifiMacCryptoControl,
-        WifiMacCsiDump, WifiMacDiagnosticStatistics, WifiMacHeBufferStatus,
-        WifiMacHeColorCollision, WifiMacHeInitPrefix, WifiMacHeInitSuffix, WifiMacHeMuEdcaTimer,
-        WifiMacHeObssNarrowBandRu, WifiMacHeTbDiagnostics, WifiMacHeTbStatistics,
-        WifiMacHeTriggerRxDiagnostics, WifiMacInterfaceAddress, WifiMacInternalTxBlockAck,
-        WifiMacKeyTable, WifiMacLastRxBuffer, WifiMacRxBssidList, WifiMacRxCsiControl,
-        WifiMacRxCustomType, WifiMacRxDma, WifiMacRxEndState, WifiMacRxFilter,
-        WifiMacRxHangStatistics, WifiMacRxPowerSave, WifiMacRxRuntimeResults, WifiMacRxStatistics,
-        WifiMacStaBeaconFilter, WifiMacTxCommon, WifiMacTxCompletion, WifiMacTxHighQueues,
-        WifiMacTxPowerInit, WifiMacTxQueueControl, WifiMacTxQueueVector, WifiMacTxStatistics,
-        WifiMacTxrxCallbacks, WifiMacTxrxPrefix, WifiMacTxrxSuffix,
-    },
 };
 
+use crate::layouts::DmaWindow;
 pub use values::*;
 
 mod sealed {
@@ -62,8 +58,9 @@ impl sealed::Sealed for HostMemory<'_> {}
 /// Where the Wi-Fi MAC parts live: [`Chip`], or host memory in a test. One
 /// placement per instance the parts lie in. Only this module implements it.
 pub trait MacPlacement: sealed::Sealed {
-    /// The placement of the parts of `WIFI_MAC`.
-    type Mac: Placement;
+    /// The placement of the parts of `WIFI_MAC`, whose descriptors lie in the
+    /// chip's DMA window.
+    type Mac: Placement + Reaches<DmaWindow>;
     /// The placement of the parts of `MODEM_PWR`.
     type Power: Placement;
     /// The placement of the parts of `WIFI_BB`.
@@ -179,7 +176,7 @@ macro_rules! mac_blocks {
                 HostOwners {
                     registers: WifiRadioRegisters {
                         mac,
-                        interface: WifiMacInterfaceAddress::host(&mut self.interface_address)
+                        interface: InterfaceAddress::host(&mut self.interface_address)
                             .expect("the part's host words"),
                         local_time: MacLocalTime(
                             WifiMacLocalTime::host(&mut self.local_time)
@@ -187,17 +184,17 @@ macro_rules! mac_blocks {
                         ),
                     },
                     rx_dma: WifiRxDmaRegisters {
-                        dma: WifiMacRxDma::host(&mut self.rx_dma)
+                        dma: RxDma::host(&mut self.rx_dma)
                             .expect("the part's host words"),
                     },
                     mac_interrupt_enable: MacInterruptEnableRegisters::new(
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEnable::host(
+                        oer_ip_espressif_wifi_mac_block::registers::InterruptEnable::host(
                             &mut self.interrupt_enable,
                         )
                             .expect("the part's host words"),
                     ),
                     mac_interrupt_events: MacInterruptEventRegisters::new(
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEvents::host(
+                        oer_ip_espressif_wifi_mac_block::registers::InterruptEvents::host(
                             &mut self.interrupt_events,
                         )
                             .expect("the part's host words"),
@@ -217,60 +214,60 @@ macro_rules! mac_blocks {
 mac_blocks! {
     wifi_phy_rate_oracle_wifi_bb: WifiPhyRateOracleWifiBb => Baseband / wifi_bb,
     wifi_phy_rate_oracle_wifi_bb_brx: WifiPhyRateOracleWifiBbBrx => BasebandRx / wifi_bb_brx,
-    wifi_mac_antenna_init: WifiMacAntennaInit => Mac / wifi_mac,
+    wifi_mac_antenna_init: AntennaInit => Mac / wifi_mac,
     wifi_mac_aux_tsf_control: WifiMacAuxTsfControl => Power / modem_pwr,
-    wifi_mac_beacon_ie_crc: WifiMacBeaconIeCrc => Mac / wifi_mac,
-    wifi_mac_beamforming_feedback_test: WifiMacBeamformingFeedbackTest => Mac / wifi_mac,
-    wifi_mac_beamforming_report: WifiMacBeamformingReport => Mac / wifi_mac,
-    wifi_mac_block_ack: WifiMacBlockAck => Mac / wifi_mac,
-    wifi_mac_bssid_policy: WifiMacBssidPolicy => Mac / wifi_mac,
-    wifi_mac_coex_init: WifiMacCoexInit => Mac / wifi_mac,
+    wifi_mac_beacon_ie_crc: BeaconIeCrc => Mac / wifi_mac,
+    wifi_mac_beamforming_feedback_test: BeamformingFeedbackTest => Mac / wifi_mac,
+    wifi_mac_beamforming_report: BeamformingReport => Mac / wifi_mac,
+    wifi_mac_block_ack: BlockAck => Mac / wifi_mac,
+    wifi_mac_bssid_policy: BssidPolicy => Mac / wifi_mac,
+    wifi_mac_coex_init: CoexInit => Mac / wifi_mac,
     wifi_mac_coex_runtime: WifiMacCoexRuntime => Power / modem_pwr,
-    wifi_mac_cold_handshake: WifiMacColdHandshake => Mac / wifi_mac,
-    wifi_mac_control: WifiMacControl => Mac / wifi_mac,
-    wifi_mac_core_enable: WifiMacCoreEnable => Mac / wifi_mac,
-    wifi_mac_crypto_control: WifiMacCryptoControl => Mac / wifi_mac,
-    wifi_mac_csi_dump: WifiMacCsiDump => Mac / wifi_mac,
-    wifi_mac_diagnostic_statistics: WifiMacDiagnosticStatistics => Mac / wifi_mac,
-    wifi_mac_he_buffer_status: WifiMacHeBufferStatus => Mac / wifi_mac,
-    wifi_mac_he_color_collision: WifiMacHeColorCollision => Mac / wifi_mac,
-    wifi_mac_he_init_prefix: WifiMacHeInitPrefix => Mac / wifi_mac,
-    wifi_mac_he_init_suffix: WifiMacHeInitSuffix => Mac / wifi_mac,
-    wifi_mac_he_mu_edca_timer: WifiMacHeMuEdcaTimer => Mac / wifi_mac,
-    wifi_mac_he_obss_narrow_band_ru: WifiMacHeObssNarrowBandRu => Mac / wifi_mac,
-    wifi_mac_he_tb_diagnostics: WifiMacHeTbDiagnostics => Mac / wifi_mac,
-    wifi_mac_he_tb_statistics: WifiMacHeTbStatistics => Mac / wifi_mac,
-    wifi_mac_he_trigger_rx_diagnostics: WifiMacHeTriggerRxDiagnostics => Mac / wifi_mac,
-    wifi_mac_internal_tx_block_ack: WifiMacInternalTxBlockAck => Mac / wifi_mac,
-    wifi_mac_key_table: WifiMacKeyTable => Mac / wifi_mac,
-    wifi_mac_last_rx_buffer: WifiMacLastRxBuffer => Mac / wifi_mac,
+    wifi_mac_cold_handshake: ColdHandshake => Mac / wifi_mac,
+    wifi_mac_control: Control => Mac / wifi_mac,
+    wifi_mac_core_enable: CoreEnable => Mac / wifi_mac,
+    wifi_mac_crypto_control: CryptoControl => Mac / wifi_mac,
+    wifi_mac_csi_dump: CsiDump => Mac / wifi_mac,
+    wifi_mac_diagnostic_statistics: DiagnosticStatistics => Mac / wifi_mac,
+    wifi_mac_he_buffer_status: HeBufferStatus => Mac / wifi_mac,
+    wifi_mac_he_color_collision: HeColorCollision => Mac / wifi_mac,
+    wifi_mac_he_init_prefix: HeInitPrefix => Mac / wifi_mac,
+    wifi_mac_he_init_suffix: HeInitSuffix => Mac / wifi_mac,
+    wifi_mac_he_mu_edca_timer: HeMuEdcaTimer => Mac / wifi_mac,
+    wifi_mac_he_obss_narrow_band_ru: HeObssNarrowBandRu => Mac / wifi_mac,
+    wifi_mac_he_tb_diagnostics: HeTbDiagnostics => Mac / wifi_mac,
+    wifi_mac_he_tb_statistics: HeTbStatistics => Mac / wifi_mac,
+    wifi_mac_he_trigger_rx_diagnostics: HeTriggerRxDiagnostics => Mac / wifi_mac,
+    wifi_mac_internal_tx_block_ack: InternalTxBlockAck => Mac / wifi_mac,
+    wifi_mac_key_table: KeyTable => Mac / wifi_mac,
+    wifi_mac_last_rx_buffer: LastRxBuffer => Mac / wifi_mac,
     wifi_mac_regdma_control: WifiMacRegdmaControl => Power / modem_pwr,
     wifi_mac_rtc_timer_update: WifiMacRtcTimerUpdate => Power / modem_pwr,
-    wifi_mac_rx_bssid_list: WifiMacRxBssidList => Mac / wifi_mac,
-    wifi_mac_rx_csi_control: WifiMacRxCsiControl => Mac / wifi_mac,
-    wifi_mac_rx_custom_type: WifiMacRxCustomType => Mac / wifi_mac,
-    wifi_mac_rx_end_state: WifiMacRxEndState => Mac / wifi_mac,
-    wifi_mac_rx_filter: WifiMacRxFilter => Mac / wifi_mac,
-    wifi_mac_rx_hang_statistics: WifiMacRxHangStatistics => Mac / wifi_mac,
-    wifi_mac_rx_power_save: WifiMacRxPowerSave => Mac / wifi_mac,
-    wifi_mac_rx_runtime_results: WifiMacRxRuntimeResults => Mac / wifi_mac,
-    wifi_mac_rx_statistics: WifiMacRxStatistics => Mac / wifi_mac,
-    wifi_mac_sta_beacon_filter: WifiMacStaBeaconFilter => Mac / wifi_mac,
+    wifi_mac_rx_bssid_list: RxBssidList => Mac / wifi_mac,
+    wifi_mac_rx_csi_control: RxCsiControl => Mac / wifi_mac,
+    wifi_mac_rx_custom_type: RxCustomType => Mac / wifi_mac,
+    wifi_mac_rx_end_state: RxEndState => Mac / wifi_mac,
+    wifi_mac_rx_filter: RxFilter => Mac / wifi_mac,
+    wifi_mac_rx_hang_statistics: RxHangStatistics => Mac / wifi_mac,
+    wifi_mac_rx_power_save: RxPowerSave => Mac / wifi_mac,
+    wifi_mac_rx_runtime_results: RxRuntimeResults => Mac / wifi_mac,
+    wifi_mac_rx_statistics: RxStatistics => Mac / wifi_mac,
+    wifi_mac_sta_beacon_filter: StaBeaconFilter => Mac / wifi_mac,
     wifi_mac_sta_tbtt_target: WifiMacStaTbttTarget => Power / modem_pwr,
     wifi_mac_tsf_load: WifiMacTsfLoad => Power / modem_pwr,
     wifi_mac_tsf_status: WifiMacTsfStatus => Power / modem_pwr,
     wifi_mac_tsf_timer: WifiMacTsfTimer => Power / modem_pwr,
-    wifi_mac_txrx_callbacks: WifiMacTxrxCallbacks => Mac / wifi_mac,
-    wifi_mac_txrx_prefix: WifiMacTxrxPrefix => Mac / wifi_mac,
-    wifi_mac_txrx_suffix: WifiMacTxrxSuffix => Mac / wifi_mac,
-    wifi_mac_tx_common: WifiMacTxCommon => Mac / wifi_mac,
-    wifi_mac_tx_completion: WifiMacTxCompletion => Mac / wifi_mac,
+    wifi_mac_txrx_callbacks: TxrxCallbacks => Mac / wifi_mac,
+    wifi_mac_txrx_prefix: TxrxPrefix => Mac / wifi_mac,
+    wifi_mac_txrx_suffix: TxrxSuffix => Mac / wifi_mac,
+    wifi_mac_tx_common: TxCommon => Mac / wifi_mac,
+    wifi_mac_tx_completion: TxCompletion => Mac / wifi_mac,
     // Queues 4 to 7: no operation of the HAL reaches them.
-    wifi_mac_tx_high_queues: WifiMacTxHighQueues => Mac / wifi_mac,
-    wifi_mac_tx_power_init: WifiMacTxPowerInit => Mac / wifi_mac,
-    wifi_mac_tx_queue_control: WifiMacTxQueueControl => Mac / wifi_mac,
-    wifi_mac_tx_queue_vector: WifiMacTxQueueVector => Mac / wifi_mac,
-    wifi_mac_tx_statistics: WifiMacTxStatistics => Mac / wifi_mac,
+    wifi_mac_tx_high_queues: TxHighQueues => Mac / wifi_mac,
+    wifi_mac_tx_power_init: TxPowerInit => Mac / wifi_mac,
+    wifi_mac_tx_queue_control: TxQueueControl => Mac / wifi_mac,
+    wifi_mac_tx_queue_vector: TxQueueVector => Mac / wifi_mac,
+    wifi_mac_tx_statistics: TxStatistics => Mac / wifi_mac,
 }
 
 /// Append the changed words of one part's memory.
@@ -372,7 +369,7 @@ impl<P: Placement> core::fmt::Debug for MacLocalTime<P> {
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct WifiRadioRegisters<M: MacPlacement = Chip> {
     pub(crate) mac: MacBlocks<M>,
-    pub(crate) interface: WifiMacInterfaceAddress<M::Mac>,
+    pub(crate) interface: InterfaceAddress<M::Mac>,
     local_time: MacLocalTime<M::Power>,
 }
 
@@ -386,7 +383,7 @@ pub struct WifiMacPartition {
 }
 
 impl WifiMacPartition {
-    /// Take the partitions of `oer_soc_espressif_esp32s31_pac::take()`. This performs no
+    /// Take the partitions of `oer_soc_espressif_esp32s31_pac::take`. This performs no
     /// MMIO.
     pub(crate) fn new(
         mac: WifiMacPeripherals,
@@ -455,7 +452,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 /// initialization that writes the walker's control borrows it.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct WifiRxDmaRegisters<M: MacPlacement = Chip> {
-    pub(crate) dma: WifiMacRxDma<M::Mac>,
+    pub(crate) dma: RxDma<M::Mac>,
 }
 
 impl WifiRxDmaRegisters {
@@ -499,7 +496,7 @@ pub(crate) fn interrupt_banks(
 /// The four ordinary EDCA transmit queues: logical queue `q` lives in the
 /// physical bank `3 - q` of the queue-control and queue-vector arrays.
 pub(crate) const ORDINARY_QUEUE_COUNT: u8 =
-    oer_soc_espressif_esp32s31_pac::wifi_mac::control_n::COUNT as u8;
+    oer_ip_espressif_wifi_mac_block::registers::control_n::COUNT as u8;
 
 /// Element `position` of an `N`-element register array; `position` is below
 /// `N` by its caller's loop or table.

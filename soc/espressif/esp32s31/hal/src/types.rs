@@ -35,6 +35,30 @@ pub use crate::radio::ieee80211::registers::{
     TxBlockAckPayload,
 };
 
+/// The generated names of the Wi-Fi MAC's registers the HAL's public functions
+/// and fields take, under the HAL's own.
+pub use oer_ip_espressif_wifi_mac_block::registers::{
+    control::PowerSaveTxBlock as MacPowerSaveTxBlock,
+    dictionaries::{
+        BfReportDcm as MacHeBeamformingReportDcm, BfReportErsu as MacHeBeamformingReportErsu,
+        ErsuAckRate as MacHeErsuAckRate, TriggerBasedTid as MacHeTriggerBasedTid,
+    },
+    ersu_and_vht_control::{
+        AutoAckAllowErsu as MacHeAutoAckErsu, TbCareCcaAndNav as MacHeTbCareCcaAndNav,
+    },
+    he_default_control::{
+        UlMuDataDisable as MacHeUplinkMultiUserDataDisable,
+        UlMuDisable as MacHeUplinkMultiUserDisable,
+    },
+    he_su_signal_a1::GiLtf as MacHeGiLtf,
+    length_control::RtsRate as MacRtsRate,
+    multi_bssid_control::{
+        BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
+    },
+    plcp1::Rate as MacPlcpRate,
+    pti::Txop as MacTxop,
+};
+
 /// The generated names the HAL's public functions and fields take, under
 /// the HAL's own names where the PAC's are generic.
 pub use oer_soc_espressif_esp32s31_pac::{
@@ -50,25 +74,6 @@ pub use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst::ana_conf0::BbpllCalMode as PhyBbpllCalibration,
     wifi_bb::tx_power_track_control_0::TrackEnable as PhyTxPowerTracking,
     wifi_bb_brx::dictionaries::LowRate as PhyLowRate,
-    wifi_mac::control::PowerSaveTxBlock as MacPowerSaveTxBlock,
-    wifi_mac::dictionaries::{
-        BfReportDcm as MacHeBeamformingReportDcm, BfReportErsu as MacHeBeamformingReportErsu,
-        ErsuAckRate as MacHeErsuAckRate, TriggerBasedTid as MacHeTriggerBasedTid,
-    },
-    wifi_mac::ersu_and_vht_control::{
-        AutoAckAllowErsu as MacHeAutoAckErsu, TbCareCcaAndNav as MacHeTbCareCcaAndNav,
-    },
-    wifi_mac::he_default_control::{
-        UlMuDataDisable as MacHeUplinkMultiUserDataDisable,
-        UlMuDisable as MacHeUplinkMultiUserDisable,
-    },
-    wifi_mac::he_su_signal_a1::GiLtf as MacHeGiLtf,
-    wifi_mac::length_control::RtsRate as MacRtsRate,
-    wifi_mac::multi_bssid_control::{
-        BssColorEnable as MacHeBssColorEnable, PartialBssColorEnable as MacHePartialBssColorEnable,
-    },
-    wifi_mac::plcp1::Rate as MacPlcpRate,
-    wifi_mac::pti::Txop as MacTxop,
 };
 
 pub use crate::radio::ieee80211::registers::WifiRxCsiControlMask;

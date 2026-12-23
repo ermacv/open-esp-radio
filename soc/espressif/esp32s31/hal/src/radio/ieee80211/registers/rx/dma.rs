@@ -104,7 +104,7 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Start the walker.
     pub(crate) fn publish_mac_rx_walker_enable(&mut self) {
         self.set_walker(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Enabled,
         );
     }
 
@@ -133,13 +133,13 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// `0xee..0x16e`.
     pub(crate) fn clear_mac_rx_walker_enable(&mut self) {
         self.set_walker(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable::Disabled,
+            oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable::Disabled,
         );
     }
 
     fn set_walker(
         &mut self,
-        walker: oer_soc_espressif_esp32s31_pac::wifi_mac::rx_control::WalkerEnable,
+        walker: oer_ip_espressif_wifi_mac_block::registers::rx_control::WalkerEnable,
     ) {
         self.dma.modify_rx_control(|w| {
             w.set_walker_enable(walker);

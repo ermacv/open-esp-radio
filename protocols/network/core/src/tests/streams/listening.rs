@@ -15,7 +15,7 @@ use super::bench::{
     bench_on, frame, frame_from, remote, text,
 };
 use crate::{
-    ConnectRefused, ConnectionId, Ending, Interface, ListenOptions, ListenRefused, ListenerId,
+    ConnectRefused, ConnectionId, Ending, Interface, ListenOptions, ListenRefused, ListenerId, Mtu,
     NetEvent, Read, WindowBlocks,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -666,7 +666,7 @@ fn a_connection_asks_for_its_neighbor_as_it_begins() {
 /// a port, and stays.
 #[test]
 fn a_listener_outlives_its_address() {
-    let leased = Interface::dhcp(Eui48::new(LOCAL), 1500, 7).unwrap();
+    let leased = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 7);
     bench_on(leased, |b| {
         let listener = b.listens();
         b.leases(1, MessageType::Ack, OUR_IP);

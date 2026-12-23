@@ -332,8 +332,8 @@ fn runtime_command(
     Ok(command)
 }
 
-/// Hand the image linker the chip's runtime layout of an image on the
-/// application entry, whose build script names no chip: the arguments a
+/// Hand the image linker the chip's runtime layout of an image on
+/// `oer`, whose build script names no chip: the arguments a
 /// chip's layout crate prints for a probe or the bootstrap.
 fn runtime_link(command: &mut oer_os_process::Program, spec: &ImageSpec) -> Result<()> {
     let entry_feature = format!("oer/{}", spec.chip);

@@ -4,7 +4,7 @@
 use oer_hil_services_radio_pair as service;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::{U8, U16};
-use service::{EndWords, LaneEnds, Order, QUEUE_REPEATS, QueueRun, Refusal};
+use service::{LaneEnds, Order, QUEUE_REPEATS, QueueRun, Refusal};
 
 /// A transmit queue and the contention its frame is published with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,7 +80,6 @@ pub(crate) enum Ended {
         micros: u32,
         interrupt: Interrupt,
         status: Status,
-        words: EndWords,
     },
     /// Its collision bit rose, and no completion.
     Collided(AtStop),
@@ -97,14 +96,13 @@ pub(crate) fn count(ends: &mut LaneEnds, ended: &Ended) {
             micros,
             interrupt,
             status,
-            words,
             ..
         } => {
-            if ends.end.is_none() {
-                ends.end = Some(*words);
-                ends.shortest_micros = *micros;
-            }
-            ends.shortest_micros = ends.shortest_micros.min(*micros);
+            ends.shortest_micros = if ends.completed == 0 {
+                *micros
+            } else {
+                ends.shortest_micros.min(*micros)
+            };
             ends.otherwise = ends
                 .otherwise
                 .saturating_add(u16::from(*status == Status::Other));
@@ -163,16 +161,12 @@ mod tests {
         repeats: QUEUE_REPEATS,
     };
 
-    fn completed(poll: u32, micros: u32, primary: u32) -> Ended {
+    fn completed(poll: u32, micros: u32) -> Ended {
         Ended::Completed {
             poll,
             micros,
             interrupt: Interrupt::Risen,
             status: Status::Sent,
-            words: EndWords {
-                primary,
-                ..EndWords::default()
-            },
         }
     }
 
@@ -221,20 +215,16 @@ mod tests {
     }
 
     #[test]
-    fn a_lane_counts_each_end_once_and_keeps_the_first_words() {
+    fn a_lane_counts_each_end_once() {
         let mut ends = LaneEnds::default();
         for ended in [
-            completed(3, 240, 0x10),
-            completed(2, 200, 0x10),
+            completed(3, 240),
+            completed(2, 200),
             Ended::Completed {
                 poll: 9,
                 micros: 900,
                 interrupt: Interrupt::Silent,
                 status: Status::Other,
-                words: EndWords {
-                    primary: 0x4010,
-                    ..EndWords::default()
-                },
             },
             Ended::Collided(AtStop::Valid),
             Ended::TimedOut(AtStop::Clear),
@@ -253,10 +243,6 @@ mod tests {
                 interrupted: 2,
                 shortest_micros: 200,
                 longest_micros: 900,
-                end: Some(EndWords {
-                    primary: 0x10,
-                    ..EndWords::default()
-                }),
                 otherwise: 1,
             }
         );
@@ -265,15 +251,11 @@ mod tests {
     #[test]
     fn the_order_is_told_only_of_two_completions() {
         let mut order = Order::default();
-        first(&mut order, &completed(1, 0, 0), &completed(2, 0, 0));
-        first(&mut order, &completed(5, 0, 0), &completed(2, 0, 0));
-        first(&mut order, &completed(6, 0, 0), &completed(2, 0, 0));
-        first(&mut order, &completed(2, 0, 0), &completed(2, 0, 0));
-        first(
-            &mut order,
-            &completed(1, 0, 0),
-            &Ended::Silent(AtStop::Clear),
-        );
+        first(&mut order, &completed(1, 0), &completed(2, 0));
+        first(&mut order, &completed(5, 0), &completed(2, 0));
+        first(&mut order, &completed(6, 0), &completed(2, 0));
+        first(&mut order, &completed(2, 0), &completed(2, 0));
+        first(&mut order, &completed(1, 0), &Ended::Silent(AtStop::Clear));
         assert_eq!(
             order,
             Order {

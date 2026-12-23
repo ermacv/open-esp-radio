@@ -1,9 +1,9 @@
 //! Register-local cold MAC preparation and runtime start.
 
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{
+use oer_ip_espressif_wifi_mac_block::registers::{
     control::PowerSaveTxBlock, core_enable_control::Bits4_7Opaque,
 };
+use oer_portable_values_bounded::bits::U32;
 
 use super::{MacPlacement, WifiRadioRegisters};
 

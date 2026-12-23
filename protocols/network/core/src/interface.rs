@@ -16,7 +16,7 @@ pub struct Interface<S = NoServer> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Station {
     pub(crate) hardware: Eui48,
-    pub(crate) mtu: u16,
+    pub(crate) mtu: Mtu,
 }
 
 /// How an interface gets its address.
@@ -39,27 +39,70 @@ pub struct Ipv4 {
     gateway: Option<Ipv4Address>,
 }
 
-/// An interface that cannot be.
+/// The longest datagram an interface sends: its link's MTU. A constant of the
+/// composition's, made where it is a constant.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Mtu(u16);
+
+impl Mtu {
+    /// SOURCE: RFC 894: 1500 octets over an Ethernet.
+    pub const ETHERNET: Self = Self(1500);
+
+    /// `octets`, or `None` if they do not carry the least datagram every module
+    /// forwards whole, 68 octets (RFC 791, 3.2).
+    #[must_use]
+    pub const fn new(octets: u16) -> Option<Self> {
+        if octets < 68 {
+            None
+        } else {
+            Some(Self(octets))
+        }
+    }
+
+    pub(crate) const fn octets(self) -> u16 {
+        self.0
+    }
+}
+
+/// An MTU over which a DHCP server's every reply is sent whole: the 576 octets that
+/// each client takes (RFC 2131, 2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InterfaceError {
+pub struct ServingMtu(Mtu);
+
+impl ServingMtu {
+    /// Over an Ethernet.
+    pub const ETHERNET: Self = Self(Mtu::ETHERNET);
+
+    /// `mtu`, or `None` if it is shorter than that.
+    #[must_use]
+    pub const fn new(mtu: Mtu) -> Option<Self> {
+        if mtu.octets() < Server::MTU {
+            None
+        } else {
+            Some(Self(mtu))
+        }
+    }
+}
+
+/// An address that no interface has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ipv4Refused {
     /// An IPv4 prefix has at most 32 bits.
     Prefix(u8),
-    /// The MTU does not carry the IPv4 minimum of RFC 791, 3.1.
-    Mtu(u16),
     /// The gateway does not lie on the interface's network.
     Gateway,
 }
 
 impl Ipv4 {
     /// # Errors
-    /// [`InterfaceError::Prefix`] or [`InterfaceError::Gateway`].
+    /// [`Ipv4Refused`].
     pub const fn new(
         address: Ipv4Address,
         prefix: u8,
         gateway: Option<Ipv4Address>,
-    ) -> Result<Self, InterfaceError> {
+    ) -> Result<Self, Ipv4Refused> {
         if prefix > 32 {
-            return Err(InterfaceError::Prefix(prefix));
+            return Err(Ipv4Refused::Prefix(prefix));
         }
         let ipv4 = Self {
             address,
@@ -69,7 +112,7 @@ impl Ipv4 {
         if let Some(gateway) = gateway
             && !ipv4.on_link(gateway)
         {
-            return Err(InterfaceError::Gateway);
+            return Err(Ipv4Refused::Gateway);
         }
         Ok(ipv4)
     }
@@ -124,60 +167,33 @@ impl Ipv4 {
 
 impl<S> Interface<S> {
     /// An interface whose address its owner gives.
-    ///
-    /// # Errors
-    /// [`InterfaceError`]: what is not valid.
-    pub fn new(
-        hardware: Eui48,
-        address: Ipv4Address,
-        prefix: u8,
-        gateway: Option<Ipv4Address>,
-        mtu: u16,
-    ) -> Result<Self, InterfaceError> {
-        Ok(Self {
-            addressing: Addressing::Static(Ipv4::new(address, prefix, gateway)?),
-            station: Station::new(hardware, mtu)?,
-        })
+    pub const fn new(hardware: Eui48, address: Ipv4, mtu: Mtu) -> Self {
+        Self {
+            addressing: Addressing::Static(address),
+            station: Station { hardware, mtu },
+        }
     }
 
     /// An interface whose address the core's DHCP client leases, RFC 2131.
     /// `seed` is drawn by the image, from its entropy: it starts the client's
     /// transaction identifiers and retransmission jitter.
-    ///
-    /// # Errors
-    /// [`InterfaceError::Mtu`].
-    pub fn dhcp(hardware: Eui48, mtu: u16, seed: u64) -> Result<Self, InterfaceError> {
-        Ok(Self {
-            station: Station::new(hardware, mtu)?,
+    pub const fn dhcp(hardware: Eui48, mtu: Mtu, seed: u64) -> Self {
+        Self {
+            station: Station { hardware, mtu },
             addressing: Addressing::Dhcp { seed },
-        })
+        }
     }
 }
 
 impl<'m> Interface<Server<'m>> {
     /// An interface with the address `server`'s terms give it, whose clients
     /// lease theirs from `server`, RFC 2131.
-    ///
-    /// # Errors
-    /// [`InterfaceError::Mtu`]: too short for the longest message every
-    /// client takes, RFC 2131, 2. The server ends with it; its table stays.
-    pub fn serving(hardware: Eui48, mtu: u16, server: Server<'m>) -> Result<Self, InterfaceError> {
-        if mtu < Server::MTU {
-            return Err(InterfaceError::Mtu(mtu));
-        }
-        Ok(Self {
-            station: Station::new(hardware, mtu)?,
+    pub const fn serving(hardware: Eui48, mtu: ServingMtu, server: Server<'m>) -> Self {
+        let ServingMtu(mtu) = mtu;
+        Self {
+            station: Station { hardware, mtu },
             addressing: Addressing::Serving(server),
-        })
-    }
-}
-
-impl Station {
-    const fn new(hardware: Eui48, mtu: u16) -> Result<Self, InterfaceError> {
-        if mtu < 68 {
-            return Err(InterfaceError::Mtu(mtu));
         }
-        Ok(Self { hardware, mtu })
     }
 }
 

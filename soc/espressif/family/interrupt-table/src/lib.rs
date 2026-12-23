@@ -79,7 +79,7 @@ pub use router::{Bound, Controller, EventAuthority, Holds, Router, Silent, WithP
 pub mod signal;
 
 pub use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
-use oer_portable_memory_placement::{Program, Right};
+use oer_portable_memory_placement::{Next, Program, Right};
 
 /// What an entry's handler may do. The image gate checks each interrupt
 /// context's code by the classes of its entries; [`interrupt_table!`] checks
@@ -252,9 +252,9 @@ pub trait Table: __private::SealedTable + Copy + 'static {
     const DECLARED: &'static [__private::Declared];
 }
 
-/// Which of the program's rights gives its table's tokens: the first. A right of
-/// any other place would let a program ask twice.
-pub type TableRight = Program;
+/// Which of the program's rights gives its table's tokens: the second, after the
+/// chip's own. A right of any other place would let a program ask twice.
+pub type TableRight = Next<Program>;
 
 /// The table with no entry: a session or an image that binds nothing.
 #[derive(Clone, Copy, Debug)]
@@ -1518,7 +1518,8 @@ macro_rules! __enter {
 macro_rules! __tokens {
     () => {{
         // SAFETY: the test program begins its series here alone, once.
-        let (right, _rest) = unsafe { $crate::__private::Rights::begin() }.next();
+        let (_chip, rights) = unsafe { $crate::__private::Rights::begin() }.next();
+        let (right, _rest) = rights.next();
         <InterruptTable as $crate::Table>::tokens(InterruptTable, right)
     }};
 }
