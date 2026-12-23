@@ -248,14 +248,16 @@ for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `C
 the lanes' `READ`.
 
 The table's type has no numbers, so `claim_with_tcp` gives their proof beside it, `Holds`,
-which is of the brand's only table. `Kept::of` takes that and makes the pool keep the sum. A plan past what the table
+which is of the brand's only table. `Kept::of` takes that and the pool as it was claimed, and
+makes it keep the sum: nobody has a block of it yet, so nothing refuses. A plan past what the table
 holds does not build, nor one whose sum the pool does not hold with the datagrams' number
 beside it. So a connection has its blocks from the
 start. An application that does not read, write or accept stops its own peer, and takes
 nothing of another's. `listen` refuses strangers past the plan's number, since that is said
 at run time.
 
-A next service with streams needs all of them again: `Ended::serve_streams` waits until the
+A next service with streams needs all of them again (`Kept::again`, which may find some
+still out): `Ended::serve_streams` waits until the
 applications of the last one dropped what they held.
 
 ### When the service ends

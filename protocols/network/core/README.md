@@ -130,7 +130,9 @@ before work is asked for: an address past its life is no work until then.
 
 An interface's address is its owner's (`Interface::new`) or leased by the
 core's DHCP client (`Interface::dhcp`, RFC 2131), whose seed the image draws
-from its entropy. The core alone holds the address, its version and the
+from its entropy. The address (`Ipv4`), the link's MTU (`Mtu`) and one over which a
+server's every reply is whole (`ServingMtu`) are checked where they are made, a
+constant of the composition's when it is built, so no interface is refused. The core alone holds the address, its version and the
 client; `configuration` is a snapshot of them, and `configuration_changes`
 moves whenever it may have changed. Any change of address, prefix or gateway
 moves `address_version`: every datagram and echo reply accepted under the
@@ -268,7 +270,9 @@ empty, so a core without them holds nothing of TCP.
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
 places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` gives it
 to a brand together with the pool's blocks, by the brand's one right: so a brand has one
-table, as it has one pool, through every core that takes them. It gives back the table
+table, as it has one pool, through every core that takes them. It gives back the pool as
+new (`NewPool`: every block is home, so it keeps what the streams need without a
+refusal), the table
 and `Holds`, the proof of its numbers. The table's type has none of them, so tables of
 any sizes share one copy of the code. An image whose networks differ in having TCP
 gives them one type too: the one without has the table of `NoConnections`, the least
