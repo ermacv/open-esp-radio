@@ -12,8 +12,8 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
-    Interface, ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
-    WindowBlocks, claim_with_tcp, with_local_network,
+    Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, Progress, Read, Remote, Secret,
+    TcpTerms, WindowBlocks, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
@@ -217,11 +217,20 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let secret = Secret::new([seed, 9]);
         let ((pool, brand), (table, _)) =
             claim_with_tcp(right, &mut storage, table, terms.unwrap(), secret);
-        let interface: Interface<NoServer> =
-            Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface: Interface<NoServer> = Interface::new(
+            Eui48::new(OURS),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let went = Rc::new(RefCell::new(Vec::new()));
         let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, _, (), _, _> =
-            NetworkOwner::with_tcp(brand, interface, pool, Port(Rc::clone(&went)), table);
+            NetworkOwner::with_tcp(
+                brand,
+                interface,
+                pool.plain(),
+                Port(Rc::clone(&went)),
+                table,
+            );
 
         let mut chance = Chance(seed);
         let mut wire = Wire::default();

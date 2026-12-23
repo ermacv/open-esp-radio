@@ -1493,7 +1493,7 @@ impl<
 
     /// The largest text of a segment that fits the interface.
     const fn segment_size(&self) -> u16 {
-        text_within(self.station.mtu)
+        text_within(self.station.mtu.octets())
     }
 
     /// Resolve `hop` for data, within the control reserve.
@@ -1697,7 +1697,7 @@ impl<
         let datagram = IPV4_HEADER_LEN
             .saturating_add(UDP_HEADER_LEN)
             .saturating_add(length);
-        if datagram > usize::from(self.station.mtu) {
+        if datagram > usize::from(self.station.mtu.octets()) {
             return Err(SendRefusal::TooLong);
         }
         let usable = self.usable(now);

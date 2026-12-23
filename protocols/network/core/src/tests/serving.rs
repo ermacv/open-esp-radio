@@ -7,7 +7,7 @@ mod probe;
 use super::*;
 use crate::{
     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, ServerEvent, Servers, Serving,
-    Terms, TermsRefused,
+    ServingMtu, Terms, TermsRefused,
 };
 use oer_portable_values_wire::Writer;
 use oer_protocols_network_wire::dhcp::{
@@ -71,7 +71,7 @@ fn access<B: Brand>(right: NetworkClaim<B>, server: Server<'static>) -> Access<B
     let (pool, brand) = claimed(right);
     NetworkOwner::new(
         brand,
-        Interface::serving(Eui48::new(LOCAL), 1500, server).unwrap(),
+        Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, server),
         pool,
         Port::default(),
     )
@@ -1177,7 +1177,7 @@ fn the_next_core_goes_on_with_the_leases() {
         let server = retired.server.expect("the interface had one");
         let mut next: Access<_> = NetworkOwner::new(
             retired.brand,
-            Interface::serving(Eui48::new(LOCAL), 1500, server).unwrap(),
+            Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, server),
             retired.pool,
             Port::default(),
         );
@@ -1298,8 +1298,8 @@ fn terms_that_cannot_be_served_are_refused() {
     assert_eq!(LeaseTime::from_secs(0), None);
     assert_eq!(LeaseTime::from_secs(u32::MAX), None);
     assert!(LeaseTime::from_secs(u32::MAX - 1).is_some());
-    let serving = Interface::serving(Eui48::new(LOCAL), 575, table::<4>(terms()).server());
-    assert_eq!(serving.unwrap_err(), InterfaceError::Mtu(575));
+    let serves = |octets| ServingMtu::new(Mtu::new(octets).unwrap()).is_some();
+    assert!(serves(576) && !serves(575));
 }
 
 /// A DISCOVER repeated after its lease's end offers the address again, and

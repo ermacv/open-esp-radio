@@ -3,6 +3,7 @@
 use super::*;
 use crate::NoSeats;
 use oer_protocols_network_core::NoConnections;
+use oer_protocols_network_core::{Ipv4, Mtu};
 
 /// How many rooms a connection has at once: its seat's, whatever the peer or
 /// a neighbor does; and how much window a peer hears of.
@@ -202,7 +203,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
             drive(bench.service, bench.stop, clock, opens)
         };
         assert_eq!(
-            Kept::<_, Shares, SEATS>::of(&mut ended.retired.pool, holds).err(),
+            Kept::<_, Shares, SEATS>::again(&mut ended.retired.pool, holds).err(),
             Some(BlocksOut)
         );
         // Without streams nothing is kept: the rest is anybody's.
@@ -217,11 +218,14 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
         drop((client, second, third));
         ended.collect();
         let mut pool = ended.retired.pool;
-        let kept = Kept::<_, Shares, SEATS>::of(&mut pool, holds).unwrap();
+        let kept = Kept::<_, Shares, SEATS>::again(&mut pool, holds).unwrap();
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::with_tcp(
             ended.retired.brand,
             interface,
@@ -249,7 +253,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
 fn blocks_kept_for_the_streams_relieve_no_pressure() {
     with_local_network(|right| {
         let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
-        let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
+        let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let policy = MemoryPolicy {
@@ -307,14 +311,17 @@ fn a_network_without_connections_is_of_the_same_type() {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =
             NoConnections::place(Box::leak(Box::new_uninit()));
-        let ((mut pool, brand), (table, holds)) =
+        let ((pool, brand), (table, holds)) =
             claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
-        let kept = Kept::<_, NoSeats, 0>::of(&mut pool, holds).unwrap();
+        let (kept, pool) = Kept::<_, NoSeats, 0>::of(pool, holds);
         assert_eq!(pool.free_for(Group::shared()), POOL);
         let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

@@ -18,6 +18,7 @@
 //! No address conflict detection: an offered address is bound without an ARP
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
+use crate::Mtu;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::{Error, Writer};
@@ -457,14 +458,14 @@ const fn owe(serial: &mut Serials) -> Turn {
 }
 
 impl Client {
-    pub(crate) fn new(hardware: Eui48, mtu: u16, seed: u64) -> Self {
+    pub(crate) fn new(hardware: Eui48, mtu: Mtu, seed: u64) -> Self {
         let mut random = Random(seed);
         let xid = xid(&mut random);
         Self {
             hardware,
             // RFC 2132, 9.10: what one IPv4 datagram of the MTU carries
             // with the largest headers, and no less than 576.
-            largest: mtu.saturating_sub(HEADERS_MOST).max(576),
+            largest: mtu.octets().saturating_sub(HEADERS_MOST).max(576),
             random,
             phase: Phase::Init,
             xid,

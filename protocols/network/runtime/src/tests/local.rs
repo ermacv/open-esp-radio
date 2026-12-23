@@ -29,8 +29,8 @@ use oer_protocols_network_contracts_ethernet::{
     EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
 };
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Declined, Group, Interface, NetEvent, NetworkClaim, NetworkOwner,
-    Outcome, Payload, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
+    Block, BlockPlace, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
+    NetworkOwner, Outcome, Payload, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
     with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -533,7 +533,11 @@ struct Bench<'n, B, const C: usize = 2> {
 fn bench<'n, B: Brand + 'n, const C: usize>(right: NetworkClaim<B>) -> Bench<'n, B, C> {
     bench_on(
         right,
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap(),
+        Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        ),
     )
 }
 
@@ -1678,7 +1682,7 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
             script,
             clock,
             ..
-        } = bench_on::<_, 2>(right, Interface::dhcp(Eui48::new(LOCAL), 1500, 7).unwrap());
+        } = bench_on::<_, 2>(right, Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 7));
         let first = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
         assert!(first.read().is_some());
         // Another watch ends the one before.

@@ -10,8 +10,8 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
 use oer_protocols_network_core::{
     BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeasePlace, LeaseTable,
-    LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, TcpTerms, Terms,
-    claim_with_tcp, with_local_network,
+    LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms,
+    Terms, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -138,11 +138,9 @@ pub fn with_host<D: Device, C: Case<D>>(
             tcp_terms(),
             Secret::new([0x0862, 0x0724]),
         );
-        let Ok(interface) = Interface::serving(STATION, 1500, table.server()) else {
-            return Err(device.broke("the host's own interface".to_owned()));
-        };
+        let interface = Interface::serving(STATION, ServingMtu::ETHERNET, table.server());
         let (writes, written) = channel();
-        let net = NetworkOwner::with_tcp(brand, interface, pool, Outbox(writes), tcp);
+        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), Outbox(writes), tcp);
         let mut host = Host {
             device,
             net,

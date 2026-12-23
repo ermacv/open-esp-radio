@@ -7,6 +7,7 @@ use core::cell::Cell;
 use core::future::poll_fn;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockPlace;
+use oer_protocols_network_core::{Ipv4, Mtu};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::*;
@@ -75,8 +76,11 @@ fn plan_bench_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     right: NetworkClaim<B>,
     diagnostics: D,
 ) -> PlanBench<'n, B, D> {
-    let interface =
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     plan_bench_on(right, interface, diagnostics)
 }
 

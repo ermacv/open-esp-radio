@@ -315,7 +315,7 @@ fn every_seat_may_have_a_listener_of_its_own() {
     with_local_network(|right| {
         let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let kept = Kept::<_, EachListens, 2>::of(owner.pool(), holds).unwrap();
+        let kept = Kept::<_, EachListens, 2>::again(owner.pool(), holds).unwrap();
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let (mut service, [first, last]): (Net<'_, _>, _) =
             Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
