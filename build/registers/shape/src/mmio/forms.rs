@@ -92,6 +92,23 @@ pub struct SequenceStep {
 }
 
 impl BlockType {
+    /// Whether a write of the register `key` clears interrupts and does
+    /// nothing else: it is the clear word of an `[[interrupt-pairs]]`, or
+    /// holds write-one-to-clear fields alone.
+    pub fn clears(&self, key: &str) -> bool {
+        self.file
+            .interrupt_pairs
+            .iter()
+            .any(|pair| pair.clear == key)
+            || self.templates.get(key).is_some_and(|register| {
+                !register.fields.is_empty()
+                    && register
+                        .fields
+                        .iter()
+                        .all(|field| field.class == FieldClass::WriteOneToClear)
+            })
+    }
+
     /// The clear element of the status element `status`: the one its
     /// register's `[[interrupt-pairs]]` names, at the same index, or `status`
     /// itself when it holds only write-one-to-clear fields.

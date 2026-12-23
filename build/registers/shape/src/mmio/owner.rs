@@ -76,7 +76,8 @@ pub enum Held {
     Read { copy: bool },
     /// By every execution context at once, through `&self`. With a hart's
     /// proof the owner is one type a hart, and its stores are the caller's.
-    Shared { hart_proof: bool },
+    /// A `copy` one is `Copy`: each of its holders has a value of its own.
+    Shared { hart_proof: bool, copy: bool },
 }
 
 /// One owner of a block's words.
@@ -104,11 +105,20 @@ pub struct Owner<'a> {
 
 impl Owner<'_> {
     fn copy(&self) -> bool {
-        self.held == Held::Read { copy: true }
+        matches!(
+            self.held,
+            Held::Read { copy: true } | Held::Shared { copy: true, .. }
+        )
     }
 
     fn hart_proof(&self) -> bool {
-        self.held == Held::Shared { hart_proof: true }
+        matches!(
+            self.held,
+            Held::Shared {
+                hart_proof: true,
+                ..
+            }
+        )
     }
 
     /// Whether every execution context reaches it at once, through `&self`.
@@ -196,7 +206,7 @@ fn list(words: impl IntoIterator<Item = Offset>) -> String {
         .join(", ")
 }
 
-/// A byte-register list constant, or nothing for none.
+/// A list constant of offsets, or nothing for none.
 fn byte_list(name: &str, bytes: &BTreeSet<Offset>) -> String {
     if bytes.is_empty() {
         String::new()
@@ -227,7 +237,9 @@ pub fn render_owner(
     let words = format!("{name}Words");
     let copy = owner.copy();
     let registers = owner.division.as_ref().unwrap_or(&words);
+    let copies = copy && owner.shared();
     let inner = match (&owner.division, copy) {
+        _ if copies => format!("oer_portable_machine_mmio::Copies<P, {words}>"),
         (_, true) => format!("oer_portable_machine_mmio::Reader<P, {registers}, {words}>"),
         (None, false) => format!("oer_portable_machine_mmio::Block<P, {words}>"),
         (Some(_), false) => format!("oer_portable_machine_mmio::Part<P, {registers}, {words}>"),
@@ -312,11 +324,12 @@ pub fn render_owner(
                 format_args!(
                     "/// The words [`{name}`] holds, as byte offsets from its instance's base.\n\
                  pub struct {words};\n\n\
-                 impl oer_portable_machine_mmio::Registers for {words} {{\ntype Sharing = oer_portable_machine_mmio::sharing::{sharing};\nconst WORDS: &'static [usize] = &[{}];\n{bytes}{shared_bytes}}}\n\n\
+                 impl oer_portable_machine_mmio::Registers for {words} {{\ntype Sharing = oer_portable_machine_mmio::sharing::{sharing};\nconst WORDS: &'static [usize] = &[{}];\n{bytes}{shared_bytes}{observed}}}\n\n\
                  impl oer_portable_machine_mmio::Words for {words} {{\nconst OWNED: &'static [usize] = &[{}];\nconst OBSERVED: &'static [usize] = &[];\n{owned_bytes}{shared_bytes}}}\n",
                     list(listed.difference(&owner.words.bytes).copied()),
                     list(listed.difference(&owner.words.bytes).copied()),
                     bytes = byte_list("BYTES", &owner.words.owned_bytes()),
+                    observed = byte_list("OBSERVED_WORDS", &owner.words.observed),
                     owned_bytes = byte_list("OWNED_BYTES", &owner.words.owned_bytes()),
                     shared_bytes = byte_list("OBSERVED_SHARED_BYTES", &owner.words.observed_shared)
                 ),
@@ -326,7 +339,7 @@ pub fn render_owner(
                     output,
                     format_args!(
                         "// SOURCE: {}. The shared part's words are side-effect-free reads,\n\
-                     // write-trigger strobes and one-field words stored whole.\n\
+                     // write-trigger strobes, clears by ones and one-field words stored whole.\n\
                      // The sharing marker grants SharedRegisters and derives Sync.\n",
                         owner.sources.join(", ")
                     ),
@@ -341,7 +354,12 @@ pub fn render_owner(
                     ),
                 );
             }
-            let (wrap, wrap_host) = if copy {
+            let (wrap, wrap_host) = if copies {
+                (
+                    "Self(block.into_copies())".to_owned(),
+                    "oer_portable_machine_mmio::Block::host(words).map(|block| Self(block.into_copies()))",
+                )
+            } else if copy {
                 (
                     "Self(block.into_reader())".to_owned(),
                     "oer_portable_machine_mmio::Block::host(words).map(|block| Self(block.into_reader()))",

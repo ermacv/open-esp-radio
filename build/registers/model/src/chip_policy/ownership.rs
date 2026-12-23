@@ -367,7 +367,7 @@ fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result
     }
     let conflict = if part.shared && part.isr_side {
         Some("a shared part is reached from every context, not one interrupt handler")
-    } else if part.shared && (part.read_only || part.copy) {
+    } else if part.shared && part.read_only {
         Some("a shared part is no read-only owner")
     } else if part.shared && !(part.observes.is_empty() && part.triggers.is_empty()) {
         Some("a shared part holds whole words and observes nothing")
@@ -379,8 +379,10 @@ fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result
         Some("a lent part holds whole words and writes them")
     } else if part.hart_proof.is_some() && !part.shared {
         Some("only a shared part takes a hart's proof")
-    } else if part.copy && !part.read_only {
-        Some("only a read-only part is Copy")
+    } else if part.copy && part.hart_proof.is_some() {
+        Some("a part with a hart's proof is one value a hart, not Copy")
+    } else if part.copy && !(part.read_only || part.shared) {
+        Some("only a read-only or a shared part is Copy")
     } else if part.read_only && !part.triggers.is_empty() {
         Some("a read-only part writes no trigger")
     } else {
