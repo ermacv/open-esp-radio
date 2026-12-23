@@ -172,6 +172,9 @@ pub struct EthernetSpan {
 pub enum RxRefusal {
     /// A data frame of a link the controller holds.
     LinkHeld,
+    /// A unit that was to be delivered, of a peer that has no link: what brings one
+    /// there keeps this from happening.
+    NoLink,
     /// The network had no room for it and keeping it would have taken the
     /// last free place: the MAC acknowledged it, so it is lost to the peer.
     NoPlaceToWait,
@@ -215,6 +218,7 @@ pub enum RxRefusal {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RxRefusals {
     pub link_held: u16,
+    pub no_link: u16,
     pub no_place_to_wait: u16,
     pub late: u16,
     pub unverified: u16,
@@ -235,6 +239,7 @@ impl RxRefusals {
     pub fn count(&mut self, reason: RxRefusal) {
         let count = match reason {
             RxRefusal::LinkHeld => &mut self.link_held,
+            RxRefusal::NoLink => &mut self.no_link,
             RxRefusal::NoPlaceToWait => &mut self.no_place_to_wait,
             RxRefusal::Late => &mut self.late,
             RxRefusal::Unverified => &mut self.unverified,
@@ -349,6 +354,7 @@ impl<'id> Receive<'id> {
                 fragments,
                 refusals: RxRefusals {
                     link_held: 0,
+                    no_link: 0,
                     no_place_to_wait: 0,
                     late: 0,
                     unverified: 0,
@@ -764,23 +770,29 @@ impl<'id> Receive<'id> {
             .head
             .header()
             .and_then(|header| senders.of(header.receiver, header.transmitter));
-        let link = match from {
-            Some(mut sender) => {
-                if let Err(reason) = accept(&view, &mut sender) {
-                    round.release(handle);
-                    self.delivery.refusals.count(reason);
-                    return;
-                }
-                if eapol(&view) {
-                    told.frame(Some(sender.from.peer), &view);
-                    round.release(handle);
-                    return;
-                }
-                sender.from.carrying.into()
-            }
-            // Its link ended while the reorder held it.
-            None => Link::Held,
+        // A frame gets here right after its route found its sender, or from an
+        // agreement, whose peer is linked: a link's end takes back what its
+        // agreements retained before the link goes (`LinkedPeer::unlink`), and no
+        // round leaves a released unit to the next. So the sender is there; no type
+        // says it, since the link lies in the engine's table and the unit waits
+        // between rounds. Without one the frame goes no further: only what `accept`
+        // took is offered.
+        let Some(mut sender) = from else {
+            round.release(handle);
+            self.delivery.refusals.count(RxRefusal::NoLink);
+            return;
         };
+        if let Err(reason) = accept(&view, &mut sender) {
+            round.release(handle);
+            self.delivery.refusals.count(reason);
+            return;
+        }
+        if eapol(&view) {
+            told.frame(Some(sender.from.peer), &view);
+            round.release(handle);
+            return;
+        }
+        let link = sender.from.carrying.into();
         let places = Places {
             outside,
             staging: P::STAGING,

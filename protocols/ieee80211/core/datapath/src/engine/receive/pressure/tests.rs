@@ -495,6 +495,7 @@ impl World {
                         problems.push("P7 a unit was refused for bytes it does not have");
                     }
                     RxRefusal::OutsideTheUnit
+                    | RxRefusal::NoLink
                     | RxRefusal::Unverified
                     | RxRefusal::AmsduTooLong
                     | RxRefusal::Fragment
@@ -768,6 +769,39 @@ fn at_the_last_place(copy: u8) -> World {
     assert_eq!(world.places_taken(), STAGING - 1);
     world.copy = copy;
     world
+}
+
+/// What waits aside holds no place: with one of two places taken by nobody, a unit
+/// behind it waits, and does not find itself at the last place.
+#[test]
+fn what_waits_aside_leaves_its_places_to_units() {
+    let mut core = Pressure::<u8, u8, SLOTS, SLOTS>::new(LATE);
+    let mut room = Room::new(0, 0);
+    let now = Instant::from_micros(1);
+    let kept = core.offer_aside::<(), ()>(0, Link::Carrying, now, &mut room);
+    assert!(matches!(kept, Decision::Kept));
+    let places = Places {
+        outside: 0,
+        staging: 2,
+    };
+    assert_eq!(core.retain_room(places), RetainRoom::Free);
+    let unit = (Need::Lendable((), &()), Link::Carrying);
+    let kept = core.offer(1, unit, places, now, &mut room);
+    assert!(matches!(kept, Decision::Kept));
+    // The unit holds one: the next would be in the last.
+    assert_eq!(core.retain_room(places), RetainRoom::Full);
+}
+
+/// A copy of several frames spends room for each, or none at all.
+#[test]
+fn a_copy_spends_the_room_of_each_of_its_frames() {
+    let mut room = Room::new(0, 3);
+    let copies = room.copies(&[7, 8]).expect("room for three");
+    let frames: Vec<u8> = copies.each().map(|(frame, _permit)| *frame).collect();
+    assert_eq!(frames, [7, 8]);
+    assert!(room.copies(&[7, 8]).is_none(), "one is left");
+    assert!(room.copy().is_some());
+    assert!(room.copy().is_none());
 }
 
 /// The search reaches the last place: a newcomer that could be lent is
