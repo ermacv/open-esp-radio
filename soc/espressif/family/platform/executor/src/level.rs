@@ -180,7 +180,9 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         compiler_fence(Ordering::SeqCst);
         // SAFETY: the line is disabled by the store above, made by its
         // holder on its hart, where the owner runs below the entry: no entry
-        // runs now or until the next start enables it.
+        // runs now or until the next start enables it. One the controller
+        // took before that store came at once, between two instructions of
+        // the owner, found the task ended and touched its stage alone.
         unsafe { self.place.rest(ended) }
     }
 }

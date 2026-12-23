@@ -3439,6 +3439,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-ip-ap-memory-octal-psram-block",
  "oer-ip-ap-memory-octal-psram-model",
  "oer-portable-bus-contracts-command-port",
@@ -3632,10 +3633,13 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-cache-block"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-machine-riscv",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-cache-model",
+ "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]

@@ -346,7 +346,7 @@ pub fn apply_brownout<C: oer_portable_time_contracts_clock::Clock + ?Sized>(
 
 /// The boot's failure of the PSRAM's: a wait by its name, the analog
 /// write's among them, the density as the PSRAM's, the mapping's
-/// as it is.
+/// as it is, lines not dropped as the caches'.
 pub fn psram_failure(
     failure: psram::PsramStartFailure,
 ) -> oer_soc_espressif_family_boot::BootFailure {
@@ -362,6 +362,7 @@ pub fn psram_failure(
             BootFailure::Psram(PsramFailure::DensityMismatch { found })
         }
         PsramStartFailure::Mapping(failure) => failure,
+        PsramStartFailure::NotDropped(refused) => lines_refused(refused),
     }
 }
 

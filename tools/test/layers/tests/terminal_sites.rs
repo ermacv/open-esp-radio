@@ -134,7 +134,27 @@ struct Scanner<'a> {
     aliases: BTreeMap<String, String>,
 }
 
+/// The outermost items written inside an expression.
+#[derive(Default)]
+struct ItemsWithin<'ast>(Vec<&'ast syn::Item>);
+
+impl<'ast> Visit<'ast> for ItemsWithin<'ast> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        self.0.push(item);
+    }
+}
+
 impl Scanner<'_> {
+    /// Scan the items of `expr`, an expression the build evaluates: what it
+    /// computes ends no program, a function written in it may.
+    fn items_of(&mut self, expr: &syn::Expr) {
+        let mut items = ItemsWithin::default();
+        syn::visit::visit_expr(&mut items, expr);
+        for item in items.0 {
+            self.visit_item(item);
+        }
+    }
+
     fn add(&mut self, span: Span, kind: &str, name: impl std::fmt::Display) {
         let start = span.start();
         let prefix = format!("{}:{}:{kind}:{name}", self.file, self.item.join("::"));
@@ -379,7 +399,11 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             }
             syn::Item::Macro(item) => (&item.attrs, item.ident.as_ref().map(ToString::to_string)),
             syn::Item::Enum(item) => (&item.attrs, Some(item.ident.to_string())),
-            syn::Item::Const(item) => (&item.attrs, Some(item.ident.to_string())),
+            // `const _` is no path's segment.
+            syn::Item::Const(item) => (
+                &item.attrs,
+                (item.ident != "_").then(|| item.ident.to_string()),
+            ),
             syn::Item::Static(item) => (&item.attrs, Some(item.ident.to_string())),
             syn::Item::Trait(item) => (&item.attrs, Some(item.ident.to_string())),
             syn::Item::Struct(item) => (&item.attrs, Some(item.ident.to_string())),
@@ -398,16 +422,20 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             syn::Item::Const(item) => {
                 if (self.file == "soc/espressif/family/platform/runtime/src/panic.rs"
                     && item.ident == "INVALID_HART")
-                    || (self.file == "soc/espressif/family/platform/runtime/src/trap.rs" && item.ident == "CPU_EXCEPTION")
-                    || (self.file == "soc/espressif/family/platform/runtime/src/fatal.rs" && item.ident == "BOOT_FAILURE")
+                    || (self.file == "soc/espressif/family/platform/runtime/src/trap.rs"
+                        && item.ident == "CPU_EXCEPTION")
+                    || (self.file == "soc/espressif/family/platform/runtime/src/fatal.rs"
+                        && item.ident == "BOOT_FAILURE")
                 {
                     self.add(item.ident.span(), "retained-reason", &item.ident);
                 }
+                self.items_of(&item.expr);
             }
             syn::Item::Static(item) => {
                 if item.attrs.iter().any(|attr| matches!(&attr.meta, syn::Meta::List(list) if list.path.is_ident("unsafe") && list.tokens.to_string().contains("noinit"))) {
                     self.add(item.ident.span(), "retained-slot", &item.ident);
                 }
+                self.items_of(&item.expr);
             }
             _ => syn::visit::visit_item(self, item),
         }
@@ -507,6 +535,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_expr(&mut self, expr: &'ast syn::Expr) {
         if let syn::Expr::Const(_) = expr {
+            self.items_of(expr);
             return;
         }
         syn::visit::visit_expr(self, expr);
@@ -1027,6 +1056,42 @@ fn scanner_finds_macros_callbacks_and_reasons_but_skips_tests_and_const_blocks()
     };
     scanner.visit_file(&parsed);
     assert_eq!(scanner.sites.len(), 6, "{:#?}", scanner.sites);
+}
+
+/// The build evaluates a constant, not the functions written in it: a root
+/// function there has no name in the code and ends the program all the same.
+#[test]
+fn a_function_written_inside_a_constant_is_scanned_under_its_place() {
+    let source = r#"
+        const _: () = {
+            if BAD { panic!("the build's"); }
+            #[unsafe(no_mangle)]
+            extern "C" fn root() -> ! { panic!("runtime"); }
+        };
+        const NAMED: () = { mod inner { fn ends() -> ! { panic!("runtime"); } } };
+        fn run() { const { fn lost() -> ! { loop {} } }; }
+    "#;
+    let parsed = syn::parse_file(source).expect("fixture parses");
+    let mut scanner = Scanner {
+        file: "examples/fixture/src/lib.rs",
+        source,
+        item: vec!["crate".into()],
+        ordinals: BTreeMap::new(),
+        sites: ScannedSites::new(),
+        decoder: false,
+        aliases: BTreeMap::new(),
+    };
+    scanner.visit_file(&parsed);
+    assert_eq!(
+        scanner.sites.keys().collect::<Vec<_>>(),
+        [
+            "examples/fixture/src/lib.rs:crate::NAMED::inner::ends:panic-macro:panic:1",
+            "examples/fixture/src/lib.rs:crate::NAMED::inner::ends:terminal-entry:ends:1",
+            "examples/fixture/src/lib.rs:crate::root:panic-macro:panic:1",
+            "examples/fixture/src/lib.rs:crate::root:terminal-entry:root:1",
+            "examples/fixture/src/lib.rs:crate::run::lost:terminal-entry:lost:1",
+        ]
+    );
 }
 
 #[test]

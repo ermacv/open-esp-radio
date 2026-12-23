@@ -1603,7 +1603,8 @@ macro_rules! __fake_controller {
             pub log: TaskLog,
         }
 
-        impl<const H: u8> $crate::TaskLineControl<H> for FakeTaskControl {
+        // SAFETY: the fake line has no vector and enters nothing.
+        unsafe impl<const H: u8> $crate::TaskLineControl<H> for FakeTaskControl {
             fn enable(&mut self, _hart: &$crate::__private::OnHart<H>) {
                 store(&self.log, self.line, TaskWrite::Enable);
             }
@@ -1664,7 +1665,8 @@ macro_rules! __fake_controller {
             }
         }
 
-        impl<const H: u8> $crate::TaskController<H> for FakeController {
+        // SAFETY: the fake line has no vector and enters nothing.
+        unsafe impl<const H: u8> $crate::TaskController<H> for FakeController {
             type TaskPend = FakeTaskPend;
             type TaskControl = FakeTaskControl;
             fn bind_task_line(

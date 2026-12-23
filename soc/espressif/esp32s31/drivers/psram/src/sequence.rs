@@ -2,6 +2,8 @@
 //! the chip, where [`bring_up`] runs them, and for the tests, which run
 //! [`start`] over the register journal.
 
+use core::num::NonZero;
+
 use oer_ip_ap_memory_octal_psram_block::{
     CHIP_SELECT, Placed, density, density_bytes, mapped, read_pair,
     registers::{mr0, mr2, mr4, mr8},
@@ -14,7 +16,7 @@ use oer_portable_bus_contracts_command_port::{
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_ip_cache_block::{Caches, Command, Lines, SyncEngine};
+use oer_soc_espressif_esp32s31_ip_cache_block::{Discarded, Line, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,
 };
@@ -228,46 +230,50 @@ pub fn bring_up<K: Clock + ?Sized>(
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
 ) -> Result<&'static mut [u8], NotMapped> {
-    let Mapped { mmu, range } = start(devices, mmu, cache, profile, waits, deadline)?;
-    // The MMU's one owner ends before the loan: nothing maps the window
-    // again while the slice lives.
-    drop(mmu);
-    #[expect(
-        unsafe_code,
-        reason = "the PSRAM's driver lends the bytes it mapped, once"
-    )]
-    // SAFETY: the devices are the chip's own by their types (their blocks at
-    // their fixed places), so the body brought the PSRAM up, read MR2 and checked that its
-    // density is the profile's size, then mapped it through `mmu`. Only
-    // `start` makes a `Mapped`, and only after it mapped `range.len`
-    // bytes from the PSRAM's first page into the MMU's window at
-    // `range.virtual_start`, read every entry back and dropped the
-    // window's lines from the data cache: the range is the
-    // PSRAM's own memory, mapped, and coherent. `mmu` is the PSRAM MMU's
-    // one owner (the PAC's single claim issues its words once, and this
-    // function takes the concrete fixed-place type by value) and it ended
-    // above: no code can map the window again, and no reference into it
-    // was made before this one, the only one this function makes. Every
-    // `u8` bit pattern is valid, and the mapping lives through the
-    // hand-over.
-    Ok(unsafe {
-        core::slice::from_raw_parts_mut(range.virtual_start as *mut u8, range.len as usize)
-    })
+    let memory = start(devices, mmu, cache, profile, waits, deadline, |range| {
+        #[expect(
+            unsafe_code,
+            reason = "the PSRAM's driver lends the bytes it mapped, once"
+        )]
+        // SAFETY: the devices are the chip's own by their types (their blocks
+        // at their fixed places), so `start` brought the PSRAM up, read MR2
+        // and checked that its density is the profile's size before it
+        // mapped `range`: `range.len` bytes from the PSRAM's first page into
+        // the MMU's window at `range.virtual_start`, every entry read back.
+        // The window's base is a page's, so a line's, and the count is rounded
+        // down to whole lines. `start` calls this once and holds the PSRAM
+        // MMU's one owner (the PAC's single claim issues its words once, and
+        // this function takes the concrete fixed-place type by value): it
+        // maps nothing after this call and ends the owner before it gives the
+        // memory out; where it fails the memory is gone before the owner
+        // comes back. No reference into the window was made before this one.
+        // Every `Line` bit pattern is valid. The data cache may still answer
+        // for the window with lines from before the mapping: `start` gives
+        // the memory to the cache's engine, and nobody reads it before its
+        // lines are dropped. The mapping lives through the hand-over.
+        unsafe {
+            core::slice::from_raw_parts_mut(range.virtual_start as *mut Line, whole_lines(range))
+        }
+    })?;
+    Ok(bytemuck::must_cast_slice_mut(memory))
 }
 
-/// The PSRAM up and mapped: the bytes the window shows and the MMU's
-/// owner, which maps nothing else while this holds it. [`start`] alone
-/// makes it.
-pub(crate) struct Mapped<P: Placement> {
-    pub(crate) mmu: PsramMmu<P>,
-    pub(crate) range: MappedRange,
+/// The whole lines of the bytes `range` shows.
+pub(crate) fn whole_lines(range: MappedRange) -> usize {
+    const LINE: NonZero<usize> = match NonZero::new(size_of::<Line>()) {
+        Some(bytes) => bytes,
+        None => panic!("a line has bytes"),
+    };
+    range.len as usize / LINE
 }
 
-/// What [`start`] ends with: the mapping, or the failure with the MMU's
-/// owner given back.
-pub(crate) type Started<P> = Result<Mapped<P>, NotMapped<PsramMmu<P>>>;
+/// What [`start`] ends with: the PSRAM's memory, or the failure with the
+/// MMU's owner given back.
+pub(crate) type Started<P> = Result<&'static mut [Line], NotMapped<PsramMmu<P>>>;
 
-/// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner with the range.
+/// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
+/// the window shows and its lines dropped from the data cache, the MMU's
+/// owner ended.
 pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
     mmu: PsramMmu<P>,
@@ -275,6 +281,7 @@ pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
+    lend: impl FnOnce(MappedRange) -> &'static mut [Line],
 ) -> Started<P>
 where
     A: Placement,
@@ -290,7 +297,7 @@ where
     P: Placement,
 {
     let mut mmu = mmu;
-    let mapped = initialize(devices, profile, waits, deadline).and_then(|()| {
+    let memory = initialize(devices, profile, waits, deadline).and_then(|()| {
         let range = mmu::map(
             &mut Mmu(&mut mmu),
             WINDOW.virtual_base(),
@@ -298,35 +305,43 @@ where
             profile.size().to_u32(),
         )
         .map_err(PsramStartFailure::Mapping)?;
-        invalidate(cache, profile.window, waits.cache_sync, deadline)?;
-        Ok(range)
+        drop_lines(cache, lend(range), waits.cache_sync, deadline)
     });
-    match mapped {
-        Ok(range) => Ok(Mapped { mmu, range }),
+    match memory {
+        Ok(memory) => {
+            // The MMU's one owner ends before the loan: nothing maps the
+            // window again while the slice lives.
+            drop(mmu);
+            Ok(memory)
+        }
         Err(failure) => Err(NotMapped { mmu, failure }),
     }
 }
 
-/// The end of step 7: the lines the mapping shows dropped from the data
-/// cache, which served the window before it.
+/// The end of step 7: the lines of `memory` dropped from the data cache, which
+/// served the window before the mapping.
+///
+/// A wait that runs out keeps the memory: it ends with the engine's state,
+/// since the engine may still drop its lines, and the boot fails.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
 /// mapping after the density, then the cache's invalidation).
-fn invalidate<S, K>(
+fn drop_lines<S, K>(
     cache: SyncEngine<'_, S>,
-    window: Lines,
+    memory: &'static mut [Line],
     wait: BootWait,
     deadline: &BootDeadline<'_, K>,
-) -> Result<(), WaitFailure>
+) -> Result<&'static mut [Line], PsramStartFailure>
 where
     S: Placement,
     K: Clock + ?Sized,
 {
+    let memory = Discarded::new(memory)
+        .map_err(|not_discarded| PsramStartFailure::NotDropped(not_discarded.refused))?;
     let idle = deadline.carry(wait, cache, |engine| engine.idle())?;
-    let running = deadline.carry(wait, idle, |idle| {
-        idle.start(Command::Invalidate, Caches::Data, window)
-    })?;
-    deadline.carry(wait, running, |running| running.ended().map(drop))
+    let running = deadline.carry(wait, idle.over(memory), |ready| ready.start())?;
+    let memory = deadline.carry(wait, running, |running| running.ended())?;
+    Ok(memory.into_memory())
 }
 
 /// Steps 1 to 6.

@@ -37,15 +37,19 @@ macro_rules! placed_static {
 }
 
 /// Platform binding of the common exception path. Used by [`crate::entry!`].
+/// Inside a constant's block the handler has no name in the image: only the
+/// trap entry reaches it, with the frame it stored.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __exception_handler {
     ($platform:ty, $hook:expr) => {
-        // SAFETY: the staged trap entry passes its initialized, aligned SRAM frame;
-        // the handler never returns and a second binding is a link error.
-        #[unsafe(export_name = "oer_exception_handler")]
-        extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {
-            $crate::trap::handle::<$platform>(context, $hook)
-        }
+        const _: () = {
+            // SAFETY: the staged trap entry passes its initialized, aligned SRAM frame;
+            // the handler never returns and a second binding is a link error.
+            #[unsafe(export_name = "oer_exception_handler")]
+            extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {
+                $crate::trap::handle::<$platform>(context, $hook)
+            }
+        };
     };
 }

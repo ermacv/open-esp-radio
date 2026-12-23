@@ -200,12 +200,7 @@ its file (`sync_impls.rs`): a new file or another count fails, in a probe too; i
 those two, review alone sees a new one. `portable/memory/hot` holds none: it forbids `unsafe`, and its one
 attribute is written into its caller ([below](#the-hot-attribute)).
 
-What the rule asks and the tree does not yet have. The data cache's invalidation
-takes any addresses. The bootstrap's `hand_off` jumps to its caller's bytes, and
-`LaunchHandoff::adopt` holds only before the first thread. The level's blocks
-trust the control of a line (`TaskController`, `TaskLineControl`), which any code
-may implement. The S31's `bootstrap_main` and the handlers of an exception and of
-an unbound line can be called by the code beside them. Some mechanisms are
+What the rule asks and the tree does not yet have. Some mechanisms are
 written twice: the cell written once, the claimed cell, the turn of a future in
 its slot, the handle of a filled place, a static's section, the placed DMA
 address. `HandlerCell`, which three packages read, lies in the interrupt table and
@@ -242,7 +237,9 @@ vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
 types; the signal's proofs of its context lie in `oer-portable-memory-placement`. Every safe `Entry` implementation carries
-`EntryProof<Self>`. What the table's macro needs in public (`vector`, `task_vector`,
+`EntryProof<Self>`. The control of a level task's line and the controller that
+gives it are `unsafe trait`s (`TaskLineControl`, `TaskController`): the task's
+place rests on `disable`. What the table's macro needs in public (`vector`, `task_vector`,
 `EntryProof::new`, `Unique::new`) is `unsafe fn`, each with its contract. A vector has
 no name, and its address in the table (`Vector`) no operation: the line enters it, no
 code calls it.
@@ -766,8 +763,9 @@ invalid header.
 ## The host's operating-system bindings
 
 `oer-os-process` holds the host's raw system calls that rustix does not
-make safe: `launch_handoff` for the descriptor passed across `exec` (the LAB
-service adopts the socket systemd hands it), and, behind the `linux-socket`
+make safe: `socket_activation` for the descriptor passed across `exec` (the LAB
+service takes the socket systemd hands it: descriptor 3, for the process the
+launcher names, and only if this process did not open it), and, behind the `linux-socket`
 feature, `linux_socket` for the link-layer address. `oer-os-serial`
 takes an open serial port's descriptor; it is its own crate so that the
 fixture helpers, which link `oer-os-process`, do not link `serialport`.
@@ -814,15 +812,17 @@ needs:
   its own read-only flash sections.
 - The PSRAM's driver (`oer-soc-espressif-esp32s31-drivers-psram`) takes the reset
   root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
-  the cold bring-up over the devices it is lent. Its private `start`
-  alone makes the mapping's value, the MMU's owner with the range it mapped;
+  the cold bring-up over the devices it is lent. Its private `start` holds the
+  owner through the mapping and ends it before the loan;
   a failure gives the owner back in `NotMapped`. The MMU's window is a
   constant of the driver's private table (the chip facts' rendered base, the
   PAC's entries and page field), so caller-supplied geometry cannot
-  authorize a slice at an arbitrary address. Its `bring_up` consumes the
-  mapping's value, retires the MMU's owner and creates one
-  `&'static mut [u8]`, at its single unsafe site; no public function takes
-  or gives that value. Observed ranges and other owners
+  authorize a slice at an arbitrary address. Its `bring_up` makes
+  the mapped memory once, at its single unsafe site, as whole lines of the data
+  cache (`&'static mut [Line]`). The memory goes to the cache's sync engine,
+  which drops its lines and gives it back with the command's end
+  (`Discarded`), and leaves as one `&'static mut [u8]`; no public function
+  makes memory of a range. Observed ranges and other owners
   cannot authorize that loan. Chip UI twins
   (`soc/espressif/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
   boundaries. The safe `stage`
@@ -830,6 +830,9 @@ needs:
   returning typed errors.
   Its `Staged` result retains the exclusive payload loan through its own
   publication, which alone makes the `Published` image the handoff enters.
+  The jump trusts bytes no type checks, so the cold start (`startup::run`) and
+  its `hand_off` are `unsafe fn`: their caller, the image's root function,
+  promises the payload is this chip's image and `ENTRY` its entry.
   The bootstrap checks the physical PSRAM base before the probe
   and its flash source immediately after the probe, before header/CRC reads.
   Payload copying iterates over the checked equal-length source and destination.
@@ -841,6 +844,11 @@ needs:
   symbols the vendor code calls (`_start`, `ets_delay_us`, the probe
   entries), with that code's C signatures, and keeps its fixtures in statics
   the verifier's serial calls reach one at a time.
+
+A root function an entry reaches by its symbol (`bootstrap_main`,
+`runtime_main`, the exception handler, `oer_unhandled_interrupt`, an interrupt's
+vector) is written inside a constant's block: the symbol is exported, and no
+code can name or call it.
 
 The workspace's table denies `clippy::undocumented_unsafe_blocks` in the bootstrap
 and the probes too.
