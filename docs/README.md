@@ -1,11 +1,23 @@
 # Documentation
 
-Cross-cutting documents. A component's own details live beside it, in its
-`README.md` and rustdoc (`cargo doc`).
+Cross-cutting documents, and where every other statement lives. A statement has
+one home; a page that needs it links there and does not repeat it.
 
-- [Architecture](architecture.md): goals, layers, execution, ownership,
-  hardware, the radio system, ports, protocols and tools; read with
-  [CLAUDE.md](../CLAUDE.md) before any task.
+| What is said | Its home |
+| --- | --- |
+| A rule, which decides every day | [CLAUDE.md](../CLAUDE.md). Two rules have their other half on a page, and say so |
+| Why the system is as it is | [architecture](architecture.md) |
+| What holds a rule | [rules and their checks](rules-and-their-checks.md) |
+| A subject that crosses packages | its topic page, below |
+| What a package holds, its contract and its limits | the package's `README.md` |
+| What an item does and asks | its rustdoc (`cargo doc`) |
+| A fact of the hardware: a register, a code, a region, a line | the chip's facts and the register model, with its `SOURCE:`; the code is rendered from them |
+| A list that a test holds (roles, the packages with `unsafe`, deviations) | the test; a page that shows the list is held to it |
+
+## Topic pages
+
+- [Architecture](architecture.md): the guide to the system, its division and the reasons
+  of its rules; read with [CLAUDE.md](../CLAUDE.md) before any task.
 - [Radio contracts](radio-contracts.md): the principles every radio contract follows.
 - [Time](time.md): clocks, stamps, alarms and their domains.
 - [Execution notifications](execution-wakes.md): executor contexts, signals,

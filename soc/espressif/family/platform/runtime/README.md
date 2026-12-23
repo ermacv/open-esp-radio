@@ -67,6 +67,11 @@ HIL reports reset/retained evidence there and emits its startup banner and
 layout checks after successful adoption. `run` uses the same preparation and
 completion implementation.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
+It reads the CPU's rate from the clock registers as a value; a clock of no known
+rate or a fractional divider is its failure (`UnsupportedCpuClock`), which stops the
+boot. The HAL's `CycleCounter`, made of that rate, counts every settle of the image: it
+samples `mcycle` and rounds a limit up to whole cycles, so a lower rate than the
+adopted one makes a settle longer and never shorter.
 
 Adoption makes the boot hart's controller from its grant
 (`adoption::Binding::controller`, on the boot hart), installs the SRAM
@@ -167,6 +172,44 @@ The HIL console serves the panic and the exception the boot read before its
 report printed and cleared them. Output refusal retains diagnostic bytes. A new boot's
 first terminal may replace an unreported older record. Retention is best effort;
 checksums are not a power-loss or `ResetRtc` retention guarantee.
+
+## What the terminal path guarantees
+
+It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions-and-reset) asks:
+
+- `fatal::reset_recording` masks the local hart, tries to stop the other
+  (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
+  recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
+  failure in it can prevent the record; it shows neither that DMA is quiet nor that the
+  stopped hart's bus transactions have drained. One compare-and-swap elects the fatal
+  hart, so two failing harts never stall each other.
+- A core-control owner that is not available answers `AwaitWatchdog`: the hart waits for a
+  watchdog that is already armed and takes over nothing.
+- An architectural ID outside the facts' harts is `InvalidHart { raw }`, never another
+  hart. The path records the raw ID, seals the free control owners and requests the
+  reset; it takes no lent or held owner.
+- A stage-two boot failure keeps its reason before any output and resets with the watchdog
+  preserved. The bootstrap's halt is a path of its own.
+- The panic handler keeps a message without parameters (`PanicMessage::as_str()`) and marks
+  one with parameters without rendering it.
+- `NOLOAD` prevents an initialization at startup and promises no retention.
+  `HW1_S31_RESET_20261026` (the register evidence) observes a probe's record surviving
+  `SYS_SW_RST`; nothing is established for the watchdog's `ResetRtc`, the super watchdog,
+  a brownout or a loss of power. A checksum validates stored words, not their atomicity
+  when the power fails.
+
+## What masks interrupts
+
+No task raises its threshold. In the pair's probes the threshold is written by an
+interrupt's exit, which gives back the interrupted context's own, and by the panic and the
+fatal path, which raise it to the maximum and do not return. The critical section raises it
+to the maximum too, but no code of the tree enters one: an image's `critical-section.txt`
+would name the caller. `mstatus.MIE` is cleared by the vectors, by the thread-mode
+executor's check before it waits for an interrupt, by the painting of the interrupt stack at
+boot, before interrupts are enabled, and by the panic and the fatal path
+(`interrupt-masks.txt`, [image checks](../../../../../build/image/checks/README.md)).
+
+## Neighbours
 
 Chip composition owns PHY and Wi-Fi fault records (`oer-soc-espressif-esp32s31-composition`).
 The runtime's generic `fatal::reset_recording` performs their final reset;

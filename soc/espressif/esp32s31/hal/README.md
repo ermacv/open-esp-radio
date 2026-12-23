@@ -78,9 +78,10 @@ field the radio's modules share is written only by the modem clock
 accounting, at its first hold and its last release: the modem's register bus
 clock, the active ICG code and the ICG maps are its edge of "any holder"; the
 analog-I2C master's source select goes with that master's gate; every gate of
-`CLK_CONF1` and `MODEM_CONF` is its device's. A platform gate's first hold
-reads it and its last release writes that back, so a gate the boot left open
-stays open. The registration's epoch and Wi-Fi's low-power clock choice live in
+`CLK_CONF1` and `MODEM_CONF` is its device's. A platform gate's last release
+writes its known value at rest. The 160 MHz reference's gate is not the radio's
+to close, since the console's PLL chain hangs on it: a hold opens it and no
+release writes it. The registration's epoch and Wi-Fi's low-power clock choice live in
 `oer-soc-espressif-family-radio-power`.
 `oer-soc-espressif-family-radio-phy` owns analog-I2C power/reset readback decisions,
 PBus mode/completion order and short settles. The analog bus's whole
