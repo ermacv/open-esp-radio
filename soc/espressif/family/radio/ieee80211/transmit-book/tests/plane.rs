@@ -3,17 +3,6 @@
 //! publication and the device's chain to the settlement that hands the
 //! record back to the plane. The model's port lends the rates and the gate
 //! alone; the frames go through the book.
-#![allow(
-    clippy::disallowed_methods,
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    clippy::cast_possible_truncation,
-    reason = "test code: a test may panic"
-)]
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
