@@ -1,5 +1,6 @@
 //! Executor failures, each with its observations.
 
+use crate::words::low_word;
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
 /// Source observations of an executor or time-driver invariant failure.
@@ -56,7 +57,7 @@ impl Fault {
         match self {
             Self::ExecutorClaimed { executor, core } => (
                 FaultReason::ExecutorClaimed,
-                [executor.into(), core as u32, 0, 0],
+                [executor.into(), low_word(core), 0, 0],
             ),
             Self::LinePublished { executor } => {
                 (FaultReason::LinePublished, [executor.into(), 0, 0, 0])
@@ -84,7 +85,7 @@ impl Fault {
                 current,
             } => (
                 FaultReason::WakerCrossedHarts,
-                [executor.into(), owner as u32, current as u32, 0],
+                [executor.into(), low_word(owner), low_word(current), 0],
             ),
             Self::MissingComparator {
                 executor,

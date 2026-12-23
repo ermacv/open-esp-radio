@@ -43,6 +43,7 @@ pub(crate) struct CompileInput<'a> {
     stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     installed: &'a [oer_build_image_checks::roots::InstalledTrap],
+    own_reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     panics: &'a oer_build_image_checks::panics::Contract,
     /// The highest hot level the image takes.
     hot: Option<oer_build_image_checks::linker::hot::Level>,
@@ -96,6 +97,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) stacks: &'a crate::stacks::StackChoices,
     /// The trap entries the image installs in place of the chip's.
     pub(crate) installed: &'a [oer_build_image_checks::roots::InstalledTrap],
+    /// The image's reviews of its own assembly.
+    pub(crate) reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     pub(crate) panics: &'a oer_build_image_checks::panics::Contract,
     /// The highest hot level the image takes.
     pub(crate) hot: Option<oer_build_image_checks::linker::hot::Level>,
@@ -124,6 +127,7 @@ pub(crate) fn build<H: Hold>(
         harts,
         stacks,
         installed,
+        reviews: own_reviews,
         panics,
         hot,
     } = declared;
@@ -166,7 +170,8 @@ pub(crate) fn build<H: Hold>(
         .for_image(harts)?
         .with_image_stack_margin(stacks.margin_percent)
         .with_image_guards(stacks.isr_guard, stacks.task_guard);
-    let reviews = oer_build_image_checks::stack::CoveragePolicy::of(&profile.facts.id)?;
+    let reviews =
+        oer_build_image_checks::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
     let Compiled {
         runtime_elf,
         runtime_crc32,
@@ -183,6 +188,7 @@ pub(crate) fn build<H: Hold>(
             harts,
             stacks,
             installed,
+            own_reviews,
             panics,
             hot,
             output: &output,

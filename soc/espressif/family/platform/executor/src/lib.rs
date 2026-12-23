@@ -1,15 +1,5 @@
-#![cfg_attr(
-    any(feature = "chip", test),
-    expect(clippy::fn_params_excessive_bools, reason = "a comparator an executor")
-)]
-#![expect(clippy::cast_possible_truncation, reason = "a comparator an executor")]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
-#![expect(clippy::arithmetic_side_effects, reason = "a comparator an executor")]
-#![cfg_attr(
-    all(target_arch = "riscv32", feature = "chip"),
-    expect(clippy::indexing_slicing, reason = "a comparator an executor")
-)]
 
 //! Scheduler-free static task executor and time driver for Espressif
 //! staged-boot applications. The executor names no chip: its code is
@@ -107,6 +97,7 @@ mod time_driver;
 mod timer;
 #[cfg(any(feature = "chip", test))]
 mod timer_queue;
+mod words;
 
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage, TimeDriver};

@@ -261,7 +261,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     fn publish(&self, producer: usize, value: T) {
         #[expect(
             unsafe_code,
-            reason = "the sole producer writes a cell proven vacant, by its permit or by the tickets' count"
+            reason = "the sole producer writes a cell proven vacant, by its permit, by the tickets' count or by the exchange's turn"
         )]
         // SAFETY: the cell at `producer` is vacant and no other context
         // writes it, by one of two proofs.
@@ -276,6 +276,13 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   receive, which came after the receive of the cell written
         //   `DEPTH` sends ago, this one: that read happened before this
         //   write. The sender's end is the producer's sole one.
+        // - An exchange's turn (`exchange.rs`): its place has one cell, and the
+        //   end that writes it exists only once the value before was received:
+        //   the asking end comes back with the answer to its last question,
+        //   which was sent after that question's receive, and a reply is made
+        //   by the receive of a question asked after the last answer's. What an
+        //   earlier pair of ends left is received by the split. That receive
+        //   happened before this write, by the other place's own hand-over.
         // The consumer can only free more cells before the Release below.
         unsafe {
             (*self.slot(producer).get()).write(value);
@@ -337,6 +344,12 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
             Some(permit) => Ok(permit),
             None => Err(self),
         }
+    }
+
+    /// Send without asking whether the cell is vacant: the exchange's, whose ends'
+    /// turns keep it so ([`AffineSpscQueue::publish`] has the argument).
+    pub(crate) fn send_in_turn(&self, value: T) {
+        self.queue.publish(self.queue.producer.own(), value);
     }
 
     pub fn len(&self) -> usize {

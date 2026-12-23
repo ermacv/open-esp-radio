@@ -232,19 +232,22 @@ fn one(
                 &profile,
                 &policy,
                 &input.join(file),
-                oer_build_image_checks::stack::Link {
-                    stage: if bootstrap {
-                        oer_build_chip_facts::roots::Stage::Bootstrap
-                    } else {
-                        oer_build_chip_facts::roots::Stage::Runtime
+                (
+                    oer_build_image_checks::stack::Link {
+                        stage: if bootstrap {
+                            oer_build_chip_facts::roots::Stage::Bootstrap
+                        } else {
+                            oer_build_chip_facts::roots::Stage::Runtime
+                        },
+                        taken: links.fact(stage, None)?,
+                        installed: if bootstrap {
+                            &[]
+                        } else {
+                            &linked.installed_traps
+                        },
                     },
-                    taken: links.fact(stage, None)?,
-                    installed: if bootstrap {
-                        &[]
-                    } else {
-                        &linked.installed_traps
-                    },
-                },
+                    &linked.stack_reviews,
+                ),
             )?,
         );
     }

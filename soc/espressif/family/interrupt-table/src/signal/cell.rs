@@ -18,10 +18,31 @@ pub struct AccessRefused;
 
 /// The task's half of a signal. Only its admitted context touches it.
 struct Owned<T: 'static, X: ExecutionContext> {
-    task: Option<T>,
     delivered: u32,
-    linked: bool,
-    next: Option<&'static SignalCore<T, X>>,
+    waiter: Waiter<T, X>,
+}
+
+/// Who waits for a signal.
+enum Waiter<T: 'static, X: ExecutionContext> {
+    /// No task polled it yet: it is in no list.
+    None,
+    /// A task polled it, which linked it into its context's list for good.
+    Linked {
+        /// The signal linked before this one; none before the first.
+        next: Option<&'static SignalCore<T, X>>,
+        /// The task that polled last.
+        task: T,
+        wake: Wake,
+    },
+}
+
+/// Whether new facts wake the task that polled last.
+#[derive(Clone, Copy)]
+enum Wake {
+    /// It polled since its last wake.
+    Owed,
+    /// It was woken and has not polled since.
+    Given,
 }
 
 /// Storage typed by a task handle and its execution context.
@@ -40,10 +61,8 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
             #[cfg(oer_debug_control)]
             held: AtomicU32::new(0),
             owned: ContextCell::new(Owned {
-                task: None,
                 delivered: 0,
-                linked: false,
-                next: None,
+                waiter: Waiter::None,
             }),
         }
     }
@@ -176,14 +195,18 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
         token: &Entered<X>,
     ) -> Option<()> {
         self.owned(token, |owned| {
-            if !owned.linked {
-                match list.push(self, token) {
-                    Ok(previous) => owned.next = previous,
+            let next = match owned.waiter {
+                Waiter::Linked { next, .. } => next,
+                Waiter::None => match list.push(self, token) {
+                    Ok(previous) => previous,
                     Err(AccessRefused) => return None,
-                }
-                owned.linked = true;
-            }
-            owned.task = Some(task);
+                },
+            };
+            owned.waiter = Waiter::Linked {
+                next,
+                task,
+                wake: Wake::Owed,
+            };
             Some(())
         })?
     }
@@ -202,12 +225,19 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
             let available = self.deliverable(owned.delivered);
             #[cfg(not(oer_debug_control))]
             let available = facts;
-            let wake = if available == 0 {
-                None
-            } else {
-                owned.task.take()
-            };
-            (wake, owned.next)
+            match &mut owned.waiter {
+                Waiter::None => (None, None),
+                Waiter::Linked { next, task, wake } => {
+                    let woken = match *wake {
+                        Wake::Owed if available != 0 => {
+                            *wake = Wake::Given;
+                            Some(*task)
+                        }
+                        Wake::Owed | Wake::Given => None,
+                    };
+                    (woken, *next)
+                }
+            }
         }) else {
             // The enclosing access retains the state; no facts were taken.
             return None;

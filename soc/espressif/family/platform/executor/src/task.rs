@@ -449,9 +449,10 @@ impl TaskId {
             return None;
         }
         let word = data >> 1;
+        let [index, ..] = word.to_le_bytes();
         Some(Self {
             executor: SoftwareInterrupt::from_index(u8::try_from(word >> TASK_BITS).ok()?)?,
-            index: word as u8,
+            index,
         })
     }
 

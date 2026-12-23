@@ -22,7 +22,7 @@ pub fn remeasure(
     profile: &Profile,
     policy: &oer_build_chip_profile::policy::StackPolicy,
     elf: &std::path::Path,
-    link: crate::stack::Link<'_>,
+    (link, own_reviews): (crate::stack::Link<'_>, &[crate::stack::CoverageReview]),
 ) -> Result<Measurements> {
     let bootstrap = link.stage == oer_build_chip_facts::roots::Stage::Bootstrap;
     let runtime;
@@ -44,7 +44,7 @@ pub fn remeasure(
     } else {
         policy.runtime_stacks()
     };
-    let reviews = crate::stack::CoveragePolicy::of(&profile.facts.id)?;
+    let reviews = crate::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
     let audit = crate::stack::StackAudit::of(&reviews, &image, policy, &tasks)?;
     for stack in &audit.stacks {
         task(&mut measured, &image, stack)?;

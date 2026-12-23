@@ -29,6 +29,7 @@ pub(crate) fn configure(
         isr_stack_guard: spec.isr_stack_guard,
         stack_guard: spec.stack_guard,
         installed_traps: spec.installed_traps.clone(),
+        stack_reviews: spec.stack_reviews.clone(),
         hot: spec.hot,
     };
     let path = std::path::absolute(output.join(SPEC_FILE))?;
@@ -213,6 +214,7 @@ mod tests {
             stack_guard: oer_build_chip_profile::policy::StackGuard::Placed,
             hot: None,
             installed_traps: Vec::new(),
+            stack_reviews: Vec::new(),
         };
         let mut command = Program::new("not-executed");
         let path = configure(&fs, &mut command, &spec, root, true).unwrap();

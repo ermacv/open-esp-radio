@@ -2,6 +2,15 @@
 //! expired timer wakes its task by its handle and never through a waker.
 use crate::task::MAX_TASKS;
 
+/// Whether the comparator's alarm came since its last programming.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Alarm {
+    /// It came: the comparator is idle.
+    Came,
+    /// None came: the comparator holds what it was given.
+    Quiet,
+}
+
 pub(crate) struct WakeQueue {
     deadlines: [u64; MAX_TASKS as usize],
     next_deadline: u64,
@@ -24,8 +33,8 @@ impl WakeQueue {
 
     /// Reconcile a changed queue or an alarm that actually fired. An unrelated
     /// executor wake leaves a retained future alarm programmed as it was.
-    pub(crate) fn alarm_deadline(&mut self, fired: bool) -> Option<u64> {
-        if !fired && self.next_deadline == self.armed {
+    pub(crate) fn alarm_deadline(&mut self, alarm: Alarm) -> Option<u64> {
+        if alarm == Alarm::Quiet && self.next_deadline == self.armed {
             return None;
         }
         self.armed = self.next_deadline;
