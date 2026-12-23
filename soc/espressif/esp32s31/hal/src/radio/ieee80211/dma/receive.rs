@@ -323,7 +323,9 @@ where
         WalkerEdge { _private: () }
     }
 
-    /// The ring's release over the MAC at its reset, `_mac`: every buffer's
+    /// The ring's release over the MAC at its reset, `_mac`: the walker's
+    /// enable cleared first, which the pulse sets
+    /// (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`), then every buffer's
     /// handle back with the table, the walker's registers and the arena, and
     /// the place, empty. The handles' spans are the whole buffer above the
     /// floor.
@@ -353,9 +355,12 @@ where
             table,
             arena,
             slots,
-            walker,
+            mut walker,
             ..
         } = ring;
+        let registers = of(&mut walker);
+        registers.disable();
+        registers.fence();
         let release = |index: BufferIndex<B>| {
             #[expect(
                 unsafe_code,

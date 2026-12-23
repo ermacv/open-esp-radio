@@ -897,8 +897,13 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     let edge = bench.ring.stop_walker(enabled);
     assert!(!bench.ring.walker.enabled, "the walker's edge");
     let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
-    let Bench { ring, spares, .. } = bench;
+    let Bench {
+        mut ring, spares, ..
+    } = bench;
+    // The block's reset sets the enable again.
+    ring.walker.enabled = true;
     let (parts, place) = RxRing::release(ring, &ResetMac::for_journal(mac()));
+    assert!(!parts.walker.enabled, "off before a buffer is anyone's");
     assert_eq!(
         parts
             .ring
