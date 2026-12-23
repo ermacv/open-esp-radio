@@ -65,8 +65,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 
 # soc/espressif/family/platform/executor/src/executor.rs
 "soc/espressif/family/platform/executor/src/executor.rs:crate::executor::claim_core:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
-"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::admit_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "hart1" }
-"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "hart1" }
+
+# soc/espressif/family/platform/executor/src/task.rs
+"soc/espressif/family/platform/executor/src/task.rs:crate::task::impl Wakes for B::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "pump" }
 
 # soc/espressif/family/platform/executor/src/time_driver.rs
 "soc/espressif/family/platform/executor/src/time_driver.rs:crate::time_driver::init:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "comparator" }
@@ -152,11 +153,7 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::MissingComparator:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryEarlyFault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::PeerUnanswered:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cancellation"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LivenessOverdue:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cancellation"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::LivenessBroken:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SignalContext:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "exception-path" }
 
 # soc/espressif/family/platform/runtime/src/secondary.rs
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
@@ -169,19 +166,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::invalid_hart:panic-macro:panic:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
 "soc/espressif/family/platform/runtime/src/stacks.rs:crate::stacks::current_hart_interrupt_stack_free_bytes:panic-macro:assert:2" = { owner = "soc/espressif/family/platform/runtime", classes = ["rust-panic"], leaves = "exception-path" }
-
-# hil/probes/esp32s31-peer-overdue/src/entry.rs
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["rust-panic"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::hart1_main:terminal-entry:hart1_main:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::respond:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::answer_beats:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::supervise_hart1:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation", "software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-peer-overdue/src/entry.rs:crate:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation"], leaves = "hart1" }
 
 # hil/probes/esp32s31-ecc-facts/src/image.rs
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "small-blocks" }
@@ -199,6 +183,13 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # hil/probes/esp32s31-hart-extensions/src/image.rs
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-hart-extensions/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-extensions", classes = ["unexpected-hardware"], stays = "mechanism" }
+# hil/probes/esp32s31-hart-1/src/image.rs
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["rust-panic"], leaves = "exception-path" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "mechanism" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::run:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "hardware" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-entry:silent:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+"hil/probes/esp32s31-hart-1/src/image.rs:crate::image::impl Bench <'_ >::silent:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["requested-reset"], stays = "asked" }
+
 # hil/probes/esp32s31-last-boot/src/image.rs
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["rust-panic"], leaves = "exception-path" }
 "hil/probes/esp32s31-last-boot/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["unexpected-hardware"], stays = "mechanism" }
@@ -213,22 +204,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 
 # hil/probes/esp32s31-flash-reset/src/shut.rs
 "hil/probes/esp32s31-flash-reset/src/shut.rs:crate::shut:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["cpu-exception"], stays = "hardware" }
-# hil/probes/esp32s31-boot-smoke/src/entry.rs
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["rust-panic"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"], leaves = "hart1", stays = "hardware" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::hart1_main:terminal-entry:hart1_main:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["configuration-boot"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::ask:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::ask:terminal-reference:reset_fault:2" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["cancellation"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::ask:terminal-reference:reset_fault:3" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::ask:terminal-reference:reset_fault:4" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::respond:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::serve_aes:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::answer_beats:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["software-invariant"], leaves = "hart1" }
-"hil/probes/esp32s31-boot-smoke/src/entry.rs:crate::supervise_hart1:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-boot-smoke", classes = ["cancellation", "software-invariant"], leaves = "hart1" }
 
 # soc/espressif/esp32s31/bootstrap/src/entry.rs
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "bootstrap" }

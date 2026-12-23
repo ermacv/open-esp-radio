@@ -150,7 +150,7 @@ fn assigned_core(core: usize) -> Option<usize> {
 /// A duplicate claim records the core that holds it and resets.
 fn claim_core<B: Binding>(swi: SoftwareInterrupt) {
     // ORDERING: AcqRel on success: the `Release` half publishes the core to
-    // the other harts' `Acquire` loads in `pend` and `admit_wake`; the
+    // the other harts' `Acquire` loads in `pend`; the
     // `Acquire` half reads nothing, the word being unassigned before. Acquire
     // on failure, stronger than it needs: the core found is only recorded.
     swi.at(&EXECUTOR_CORE)
@@ -171,8 +171,8 @@ fn claim_core<B: Binding>(swi: SoftwareInterrupt) {
 
 /// Scheduler-free thread-mode executor of the chip binding `B`.
 ///
-/// One software interrupt is reserved per executor; its task wakers remain
-/// on the hart that owns it.
+/// One software interrupt is reserved per executor. Its tasks are woken from any
+/// hart, and run on the one that owns it.
 pub struct Executor<B, const SWI: u8> {
     not_send: PhantomData<*mut ()>,
     binding: PhantomData<fn() -> B>,
@@ -530,7 +530,10 @@ fn round<B: Binding, T: Tasks<Binding = B, Mode = InterruptMode>>(swi: SoftwareI
 }
 
 /// Make executor `swi` run again: a thread-mode executor sees its work flag
-/// at its next wake, an interrupt-mode executor's handler runs.
+/// at its next wake, an interrupt-mode executor's handler runs. On another hart the
+/// executor's software interrupt is raised, which its table entry routes to its hart:
+/// the one way from hart to hart. A waker names an executor that has claimed its
+/// hart, since only its poll makes one.
 pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     let mode = swi.at(&INTERRUPT_MODE);
     let work = swi.at(&WORK_PENDING.0);
@@ -549,31 +552,6 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     if target_core.is_some_and(|core| core != current_core::<B>()) {
         raise_interrupt::<B>(swi);
     }
-}
-
-/// Admit a wake of a task of executor `swi` on the running hart. A waker
-/// stays on its executor's hart; a wake on another records
-/// `WakerCrossedHarts` and resets, before the task is marked.
-pub(crate) fn admit_wake<B: Binding>(swi: SoftwareInterrupt) {
-    // ORDERING: Acquire: pairs with the claim's `Release` half, so the core
-    // read is the claimer's.
-    let owner = assigned_core(swi.at(&EXECUTOR_CORE).load(Ordering::Acquire));
-    if let Some(fault) = crate::Fault::crossed_wake(swi as u8, owner, current_core::<B>()) {
-        fault.reset::<PortOf<B>>();
-    }
-}
-
-/// A waker of `executor`'s, whose hart is `owner`, woken on hart `current`:
-/// the crossed-wake fault, recorded and reset. A level waker takes it too,
-/// with `executor` [`u8::MAX`]. A hart's inbox for wakes from the other
-/// hart removes it.
-pub(crate) fn refuse_crossed_wake<B: Binding>(executor: u8, owner: usize, current: usize) {
-    crate::Fault::WakerCrossedHarts {
-        executor,
-        owner,
-        current,
-    }
-    .reset::<PortOf<B>>();
 }
 
 /// Pend executor `swi` for a task its ready mask holds. In the executor's

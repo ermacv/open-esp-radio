@@ -1,13 +1,16 @@
 //! The image: a staged boot, the boot hart's thread executor with the
 //! console and the HIL agent, and hart 1, which runs every case. The boot
-//! hart's owner posts a case into the request slot and waits for hart 1's
-//! answer by its executor's timer; hart 1 serves the slot in a loop, with
-//! `mstatus.MIE` clear but inside the control case.
+//! hart's owner asks hart 1 a case and waits for its record by its executor's
+//! timer; hart 1 looks for a case in a loop, with `mstatus.MIE` clear but
+//! inside the control case.
 
 use core::{convert::Infallible, pin::pin};
 
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
-use oer_portable_memory_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
+use oer_portable_memory_hand_over::{
+    WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
+    exchange::{Answering, Asked, Asking, Exchange},
+};
 use oer_portable_memory_placement::{Next, Place};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
@@ -54,29 +57,25 @@ fn main(chip: Chip) -> ! {
 /// microseconds.
 const ANSWER_WAITS: u32 = 100;
 
-/// One case between the harts: asked by the boot hart, answered in place
-/// by hart 1.
-#[derive(Clone, Copy)]
-enum Exchange {
-    Asked(Case),
-    Answered(Record),
-}
-
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The boot hart's cases to hart 1 and their records.
-    static SLOT: Place<SlotRight, RequestSlot<Exchange>> = Place::new(RequestSlot::new_in_place()), in critical_data "hart_exchange";
+    static CASES: Place<Next<start::First>, Exchange<Case, Record>> = Place::new(Exchange::new()), in critical_data "hart_exchange";
 }
 
-/// The right that opens the slot: the one after the console's.
-type SlotRight = Next<start::First>;
+/// The host's cases, on their way to the future that asks hart 1, and what became of
+/// them on their way back: all of it on the boot hart.
+static ORDERS: Place<Next<Next<start::First>>, WakingSpscQueue<Case, 1>> =
+    Place::new(WakingSpscQueue::new());
+static ENDS: Place<Next<Next<Next<start::First>>>, WakingSpscQueue<Ran, 1>> =
+    Place::new(WakingSpscQueue::new());
 
 /// What hart 1 takes at its launch: the line the masked cases raise, its
-/// interrupt part and table token, and the server of the boot hart's cases.
+/// interrupt part and table token, and the end that answers the boot hart's cases.
 struct Hart1Parts {
     line: FromCpu1,
     irq: FromCpu1Irq,
     token: PendedToken,
-    server: InPlaceServer<Exchange>,
+    cases: Answering<'static, Case, Record>,
 }
 
 /// Bring the probe up and run it for good.
@@ -95,8 +94,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) = usb::open(hart.router(), console_usb).map_err(|error| error.reason())?;
     let (writer, rights) = chip.rights.next();
-    let (slot, _rights) = rights.next();
-    let (client, server) = SLOT.take(slot).split();
+    let (cases, rights) = rights.next();
+    let (orders, rights) = rights.next();
+    let (ends, _rights) = rights.next();
+    let (asking, cases) = CASES.take(cases).split();
+    let (order, ordered) = ORDERS.take(orders).split();
+    let (ran, end) = ENDS.take(ends).split();
     let mut cores = chip.cores;
     let lines = chip.software_interrupts;
     let _hart1 = launch_hart1(
@@ -109,7 +112,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             line: lines.line1,
             irq: lines.irq1,
             token: pended,
-            server,
+            cases,
         },
     )?;
     let mut host = Host {
@@ -118,19 +121,22 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         last,
         writer: WRITER.take(writer),
         observing: Observing,
-        commanding: Owner {
-            client,
-            timer: time.timer(),
-        },
+        commanding: Ordering { order, end },
     };
     let host = pin!(serve(&mut host));
+    let owner = Owner {
+        ordered,
+        ran,
+        timer: time.timer(),
+    };
+    let owner = pin!(async { owner.run(asking).await });
     hart.run(
         &time,
         chip.watchdogs.rtc,
         lines.line0,
         wake,
         lines.irq0,
-        Root::new(host),
+        (Root::new(host), Root::new(owner)),
     )
 }
 
@@ -145,17 +151,15 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         line,
         irq,
         token,
-        mut server,
+        mut cases,
     } = parts;
     let mut adopted = handoff.adopt(InterruptTable);
     let _pended = adopted.router().bind(token, irq);
     let pend = Pend(line);
     loop {
-        let _served = server.service(|exchange| {
-            if let Exchange::Asked(case) = *exchange {
-                *exchange = Exchange::Answered(crate::cases::run(case, &pend));
-            }
-        });
+        if let Some((case, reply)) = cases.try_next() {
+            reply.answer(crate::cases::run(case, &pend));
+        }
     }
 }
 
@@ -198,49 +202,106 @@ struct Observing;
 
 impl service::Observer for Observing {}
 
-/// The boot hart's side of the cases: the client of hart 1's slot.
+/// The host's end of its cases.
+struct Ordering {
+    order: WakingSpscSender<'static, Case, 1>,
+    end: WakingSpscReceiver<'static, Ran, 1>,
+}
+
+impl service::Commander for Ordering {
+    async fn run_case(&mut self, request: service::RunCase) -> Ran {
+        self.order.ready().await.send(request.case);
+        loop {
+            if let Some(ran) = self.end.try_receive() {
+                return ran;
+            }
+            self.end.ready().await;
+        }
+    }
+}
+
+/// The boot hart's side of the cases: it asks hart 1 what the host orders.
 struct Owner<'t> {
-    client: InPlaceClient<Exchange>,
+    ordered: WakingSpscReceiver<'static, Case, 1>,
+    ran: WakingSpscSender<'static, Ran, 1>,
     timer: Timer<'t>,
 }
 
-impl service::Commander for Owner<'_> {
-    async fn run_case(&mut self, request: service::RunCase) -> Ran {
-        // The answer of an earlier case, which came after its wait ended.
-        let _late = self.client.try_take_if(|_| Ok::<(), Infallible>(()));
-        // A case hart 1 still holds keeps the slot: hart 1 is held in it.
-        if self.client.post(Exchange::Asked(request.case)).is_err() {
-            return Ran::Refused(Refusal::Unanswered);
+impl Owner<'_> {
+    async fn run(mut self, mut asking: Asking<'static, Case, Record>) -> ! {
+        loop {
+            self.ordered.ready().await;
+            let Some(case) = self.ordered.try_receive() else {
+                continue;
+            };
+            asking = match self.answered(asking.ask(case)).await {
+                Ok((record, asking)) => {
+                    self.ran.ready().await.send(Ran::Done(record));
+                    asking
+                }
+                Err(held) => {
+                    self.refuse().await;
+                    self.held(held).await
+                }
+            };
         }
+    }
+
+    /// Hart 1's record, or its case still in work after the bound.
+    async fn answered(
+        &self,
+        mut asked: Asked<'static, Case, Record>,
+    ) -> Result<(Record, Asking<'static, Case, Record>), Asked<'static, Case, Record>> {
         for _ in 0..ANSWER_WAITS {
-            match self.client.try_take_if(|_| Ok::<(), Infallible>(())) {
-                Some(Ok(Exchange::Answered(record))) => return Ran::Done(record),
-                // Hart 1 answers every case it takes: an exchange taken
-                // unanswered is no record.
-                Some(Ok(Exchange::Asked(_))) => return Ran::Refused(Refusal::Unanswered),
-                Some(Err(never)) => match never {},
-                None => {}
-            }
+            asked = match asked.try_answered() {
+                Ok(given) => return Ok(given),
+                Err(asked) => asked,
+            };
             let next = self.timer.now().saturating_add(Duration::from_millis(1));
             self.timer.wait_until(next).await;
         }
-        Ran::Refused(Refusal::Unanswered)
+        asked.try_answered()
+    }
+
+    /// Refuse every case while hart 1 is held in `asked`. The record that comes late is
+    /// let go, and the case that waits is run.
+    async fn held(
+        &mut self,
+        mut asked: Asked<'static, Case, Record>,
+    ) -> Asking<'static, Case, Record> {
+        loop {
+            self.ordered.ready().await;
+            asked = match asked.try_answered() {
+                Ok((_late, asking)) => return asking,
+                Err(asked) => asked,
+            };
+            if self.ordered.try_receive().is_some() {
+                self.refuse().await;
+            }
+        }
+    }
+
+    async fn refuse(&mut self) {
+        self.ran
+            .ready()
+            .await
+            .send(Ran::Refused(Refusal::Unanswered));
     }
 }
 
 /// What the host's link takes at boot.
-struct Host<'t> {
+struct Host {
     console: usb::Console,
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
     observing: Observing,
-    commanding: Owner<'t>,
+    commanding: Ordering,
 }
 
 /// The application level's task: the HIL console, which runs each case on
 /// hart 1 through the owner.
-async fn serve(host: &mut Host<'_>) {
+async fn serve(host: &mut Host) {
     oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,

@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn remaining_images_keep_build_flash_and_run_commands() {
         for image in [
-            "esp32s31-boot-smoke",
+            "esp32s31-hart-1",
             "esp32s31-timer-facts",
             "station",
             "esp32s31-rx-ring",
@@ -473,7 +473,7 @@ mod tests {
             "fw example ax211",
             "fw example check --console console --observations router",
             "fw router",
-            "fw build boot-smoke --analysis",
+            "fw build esp32s31-hart-1 --analysis",
             "fw run radio-root --board s31-a --load-1ms",
         ] {
             assert!(parse(line).is_err(), "{line}");

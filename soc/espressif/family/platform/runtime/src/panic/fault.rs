@@ -4,7 +4,6 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum FaultReason {
-    SignalContext = 2,
     ExecutorClaimed = 3,
     LinePublished = 4,
     CounterPublished = 7,
@@ -22,22 +21,9 @@ pub enum FaultReason {
     /// kind (1 exception, 2 PMP, 3 PMA, 4 interrupt stack, 5 hand-over),
     /// cause, PC and value.
     SecondaryEarlyFault = 36,
-    /// A request to a task on another hart got no answer by its deadline;
-    /// the request stays posted. Observations: the request kind/site, the
-    /// deadline in microseconds (low, high word) and zero.
-    PeerUnanswered = 37,
-    /// A liveness supervisor's beat to a task on another hart was not echoed
-    /// by its deadline; the beat stays posted. Observations: the beat's
-    /// sequence, its deadline in microseconds (low, high word) and the
-    /// rounds completed before it.
-    LivenessOverdue = 38,
-    /// A liveness supervisor's own invariant failed. Observations: the kind
-    /// (1 seat occupied, 2 wrong echo, 3 time range), the beat's sequence,
-    /// the echo (or zero) and zero.
-    LivenessBroken = 39,
-    /// A task's waker was woken on another hart than its executor's.
-    /// Observations: the executor's software interrupt, the executor's hart,
-    /// the waking hart and zero.
+    /// A level task's waker was woken on another hart than its own. Observations:
+    /// 255 (an older image names an executor's software interrupt here), the task's
+    /// hart, the waking hart and zero.
     WakerCrossedHarts = 40,
     // A number that named a reason once names no other: an older image's record may
     // hold it (the retired ones are in the record's test).
@@ -74,15 +60,7 @@ impl FaultReason {
             Self::SecondaryEarlyFault => {
                 oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
             }
-            Self::PeerUnanswered => oer_portable_records_diagnostics::fault::Class::Cancellation,
-            Self::LivenessOverdue => oer_portable_records_diagnostics::fault::Class::Cancellation,
-            Self::LivenessBroken => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
             Self::WakerCrossedHarts => {
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
-            }
-            Self::SignalContext => {
                 oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
         }
@@ -90,7 +68,6 @@ impl FaultReason {
 
     pub(super) const fn from_code(code: u32) -> Option<Self> {
         match code {
-            2 => Some(Self::SignalContext),
             3 => Some(Self::ExecutorClaimed),
             4 => Some(Self::LinePublished),
             7 => Some(Self::CounterPublished),
@@ -101,9 +78,6 @@ impl FaultReason {
             14 => Some(Self::MissingComparator),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
-            37 => Some(Self::PeerUnanswered),
-            38 => Some(Self::LivenessOverdue),
-            39 => Some(Self::LivenessBroken),
             40 => Some(Self::WakerCrossedHarts),
             _ => None,
         }
@@ -112,7 +86,6 @@ impl FaultReason {
     // Only next-boot reporting calls this; fault capture records the enum code.
     pub const fn name(self) -> &'static str {
         match self {
-            Self::SignalContext => "SignalContext",
             Self::ExecutorClaimed => "ExecutorClaimed",
             Self::LinePublished => "LinePublished",
             Self::CounterPublished => "CounterPublished",
@@ -123,10 +96,7 @@ impl FaultReason {
             Self::MissingComparator => "MissingComparator",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
-            Self::PeerUnanswered => "PeerUnanswered",
-            Self::LivenessOverdue => "LivenessOverdue",
             Self::WakerCrossedHarts => "WakerCrossedHarts",
-            Self::LivenessBroken => "LivenessBroken",
         }
     }
 }
@@ -135,17 +105,17 @@ impl FaultReason {
 mod tests {
     use super::FaultReason;
     #[test]
-    fn liveness_reasons_round_trip_their_retained_codes_and_classes() {
+    fn reasons_round_trip_their_retained_codes_and_classes() {
         for (reason, name, class) in [
             (
-                FaultReason::LivenessOverdue,
-                "LivenessOverdue",
-                oer_portable_records_diagnostics::fault::Class::Cancellation,
+                FaultReason::SecondaryLaunch,
+                "SecondaryLaunch",
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot,
             ),
             (
-                FaultReason::LivenessBroken,
-                "LivenessBroken",
-                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
+                FaultReason::CounterLatchStuck,
+                "CounterLatchStuck",
+                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware,
             ),
             (
                 FaultReason::WakerCrossedHarts,

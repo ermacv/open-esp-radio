@@ -21,11 +21,6 @@ const SHARED: &[(&str, &str, &str)] = &[
         "AffineSpscQueue",
     ),
     (
-        "portable/memory/hand-over/src/request_slot.rs",
-        "Sync",
-        "RequestSlot",
-    ),
-    (
         "portable/memory/placement/src/claim_cell.rs",
         "Sync",
         "ClaimCell",

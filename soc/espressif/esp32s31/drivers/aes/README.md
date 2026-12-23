@@ -9,9 +9,8 @@ unwrap over it, in place in the caller's buffer. The engine runs on
 the hart its composition places the AES owner on and never yields.
 The composition's `crypto::aes_engine` builds it in the task that owns the crypto
 clocks: the Wi-Fi station,
-which unwraps its EAPOL-Key data in its own step; the start of the image `hil-aes`,
-which serves its unwraps to the host; or
-boot-smoke's hart-1 task, which unwraps RFC 3394 §4.1 for the boot hart.
+which unwraps its EAPOL-Key data in its own step, or the start of the image `hil-aes`,
+which serves its unwraps to the host.
 
 A block waits on `STATE` in the named settle `BLOCK_SETTLE`
 (`oer_portable_time_contracts_settle`, 10 µs on the engine's settle counter: the HAL's

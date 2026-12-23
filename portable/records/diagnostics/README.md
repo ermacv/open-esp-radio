@@ -4,14 +4,14 @@
 HIL images and the host decoder. It has two layers: raw typed records and the
 synchronous line frame the S31 images write. It installs no queue, retained
 storage, transport singleton or trace clock. The platform still owns panic
-capture and retained memory; `platform-runtime::diagnostics::previous_panic` is
+capture and retained memory; `platform-runtime::diagnostics::emit_previous_panic` is
 the shared conversion of its unchanged `PanicRecord` to `PreviousPanic`.
 
 ## Fault envelope: `oer_portable_records_diagnostics::fault`
 
 `fault::Record` is the one staged fault format: numeric version, payload length,
 registry class, domain/reason, captured hart or an unavailable sentinel, and domain-specific context,
-280 observation bytes, checksum and a completion marker (316 bytes total).
+280 observation bytes, checksum and a completion marker (320 bytes total).
 The codec owns no storage, election or reset. `new` refuses oversized dynamic
 payloads; `encode` checks fixed payload geometry at compile time. `peek`
 returns typed errors for incomplete, corrupt or unsupported records.
@@ -53,7 +53,7 @@ a formatted message that was not kept from an empty static message. Platform
 accessors preserve their existing handling of UTF-8 boundaries.
 
 Event payload: `oer_portable_records_trace::Kind` u16 and two u32 words. Platform event 2,
-channel 0, is `BootSmokePassed` with words `[0, 0]`. No retained trace ring is required.
+channel 0, is `BootSmokePassed` with words `[0, 0]`; no image sends an event. No retained trace ring is required.
 
 HIL's `oer-protocols-hil-agent` console puts the **same `record::encode` bytes** into its
 own envelope and framing, and the host uses `record::decode` on that payload.

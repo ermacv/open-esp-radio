@@ -268,8 +268,6 @@ write it.
   or, in a circulation, its ticket: there are as many as cells, so the cell a
   ticket sends into has been read. Where both ends are in one context the cursors
   are cells, and the queue is not `Sync`.
-- `hand-over::RequestSlot`: four states, each of which admits one side to the
-  exchange. A side let go keeps its seat, so nobody takes it by mistake.
 
 ### Memory shared with the hardware: `portable/memory/dma` and the HAL
 

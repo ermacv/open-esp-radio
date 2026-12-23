@@ -383,18 +383,21 @@ where
     /// Route the granted alarm on hart `H`, the alarm entry's (checked when
     /// the image compiles), with that hart's router, before the hart's
     /// interrupts are enabled. `hart` is the hart's own execution token, so
-    /// the call runs there.
+    /// the call runs there. The timer it gives is that hart's tasks': the time
+    /// does not end, and the timer never leaves the hart.
     pub fn bind<const H: u8, C, IT>(
         self,
         _hart: &oer_soc_espressif_family_platform_runtime::Hart<H>,
         router: &mut oer_soc_espressif_family_interrupt_table::Router<C, H, IT>,
-    ) where
+    ) -> Timer<'static, B>
+    where
         A: Entry<Table = IT>,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         IT: oer_soc_espressif_family_interrupt_table::Table,
     {
         crate::hart_binding::check::<H, A>();
         crate::hart_binding::unasked(router.bind(self.alarm, self.part));
+        Timer::of(SystemClock::started())
     }
 }
 

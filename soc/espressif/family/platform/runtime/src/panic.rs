@@ -510,10 +510,10 @@ mod tests {
 
     #[test]
     fn a_named_fault_survives_a_refused_report_and_clears_after_a_whole_one() {
-        let mut slot = committed(FaultReason::LivenessOverdue, [2, 3, 0, 1]);
+        let mut slot = committed(FaultReason::SecondaryEarlyFault, [2, 3, 0, 1]);
         report_fault_early::<Refusing>(&mut slot);
         let view = slot.peek().expect("a refused report keeps the record");
-        assert_eq!(view.reason, FaultReason::LivenessOverdue as u32);
+        assert_eq!(view.reason, FaultReason::SecondaryEarlyFault as u32);
         report_fault_early::<Whole>(&mut slot);
         assert!(slot.peek().is_err(), "a whole report clears it");
     }
@@ -522,16 +522,16 @@ mod tests {
     fn reading_the_previous_panic_never_writes_or_clears_a_named_fault() {
         // The only test of the retained slot itself.
         *retained_fault::peek(&SLOT).expect("the slot is free") =
-            committed(FaultReason::PeerUnanswered, [1, 0, 0, 0]);
+            committed(FaultReason::SecondaryLaunch, [1, 0, 0, 0]);
         assert!(peek_previous().is_none(), "a named fault is no panic");
         let slot = retained_fault::peek(&SLOT).expect("the read released the slot");
         let view = slot.peek().expect("the read left the record complete");
-        assert_eq!(view.reason, FaultReason::PeerUnanswered as u32);
+        assert_eq!(view.reason, FaultReason::SecondaryLaunch as u32);
         drop(slot);
         assert_eq!(
             peek_previous_fault(),
             Some(PreviousFault {
-                reason: FaultReason::PeerUnanswered,
+                reason: FaultReason::SecondaryLaunch,
                 hart: 0,
                 observations: [1, 0, 0, 0],
             })
