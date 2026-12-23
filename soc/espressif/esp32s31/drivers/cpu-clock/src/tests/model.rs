@@ -18,10 +18,8 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_portable_machine_model::{Answers, Read, Region, Write};
-use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_machine_model::{Answers, Read, Region, RunInstant, Write};
+use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot};
@@ -136,15 +134,14 @@ pub enum Seen {
 }
 
 /// The four blocks.
-pub struct ClockTree<'a> {
-    clock: &'a VirtualClock,
+pub struct ClockTree {
     update: Update,
     calibration: Calibration,
     selector: Selector,
     /// Reads left of the update the earlier stage started.
     running: Cell<u32>,
     /// When the calibration's end was first read.
-    ended_at: Cell<Option<Instant>>,
+    ended_at: Cell<Option<RunInstant>>,
     hp: RefCell<Vec<u32>>,
     aon: RefCell<Vec<u32>>,
     alive: RefCell<Vec<u32>>,
@@ -152,18 +149,11 @@ pub struct ClockTree<'a> {
     seen: RefCell<Vec<Seen>>,
 }
 
-impl<'a> ClockTree<'a> {
-    /// The blocks with every word `fill`, timed on `clock`.
-    pub fn new(
-        clock: &'a VirtualClock,
-        fill: u32,
-        update: Update,
-        calibration: Calibration,
-        selector: Selector,
-    ) -> Self {
+impl ClockTree {
+    /// The blocks with every word `fill`.
+    pub fn new(fill: u32, update: Update, calibration: Calibration, selector: Selector) -> Self {
         let words = |region: Region| vec![fill; region.bytes() / 4];
         Self {
-            clock,
             update,
             calibration,
             selector,
@@ -246,9 +236,13 @@ impl<'a> ClockTree<'a> {
             }
         } else if write.region == HP_SYS_CLKRST && write.offset == ANA_PLL_CTRL0 {
             if Self::calibration_stopped(write.word) {
-                let settled = self.ended_at.get().map_or(Duration::ZERO, |end| {
-                    self.clock.now().saturating_duration_since(end)
-                });
+                let settled = self
+                    .ended_at
+                    .get()
+                    .and_then(|end| write.now.checked_duration_since(end))
+                    .map_or(Duration::ZERO, |settled| {
+                        Duration::from_micros(settled.as_micros())
+                    });
                 self.note(Seen::CalibrationStopped(settled));
             } else {
                 self.note(Seen::CalibrationStarted(self.staged().0));
@@ -309,7 +303,7 @@ impl<'a> ClockTree<'a> {
         let word = without_calibration_end(read.written());
         if self.calibration == Calibration::Ends && !Self::calibration_stopped(word) {
             if self.ended_at.get().is_none() {
-                self.ended_at.set(Some(self.clock.now()));
+                self.ended_at.set(Some(read.now));
             }
             return with_calibration_end(word);
         }
@@ -348,7 +342,7 @@ const fn without_calibration_end(word: u32) -> u32 {
     U32::<REG_CPU_PLL_CAL_END_WIDTH>::ZERO.place::<REG_CPU_PLL_CAL_END_START>(word)
 }
 
-impl Answers for ClockTree<'_> {
+impl Answers for ClockTree {
     fn kept(&self, write: &Write) -> u32 {
         if write.region == HP_SYS_CLKRST
             && write.offset == ROOT_CLK_CTRL0

@@ -6,7 +6,6 @@ use std::{
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
@@ -56,15 +55,6 @@ fn part(log: &JournalLog<Stand>, block: JournalBlock) -> CacheBoot<Hooked<'_, Jo
     cache_divide(Block::hooked(log, block).expect("the journal holds the block")).1
 }
 
-/// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t VirtualCounter);
-
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.sample()))
-    }
-}
-
 const BUDGET: BootBudget = match BootBudget::below(Duration::from_secs(1), Duration::from_secs(9)) {
     Some(budget) => budget,
     None => panic!("the budget lies below the watchdog"),
@@ -106,7 +96,7 @@ fn an_autoload_found_on_is_turned_off_and_stays_off_through_a_suspension() {
         w.set_l1_icache0_autoload_ena();
     });
     let mut cache = L1Cache::new(part(&log, block));
-    let clock = Ticking(log.time());
+    let clock = log.read_time();
     let deadline = BootDeadline::start(&clock, BUDGET);
     assert_eq!(take(&mut cache), CachesStart::AutoloadStopped);
     assert_eq!(take(&mut cache), CachesStart::Kept);
@@ -122,7 +112,7 @@ fn a_suspension_lasts_until_its_guard_ends_and_leaves_the_other_core_s_bus() {
     let (log, block) = journal(Completion::Never);
     let caches = &log.answers().caches;
     let mut cache = L1Cache::new(part(&log, block));
-    let clock = Ticking(log.time());
+    let clock = log.read_time();
     let deadline = BootDeadline::start(&clock, BUDGET);
     let suspended = suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
         .expect("every flag comes");
@@ -142,7 +132,7 @@ fn a_flag_that_never_comes_ends_its_own_wait_and_opens_the_bus() {
         let caches = &log.answers().caches;
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log, block));
-        let clock = Ticking(log.time());
+        let clock = log.read_time();
         let deadline = BootDeadline::start(&clock, BUDGET);
         let before = deadline.remaining();
         let failure = suspend(cache.instruction_cache::<CORE_0>(), &SUSPEND, &deadline)
@@ -166,7 +156,7 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
     for completion in [Completion::AfterBusyReads(0), Completion::AfterBusyReads(3)] {
         let (log, block) = journal(completion);
         let mut cache = L1Cache::new(part(&log, block));
-        let clock = Ticking(log.time());
+        let clock = log.read_time();
         let deadline = BootDeadline::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
         publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
@@ -196,7 +186,7 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
         let (log, block) = journal(Completion::AfterBusyReads(0));
         log.answers().endless.set(endless);
         let mut cache = L1Cache::new(part(&log, block));
-        let clock = Ticking(log.time());
+        let clock = log.read_time();
         let deadline = BootDeadline::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0000, 64).expect("one line");
         assert_eq!(
@@ -217,7 +207,7 @@ fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
     let caches = &log.answers().caches;
     assert_eq!(caches.fetch(Core::One), Fetch::Shut);
     let mut cache = L1Cache::new(part(&log, block));
-    let clock = Ticking(log.time());
+    let clock = log.read_time();
     let deadline = BootDeadline::start(&clock, BUDGET);
     open_second_core(&mut cache, &SUSPEND, &deadline).expect("every flag comes");
     assert_eq!(caches.fetch(Core::One), Fetch::Open);
@@ -232,7 +222,7 @@ fn the_second_core_s_failed_wait_is_named_and_leaves_its_bus_open() {
         let caches = &log.answers().caches;
         caches.silence(flag);
         let mut cache = L1Cache::new(part(&log, block));
-        let clock = Ticking(log.time());
+        let clock = log.read_time();
         let deadline = BootDeadline::start(&clock, BUDGET);
         assert_eq!(
             open_second_core(&mut cache, &SUSPEND, &deadline),

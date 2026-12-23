@@ -2857,7 +2857,8 @@ name = "oer-portable-machine-model"
 version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
- "oer-portable-time-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
  "oer-portable-time-values",
  "oer-portable-values-address-space",
 ]

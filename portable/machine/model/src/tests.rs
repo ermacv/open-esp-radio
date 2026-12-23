@@ -625,8 +625,8 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
     }
     let (log, memory) = log(Clocked, 0x10);
     log.time().advance(3);
-    assert_eq!(log.sample(memory, at(4), Width::Word), 0x13);
-    assert_eq!(log.sample(memory, at(4), Width::Byte), 0x13);
+    assert_eq!(log.sample_at(memory, at(4), Width::Word), 0x13);
+    assert_eq!(log.sample_at(memory, at(4), Width::Byte), 0x13);
     assert_eq!(log.entries(), []);
 }
 
@@ -718,4 +718,126 @@ fn a_fence_takes_its_place_among_the_accesses_and_parts_in_equality() {
     assert_eq!(parts(Run::Lost), Some(EntryIndex::new(1)));
     assert_eq!(parts(Run::Another), Some(EntryIndex::new(1)));
     assert_eq!(parts(Run::Elsewhere), Some(EntryIndex::new(0)));
+}
+
+/// The microseconds `micros` of the run's time.
+const fn micros(micros: u64) -> RunDuration {
+    RunDuration::from_micros(micros)
+}
+
+const fn limit(micros: u64) -> SettleLimit {
+    match SettleLimit::new(oer_portable_time_values::Duration::from_micros(micros)) {
+        Some(limit) => limit,
+        None => panic!("a test's settle lies within the bound"),
+    }
+}
+
+/// `wait` to its end, which its first poll is.
+fn at_once(wait: impl Future<Output = ()>) {
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    assert!(core::pin::pin!(wait).poll(&mut context).is_ready());
+}
+
+/// The journal is the run's counter, clock and timer: what each wait asks
+/// stands where it was asked, with its length; a conversion, a reading of the
+/// clock and a wait nobody polled leave nothing.
+#[test]
+fn what_the_code_asks_of_time_stands_among_its_accesses() {
+    use oer_portable_time_contracts_settle::{Settle, hold, settle};
+
+    let (log, memory) = log(AsWritten, 0);
+    let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
+    block.write::<0>(1);
+    hold(Settle::new(limit(2), &log));
+    let polled = settle(Settle::new(limit(20), &log), || {
+        (block.read::<0>() == 1).then_some(())
+    });
+    assert_eq!(polled, Ok(()));
+    let _ = log.cycles(limit(5));
+    let before = Clock::now(&log);
+    let asked = before.checked_add(oer_portable_time_values::Duration::from_micros(50));
+    let asked = asked.expect("the instant is in range");
+    drop(log.wait_until(asked));
+    at_once(log.wait_until(asked));
+    assert_eq!(Clock::now(&log), asked);
+    at_once(log.wait_until(before));
+    assert_eq!(Clock::now(&log), asked, "an instant that had come");
+    let entries: Vec<_> = log
+        .entries()
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Asked(asked) => Ok(asked),
+            Entry::Access(access) => Err(access.direction),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            Err(Direction::Write),
+            Ok(Asked::Hold(micros(2))),
+            Ok(Asked::Poll(micros(20))),
+            Err(Direction::Read),
+            Ok(Asked::Wait(micros(50))),
+            Ok(Asked::Wait(micros(0))),
+        ]
+    );
+}
+
+/// Two runs that ask another time part where they ask it: a hold gone, a
+/// shorter one, a poll in its place.
+#[test]
+fn a_hold_that_is_lost_or_shorter_parts_two_runs() {
+    use oer_portable_time_contracts_settle::{Settle, hold, settle};
+
+    let run = |held: Option<u64>| {
+        move |log: &mut JournalLog<AsWritten>| {
+            let memory = log.block(TWELVE, 0);
+            let mut block = Block::<_, Words>::hooked(log, memory).unwrap();
+            block.write::<0>(1);
+            if let Some(held) = held {
+                hold(Settle::new(limit(held), log));
+            }
+            block.write::<4>(2);
+        }
+    };
+    let polled = |log: &mut JournalLog<AsWritten>| {
+        let memory = log.block(TWELVE, 0);
+        let mut block = Block::<_, Words>::hooked(log, memory).unwrap();
+        block.write::<0>(1);
+        let _ = settle(Settle::new(limit(20), log), || Some(()));
+        block.write::<4>(2);
+    };
+    assert_eq!(
+        compare_runs(|| AsWritten, run(Some(20)), run(Some(20))),
+        None
+    );
+    for (parted, second) in [
+        (compare_runs(|| AsWritten, run(Some(20)), run(None)), None),
+        (
+            compare_runs(|| AsWritten, run(Some(20)), run(Some(19))),
+            Some(Asked::Hold(micros(19))),
+        ),
+        (
+            compare_runs(|| AsWritten, run(Some(20)), polled),
+            Some(Asked::Poll(micros(20))),
+        ),
+    ] {
+        let parted = parted.expect("the runs part");
+        assert_eq!(parted.index, EntryIndex::new(1));
+        assert_eq!(parted.first, Some(Entry::Asked(Asked::Hold(micros(20)))));
+        if let Some(second) = second {
+            assert_eq!(parted.second, Some(Entry::Asked(second)));
+        }
+    }
+}
+
+/// The clock of code that polls it moves at each reading and leaves nothing.
+#[test]
+fn a_clock_that_moves_as_it_is_read_leaves_no_entry() {
+    let (log, _) = log(AsWritten, 0);
+    let clock = log.read_time();
+    let read = [Clock::now(&clock), Clock::now(&clock)].map(Instant::as_micros);
+    assert_eq!((read, log.time().now()), ([0, 1], 2));
+    assert_eq!(log.entries(), []);
 }

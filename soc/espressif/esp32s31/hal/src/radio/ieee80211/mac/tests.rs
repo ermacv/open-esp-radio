@@ -38,6 +38,13 @@ fn over<R>(
     .expect("each memory holds its block's window")
 }
 
+/// A hold of `micros` on the run's time, as an expectation writes one.
+fn held(log: &Log, micros: u32) {
+    use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
+    let limit = SettleLimit::new(Duration::from_micros(u64::from(micros)));
+    hold(Settle::new(limit.expect("a settle's length"), log));
+}
+
 fn writes(log: &Log) -> usize {
     log.accesses()
         .iter()
@@ -52,7 +59,7 @@ fn a_quiet_asks_once_and_waits_until_the_mac_is_idle() {
     for (busy, least) in [(0, 25), (12, 25), (20, 25), (30, 35), (39, 44)] {
         let mut log = Log::new(busy_for(busy));
         over(&mut log, 0, |log, mac| {
-            assert_eq!(mac.quiet(log.time()), Ok(()), "busy for {busy}");
+            assert_eq!(mac.quiet(log), Ok(()), "busy for {busy}");
             assert_eq!(writes(log), 1);
             let passed = log.time().now();
             assert!(passed >= least, "busy for {busy}: over at {passed}");
@@ -70,7 +77,7 @@ fn a_quiet_and_its_resume_leave_the_control_word_as_it_was() {
         || busy_for(0),
         |log| {
             over(log, 0, |log, mac| {
-                mac.quiet(log.time()).expect("the MAC goes idle");
+                mac.quiet(log).expect("the MAC goes idle");
                 mac.resume();
             });
             let memories = log.memories();
@@ -83,12 +90,14 @@ fn a_quiet_and_its_resume_leave_the_control_word_as_it_was() {
         |log| {
             over(log, 0, |log, mac| {
                 mac.registers.request_mac_channel_stop_without_power_save();
+                held(log, 20);
                 // The activity read when the hold ends: a MAC idle then is not
                 // asked again.
                 let _ = mac.registers.mac_activity();
+                // `hal_mac_deinit`'s last wait.
+                held(log, 5);
                 mac.registers.resume_mac_channel_without_power_save();
                 mac.registers.select_wifi_no_power_save_regdma_link();
-                let _ = log;
             });
         },
     );
@@ -101,7 +110,7 @@ fn a_quiet_and_its_resume_leave_the_control_word_as_it_was() {
 fn a_mac_that_stays_busy_is_told_within_the_bound() {
     let mut log = Log::new(MacActivityModel::new(BusyFor::Ever, AsWritten));
     over(&mut log, 0, |log, mac| {
-        let busy = mac.quiet(log.time()).expect_err("the MAC stays busy");
+        let busy = mac.quiet(log).expect_err("the MAC stays busy");
         assert!(!busy.activity.is_idle());
         assert_ne!(busy.activity.number(), 0);
         assert!(log.time().now() <= 40 + 5);
@@ -131,7 +140,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     let edge = WalkerEdge::of_modelled_ring(&mut walker);
                     let before = log.time().now();
-                    let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log.time());
+                    let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log);
                     assert!(
                         log.time().now() - before >= MAC_STOP_HOLD.micros(),
                         "the request is held"
@@ -142,7 +151,8 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
             },
             |log| {
                 let memories = RadioMemories::new(log, 0);
-                with_mac_parts(&*log, memories, |parts: MacParts<'_, Model, Unmarked>| {
+                let log = &*log;
+                with_mac_parts(log, memories, |parts: MacParts<'_, Model, Unmarked>| {
                     let MacParts {
                         mut radio,
                         mut access,
@@ -154,6 +164,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     access
                         .registers
                         .request_mac_channel_stop_without_power_save();
+                    held(log, 20);
                     radio.reset_wifi_mac_block(width);
                     access.registers.erase_mac_key_table();
                 })

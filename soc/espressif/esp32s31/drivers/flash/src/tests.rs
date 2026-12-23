@@ -6,9 +6,8 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_machine_model::RunTime;
+use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,
@@ -22,17 +21,6 @@ mod journal;
 
 fn memory(size: usize, fill: u32) -> Vec<u32> {
     vec![fill; size / 4]
-}
-
-/// Virtual time that moves a microsecond at every read.
-struct Ticking<'a>(&'a VirtualClock);
-
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        self.0
-            .advance(Duration::from_micros(1))
-            .expect("the test's virtual time does not overflow")
-    }
 }
 
 fn budget() -> BootBudget {
@@ -57,8 +45,8 @@ fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_machine_mmio::Host<'
 
 /// Read `destination` from `address` through the port over `words`.
 fn read_over(words: &mut [u32], address: u32, destination: &mut [u32]) -> Result<(), BootFailure> {
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
+    let time = RunTime::default();
+    let ticking = time.read();
     let deadline = BootDeadline::start(&ticking, budget());
     read(
         &mut port(words),

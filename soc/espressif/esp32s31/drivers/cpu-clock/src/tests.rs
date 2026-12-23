@@ -8,8 +8,7 @@ use std::vec::Vec;
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Direction, JournalLog};
-use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -28,17 +27,6 @@ use super::{
 };
 use model::{Calibration, ClockTree, HP_ALIVE_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, PMU};
 use model::{Seen, Selector, Tie, Update};
-
-/// Virtual time that moves a microsecond at every read.
-struct Ticking<'a>(&'a VirtualClock);
-
-impl oer_portable_time_contracts_clock::Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        self.0
-            .advance(Duration::from_micros(1))
-            .expect("the test's virtual time does not overflow")
-    }
-}
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
     match BootWait::new(name, bound) {
@@ -82,14 +70,14 @@ enum Found {
 }
 
 /// One run of the bring-up over the models.
-struct Run<'a> {
-    log: JournalLog<ClockTree<'a>>,
+struct Run {
+    log: JournalLog<ClockTree>,
     answered: Result<ClockStart, CpuClockFailure>,
     /// The accesses the test made to leave the clock as found.
     found: usize,
 }
 
-impl Run<'_> {
+impl Run {
     /// What the hardware saw from the bring-up's first write on.
     fn seen(&self) -> Vec<Seen> {
         self.log
@@ -113,7 +101,7 @@ impl Run<'_> {
 
 /// Leave the clock as `found` through the devices, then bring it up over
 /// the models.
-fn run<'a>(clock: &'a VirtualClock, tree: ClockTree<'a>, found: Found) -> Run<'a> {
+fn run(tree: ClockTree, found: Found) -> Run {
     let mut log = JournalLog::new(tree);
     let hp = log.block(HP_SYS_CLKRST, 0);
     let aon = log.block(LP_AON_CLKRST, 0);
@@ -158,7 +146,7 @@ fn run<'a>(clock: &'a VirtualClock, tree: ClockTree<'a>, found: Found) -> Run<'a
             }
         }
         let found_at = log.accesses().len();
-        let ticking = Ticking(clock);
+        let ticking = log.read_time();
         let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
             .expect("below the watchdog");
         let deadline = BootDeadline::start(&ticking, budget);
@@ -185,8 +173,8 @@ fn run<'a>(clock: &'a VirtualClock, tree: ClockTree<'a>, found: Found) -> Run<'a
     }
 }
 
-fn tree(clock: &VirtualClock, update: Update, calibration: Calibration) -> ClockTree<'_> {
-    ClockTree::new(clock, 0, update, calibration, Selector::Follows)
+fn tree(update: Update, calibration: Calibration) -> ClockTree {
+    ClockTree::new(0, update, calibration, Selector::Follows)
 }
 
 /// The one set-up: the reset clock through one update, the pair, the ties
@@ -222,12 +210,7 @@ fn assert_set_up(seen: &[Seen]) {
 
 #[test]
 fn a_clock_already_as_wanted_is_kept_unwritten() {
-    let clock = VirtualClock::new();
-    let run = run(
-        &clock,
-        tree(&clock, Update::Completes, Calibration::Ends),
-        Found::Wanted,
-    );
+    let run = run(tree(Update::Completes, Calibration::Ends), Found::Wanted);
     assert_eq!(run.answered, Ok(ClockStart::Kept));
     assert_eq!(run.writes(), 0);
     assert_eq!(run.seen(), []);
@@ -241,12 +224,7 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
         Found::OtherPair,
         Found::OtherRoot,
     ] {
-        let clock = VirtualClock::new();
-        let run = run(
-            &clock,
-            tree(&clock, Update::Completes, Calibration::Ends),
-            found,
-        );
+        let run = run(tree(Update::Completes, Calibration::Ends), found);
         assert_eq!(run.answered, Ok(ClockStart::SetUp), "{found:?}");
         let seen = run.seen();
         assert_set_up(&seen);
@@ -256,10 +234,8 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
 
 #[test]
 fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
-    let clock = VirtualClock::new();
     let run = run(
-        &clock,
-        tree(&clock, Update::Completes, Calibration::NeverEnds),
+        tree(Update::Completes, Calibration::NeverEnds),
         Found::Loader,
     );
     assert_eq!(
@@ -282,12 +258,7 @@ fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
 
 #[test]
 fn an_update_that_never_ends_is_a_named_timeout_after_its_one_start() {
-    let clock = VirtualClock::new();
-    let run = run(
-        &clock,
-        tree(&clock, Update::NeverEnds, Calibration::Ends),
-        Found::Loader,
-    );
+    let run = run(tree(Update::NeverEnds, Calibration::Ends), Found::Loader);
     assert_eq!(
         run.answered,
         Err(CpuClockFailure::Wait(WaitFailure::TimedOut("clock-update")))
@@ -300,36 +271,27 @@ fn an_update_that_never_ends_is_a_named_timeout_after_its_one_start() {
 
 #[test]
 fn a_selector_that_does_not_read_back_is_a_readback_failure() {
-    let clock = VirtualClock::new();
     let tree = ClockTree::new(
-        &clock,
         0,
         Update::Completes,
         Calibration::Ends,
         Selector::StuckAtCrystal,
     );
-    let run = run(&clock, tree, Found::Loader);
+    let run = run(tree, Found::Loader);
     assert_eq!(run.answered, Err(CpuClockFailure::Readback));
 }
 
 #[test]
 fn an_update_starts_once_the_running_one_ends_and_never_over_it() {
-    let clock = VirtualClock::new();
-    let run = run(
-        &clock,
-        tree(&clock, Update::RunsFor(20), Calibration::Ends),
-        Found::Loader,
-    );
+    let run = run(tree(Update::RunsFor(20), Calibration::Ends), Found::Loader);
     assert_eq!(run.answered, Ok(ClockStart::SetUp));
     assert_set_up(&run.seen());
 }
 
 #[test]
 fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
-    let clock = VirtualClock::new();
     let run = run(
-        &clock,
-        tree(&clock, Update::RunsFor(u32::MAX), Calibration::Ends),
+        tree(Update::RunsFor(u32::MAX), Calibration::Ends),
         Found::Loader,
     );
     assert_eq!(

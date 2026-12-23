@@ -263,7 +263,7 @@ fn with(
             clocks.lend().ecc,
             &mut memories,
             Lent(&executor),
-            log.time(),
+            log,
         );
         run(&mut curve);
     });

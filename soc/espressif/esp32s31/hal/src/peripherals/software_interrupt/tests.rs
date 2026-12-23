@@ -88,7 +88,7 @@ fn a_line_raises_behind_its_fence_and_lowers_before_it() {
         .map(|entry| match entry {
             Entry::Fence(fence) => Err(fence),
             Entry::Access(access) => Ok((access.direction, access.value)),
-            Entry::Mark(mark) => match mark {},
+            other => panic!("{other:?}"),
         })
         .collect();
     assert_eq!(

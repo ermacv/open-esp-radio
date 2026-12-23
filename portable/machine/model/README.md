@@ -41,14 +41,22 @@ the journal records, answers and compares.
   block (a hand-over in memory alone) leaves no entry, nor does one of a
   machine that is executed, so a comparison with a machine's run leaves
   fences out (`analysis/journal-run`).
-- **The run's time.** A run has one time, `JournalLog::time`: a counter
-  of one cycle a microsecond that the code under test is lent as its
-  settle counter, clock and timer. A settle's or a timed poll's sample
-  moves it one microsecond, a timer's wait to the wait's end. Each write
-  and read carries it as an instant of the run's clock (`Write::now`,
-  `Read::now`: a `RunInstant`, the `DomainInstant` of `RunClock`), so a
-  device ready after a time is ready after that many microseconds of its
-  own count.
+- **The run's time.** A run has one time, and the code under test is lent
+  the journal itself for it: its settle counter, its clock and its timer.
+  What the code asks is an entry, `Entry::Asked`, with its length, where it
+  was asked: a hold and a bounded poll, which the settle contract tells its
+  counter as a wait begins (`SettleCounter::begin`), and a timer's wait. A
+  conversion and a reading of the clock leave nothing. A sample of the
+  counter moves the time one microsecond, a timer's wait to the wait's end.
+  So a wait that is lost, shorter or elsewhere parts two runs.
+  Each write and read carries the time as an instant of the run's clock
+  (`Write::now`, `Read::now`: a `RunInstant`, the `DomainInstant` of
+  `RunClock`), so a device ready after a time is ready after that many
+  microseconds. The test and its models read and move it by
+  `JournalLog::time`, which is no counter: what is asked goes through the
+  journal. Code that polls its clock and is told no bound, as a boot does,
+  is lent `JournalLog::read_time`, which moves at each reading and leaves no
+  entry.
   Between
   two waits the code takes no device time: what depends on how long the
   code runs against the hardware is the stand's.

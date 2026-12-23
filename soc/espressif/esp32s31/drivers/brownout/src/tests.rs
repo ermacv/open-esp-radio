@@ -6,7 +6,6 @@
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Direction, Entry, JournalLog, Unmarked};
 use oer_portable_time_contracts_settle::SettleCounter;
-use oer_portable_time_model::VirtualCounter;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
@@ -55,15 +54,6 @@ fn budget() -> BootBudget {
         .expect("the budget lies below the watchdog")
 }
 
-/// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t VirtualCounter);
-
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        Instant::from_micros(u64::from(self.0.sample()))
-    }
-}
-
 type Log = JournalLog<AnalogMaster<AnalogAsWritten>, Unmarked>;
 
 /// The policy's run on a journal whose master's hosts idle as `idle`
@@ -97,7 +87,7 @@ fn run_profile(
         };
         let mut detector = BrownoutDetector::new(LpAnaBrownout::new(detector));
         let mut bus = AnalogBus::new(I2cAnaMst::new(master), PhyI2cCommandRam::new(memory));
-        let clock = Ticking(log.time());
+        let clock = log.read_time();
         let deadline = BootDeadline::start(&clock, budget());
         let spent = u32::try_from(spent.as_micros()).expect("the time spent fits the counter");
         log.time().advance(spent);

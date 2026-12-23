@@ -228,7 +228,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             // it is counted, not recorded.
             self.log.time().advance(1);
             self.samples = self.samples.saturating_add(1);
-            return Loaded::Value(self.log.sample(memory, offset, journal_width(width)));
+            return Loaded::Value(self.log.sample_at(memory, offset, journal_width(width)));
         }
         self.flush();
         self.label(pc);

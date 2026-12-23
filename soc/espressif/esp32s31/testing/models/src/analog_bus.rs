@@ -345,7 +345,8 @@ pub enum OnTheBus<M> {
 
 /// The bus's level of a journal's `entries`: each write of a host's control
 /// word becomes its command, the reads of that word (the busy poll) leave,
-/// and every other access and every mark stays where it was. Each entry of
+/// and every other access, every fence and mark and what is asked of time, a
+/// busy poll among it, stay where they were. Each entry of
 /// the view comes with the index of the record's entry it stands for (a
 /// command's is its write), so a comparison by the view
 /// (`compare_runs_by`) names the step a difference lies in.
@@ -362,6 +363,10 @@ pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBu
             }
             Entry::Fence(fence) => {
                 view.push((at, Entry::Fence(fence)));
+                continue;
+            }
+            Entry::Asked(asked) => {
+                view.push((at, Entry::Asked(asked)));
                 continue;
             }
             Entry::Access(access) => access,

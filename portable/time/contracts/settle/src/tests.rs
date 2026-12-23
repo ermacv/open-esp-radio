@@ -5,7 +5,7 @@ use core::cell::Cell;
 
 use oer_portable_time_values::Duration;
 
-use super::{Settle, SettleCounter, SettleLimit, Unsettled, Wait};
+use super::{Ask, Settle, SettleCounter, SettleLimit, Unsettled, Wait, hold, settle};
 
 /// The observation settle's limit, 20 µs.
 const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
@@ -91,4 +91,51 @@ fn a_wait_ends_in_a_fault_only_when_a_sample_its_limit_after_its_start_is_busy()
         Err(Unsettled)
     );
     assert_eq!(attempts, 1);
+}
+
+/// A counter that keeps what each wait asked of it.
+#[derive(Default)]
+struct Told {
+    asked: Cell<Option<Ask>>,
+    begun: Cell<u32>,
+    now: Cell<u32>,
+}
+
+impl SettleCounter for Told {
+    fn begin(&self, ask: Ask) -> u32 {
+        self.asked.set(Some(ask));
+        self.begun.set(self.begun.get() + 1);
+        self.cycles(ask.limit())
+    }
+    fn cycles(&self, limit: SettleLimit) -> u32 {
+        limit.micros()
+    }
+    fn sample(&self) -> u32 {
+        self.now.set(self.now.get() + 1);
+        self.now.get()
+    }
+}
+
+/// Each wait tells its counter once what it asks, a lent one's owner too; a
+/// conversion tells it nothing.
+#[test]
+fn a_wait_tells_its_counter_once_whether_it_holds_or_polls() {
+    let counter = Told::default();
+    let waits: [(&dyn Fn(), Ask); 3] = [
+        (&|| hold(Settle::new(LIMIT, &counter)), Ask::Hold(LIMIT)),
+        (
+            &|| assert_eq!(settle(Settle::new(LIMIT, &&counter), || Some(1)), Ok(1)),
+            Ask::Poll(LIMIT),
+        ),
+        (
+            &|| assert_eq!(Settle::new(LIMIT, &counter).until_idle(|| true), Ok(())),
+            Ask::Poll(LIMIT),
+        ),
+    ];
+    for (at, (wait, ask)) in (1..).zip(waits) {
+        wait();
+        assert_eq!((counter.asked.get(), counter.begun.get()), (Some(ask), at));
+    }
+    let _ = counter.cycles(LIMIT);
+    assert_eq!(counter.begun.get(), 3);
 }
