@@ -636,6 +636,29 @@ fn a_pass_that_ended_is_the_last_one() {
     });
 }
 
+/// A pass reads the baseband's watchdog before anything else, and once; a word
+/// that is not zero is in the record.
+#[test]
+fn a_pass_reads_the_baseband_s_watchdog_first() {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::BASEBAND_WATCHDOG_STATUS;
+    use oer_soc_espressif_esp32s31_testing_models::regions::wifi_bb::REGION;
+    ready(|log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let mut open = open(&mut phy);
+        let measured = open
+            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .expect("the sensor reads");
+        let from = log.accesses().len();
+        let _passed = open.track(sensor, NoopPhyObserver, measured.decide(EVERY));
+        let made = log.accesses().split_off(from);
+        let status = |access: &oer_portable_machine_model::Access| {
+            (access.region, access.offset) == (REGION, BASEBAND_WATCHDOG_STATUS)
+        };
+        assert!(made.first().is_some_and(status));
+        assert_eq!(made.into_iter().filter(status).count(), 1);
+    });
+}
+
 /// A registration writes the state whole: nothing of the last guard's life is
 /// in it.
 #[test]

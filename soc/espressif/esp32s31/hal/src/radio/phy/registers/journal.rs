@@ -254,6 +254,10 @@ fn domain<'l, A: Answers, M: Copy>(
     ))
 }
 
+/// The baseband watchdog's status word, in the baseband's region.
+pub const BASEBAND_WATCHDOG_STATUS: oer_portable_values_address_space::Offset =
+    oer_portable_machine_model::offset!(pac::wifi_bb::baseband_watchdog_status::OFFSET);
+
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
 pub use pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 

@@ -473,6 +473,10 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         (
             "searches",
             encoded_length(&Searches::Read {
+                watchdog: BasebandWatchdog::Told {
+                    first: u32::MAX,
+                    micros: u64::MAX,
+                },
                 vertices: Vertices::Missed {
                     last: MissedVertex {
                         row: u8::MAX,

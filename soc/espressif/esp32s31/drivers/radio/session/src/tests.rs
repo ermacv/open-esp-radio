@@ -523,7 +523,12 @@ impl Wifi {
             before(rig, on.over());
             let _lent: ResetMac<Placed> = on.first_reset(mac, PhyChannelWidth::Mhz20);
             during(rig, on.over());
-            let mac = on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20);
+            let halted = rig.halted();
+            // The baseband's watchdog, once the MAC is halted.
+            if let Rf::Open(mut open) = on.over().rf() {
+                open.observe_watchdog();
+            }
+            let mac = on.reset_halted(halted, PhyChannelWidth::Mhz20);
             mac.into()
         });
     }

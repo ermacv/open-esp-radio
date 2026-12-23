@@ -531,8 +531,18 @@ pub enum Searches {
     Read {
         vertices: Vertices,
         rx_dc: RxDcSearches,
+        watchdog: BasebandWatchdog,
     },
     Refused(Refusal),
+}
+
+/// The baseband's own watchdog (the PHY's `record::BasebandWatchdog`): every
+/// reading of its status word was zero, or the first that was not and the board's
+/// time it was read at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BasebandWatchdog {
+    Silent,
+    Told { first: u32, micros: u64 },
 }
 
 /// The TX DC searches through the power detector (the PHY's

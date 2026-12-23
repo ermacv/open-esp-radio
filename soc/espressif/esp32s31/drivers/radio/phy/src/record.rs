@@ -1,6 +1,7 @@
 //! The PHY's one diagnostic record: the last wait of its hardware that ran
-//! out, and how many ran out since the registration began; and the last
-//! TX DC search that found no vertex, and how many did not.
+//! out, and how many ran out since the registration began; the last
+//! TX DC search that found no vertex, and how many did not; and the first
+//! status word of the baseband's watchdog that was not zero.
 //!
 //! A procedure that waits for its hardware is lent the record beside the
 //! registers and writes it where its wait runs out, before it returns its
@@ -9,8 +10,9 @@
 //! rests in its owner's frame, so the owner reads it after an operation
 //! failed and the PHY is down. Later areas add their sites and transactions.
 
-use core::num::NonZeroU16;
+use core::num::{NonZeroU16, NonZeroU32};
 
+use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::{i2c::Address, pbus::ForceTest};
 
 /// Where a wait ran out: the procedure, or the parent whose wait it is.
@@ -309,21 +311,37 @@ pub enum RxDcSearches {
     },
 }
 
-/// The record: its waits, its vertex searches and its RX DC searches,
-/// three facts apart.
+/// The baseband's own watchdog, by its status word. The registration arms it
+/// (`phy_bb_wdg_cfg`), and it resets the baseband by itself: the PHY's words
+/// would be gone with no fault of any procedure. What the word's bits mean is
+/// not known, so the record keeps the word and says no more; nothing is
+/// decided by it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BasebandWatchdog {
+    /// Every reading since the registration began was zero.
+    Silent,
+    /// One was not: the first such word, and when it was read.
+    Told { first: NonZeroU32, at: Instant },
+}
+
+/// The record: its waits, its vertex searches, its RX DC searches and the
+/// baseband's watchdog, four facts apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRecord {
     waits: Waits,
     vertices: Vertices,
     rx_dc: RxDcSearches,
+    watchdog: BasebandWatchdog,
 }
 
 impl PhyRecord {
-    /// No wait ran out and every search found its vertex.
+    /// No wait ran out, every search found its vertex and the baseband's
+    /// watchdog told nothing.
     pub const CLEAN: Self = Self {
         waits: Waits::Clean,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
+        watchdog: BasebandWatchdog::Silent,
     };
 
     /// The waits that ran out, saturating.
@@ -397,6 +415,19 @@ impl PhyRecord {
         };
     }
 
+    /// The baseband's watchdog, as a sum.
+    pub const fn watchdog(&self) -> BasebandWatchdog {
+        self.watchdog
+    }
+
+    /// Record the baseband watchdog's status `word`, read `at`: the first that
+    /// is not zero is kept.
+    pub(crate) fn watchdog_read(&mut self, word: u32, at: Instant) {
+        if let (BasebandWatchdog::Silent, Some(first)) = (self.watchdog, NonZeroU32::new(word)) {
+            self.watchdog = BasebandWatchdog::Told { first, at };
+        }
+    }
+
     /// Record that a search found no vertex.
     pub(crate) fn missed_vertex(&mut self, last: MissedVertex) {
         self.vertices = Vertices::Missed {
@@ -415,9 +446,14 @@ mod tests {
         ForceTest, PbusPath, PbusPoint, Selector,
     };
 
-    use core::num::NonZeroU16;
+    use core::num::{NonZeroU16, NonZeroU32};
 
-    use super::{MissedVertex, PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite, Waits};
+    use oer_portable_time_values::Instant;
+
+    use super::{
+        BasebandWatchdog, MissedVertex, PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite,
+        Waits,
+    };
 
     const COMMAND: ForceTest = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
 
@@ -484,6 +520,24 @@ mod tests {
             record.rx_dc(),
             RxDcSearches::Limited { count, .. } if count.get() == u16::MAX
         ));
+    }
+
+    #[test]
+    fn the_watchdog_s_first_word_is_kept_with_its_time_and_a_zero_is_none() {
+        let mut record = PhyRecord::CLEAN;
+        record.watchdog_read(0, Instant::from_micros(1));
+        assert_eq!(record, PhyRecord::CLEAN);
+        record.watchdog_read(0x10, Instant::from_micros(2));
+        record.watchdog_read(0, Instant::from_micros(3));
+        record.watchdog_read(0x20, Instant::from_micros(4));
+        assert_eq!(
+            record.watchdog(),
+            BasebandWatchdog::Told {
+                first: NonZeroU32::new(0x10).expect("not zero"),
+                at: Instant::from_micros(2),
+            }
+        );
+        assert_eq!(record.waits(), Waits::Clean);
     }
 
     #[test]
