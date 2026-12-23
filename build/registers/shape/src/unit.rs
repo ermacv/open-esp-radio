@@ -547,7 +547,8 @@ impl Unit {
             )?;
             if division.shared {
                 check_shared(&block, &entity, &words, division.copy)?;
-            } else if division.copy || !division.observes.is_empty() {
+            }
+            if !division.shared && (division.copy || !division.observes.is_empty()) {
                 return Err(Error::new(
                     &entity,
                     "only a shared division is copied or observes",

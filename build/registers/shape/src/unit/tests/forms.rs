@@ -289,6 +289,37 @@ fn a_copied_bank_observes_the_raw_word_its_owner_writes() {
     refused(&[owner, (bank, &alone)], "only a shared division");
 }
 
+/// A status word that is its own clear, with bits no field declares: the
+/// acknowledgement keeps those as it reads them, which no shared word allows.
+#[test]
+fn a_shared_acknowledgement_reads_nothing_back() {
+    let own = TYPE
+        .replace(
+            "[[interrupt-pairs]]\nstatus = \"STATUS\"\nclear = \"CLEAR\"\nsources = [\"SRC\"]\n",
+            "",
+        )
+        .replacen("class = \"read-only\"", "class = \"write-one-to-clear\"", 2);
+    let zero =
+        "[[zero-writes]]\nname = \"publish_raw_zero\"\nregister = \"RAW\"\nsources = [\"SRC\"]\n";
+    let end = "interrupt = \"END\"\n";
+    let shared = format!("{end}shared = true\n");
+    assert!(
+        load_type(&own, &[(zero, "")])
+            .expect("the unit loads")
+            .render()
+            .is_ok()
+    );
+    let error = load_type(&own, &[(zero, ""), (end, &shared)])
+        .expect("the unit loads")
+        .render()
+        .expect_err("the acknowledgement is refused")
+        .to_string();
+    assert!(
+        error.contains("keeps the undeclared bits of STATUS"),
+        "{error}"
+    );
+}
+
 /// A copy's store may only clear interrupts: another holder of the word
 /// relies on every other one.
 #[test]
