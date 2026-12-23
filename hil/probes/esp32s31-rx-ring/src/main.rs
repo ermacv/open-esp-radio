@@ -1,21 +1,12 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the probe's first change: deleted, or moved onto HIL"
-)]
+#![expect(clippy::cast_possible_truncation, reason = "the radio's probes")]
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::let_underscore_must_use,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::let_underscore_must_use, reason = "the radio's probes")
 )]
 #![cfg_attr(target_arch = "riscv32", no_main)]
 #![cfg_attr(target_arch = "riscv32", no_std)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the probe's first change: deleted, or moved onto HIL"
-)]
+#![expect(clippy::arithmetic_side_effects, reason = "the radio's probes")]
 
 //! The receive ring's atoms on the stand: over the
 //! radio domain the probe holds, case C's frames from the sender served by

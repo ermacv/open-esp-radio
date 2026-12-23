@@ -1,21 +1,12 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the probe's first change: deleted, or moved onto HIL"
-)]
+#![expect(clippy::cast_possible_truncation, reason = "the radio's probes")]
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::let_underscore_must_use,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::let_underscore_must_use, reason = "the radio's probes")
 )]
 #![cfg_attr(target_arch = "riscv32", no_main)]
 #![cfg_attr(target_arch = "riscv32", no_std)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
-#![expect(
-    clippy::arithmetic_side_effects,
-    reason = "the probe's first change: deleted, or moved onto HIL"
-)]
+#![expect(clippy::arithmetic_side_effects, reason = "the radio's probes")]
 
 //! Case C's sender (cell E's too): frames to the
 //! peer it learns, on the receive ring's atoms over the radio domain the

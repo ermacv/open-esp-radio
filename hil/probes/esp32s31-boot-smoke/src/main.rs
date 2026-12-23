@@ -1,16 +1,10 @@
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::cast_possible_truncation, reason = "hart 1")
 )]
 #![cfg_attr(
     target_arch = "riscv32",
-    expect(
-        clippy::let_underscore_must_use,
-        reason = "the probe's first change: deleted, or moved onto HIL"
-    )
+    expect(clippy::let_underscore_must_use, reason = "hart 1")
 )]
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![forbid(unsafe_code)]

@@ -1,6 +1,6 @@
 #![expect(
     clippy::cast_possible_truncation,
-    reason = "the port type and the conformance suite"
+    reason = "the port over the MAC's unit"
 )]
 #![expect(
     clippy::arithmetic_side_effects,

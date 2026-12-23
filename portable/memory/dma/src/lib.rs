@@ -1,6 +1,6 @@
-#![expect(clippy::cast_possible_truncation, reason = "transmit")]
+#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "transmit")]
+#![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 
 //! Memory the hardware reads or writes.
 //!

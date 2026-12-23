@@ -1,4 +1,7 @@
-#![expect(clippy::fn_params_excessive_bools, reason = "a level's task")]
+#![expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the start of every program without a radio"
+)]
 //! Each image's static table of its interrupt bindings: for every bound
 //! peripheral interrupt part its source, CPU line, level, hart, handler and
 //! handler class, declared once with [`interrupt_table!`].
@@ -57,7 +60,10 @@
 //! enable_timer_interrupt(&bound);
 //! ```
 #![no_std]
-#![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
+#![expect(
+    clippy::arithmetic_side_effects,
+    reason = "the start of every program without a radio"
+)]
 
 mod context_cell;
 mod execution_context;

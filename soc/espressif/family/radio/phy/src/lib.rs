@@ -1,7 +1,4 @@
-#![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the PHY's procedures as programs"
-)]
+#![expect(clippy::fn_params_excessive_bools, reason = "the PHY's blocks")]
 //! PHY analog and PBus operations over chip-owned register ports.
 #![no_std]
 #![forbid(unsafe_code)]
