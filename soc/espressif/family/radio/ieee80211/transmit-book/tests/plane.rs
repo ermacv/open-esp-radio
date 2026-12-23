@@ -527,9 +527,8 @@ impl Bench<'_, '_, '_> {
         let mut told = Told::default();
         let ended = self
             .plane
-            .completed(&mut self.tx, now, &mut self.rates, &mut told)
-            .unwrap();
-        assert_eq!(ended.queue, QUEUE);
+            .completed(&mut self.tx, now, &mut self.rates, &mut told);
+        assert_eq!(ended.map(|ended| ended.queue), Some(QUEUE));
         assert_eq!(self.tx.air(BEST_EFFORT), HardwareIs::Free);
         told.0
     }
