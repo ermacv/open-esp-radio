@@ -54,10 +54,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPsdu, TxPublication, TxRoom,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength, MacInterface,
     MacKeyEntryIndex, MacMinimumMpduLength, MacPlacement, MacPti, MacTxAbortOutcome,
@@ -65,7 +65,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacTxPowerTable, MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail,
     TxCompletionStatus, TxErrorDetail,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::MacTxQueueIndex;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Linked, Settled,
@@ -271,27 +271,24 @@ impl<const BYTES: usize> Default for TxLaid<BYTES> {
     }
 }
 
-/// The device's place for the MAC's opening: each queue's air, the
-/// diagnostic of the last anomaly, and the queues' rights of the opening,
-/// given back at its reset ([`TxAir::retire`]).
+/// The device's place for the MAC's opening: each queue's air and the
+/// diagnostic of the last anomaly. The right to the queues is the open MAC's,
+/// which lends them to the device for each call ([`MacTransmit`]).
 pub struct TxAir<'id, Caps, C> {
     queues: [Air<'id, Caps, C>; TX_QUEUES],
     /// The last anomaly: a record for [`Self::anomaly`], which no
     /// transition reads.
     anomaly: Option<TxAnomalyRecord>,
-    rights: TxQueues,
 }
 
 impl<Caps, C: Copy> TxAir<'_, Caps, C> {
-    /// The place, built in `place` from the opening's rights: every queue
-    /// free.
-    pub fn build(place: &mut MaybeUninit<Self>, rights: TxQueues) -> Occupied<'_, Self> {
+    /// The place, built in `place` for an opening: every queue free.
+    pub fn build(place: &mut MaybeUninit<Self>) -> Occupied<'_, Self> {
         Occupied::fill(
             place,
             Self {
                 queues: [Air::Free; TX_QUEUES],
                 anomaly: None,
-                rights,
             },
         )
     }
@@ -299,9 +296,8 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
     /// The MAC's reset ended every queue's chain
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
     /// ends aborted, for its settlement; one held for the reset and an ended
-    /// one keep the end they have.
-    pub fn ended_by_reset(&mut self, reset: &TxStopReset) {
-        let TxStopReset { .. } = reset;
+    /// one keep the end they have. The MAC at its reset is the proof.
+    pub fn ended_by_reset<M: MacPlacement>(&mut self, _mac: &ResetMac<M>) {
         for air in &mut self.queues {
             let (chain, sent) = match *air {
                 Air::Free => continue,
@@ -312,13 +308,10 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
         }
     }
 
-    /// The place's take-down at the MAC's reset: the rights back to it. A
-    /// chain not settled is let go: its records are the book's, which the
-    /// engine empties.
-    pub fn retire(air: Occupied<'_, Self>, reset: TxStopReset) {
-        let (air, _place) = Occupied::vacate(air);
-        let Self { rights, .. } = air;
-        reset.retire(rights);
+    /// The place's take-down at the MAC's reset. A chain not settled is let go:
+    /// its records are the book's, which the engine empties.
+    pub fn retire<M: MacPlacement>(air: Occupied<'_, Self>, _mac: &ResetMac<M>) {
+        let (Self { .. }, _) = Occupied::vacate(air);
     }
 
     /// The proof that nothing of the port is on the air: no queue has a chain
@@ -374,8 +367,8 @@ where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    /// The MAC.
-    pub mac: &'a mut WifiMacHal<'m, M>,
+    /// The MAC's queues.
+    pub mac: &'a mut MacTransmit<'m, M>,
     /// The installation.
     pub installation: &'a mut TxInstallation<N, BYTES>,
     /// The device's place.
@@ -474,7 +467,7 @@ where
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
-    type Memory = &'static mut TxRoom<BYTES>;
+    type Memory = TxRoom<N, BYTES>;
     type Laid = TxLaid<BYTES>;
 }
 
@@ -565,21 +558,21 @@ where
 
     fn lay<I: InterfaceRole>(
         &mut self,
-        buffer: Index<N>,
-        room: &mut &'static mut TxRoom<BYTES>,
+        _buffer: Index<N>,
+        room: &mut TxRoom<N, BYTES>,
         link: &TxLink<I>,
         length: Length<BYTES>,
     ) -> TxLaid<BYTES> {
         TxLaid {
             interface: interface(I::ROLE),
-            psdu: self.installation.lay(buffer, room, link.mic, length),
+            psdu: self.installation.lay(room, link.mic, length),
         }
     }
 
     fn rewrite(
         &mut self,
         (_, laid): (Index<N>, TxLaid<BYTES>),
-        room: &mut &'static mut TxRoom<BYTES>,
+        room: &mut TxRoom<N, BYTES>,
         write: impl FnOnce(&mut [u8]),
     ) {
         // The descriptor's control word and the entry stay as the lay wrote
@@ -765,7 +758,7 @@ where
         };
         device
             .mac
-            .start_chain_tx(queue, device.installation.head(head), program);
+            .start_chain_tx(queue, device.installation, head, program);
         view.becomes(Air::Sending { chain, ppdu });
     }
 }

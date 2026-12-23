@@ -1,13 +1,13 @@
 //! The pair of `hal_mac_deinit`: the MAC asked to stop around a move of the
-//! channel, against ours (`WifiMacHal::quiet`), which the port's run calls.
+//! channel, against ours (`OpenMac::quiet`), which the port's run calls.
 //!
-//! The way back, `ic_mac_init` against `WifiMacHal::resume`, is the vendor's
+//! The way back, `ic_mac_init` against `OpenMac::resume`, is the vendor's
 //! exactly and has no pair.
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -25,7 +25,7 @@ const CASES: [Idle; 1] = [Idle];
 pub const PAIR: Pair<Idle> = Pair {
     name: "mac-quiet",
     vendor: "hal_mac_deinit",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal::quiet",
+    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac::quiet",
     start: Start::Mac,
     arguments: |_| Vec::new(),
     structures: None,
@@ -59,8 +59,8 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_mac(log, memories, |registers| {
-        WifiMacHal::over(registers)
+    with_mac_parts(log, memories, |parts| {
+        OpenMac::for_journal(parts.access)
             .quiet(counter)
             .map_err(|busy| format!("{busy:?}"))
     })

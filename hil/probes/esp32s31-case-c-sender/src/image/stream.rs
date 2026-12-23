@@ -43,8 +43,8 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxLink, TxSent};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxRoom;
-use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::MacAckSnr;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
 use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
@@ -174,7 +174,7 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Link<I: InterfaceRole> = TxLink<I>;
-    type Room = Room<&'static mut TxRoom<BYTES>, BUFFERS>;
+    type Room = Room<TxRoom<BUFFERS, BYTES>, BUFFERS>;
     type Ack = MacAckSnr;
     type BlockAck = MacAckSnr;
     type Denial = NoDenial;
@@ -439,7 +439,7 @@ impl<'id> Sender<'_, 'id> {
     /// it came to is written into `streamed`, the caller's place for it.
     pub(super) async fn stream(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
         gate: &OpenGate<'_, 'id>,
@@ -524,12 +524,12 @@ impl<'id> Sender<'_, 'id> {
     /// `f` with the plane's transmit side.
     fn with_transmit<K: SettleCounter, T>(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         counter: &K,
         seen: &mut Seen<'_>,
         f: impl FnOnce(&mut Transmit<'_, '_, '_, '_, '_, 'id, K>) -> T,
     ) -> T {
-        self.with_port(access, counter, |port| {
+        self.with_port(access.transmit(), counter, |port| {
             f(&mut Transmit {
                 port,
                 seen,
@@ -542,7 +542,7 @@ impl<'id> Sender<'_, 'id> {
     /// the plane takes it, each chain published and its end settled.
     async fn chains(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
         (link, mut rates, gate): (Linked, Rates<'id>, &OpenGate<'_, 'id>),
@@ -713,7 +713,7 @@ impl<'id> Sender<'_, 'id> {
     /// stream in all. The cycles of a frame are those of the loan, the copy and the lay.
     fn lay(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         seen: &mut Seen<'_>,
         laying: &mut Source<'_>,

@@ -39,14 +39,13 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxInstallation, TxPlace, TxRoom,
+    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxInstallation, TxPlace, TxRoom, TxRoomBytes,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
-use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_esp32s31_hal::types::{
     MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxPowerTable,
     MacTxQueueIndex,
@@ -194,7 +193,7 @@ const TX_LISTS: usize = Queue::COUNT;
 /// The queue every frame waits in, but a stream's.
 const LIST: Queue = QueueId::of_tid(PRIORITY);
 type TxBook =
-    Book<Queue, Record, &'static mut TxRoom<BYTES>, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+    Book<Queue, Record, TxRoom<BUFFERS, BYTES>, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
 type Device<'a, 'm, 'id, K> =
     TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
@@ -249,7 +248,7 @@ impl Laid {
                 continue;
             };
             let entry = installation.entry(at);
-            let TxRoom { mpdu, tail } = &**room;
+            let TxRoomBytes { mpdu, tail } = room.bytes();
             copy.entry = *entry;
             copy.mpdu = *mpdu;
             copy.tail = *tail;
@@ -272,7 +271,7 @@ impl Laid {
                 continue;
             };
             let entry = installation.entry(at);
-            let TxRoom { mpdu, tail } = &**room;
+            let TxRoomBytes { mpdu, tail } = room.bytes();
             // The whole buffer compared at once first: a walk byte by byte
             // is for a buffer that changed.
             if entry == &copy.entry && mpdu == &copy.mpdu && tail == &copy.tail {
@@ -391,7 +390,7 @@ pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
             voice: queue,
         },
     );
-    let installation = Installation::claim(into, place, |at, room| book.give(at, room));
+    let installation = Installation::claim(into, place, |room| book.give(room.buffer(), room));
     let powers = POWERS
         .try_init(query_tx_power_table(sources))
         .ok_or((tx_phase::PLACE, 6))?;
@@ -405,11 +404,10 @@ pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
     })
 }
 
-/// The transmit half over the opening's queue rights. The device's place is
-/// `air`, the caller's.
+/// The transmit half of one opening of the MAC. The device's place is `air`,
+/// the caller's.
 pub(super) fn begin<'p, 'id>(
     claimed: Claimed,
-    queues: TxQueues,
     radio: ProbeRadio<'id>,
     air: &'p mut MaybeUninit<Air<'id>>,
 ) -> Sender<'p, 'id> {
@@ -419,7 +417,7 @@ pub(super) fn begin<'p, 'id>(
         powers,
         laid,
     } = claimed;
-    let air = Air::build(air, queues);
+    let air = Air::build(air);
     Sender {
         radio,
         installation,
@@ -436,11 +434,10 @@ impl<'id> Sender<'_, 'id> {
     /// `f` with the port: the book and the device, lent for the call.
     pub(super) fn with_port<K: SettleCounter, T>(
         &mut self,
-        access: &mut RadioAccess,
+        mut mac: MacTransmit<'_, Chip>,
         counter: &K,
         f: impl FnOnce(&mut ProbePort<'_, '_, '_, 'id, K>) -> T,
     ) -> T {
-        let mut mac: WifiMacHal<'_, Chip> = access.wifi_mac_hal();
         let mut device = TxDevice {
             mac: &mut mac,
             installation: &mut self.installation,
@@ -460,7 +457,7 @@ impl<'id> Sender<'_, 'id> {
     /// twice.
     async fn send(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         frame: Frame,
         byte: impl Fn(usize) -> u8,
@@ -484,7 +481,7 @@ impl<'id> Sender<'_, 'id> {
             response: plan.response,
         };
         let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
-        let laid = self.with_port(access, timer, |port| {
+        let laid = self.with_port(access.transmit(), timer, |port| {
             // The probe writes the whole MPDU as a payload, behind no front.
             let mut room = port
                 .lend(LIST, Length::ZERO)
@@ -527,12 +524,12 @@ impl<'id> Sender<'_, 'id> {
     /// buffer compared when `bytes` asks: its end.
     async fn attempt(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         frame: u16,
         (stage, keep, bytes): (SinglePlan<'id>, Keep, Compared),
     ) -> Result<service::FrameEnd, Failure> {
-        match self.with_port(access, timer, |port| {
+        match self.with_port(access.transmit(), timer, |port| {
             port.publish::<Caps>(LIST, &mut Publication(stage))
         }) {
             Published::Sent => {}
@@ -545,7 +542,7 @@ impl<'id> Sender<'_, 'id> {
             .checked_add(Duration::from_millis(BOUND_MS))
             .ok_or((tx_phase::END, 0))?;
         loop {
-            let settled = self.with_port(access, timer, |port| {
+            let settled = self.with_port(access.transmit(), timer, |port| {
                 port.settle(|_, sent| Settling::new(sent, keep))
             });
             if let Some(settled) = settled {
@@ -588,15 +585,10 @@ impl<'id> Sender<'_, 'id> {
     }
 
     /// The transmit half's take-down at the MAC's reset: every chain the
-    /// reset ended settled, what rests withdrawn, the queues' rights back.
-    pub(super) fn retire(
-        mut self,
-        access: &mut RadioAccess,
-        counter: &impl SettleCounter,
-        reset: TxStopReset,
-    ) {
-        self.air.ended_by_reset(&reset);
-        self.with_port(access, counter, |port| {
+    /// reset ended settled, what rests withdrawn.
+    pub(super) fn retire(mut self, mac: &mut ResetMac, counter: &impl SettleCounter) {
+        self.air.ended_by_reset(mac);
+        self.with_port(mac.retiring(), counter, |port| {
             for _ in 0..BUFFERS {
                 if port
                     .settle(|_, sent| Settling::new(sent, Keep::Never))
@@ -614,7 +606,7 @@ impl<'id> Sender<'_, 'id> {
             }
         });
         let Self { air, .. } = self;
-        TxAir::retire(air, reset);
+        TxAir::retire(air, mac);
     }
 }
 
@@ -741,7 +733,7 @@ impl<'id> Sender<'_, 'id> {
     /// low byte: its end.
     pub(super) async fn single(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         data: Data,
         timer: &(impl Timer + SettleCounter),
     ) -> Result<service::FrameEnd, Failure> {
@@ -772,7 +764,7 @@ impl<'id> Sender<'_, 'id> {
     /// acknowledged by its receiver, awaited: its end.
     pub(super) async fn frame(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         length: usize,
         byte: impl Fn(usize) -> u8,
@@ -807,7 +799,7 @@ impl<'id> Sender<'_, 'id> {
     /// failure.
     pub(super) async fn keyed(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         data: Data,
         frames: u16,
@@ -824,7 +816,7 @@ impl<'id> Sender<'_, 'id> {
     /// The keyed check's frames, the key installed.
     async fn keyed_frames(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         mut data: Data,
         frames: u16,
@@ -902,7 +894,7 @@ impl<'id> Sender<'_, 'id> {
 }
 
 /// The pair's pairwise key for `peer` in key entry zero.
-pub(super) fn install_key(access: &mut RadioAccess, peer: [u8; 6]) -> Result<(), Failure> {
+pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) -> Result<(), Failure> {
     let mut hal = access.wifi_mac_hal();
     hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
     match hal.install_station_ccmp_entry(
@@ -917,7 +909,7 @@ pub(super) fn install_key(access: &mut RadioAccess, peer: [u8; 6]) -> Result<(),
 }
 
 /// Key entry zero cleared.
-pub(super) fn remove_key(access: &mut RadioAccess) {
+pub(super) fn remove_key(access: &mut OpenMac) {
     access.wifi_mac_hal().clear_ccmp_entry(0);
 }
 
@@ -1051,7 +1043,7 @@ impl<'id> Sender<'_, 'id> {
     /// [`FRAME`]), awaited: its end.
     pub(super) async fn probe_request(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         station: [u8; 6],
         length: usize,
         sequence: u16,
@@ -1086,7 +1078,7 @@ impl<'id> Sender<'_, 'id> {
 }
 
 /// The ordinary queue as the MAC holds it now, in the service's words.
-pub(super) fn queue_state(access: &mut RadioAccess) -> service::QueueState {
+pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
     use oer_soc_espressif_esp32s31_hal::types::MacTxQueueOwnership;
     let snapshot = access.wifi_mac_hal().ordinary_tx_queue_snapshot(QUEUE);
     service::QueueState {
@@ -1127,7 +1119,7 @@ pub(super) fn queue_state(access: &mut RadioAccess) -> service::QueueState {
 /// queue `POWER`, read through the HAL's queue snapshot), as snapshot
 /// readings: the data primary and alternate, then the RTS primary and
 /// alternate.
-pub(super) fn queue_power(access: &mut RadioAccess) -> [service::Reading; 4] {
+pub(super) fn queue_power(access: &mut OpenMac) -> [service::Reading; 4] {
     let codes = access
         .wifi_mac_hal()
         .ordinary_tx_queue_snapshot(QUEUE)

@@ -470,7 +470,7 @@ impl WifiRxDmaRegisters {
 
 impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
-    pub fn order_device_accesses(&mut self) {
+    pub(crate) fn order_device_accesses(&mut self) {
         oer_portable_machine_riscv::fence();
     }
 }
@@ -553,6 +553,7 @@ pub use interrupt::{
     MacInterruptSnapshot, MacPowerInterruptCause, MacPowerInterruptObservation,
     MacPowerInterruptRegisters, MacPowerInterruptSnapshot, MacRxInterrupts, MacRxLane,
 };
+pub use rx::walker::{Reload, Walker};
 pub use rx::{
     dma::MacRxNextDescriptorObservation,
     policy::{MacRoleReceivePolicy, MacStaApReceivePlan, MacStaPolicyMode},

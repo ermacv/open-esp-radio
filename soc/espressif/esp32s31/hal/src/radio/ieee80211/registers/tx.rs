@@ -1747,8 +1747,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Program `queue` for the chain at `head` and start it: the timeout,
     /// the PPDU's vector words, EDCA and protection, then ENABLE|VALID, each
-    /// side fenced. Nothing is read: the caller's right is the proof the
-    /// queue holds no chain ([`TxIdle`](crate::radio::ieee80211::tx_queue::TxIdle)).
+    /// side fenced. Nothing is read: the caller's own state is the proof the
+    /// queue holds no chain
+    /// ([`MacTransmit::start_chain_tx`](crate::radio::ieee80211::tx_queue::MacTransmit::start_chain_tx)).
     ///
     /// SOURCE: the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and

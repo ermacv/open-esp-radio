@@ -47,8 +47,8 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
     that the PHY may tune. It takes the proof that no chain is out
     (`NothingOut`), which the shut gate's view, the transmit half's answer
-    (`TxAir::nothing_out`) or queues' rights given to no device make. The
-    walker, the ring, its keeper and the banks stay as they are.
+    (`TxAir::nothing_out`) make; a run whose opening gave its queues up
+    (`NoTransmit`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
   - `halt` ends the run from any state: the station's TBTT and TSF and the
     access point's TSF stopped, the power bank masked, the MAC asked to stop.
     The MAC goes to the radio's domain, whose reset of its block ends every

@@ -6,8 +6,9 @@ use oer_portable_memory_dma::arena::{Brand, Handle};
 use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{
-    RxRing, Standing, Walker, WalkerEdge, WalkerEnabled,
+    RxRing, Standing, WalkerEdge, WalkerEnabled,
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Walker;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 

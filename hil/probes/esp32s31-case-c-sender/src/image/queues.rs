@@ -21,10 +21,10 @@ use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TxInstallation, TxMic, TxPlace, TxPublication, TxRoom,
 };
-use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 use oer_soc_espressif_esp32s31_hal::types::{
     MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacInterface, MacKeyEntryIndex, MacLegacyLength,
     MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacPti,
@@ -590,7 +590,7 @@ pub(super) fn words(queue: Index<8>) -> (BankWords, SharedWords) {
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
-    rooms: [&'static mut TxRoom<OCTETS>; 2],
+    rooms: [TxRoom<2, OCTETS>; 2],
 }
 
 /// A lane of a run: its buffer, its counts and this repeat's end.
@@ -608,8 +608,9 @@ impl Frames {
             .try_init(MaybeUninit::uninit())
             .ok_or((PHASE, 2))?;
         let mut rooms = [None, None];
-        let installation = Installation::claim(into, place, |at, room| {
-            *at.slot(&mut rooms) = Some(room);
+        let installation = Installation::claim(into, place, |room| {
+            let buffer = room.buffer();
+            *buffer.slot(&mut rooms) = Some(room);
         });
         let [Some(first), Some(second)] = rooms else {
             return Err((PHASE, 7));
@@ -624,28 +625,30 @@ impl Frames {
     fn publish(
         &mut self,
         blocks: &mut Blocks,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         running: &Running,
         frame: &ProbeRequest,
         powers: &MacTxPowerTable,
     ) {
         let buffer = running.buffer;
-        let room = &mut **buffer.slot(&mut self.rooms);
+        let room = buffer.slot(&mut self.rooms);
         for (offset, cell) in room.as_mut().iter_mut().enumerate() {
             *cell = frame.octet(offset);
         }
         let whole = Length::constant::<OCTETS>();
-        let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
+        let psdu = self.installation.lay(room, TxMic::None, whole);
         self.installation.publish(buffer, TxPublication::default());
         self.installation.link(buffer, None);
-        let head = self.installation.head(buffer);
         match bank(running.lane.queue) {
-            Bank::Low(queue, _) => access.wifi_mac_hal().start_chain_tx(
+            Bank::Low(queue, _) => access.transmit().start_chain_tx(
                 queue,
-                head,
+                &self.installation,
+                buffer,
                 program(&running.lane, psdu, powers),
             ),
-            Bank::High(at) => blocks.start_high(&running.lane, at, head, powers),
+            Bank::High(at) => {
+                blocks.start_high(&running.lane, at, self.installation.head(buffer), powers)
+            }
         }
     }
 
@@ -655,7 +658,7 @@ impl Frames {
     /// queue 0: the run goes on only while that one goes.
     pub(super) async fn run(
         &mut self,
-        access: &mut RadioAccess,
+        access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         sender: &mut Sender<'_, '_>,
         station: [u8; 6],

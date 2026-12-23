@@ -89,25 +89,26 @@ field of `WifiRxControlPrefix`.
 
 The walker's registers leave the Wi-Fi client at the partition's split
 (`WifiOff::from_partition`) and live in the ring's parts (`RxRingParts`),
-which the cold preparation borrows for its two `RX_CONTROL` writes. The
-proofs chain one atom to the next, each made by one HAL operation:
+which the cold preparation borrows for its `RX_CONTROL` writes. The ring
+holds them as a value that offers nothing (`Walker`): what moves the walker is
+the ring's alone, so safe code points it at no memory of its own. The MAC's
+states and the walker's proofs chain one atom to the next, each made by one HAL
+operation; none of them is copied, cloned or made by default:
 
 | Step | Takes | Gives |
 |---|---|---|
 | `WifiOff::on` | Wi-Fi off, the registered PHY | `UnresetMac`, one per clocking |
 | `WifiOn::first_reset` | `UnresetMac` | `ResetMac` |
-| `ResetMac::into_cold` | itself | `ColdMac`, `MacBlockReset` |
-| `initialize_wifi_mac` | `MacBlockReset`, `ColdMac::hal` with the walker's registers lent | `MacPrepared`, one per reset |
-| `ColdMac::prepared` | itself, `MacPrepared` | `PreparedMac` |
-| `PreparedMac::open_core` | itself | the MAC's registers (`RadioAccess`), `MacCoreOpen`, the four queues' `TxIdle` (`TxQueues`) |
-| `RxRing::publish_cold` | `RxRingParts`, `MacCoreOpen` | the ring, `WalkerStart` |
+| `ResetMac::prepare` | itself, the walker's registers lent | `PreparedMac`, or the MAC at rest (`MacAtRest`) with the error |
+| `PreparedMac::open` | itself | `OpenMac`, which holds the right to the four queues |
+| `RxRing::publish_cold` | `RxRingParts`, `&mut OpenMac` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
-| `WifiMacHal::start_receive` | `&WalkerEnabled` | |
+| `OpenMac::start_receive` | `&WalkerEnabled` | |
 | `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
-| `HaltedMac::halt` | the MAC's registers, `WalkerEdge` | `HaltedMac` |
-| `WifiOn::reset_halted` | `HaltedMac` | `ResetMac`, `MacStopReset` (its `receive` and `transmit` parts) |
-| `RxRing::release` | the ring, `MacStopReset::receive` | `RxRingParts`, every buffer's handle |
-| `TxStopReset::split` | `MacStopReset::transmit` | one `TxReset` a queue, which takes the queue's right (`TxReset::retire`) |
+| `HaltedMac::halt` | `OpenMac`, `WalkerEdge` | `HaltedMac` |
+| `WifiOn::reset_halted` | `HaltedMac` | `ResetMac` |
+| `RxRing::release` | the ring, `&ResetMac` | `RxRingParts`, every buffer's handle |
+| `ResetMac::retiring` | `&mut` itself | the queues, for the retirement of what the reset ended |
 
 So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
 reset under a running MAC cannot be written. A stop ends in the block's
@@ -127,14 +128,18 @@ a continuation and takes its bytes as `SIZE`. The records are in
 
 ## Transmit atoms
 
-The HAL gives a transmit queue its atoms on `WifiMacHal`, and no chain:
-`start_chain_tx` (the program and the first descriptor, then the queue
-published), `tx_ends` (what ended on the four queues, each of the MAC's two
+The HAL gives a transmit queue its atoms on `MacTransmit`, and no chain:
+`start_chain_tx` (the program and the installation's first descriptor, then the
+queue published), `tx_ends` (what ended on the four queues, each of the MAC's two
 words read once), `take_tx_completion`, `detach_completed_tx` after a taken
 completion (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and `abort_tx_queue`
-(`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). A queue's right is a value
-(`tx_queue`): `TxIdle<Q>`, one a queue an opening, given back to the
-reset's part of its queue. Memory the MAC only reads (a transmit buffer)
+(`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). The right to
+the queues lies in the open MAC, which lends them (`OpenMac::transmit`); a MAC
+at its reset lends them for the retirement of what the reset ended
+(`ResetMac::retiring`), and an opening that sends nothing gives the right up
+(`OpenMac::without_transmit`). A buffer's room is a value that knows its buffer
+(`TxRoom`), so a frame is described by the descriptor of the room it lies in.
+Memory the MAC only reads (a transmit buffer)
 has no custody: the device that lays a frame and starts its queue is the
 port's.
 

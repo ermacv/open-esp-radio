@@ -5,7 +5,7 @@
 use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 
-use crate::radio::ieee80211::dma::receive::{Walker as _, WalkerEdge, WalkerEnabled};
+use crate::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 
 use super::{MacBlocks, MacLocalTime, MacPlacement, WifiRadioRegisters, sealed};
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
@@ -118,8 +118,8 @@ impl WalkerEnabled {
 impl WalkerEdge {
     /// The edge of `walker`, whose ring a host test models.
     pub fn of_modelled_ring<M: MacPlacement>(walker: &mut super::WifiRxDmaRegisters<M>) -> Self {
-        walker.disable();
-        walker.fence();
+        walker.clear_mac_rx_walker_enable();
+        walker.order_device_accesses();
         Self { _private: () }
     }
 }
@@ -145,6 +145,10 @@ pub mod words {
     pub const DEFAULT_PRIORITY: Offset = offset!(wifi_mac::default_control::OFFSET);
     /// The word whose bit 0 clears the statistics.
     pub const STATISTICS_CLEAR: Offset = offset!(wifi_mac::aux_enable::OFFSET);
+    /// The receive walker's control word, its enable among it.
+    pub const RX_CONTROL: Offset = offset!(wifi_mac::rx_control::OFFSET);
+    /// The walker's BASE.
+    pub const RX_BASE: Offset = offset!(wifi_mac::rx_descriptor_base::OFFSET);
     /// The cold handshake's request and answer.
     pub const COLD_HANDSHAKE: Offset = offset!(wifi_mac::cold_handshake_control::OFFSET);
 }

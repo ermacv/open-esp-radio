@@ -10,16 +10,21 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Question};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AffineSpscSender, Latch, LatchRaise, Question,
+};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
 use crate::{
     AtRest, BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperParts, KeeperRing, KeeperStart,
-    Masked, Orders, PortEnds, Receive, Service,
+    MacSeen, Masked, Orders, PortEnds, Receive, Service,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MAC_STATION_INTERRUPT_MASK, MacInterruptMask,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
+    MacInterruptSeen, MacInterruptSeenSet,
 };
 
 /// What happened, in order, across the line, the ring and the bank.
@@ -240,6 +245,10 @@ struct Fixture {
     pending: Rc<RefCell<u32>>,
     anomaly: Rc<RefCell<bool>>,
     raises: Raises,
+    /// The MAC handler's ends and their reader.
+    latched: LatchRaise<MacInterruptSeenSet>,
+    fatal: AffineSpscSender<'static, u32, 1>,
+    seen: MacSeen,
 }
 
 /// The port and its keeper at rest, its four spares up the queue.
@@ -257,6 +266,8 @@ fn fixture() -> Fixture {
     for spare in 100..104_u32 {
         assert!(spares_up.try_send(spare).is_ok());
     }
+    let (latched, seen_take) = Box::leak(Box::new(Latch::<MacInterruptSeenSet>::new())).split();
+    let (fatal_raise, fatal_take) = Box::leak(Box::new(AffineSpscQueue::<u32, 1>::new())).split();
     let raises = Raises::default();
     let port = Receive::new(
         Line {
@@ -295,6 +306,12 @@ fn fixture() -> Fixture {
         pending: Rc::default(),
         anomaly: Rc::default(),
         raises,
+        latched,
+        fatal: fatal_raise,
+        seen: MacSeen {
+            seen: seen_take,
+            fatal: fatal_take,
+        },
     }
 }
 
@@ -342,7 +359,7 @@ fn the_keeper_starts_before_the_bank_s_mask_is_published() {
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -359,6 +376,27 @@ fn the_keeper_starts_before_the_bank_s_mask_is_published() {
     drop(running);
 }
 
+/// What the handler latched in an ended run is no event of the next one.
+#[test]
+fn a_run_begins_with_nothing_latched() {
+    let mut fixture = fixture();
+    let mut enable = Enable(fixture.log.clone());
+    let units = ring(&fixture);
+    fixture.latched.raise(MacInterruptSeen::RxSuccess.set());
+    assert!(fixture.fatal.try_send(7).is_ok());
+    let running = fixture.port.start(
+        fixture.at,
+        units,
+        Enabled,
+        (Masked::take(&mut enable), &mut fixture.seen),
+        MAC_STATION_INTERRUPT_MASK,
+        &(),
+    );
+    assert_eq!(fixture.seen.take(), MacInterruptSeenSet::EMPTY);
+    assert_eq!(fixture.seen.fatal_word(), None);
+    drop(running);
+}
+
 #[test]
 fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_as_the_first() {
     let mut fixture = fixture();
@@ -369,7 +407,7 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -391,9 +429,14 @@ fn a_start_gives_units_a_stop_ends_in_its_pend_s_entry_and_a_second_start_runs_a
     // The second start over what the stop gave back.
     *fixture.pending.borrow_mut() = 2;
     let crate::Stopped { bank, at, ring, .. } = stopped;
-    let running = fixture
-        .port
-        .start(at, ring, Enabled, bank, MAC_STATION_INTERRUPT_MASK, &());
+    let running = fixture.port.start(
+        at,
+        ring,
+        Enabled,
+        (bank, &mut fixture.seen),
+        MAC_STATION_INTERRUPT_MASK,
+        &(),
+    );
     assert_eq!(
         give_back(&fixture.port),
         2,
@@ -412,7 +455,7 @@ fn units_down_at_a_stop_stay_down_for_their_reader() {
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -434,7 +477,7 @@ fn a_stop_after_an_anomaly_gives_its_outcome_and_takes_the_indication() {
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -462,7 +505,7 @@ fn a_question_is_answered_by_the_running_keeper_and_a_stop_after_it_ends_as_any(
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -484,7 +527,7 @@ fn a_stop_let_go_before_its_poll_masks_the_bank_and_retires_nothing() {
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );
@@ -506,7 +549,7 @@ fn a_blocked_spare_leaves_the_unit_until_the_reader_gives_a_spare_back() {
         fixture.at,
         units,
         Enabled,
-        Masked::take(&mut enable),
+        (Masked::take(&mut enable), &mut fixture.seen),
         MAC_STATION_INTERRUPT_MASK,
         &(),
     );

@@ -31,15 +31,15 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{HaltedMac, MacAtRest, PreparedMac, ResetMac, WifiOff},
+        client::{HaltedMac, MacAtRest, OpenMac, PreparedMac, ResetMac, WifiOff},
         dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
             MacColdStartConfig, MacDelayEntropy, MacSlowClockCalibration,
-            MacSlowClockCalibrationSource, MacTxPowerSource, initialize_wifi_mac,
+            MacSlowClockCalibrationSource, MacTxPowerSource,
         },
-        registers::WifiRxDmaRegisters,
-        tx_queue::{TxQueues, TxStopReset},
+        registers::{Chip, WifiRxDmaRegisters},
+        tx_queue::TxQueues,
     },
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     types::{MacTxPowerEntry, MacTxPowerPair},
@@ -370,16 +370,16 @@ impl<N: QueueNotify> Questions<N> {
             })?;
         let lent = micros_between(began, timer.now());
         seen(&mac);
-        let (mut mac, reset) = mac.into_cold();
-        let prepared = {
-            let mut hal = mac.hal(walker);
-            initialize_wifi_mac(reset, &mut cold.sources, &mut hal, timer, cold.mac).await
+        let prepared = match mac
+            .prepare(walker, &mut cold.sources, timer, cold.mac)
+            .await
+        {
+            Ok((prepared, _outcome)) => prepared,
+            Err((mac, _error)) => {
+                self.home.call(mac).await;
+                return Err((phase::MAC_COLD, 0));
+            }
         };
-        let Ok((_outcome, prepared)) = prepared else {
-            self.home.call(mac.into()).await;
-            return Err((phase::MAC_COLD, 0));
-        };
-        let prepared = mac.prepared(prepared);
         let began = timer.now();
         if let Err(TuneFailed) = self.channel.call(CHANNEL).await {
             self.home.call(prepared.into()).await;
@@ -423,54 +423,56 @@ fn station_policy(access: &mut RadioAccess) {
 
 /// The MAC's run of either image: the port's, its power bank open while it
 /// lives. No line of either image routes the power source.
-pub(crate) type MacRun<'e> =
-    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<'e, MacPowerInterruptRegisters>;
+pub(crate) type MacRun<'e, Q = TxQueues> =
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<
+        'e,
+        MacPowerInterruptRegisters,
+        Chip,
+        Q,
+    >;
 
 /// The power bank, masked.
 pub(crate) type PowerMasked<'e> = Masked<'e, MacPowerInterruptRegisters>;
 
-/// A run begun: the MAC's run, the ring in its place, its walker's start and
-/// the queues' idle rights.
-pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize> = (
-    MacRun<'e>,
+/// A run begun: the MAC's run, the ring in its place and its walker's start.
+pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize, Q> = (
+    MacRun<'e, Q>,
     Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     WalkerEnabled,
-    TxQueues,
 );
 
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
-/// opened by the preparation's proof, the cold publication, the open
-/// receive, the power bank with the station's TBTT, the walker, the MAC's
-/// receive. The ring is sized for units of `LONGEST` bytes. The MAC bank's
+/// opened, `sending` what the image makes of the open MAC's right to its queues,
+/// the cold publication, the open receive, the power bank with the station's
+/// TBTT, the walker, the MAC's receive. The ring is sized for units of `LONGEST` bytes. The MAC bank's
 /// mask is its enable word's holder's: the receiver's port publishes it after
 /// its keeper's start, the sender around its start.
-pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
+pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize, Q>(
     prepared: PreparedMac,
+    sending: impl FnOnce(OpenMac) -> OpenMac<Chip, Q>,
     power: PowerMasked<'e>,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-) -> Begun<'p, 'e, B, BYTES, N>
+) -> Begun<'p, 'e, B, BYTES, N, Q>
 where
     B: Brand<Window = DmaWindow>,
 {
-    let (mut access, core, queues) = prepared.open_core();
-    let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
-    access.wifi_mac_hal().configure_open_promiscuous_receive();
-    station_policy(&mut access);
+    let mut open = sending(prepared.open());
+    let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, &mut open);
+    open.wifi_mac_hal().configure_open_promiscuous_receive();
+    station_policy(open.access());
     let power = power.publish(PowerEvents::StationTbtt);
     let enabled = ring.enable_walker(start);
-    let run = MacRun::start(access, power, &enabled);
-    (run, ring, enabled, queues)
+    let run = MacRun::start(open, power, &enabled);
+    (run, ring, enabled)
 }
 
 /// What a stop gives back.
 pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
 {
-    /// The MAC, its block reset: the next cold preparation takes it, or it
-    /// goes back at rest.
+    /// The MAC at its reset: the transmit half's retirement borrows it, then
+    /// the next cold preparation takes it, or it goes back at rest.
     pub(crate) mac: ResetMac,
-    /// The reset's transmit part, for the transmit half's retirement.
-    pub(crate) transmit: TxStopReset,
     /// The ring's parts, every handle back.
     pub(crate) parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
     /// The ring's place, empty.
@@ -480,11 +482,19 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
 }
 
 /// The stop after the MAC bank's mask and the walker's edge: the run's halt, the
-/// reset of its block, asked of the session, whose proof the ring's release
-/// takes. The MAC stays the port's, reset, until it is sent home.
-pub(crate) async fn stop_after_edge<'p, 'e, B, N: QueueNotify, const BYTES: usize, const R: usize>(
+/// reset of its block, asked of the session, over which the ring is released.
+/// The MAC stays the port's, reset, until it is sent home.
+pub(crate) async fn stop_after_edge<
+    'p,
+    'e,
+    B,
+    N: QueueNotify,
+    const BYTES: usize,
+    const R: usize,
+    Q,
+>(
     questions: &mut Questions<N>,
-    run: MacRun<'e>,
+    run: MacRun<'e, Q>,
     bank: &Masked<'_, MacInterruptEnable>,
     ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
@@ -494,11 +504,10 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let (halted, power) = run.halt(bank, edge, &cycles);
-    let (mac, stopped) = questions.reset.call(halted).await;
-    let (parts, place) = RxRing::release(ring, stopped.receive);
+    let mac = questions.reset.call(halted).await;
+    let (parts, place) = RxRing::release(ring, &mac);
     Stopped {
         mac,
-        transmit: stopped.transmit,
         parts,
         place,
         power,

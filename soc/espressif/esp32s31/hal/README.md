@@ -68,8 +68,8 @@ halt and its block's reset.
 The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
 `WifiOn::reset_halted` after every stop): the domain pulses `RST_WIFIMAC` in the
 shared reset word and writes back the PHY's and the shared radio's words inside
-the block. The reset MAC alone has the cold preparation's proof
-(`ResetMac::into_cold`), and the preparation runs on the Wi-Fi partition.
+the block. The MAC at its reset is the proof: it alone is prepared
+(`ResetMac::prepare`), and the ring's release borrows it.
 
 No owner of common power exists. Wi-Fi's power-up is its own three things:
 its power gate, its low-power clock (at its reset values after its power-down)

@@ -6,7 +6,7 @@ extern crate std;
 
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, WifiOn};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model:
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::NoTransmit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
@@ -29,7 +29,7 @@ type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlacement<'l, Model, Unmarked>;
 type Power<'l> = MacPowerInterruptRegisters<Placement<'l>>;
-type TestRun<'e, 'l> = MacRun<'e, Power<'l>, Placement<'l>>;
+type TestRun<'e, 'l> = MacRun<'e, Power<'l>, Placement<'l>, NoTransmit>;
 
 const READY: BusyFor = BusyFor::Time(Duration::from_micros(3));
 
@@ -62,11 +62,10 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
     writes(log, from)
 }
 
-/// A run up over the parts, its queues' idle rights and its walker taken as
-/// started.
+/// A run up over the parts, which sends nothing, its walker taken as started.
 fn up<'e, 'l>(access: RadioAccess<Placement<'l>>, power: &'e mut Power<'l>) -> TestRun<'e, 'l> {
     MacRun::start(
-        access,
+        OpenMac::for_journal(access).without_transmit(),
         Masked::take(power).publish(PowerEvents::StationTbtt),
         &WalkerEnabled::of_modelled_ring(),
     )
@@ -102,7 +101,11 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let mut halted = None;
         steps.extend(writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
-            halted = Some(HaltedMac::halt(access, edge, log.time()));
+            halted = Some(HaltedMac::halt(
+                OpenMac::for_journal(access),
+                edge,
+                log.time(),
+            ));
         }));
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
@@ -155,15 +158,12 @@ fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
         let MacParts {
             access, mut power, ..
         } = parts;
-        let idle = TxQueues::for_host_model();
         let mut run = up(access, &mut power);
         for _ in 0..2 {
             let Run::Up(up) = run.now() else {
                 panic!("the MAC runs")
             };
-            let _quiet = up
-                .quiet(NothingOut::from(&idle), log.time())
-                .expect("the MAC goes idle");
+            let _quiet = up.quiet_unsent(log.time()).expect("the MAC goes idle");
             let Run::Quiet(quiet) = run.now() else {
                 panic!("the MAC is quiet")
             };
@@ -185,13 +185,12 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
             mut bank,
             mut power,
         } = parts;
-        let idle = TxQueues::for_host_model();
         let bank = Masked::take(&mut bank);
         let mut run = up(access, &mut power);
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
         };
-        assert!(up.quiet(NothingOut::from(&idle), log.time()).is_err());
+        assert!(up.quiet_unsent(log.time()).is_err());
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let (halted, _power) = run.halt(&bank, edge, log.time());

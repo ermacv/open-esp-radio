@@ -6630,7 +6630,7 @@ fn features_reaching(
 }
 
 /// The HAL's `test-support` feature is the door of its host constructors,
-/// `MacBlockReset::for_host_model` among them, which make what only an
+/// `ResetMac::for_journal` among them, which make what only an
 /// operation on the hardware may make. No normal or build dependency of
 /// any package turns it on, directly or through a feature of its own that
 /// forwards to it, and no package turns such a feature on by default; a
@@ -7009,10 +7009,10 @@ const TX_INSTALLATION_ATOMS: &str =
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 236, BY_MAC_UNIT),
-    ("radio/ieee80211/dma/receive.rs", 805, BY_MAC_UNIT),
+    ("radio/ieee80211/dma/receive.rs", 777, BY_MAC_UNIT),
     (
         "radio/ieee80211/dma/transmit.rs",
-        338,
+        366,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/phy/i2c.rs", 206, BY_PHY_BLOCKS),
@@ -7327,10 +7327,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     (
         "ExecutionContext::running",
         "predicate: the context runs now; `Entered::enter` answers with the proof",
-    ),
-    (
-        "MacColdHandshakeHardware::sample_cold_handshake_ready",
-        SAMPLED_BIT,
     ),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
