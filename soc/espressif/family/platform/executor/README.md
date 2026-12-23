@@ -142,9 +142,9 @@ dropped. A handle dropped untaken drops the start.
 ## Radio interrupt levels
 
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
-the image's contexts on one core: the radio interrupts at the `radio` level
-(P4 in the application's grid: the MAC and PWR sources), the radio executor (`InterruptExecutor` on `FROM_CPU` line 2) at
-P2, the application below it. The table declares
+the image's contexts on one core: the radio's interrupts at the `radio` level
+(P4 in the application's grid), the radio's level task at P2, the application below
+both. An interrupt-mode executor runs on hart 1 alone, in two probes. The table declares
 named levels once. Signal declarations check each handler above its receiving
 executor, or each raising task below it.
 Equal CLIC levels on one hart cannot preempt each other.

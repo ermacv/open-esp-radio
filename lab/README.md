@@ -10,6 +10,11 @@ root-owned copy of a program, no check of an installed file's owner or
 mode. What coordinates runs stays: the LAB service's leases and their
 claims.
 
+After a lease a board is reset into its image and is ready again, with nothing proven of
+what ran: a board's radio works only on its image's command. The router is granted again
+only with its access point down, a resource whose emission is unknown closes the air, and a
+client's release answers with what was left unavailable.
+
 | Folder | Holds |
 | --- | --- |
 | `board/` | what the stand adds to an attached board: its hub port, power and ladder of resets |
