@@ -96,7 +96,7 @@ waits on another holder. The AES interrupt stays silent.
 binds its interrupt in the application's context: the stream
 (`UsbConsole`) reads and writes as `embedded_io_async` does, for a HIL agent
 or a log of the image's own. From then on `println!` writes nothing and
-returns `false`; a fatal note still reaches the host.
+returns `false`; a fatal note finds the block held, is kept and is said by the next boot.
 
 ## Failures
 

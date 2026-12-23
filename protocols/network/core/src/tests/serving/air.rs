@@ -142,7 +142,7 @@ impl<B: Brand> Own<B> {
 
     fn interface(hardware: [u8; 6], epoch: u64) -> Interface {
         let seed = u64::from(hardware[5]) << 32 | epoch;
-        Interface::dhcp(Eui48::new(hardware), 1500, seed).unwrap()
+        Interface::dhcp(Eui48::new(hardware), Mtu::ETHERNET, seed)
     }
 
     /// Power off and on: what it leased is forgotten, and used no more.

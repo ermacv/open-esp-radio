@@ -1,4 +1,4 @@
-//! The reset root: [`Root::take`] claims the chip once
+//! The reset root: [`Root::take`] claims the chip for the program's first right
 //! ([`oer_soc_espressif_esp32s31_pac::take`]) and splits its partitions by domain, for
 //! the bootstrap image ([`Root::into_bootstrap`]) or for stage two
 //! ([`Root::into_runtime`]). Each image has its own root; stage two adopts
@@ -10,22 +10,22 @@
 //! [`RadioDomain`]; [`RadioHardware::reunite`] reunites them only after the
 //! shared restore obligations are complete.
 //!
-//! Only one root exists per image:
+//! Only one root exists per image, since its entry begins the program's rights once:
 //!
-//! ```
+//! ```compile_fail,E0382
+//! use oer_portable_memory_placement::{Program, Rights};
 //! use oer_soc_espressif_esp32s31_hal::system::root::Root;
-//! # fn image() {
-//! let first = Root::take();
-//! assert!(Root::take().is_none(), "the chip is claimed once");
-//! # drop(first);
-//! # }
+//! fn twice(rights: Rights<Program>) {
+//!     let first = Root::take(rights);
+//!     let second = Root::take(rights);
+//! }
 //! ```
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_machine_mmio::At;
 
-use oer_portable_memory_placement::{Occupied, Place, Right};
+use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -111,12 +111,11 @@ pub use adoption::{
 pub use rights::{ProgramRight, ProgramRights};
 
 impl Root {
-    /// The root, the first time it is called in an image; `None` after.
-    /// The pending bytes' static place comes with it, by one of the program's
-    /// rights ([`rights`]).
-    pub fn take() -> Option<Self> {
-        let (partitions, rights) = oer_soc_espressif_esp32s31_pac::take()?;
+    /// The root, for the program's rights from their beginning: the chip is the
+    /// first, and the pending bytes' static place comes by another ([`rights`]).
+    pub fn take(rights: Rights<Program>) -> Self {
         let rights::Told {
+            chip,
             table,
             pending_bytes,
             console,
@@ -127,8 +126,8 @@ impl Root {
             route_observer,
             program,
         } = rights::Told::of(rights);
-        Some(Self {
-            partitions,
+        Self {
+            partitions: oer_soc_espressif_esp32s31_pac::take(chip),
             pending: PENDING.take(pending_bytes),
             table,
             console,
@@ -138,7 +137,7 @@ impl Root {
             pending_sources,
             route_observer,
             rights: program,
-        })
+        }
     }
 
     /// Split the reset claim into bootstrap owners without installing the

@@ -15,7 +15,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::{
 };
 use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::Root;
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::peer::liveness::{self, Beat, Period, Responder, Supervisor};
 use oer_soc_espressif_family_platform_executor::peer::{Obligations, PeerClient, PeerError, PeerServer, PostError};
 use oer_soc_espressif_family_platform_executor::{AlarmGrant, Executor, InterruptExecutor};
@@ -206,9 +205,8 @@ oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart
 fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! {
     // Before anything can panic and overwrite it.
     let previous = panic::peek_previous();
-    let Some(root) = Root::take() else {
-        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
-    };
+    let (rights, handoff) = handoff.into_parts();
+    let root = Root::take(rights);
     let (
         (
             table, cores, runtime_system_timer,
@@ -221,13 +219,11 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             crypto,
             cycles,
         ),
-        _psram,
         mut adopted,
-    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
+    ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _>(
         handoff,
         root.into_runtime(),
         InterruptTable,
-        board::BootstrapPsram,
         |(hardware, table)| {
             let reset_causes = oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
             // The executor is not running yet: the early writer waits for room

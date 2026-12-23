@@ -1,19 +1,10 @@
 #![no_std]
+#![forbid(unsafe_code)]
 
-//! Electrical and memory configuration for ESP32-S31-Function-CoreBoard-1.
+//! Electrical configuration for ESP32-S31-Function-CoreBoard-1.
 //!
 //! This board profile is shared by every image for this board; it does not
-//! describe every ESP32-S31 board. The bootstrap brings the board's PSRAM up
-//! through the HAL's boot sequences; stage two adopts the mapping through
-//! [`BootstrapPsram`], which the staged runtime's handoff takes: the board
-//! does not link the runtime.
-
-use core::ops::Range;
-
-use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
-
-pub const PSRAM_BASE_ADDRESS: usize = LAYOUT.psram.origin() as usize;
-pub const PSRAM_SIZE_BYTES: usize = LAYOUT.psram.length() as usize;
+//! describe every ESP32-S31 board.
 
 /// Antenna gain used by this board profile, in mBm.
 ///
@@ -35,60 +26,5 @@ pub const fn wifi_power_limits(
         antenna_gain_mbm: WIFI_ANTENNA_GAIN_MBM,
         chip_maximum_mbm,
         owner_cap_mbm,
-    }
-}
-
-/// The board's PSRAM as stage two finds it: mapped by the bootstrap, with
-/// code, data and stacks already running from it. The staged runtime's
-/// handoff adopts it:
-///
-/// ```ignore
-/// let ready = match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_composition::Esp32s31, _, _, _>(
-///     handoff,
-///     root.into_runtime(),
-///     InterruptTable,
-///     BootstrapPsram,
-///     core::convert::identity,
-/// ) {
-///     Ok(adopted) => adopted,
-///     Err(error) => fail(error.name()),
-/// };
-/// ```
-///
-/// The runner calls the shared family driver's mapping adoption API.
-/// Stage two owns no PSRAM controller, cache or MMU register: the root
-/// drops the bootstrap's partitions, so adoption writes nothing.
-pub struct BootstrapPsram;
-
-/// The adopted PSRAM mapping: the epoch in which code, data and stacks run
-/// from PSRAM. It lasts for the image's lifetime, and so does the MPLL
-/// reference the mapping holds.
-#[derive(Debug)]
-pub struct PsramMapping {
-    range: Range<usize>,
-}
-
-impl PsramMapping {
-    /// The mapped window's virtual addresses.
-    pub fn range(&self) -> Range<usize> {
-        self.range.clone()
-    }
-}
-
-#[expect(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
-// SAFETY: `adopt` writes no register: it records the window the bootstrap
-// mapped and leaves PSRAM, the MMU and interrupts as it found them.
-unsafe impl oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping
-    for BootstrapPsram
-{
-    type Mapping = PsramMapping;
-
-    fn adopt(
-        self,
-        _handoff: &oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
-    ) -> PsramMapping {
-        PsramMapping {
-            range: PSRAM_BASE_ADDRESS..PSRAM_BASE_ADDRESS + PSRAM_SIZE_BYTES,
-        }
     }
 }

@@ -6,6 +6,7 @@
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_core::Mtu;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::MessageType;
 
@@ -169,7 +170,7 @@ fn control_work_after_a_received_frame_goes_in_its_turn() {
 #[test]
 fn control_work_its_time_makes_goes_when_the_time_comes() {
     with_local_network(|right| {
-        let interface = Interface::dhcp(Eui48::new(LOCAL), 1500, 3).unwrap();
+        let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 3);
         let PlanBench {
             service,
             mut sockets,

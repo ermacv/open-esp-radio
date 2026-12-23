@@ -35,7 +35,7 @@ const SEED: u64 = 0x0724_0862;
 oer::entry!(boot, group = group);
 
 fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
-    let console = Console::open(p.console, &mut boot)?;
+    let mut console = Console::open(p.console, &mut boot)?;
     let evidence = boot.evidence();
     let records = Records {
         reset_cause: evidence.reset_cause,
@@ -50,8 +50,8 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
     Ok(boot.run(move || async move {
         let mut carrier = Carrier::new(services::Host(wire));
         let mut asks = services::Asks(counted);
-        oer_hil_agent::serve::<_, Request, _, _, _>(
-            console,
+        oer_hil_agent::serve::<Request, _, _>(
+            &mut console,
             oer::boot_id(),
             &records,
             services::IMAGE,
@@ -60,7 +60,6 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 observer: &mut carrier,
                 commander: &mut asks,
             },
-            Error::Console,
         )
         .await
     }))

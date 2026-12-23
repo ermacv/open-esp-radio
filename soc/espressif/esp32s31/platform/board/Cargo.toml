@@ -1,6 +1,6 @@
 [package]
 name = "oer-soc-espressif-esp32s31-platform-board"
-description = "ESP32-S31-Function-CoreBoard-1: its PSRAM window, antenna gain and conducted-power limits"
+description = "ESP32-S31-Function-CoreBoard-1: its antenna gain and conducted-power limits"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-oer-soc-espressif-family-contracts-layout.workspace = true
-oer-soc-espressif-esp32s31-platform-layout.workspace = true
 oer-protocols-radio-regulatory = { path = "../../../../../protocols/radio/regulatory" }
 
 [lints]

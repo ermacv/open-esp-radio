@@ -29,8 +29,8 @@
 //! [`secondary::launch`] into the hart's generated entry, which calls the
 //! hart's root that [`secondary_entry!`] declares on its own stacks; the
 //! hart then makes its own interrupt context and executor
-//! ([`SecondaryHandoff::adopt`]). The image's `main` adopts
-//! the bootstrap's PSRAM mapping through its board and takes its hart's
+//! ([`SecondaryHandoff::adopt`]). The image's `main` takes
+//! the chip for its first right ([`Handoff`]) and its hart's
 //! routes and lines ([`adoption::run`]), binds its interrupts through the
 //! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
 //! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
@@ -112,13 +112,11 @@ pub use oer_soc_espressif_family_interrupt_table as __interrupt_table;
 #[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_platform as __port;
 
-pub use oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping;
-
 #[doc(hidden)]
 pub use oer_soc_espressif_family_contracts_layout::section;
 
 #[doc(hidden)]
-pub use oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff as __StageTwoHandoff;
+pub use oer_portable_memory_placement as __placement;
 
 /// A refused stage-two interrupt installation or enable. The image reports
 /// this through its existing boot-failure path, with interrupts disabled.
@@ -144,32 +142,49 @@ impl BootError {
     }
 }
 
-/// The image's control at the runtime's entry: stage two runs on the boot hart right
-/// after `_runtime_start`, with interrupts disabled and the bootstrap's
-/// mapping intact. [`entry!`] gives it once, to the image's `main`, with the
-/// image's platform `P` (the chip HAL's port type).
-#[must_use = "the handoff adopts the bootstrap's mapping"]
+/// What the runtime's entry gives the image, once: the program's rights from their
+/// beginning, and the boot hart as `_runtime_start` left it. [`entry!`] makes it for
+/// the image's `main`, with the image's platform `P` (the chip HAL's port type).
+///
+/// The first right proves the moment: whoever has it runs once in the program's life,
+/// first of all, on the boot hart with interrupts disabled. The chip is taken for it.
+#[must_use = "the chip and the boot hart are given here alone"]
 pub struct Handoff<P> {
-    proof: oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
+    rights: __placement::Rights<__placement::Program>,
+    entered: Entered<P>,
+}
+
+impl<P> Handoff<P> {
+    #[doc(hidden)]
+    /// The hand-over at the program's first statement ([`entry!`]).
+    pub const fn of(rights: __placement::Rights<__placement::Program>) -> Self {
+        Self {
+            rights,
+            entered: Entered {
+                #[cfg(chip_vectors)]
+                admission: PreAdmission::new(),
+                _platform: core::marker::PhantomData,
+            },
+        }
+    }
+
+    /// The program's rights, whose first takes the chip, and the boot hart, which
+    /// [`adoption::run`] adopts.
+    pub fn into_parts(self) -> (__placement::Rights<__placement::Program>, Entered<P>) {
+        (self.rights, self.entered)
+    }
+}
+
+/// The boot hart at the runtime's entry: its interrupts are disabled and it has no
+/// interrupt context yet.
+#[must_use = "the boot hart's interrupt context is installed over it"]
+pub struct Entered<P> {
     #[cfg(chip_vectors)]
     admission: PreAdmission<BOOT_HART>,
     _platform: core::marker::PhantomData<fn() -> P>,
 }
 
-impl<P> Handoff<P> {
-    #[doc(hidden)]
-    /// Wrap the proof minted by [`entry!`].
-    pub const fn from_proof(
-        proof: oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
-    ) -> Self {
-        Self {
-            proof,
-            #[cfg(chip_vectors)]
-            admission: PreAdmission::new(),
-            _platform: core::marker::PhantomData,
-        }
-    }
-
+impl<P> Entered<P> {
     /// Borrow the boot hart's stack-install authority before adoption.
     #[cfg(chip_vectors)]
     pub fn pre_admission(&mut self) -> &mut PreAdmission<BOOT_HART> {
@@ -177,8 +192,8 @@ impl<P> Handoff<P> {
     }
 }
 
-impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
-    /// Adopt the bootstrap's PSRAM mapping through `board` and install the
+impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Entered<P> {
+    /// Install the
     /// stage-two interrupt context of the boot hart: its SRAM interrupt stack and
     /// vectors, the stack watchpoint, and the hart's routes and lines,
     /// which the controller `controller` makes from the boot hart's grant
@@ -190,7 +205,7 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
     /// boot hart's bank and disables every line of its CLIC, so from here a
     /// source is routed only by binding its entry.
     ///
-    /// Before the mapping is adopted, the previous boot's named fault and
+    /// Before that, the previous boot's named fault and
     /// invalid-hart records are reported through `P`'s early writer.
     ///
     /// # Errors
@@ -198,7 +213,6 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
     /// A missing interrupt stack or an invalid stack guard returns [`BootError`].
     #[cfg(target_arch = "riscv32")]
     pub(crate) fn adopt<
-        B: AdoptsBootstrapMapping,
         I,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         T: oer_soc_espressif_family_interrupt_table::Table,
@@ -207,10 +221,8 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
         interrupt_table: T,
         interrupts: I,
         controller: impl FnOnce(I, oer_portable_machine_riscv::OnHart<BOOT_HART>) -> C,
-        board: B,
-    ) -> Result<(B::Mapping, Adopted<C, T>), BootError> {
+    ) -> Result<Adopted<C, T>, BootError> {
         panic::report_previous_fault::<P>();
-        let mapping = oer_soc_espressif_family_boot::adoption::adopt_mapping(board, &self.proof);
         let controller = controller(interrupts, self.admission.hart().on_hart());
         stacks::install_interrupt_stack(&mut self.admission)?;
         let router =
@@ -224,13 +236,10 @@ impl<P: oer_soc_espressif_family_contracts_platform::EarlyText> Handoff<P> {
                 .task_guard
                 .clone(),
         )?;
-        Ok((
-            mapping,
-            Adopted {
-                router,
-                admission: self.admission,
-            },
-        ))
+        Ok(Adopted {
+            router,
+            admission: self.admission,
+        })
     }
 }
 
@@ -356,12 +365,12 @@ macro_rules! entry {
             #[unsafe(no_mangle)]
             extern "C" fn runtime_main() -> ! {
                 // SAFETY: `_runtime_start` calls `runtime_main` once on the
-                // boot hart, after initializing the SRAM sections, with
-                // interrupts disabled and the bootstrap's mapping intact;
-                // this is its first statement, and nothing else can call it.
-                let proof = unsafe { $crate::__StageTwoHandoff::new() };
+                // boot hart, after initializing the SRAM sections;
+                // this is its first statement, nothing else can call it, and
+                // no other code of a program begins a series.
+                let rights = unsafe { $crate::__placement::Rights::begin() };
                 $crate::boot_stage::entered();
-                let handoff = $crate::Handoff::<$platform>::from_proof(proof);
+                let handoff = $crate::Handoff::<$platform>::of(rights);
                 $main(handoff)
             }
         };

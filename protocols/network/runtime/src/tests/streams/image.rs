@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer_portable_memory_placement::zeroed::zeroed;
 use oer_portable_memory_placement::{Next, Rights, Test};
-use oer_protocols_network_core::{Arrival, ImageNetwork};
+use oer_protocols_network_core::{Arrival, ImageNetwork, Ipv4, Mtu};
 
 use super::*;
 use crate::{Opening, Watch};
@@ -56,15 +56,19 @@ fn open<B: Brand + 'static>(
     wire: &WirePort,
 ) -> (&'static mut Net<'static, B>, Ends<B>) {
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
-    let ((mut pool, brand), (table, holds)) = claim_with_tcp(
+    let ((pool, brand), (table, holds)) = claim_with_tcp(
         right,
         &mut places.blocks,
         ConnectionStorage::place(&mut places.table),
         terms,
         Secret::new([3, 5]),
     );
-    let kept = Kept::<_, Shares, SEATS>::of(&mut pool, holds).unwrap();
-    let interface = Interface::new(Eui48::new(LOCAL), Ipv4Address::new(address), 24, None, 1500);
+    let (kept, pool) = Kept::<_, Shares, SEATS>::of(pool, holds);
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(address), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let (stop, stopping) = places.stop.write(StopLane::empty()).split();
     let (ends, seats) = Seats::open(kept, SeatStorage::place(&mut places.seats));
     let service = Service::place(
@@ -72,7 +76,7 @@ fn open<B: Brand + 'static>(
         Opening {
             brand,
             pool,
-            interface: interface.unwrap(),
+            interface,
             port: wire.clone(),
             tcp: table,
             memory,

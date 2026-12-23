@@ -32,17 +32,16 @@ pub trait Binding {
 }
 
 /// A fully adopted runtime. Only the runner constructs one, after driver
-/// initialization and mapping/context adoption have both succeeded.
-#[must_use = "the runtime retains the adopted mapping and platform owners"]
-pub struct Runtime<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table, M> {
+/// initialization and the interrupt context have both succeeded.
+#[must_use = "the runtime retains the platform owners"]
+pub struct Runtime<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table> {
     hardware: H,
-    mapping: M,
     interrupts: Adopted<C, T>,
 }
 
-impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table, M> Runtime<H, C, T, M> {
-    pub fn into_parts(self) -> (H, M, Adopted<C, T>) {
-        (self.hardware, self.mapping, self.interrupts)
+impl<H, C: Controller, T: oer_soc_espressif_family_interrupt_table::Table> Runtime<H, C, T> {
+    pub fn into_parts(self) -> (H, Adopted<C, T>) {
+        (self.hardware, self.interrupts)
     }
 }
 
@@ -68,44 +67,36 @@ impl Error {
     }
 }
 
-/// Adopt hardware, then report the previous boot's fault, accept the existing PSRAM
-/// mapping and install the image's interrupt context. Interrupts stay disabled.
+/// Adopt hardware, then report the previous boot's fault and install the image's interrupt context. Interrupts stay disabled.
 ///
 /// `before_adoption` takes the hardware once the console and the watchdogs run
-/// and before the mapping is adopted: there an image reports how it started, and
+/// and before the interrupt context: there an image reports how it started, and
 /// answers what of the hardware it keeps.
 #[cfg(target_arch = "riscv32")]
-pub fn run<
-    B: Binding,
-    Board: crate::AdoptsBootstrapMapping,
-    H,
-    T: oer_soc_espressif_family_interrupt_table::Table,
->(
-    handoff: crate::Handoff<B::Platform>,
+pub fn run<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
+    entered: crate::Entered<B::Platform>,
     owners: driver::Owners<B::Driver>,
     table: T,
-    board: Board,
     before_adoption: impl FnOnce(B::Hardware) -> H,
-) -> Result<Runtime<H, B::Controller, T, Board::Mapping>, Error> {
-    complete::<B, _, _, _>(owners, before_adoption, |interrupts| {
-        handoff.adopt(table, interrupts, B::controller, board)
+) -> Result<Runtime<H, B::Controller, T>, Error> {
+    complete::<B, _, _>(owners, before_adoption, |interrupts| {
+        entered.adopt(table, interrupts, B::controller)
     })
 }
 
-// The injectable continuation is private: only the real Handoff path above
+// The injectable continuation is private: only the real hand-over's path above
 // can publish a Runtime outside this crate. Host tests exercise this same order.
-fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table, M>(
+fn complete<B: Binding, H, T: oer_soc_espressif_family_interrupt_table::Table>(
     owners: driver::Owners<B::Driver>,
     before_adoption: impl FnOnce(B::Hardware) -> H,
-    adopt: impl FnOnce(B::Interrupts) -> Result<(M, Adopted<B::Controller, T>), BootError>,
-) -> Result<Runtime<H, B::Controller, T, M>, Error> {
+    adopt: impl FnOnce(B::Interrupts) -> Result<Adopted<B::Controller, T>, BootError>,
+) -> Result<Runtime<H, B::Controller, T>, Error> {
     let parts = driver::initialize(owners, B::arm_watchdogs).map_err(Error::CpuClock)?;
     let (hardware, grant) = B::split(parts);
     let hardware = before_adoption(hardware);
-    let (mapping, interrupts) = adopt(grant).map_err(Error::Context)?;
+    let interrupts = adopt(grant).map_err(Error::Context)?;
     Ok(Runtime {
         hardware,
-        mapping,
         interrupts,
     })
 }

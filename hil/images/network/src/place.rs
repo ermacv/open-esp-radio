@@ -6,7 +6,7 @@ use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
     BlockPlace, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    Group, Interface, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
+    Group, Interface, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
@@ -59,6 +59,12 @@ impl Plan<1> for Shares {
     const WAITING: Waiting = ONE_WAITS;
     const DATAGRAMS: usize = DATAGRAMS;
 }
+
+/// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
+const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) {
+    Ok(terms) => terms,
+    Err(_) => panic!("an acknowledgement waits for less than half a second"),
+};
 
 const LISTEN: Listen = Listen {
     port: ECHO,
@@ -127,10 +133,15 @@ pub struct Made<B: 'static, P: FramePort + FrameSource + 'static, C: 'static> {
     pub ends: Ends<B>,
 }
 
-/// The setup refused: its numbers do not go together, which no run can show
-/// after the first.
+/// A call of the setup was refused. Every number of the network's is compared when
+/// it is built; what is left is the order of the calls, which every run shows alike.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NotPlaced;
+pub enum NotPlaced {
+    /// The streams' port.
+    Listen,
+    /// The datagrams' port.
+    Bind,
+}
 
 /// Make the network of `right` in `places`: its service, for its task, and its
 /// users' ends. It leases its address by DHCP, asking from `seed` on.
@@ -144,14 +155,12 @@ pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
     clock: C,
     seed: u64,
 ) -> Result<Made<B, P, C>, NotPlaced> {
-    let terms =
-        TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)).map_err(|_| NotPlaced)?;
     let table = ConnectionStorage::place(&mut places.table);
     let secret = Secret::new([seed, !seed]);
-    let ((mut pool, brand), (tcp, holds)) =
-        claim_with_tcp(right, &mut places.blocks, table, terms, secret);
-    let kept = Kept::<_, Shares, 1>::of(&mut pool, holds).map_err(|_| NotPlaced)?;
-    let interface = Interface::dhcp(STATION, 1500, seed).map_err(|_| NotPlaced)?;
+    let ((pool, brand), (tcp, holds)) =
+        claim_with_tcp(right, &mut places.blocks, table, TERMS, secret);
+    let (kept, pool) = Kept::<_, Shares, 1>::of(pool, holds);
+    let interface = Interface::dhcp(STATION, Mtu::ETHERNET, seed);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
@@ -172,11 +181,13 @@ pub fn network<B: Brand, P: FramePort + FrameSource, C: ReadingClock>(
             seats,
         },
     );
-    let [tcp] = service.listen(LISTEN, [seat]).map_err(|_| NotPlaced)?;
+    let [tcp] = service
+        .listen(LISTEN, [seat])
+        .map_err(|_| NotPlaced::Listen)?;
     let lanes = SocketLanes::place(&mut places.lanes);
     let udp = service
         .bind(ECHO, BEST_EFFORT, Group::shared(), lanes)
-        .map_err(|_| NotPlaced)?;
+        .map_err(|_| NotPlaced::Bind)?;
     let ends = Ends {
         udp,
         tcp,

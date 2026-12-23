@@ -593,19 +593,16 @@ pub fn start<S: Started, H: GroupStarted>(
                     .filter(|observed| observed.follows(&trap)),
             }
         });
-    let Some(root) = Root::take() else {
-        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
-    };
-    let (hardware, _psram, adopted) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
+    let (rights, entered) = handoff.into_parts();
+    let root = Root::take(rights);
+    let (hardware, adopted) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         Esp32s31,
         _,
         _,
-        _,
     >(
-        handoff,
+        entered,
         root.into_runtime(),
         InterruptTable,
-        oer_soc_espressif_esp32s31_platform_board::BootstrapPsram,
         |(hardware, table)| {
             let causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);

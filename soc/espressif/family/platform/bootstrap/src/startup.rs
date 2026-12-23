@@ -1,5 +1,6 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
+use oer_portable_memory_placement::{Program, Rights};
 use oer_portable_time_contracts_clock::Clock;
 use oer_soc_espressif_family_boot::{
     BootFailure,
@@ -67,7 +68,8 @@ pub trait BootProfile: Sized {
         <Self::Soc as entropy::Registers>::Noise,
         <Self::Soc as entropy::Registers>::Cutoff,
     >;
-    fn claim() -> Option<Self::Root>;
+    /// The chip's root, for the image's rights from their beginning.
+    fn claim(rights: Rights<Program>) -> Self::Root;
     fn split(root: Self::Root) -> Owners<Self>;
     fn install_console(console: Self::Console);
     /// Open the owned timer clock, then call the family's named
@@ -293,10 +295,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
 ) -> ! {
     use crate::{fail, print};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
-    let root = B::claim();
+    // SAFETY: the reset entry calls this once, first of all, by this function's
+    // contract, and no other code of the image begins a series.
+    let rights = unsafe { Rights::begin() };
+    let root = B::claim(rights);
     let previous = crate::start::<B::Port>();
-    let root =
-        root.unwrap_or_else(|| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=root-taken\r\n"));
     let Owners {
         console,
         timer,

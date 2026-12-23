@@ -1878,9 +1878,9 @@ dependencies = [
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
- "embedded-io-async",
  "oer-hil-services-profile",
  "oer-portable-machine-riscv",
+ "oer-portable-records-diagnostics",
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
@@ -1997,7 +1997,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2072,7 +2071,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2105,7 +2103,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
  "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -2130,7 +2127,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2151,7 +2147,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2175,7 +2170,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2246,7 +2240,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -2955,7 +2948,6 @@ name = "oer-protocols-hil-agent"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
- "embedded-io-async",
  "oer-portable-memory-hand-over",
  "oer-portable-records-diagnostics",
  "oer-protocols-hil-protocol",
@@ -3316,6 +3308,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -3341,7 +3334,6 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
- "embedded-io-async",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3629,7 +3621,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-entry",
  "oer-soc-espressif-family-interrupt-table",
@@ -3921,8 +3912,6 @@ name = "oer-soc-espressif-esp32s31-platform-board"
 version = "0.1.0"
 dependencies = [
  "oer-protocols-radio-regulatory",
- "oer-soc-espressif-esp32s31-platform-layout",
- "oer-soc-espressif-family-contracts-layout",
 ]
 
 [[package]]
@@ -3957,7 +3946,6 @@ dependencies = [
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
- "oer-soc-espressif-family-contracts-layout",
 ]
 
 [[package]]

@@ -44,7 +44,6 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     system::root::Root,
 };
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
@@ -154,13 +153,12 @@ oer_soc_espressif_family_platform_runtime::entry!(
     exception = crate::diagnostic::exception
 );
 fn main(
-    mut handoff: oer_soc_espressif_family_platform_runtime::Handoff<
+    handoff: oer_soc_espressif_family_platform_runtime::Handoff<
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
     >,
 ) -> ! {
-    let Some(root) = Root::take() else {
-        fail(name!("root"; 32));
-    };
+    let (rights, mut handoff) = handoff.into_parts();
+    let root = Root::take(rights);
     // The boot hart's proof, from the identity its hand-off minted.
     let on_hart = handoff.pre_admission().hart().on_hart();
     let (
@@ -178,18 +176,15 @@ fn main(
             runtime_timg0,
             runtime_pend_lines,
         ),
-        _psram,
         mut adopted,
     ) = match oer_soc_espressif_family_platform_runtime::adoption::run::<
         oer_soc_espressif_esp32s31_composition::Esp32s31,
-        _,
         _,
         _,
     >(
         handoff,
         root.into_runtime(),
         InterruptTable,
-        board::BootstrapPsram,
         |(hardware, table)| {
             let reset_causes =
                 oer_soc_espressif_esp32s31_composition::reset_causes::read(hardware.reset_cause);
@@ -640,11 +635,6 @@ pub(crate) struct Host {
     pub(crate) owner: Owner,
 }
 
-/// How the sender's serving ends: the console's transport broke.
-enum Ended {
-    Console,
-}
-
 /// The application level's task: the HIL console, which hands each request
 /// to the radio level's worker through the mailbox and writes the worker's
 /// answers. Its own worker never ends: the sender's work is the radio
@@ -653,8 +643,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
     // Kept whole where it lies between the waits: taken apart here, it would
     // cross this poll's frame.
     let mut host = start.take();
-    match oer_hil_agent::serve::<_, SenderRequest, _, _, _>(
-        host.console,
+    oer_hil_agent::serve::<SenderRequest, _, _>(
+        &mut host.console,
         host.boot,
         &host.records,
         IMAGE,
@@ -663,13 +653,8 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
             observer: &mut host.observing,
             commander: &mut host.owner,
         },
-        Ended::Console,
     )
     .await
-    {
-        Err(Ended::Console) => fail(name!("console"; 32)),
-        Ok(never) => match never {},
-    }
 }
 
 mod amsdu;
@@ -775,7 +760,7 @@ fn session_future<'a>(
                 work,
                 alarm: start.alarm,
             },
-            Err(Ended::Console) => fail(name!("console"; 32)),
+            Err(never) => match never {},
         }
     }
 }
@@ -844,9 +829,11 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
 /// refused, until the next boot.
 #[expect(
     clippy::infinite_loop,
-    reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`"
+    reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Infallible>`"
 )]
-async fn down(mut inbox: &mut RadioWork) -> Result<core::convert::Infallible, Ended> {
+async fn down(
+    mut inbox: &mut RadioWork,
+) -> Result<core::convert::Infallible, core::convert::Infallible> {
     loop {
         let (request, identity) = inbox.next().await;
         inbox = refuse(identity, request, Refusal::Down);
@@ -877,7 +864,7 @@ async fn worker(
     mut inbox: RadioWork,
     waits: &TaskTimer,
     installed: installed::Installed<'_>,
-) -> Result<(PortParts, PortLink<RadioNotify>, RadioWork), Ended> {
+) -> Result<(PortParts, PortLink<RadioNotify>, RadioWork), core::convert::Infallible> {
     let bring = loop {
         let (request, id) = inbox.next().await;
         match request {

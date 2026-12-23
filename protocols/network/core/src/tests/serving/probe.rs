@@ -2,6 +2,7 @@
 //! offered, RFC 2131, 2.2 and 3.1 (2); one the client had is not.
 
 use super::*;
+use crate::ServingMtu;
 
 /// How long a probe hears.
 const WAIT: u32 = 500;
@@ -305,7 +306,11 @@ fn the_next_core_offers_nothing_unprobed() {
         let retired = access.retire();
         let mut next: Access<_> = NetworkOwner::new(
             retired.brand,
-            Interface::serving(Eui48::new(LOCAL), 1500, retired.server.unwrap()).unwrap(),
+            Interface::serving(
+                Eui48::new(LOCAL),
+                ServingMtu::ETHERNET,
+                retired.server.unwrap(),
+            ),
             retired.pool,
             Port::default(),
         );

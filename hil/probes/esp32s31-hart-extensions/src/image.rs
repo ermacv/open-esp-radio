@@ -9,11 +9,12 @@ use core::{convert::Infallible, pin::pin};
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
 use oer_portable_memory_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
 use oer_portable_memory_placement::{Next, Place};
-use oer_portable_records_diagnostics::name;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
-    Esp32s31, reset_causes,
+    Esp32s31,
+    platform::Entropy,
+    reset_causes,
     secondary::launch_hart1,
     start::{self, Chip, Hart0Tasks, StartFault, Timer},
 };
@@ -23,7 +24,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::{
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::platform::{BOOT_HART, Port};
-use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_family_platform_executor::Root;
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
@@ -83,11 +83,11 @@ struct Hart1Parts {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let previous = chip.previous();
-    let (chip, irq, mut hart) = chip.adopt(InterruptTable, board::BootstrapPsram)?;
+    let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;
     let causes = reset_causes::read(chip.reset_cause);
     let timer = chip.system_timer;
     let time = hart.start_timer(timer.counter, timer.comparators, irq.alarm, timer.alarm0)?;
-    let boot = start::identity(chip.entropy, chip.cycles)?;
+    let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     // The pads stay held by this frame, which lives as long as the program.
     let (console, _pads) =
         usb::open(hart.router(), irq.console_usb).map_err(|error| error.reason())?;
@@ -242,7 +242,7 @@ struct Host<'t> {
 /// The application level's task: the HIL console, which runs each case on
 /// hart 1 through the owner.
 async fn serve(host: &mut Host<'_>) {
-    let Err(Broken) = oer_hil_agent::serve::<_, Request, _, _, _>(
+    oer_hil_agent::serve::<Request, _, _>(
         &mut host.console,
         host.boot,
         &host.records,
@@ -252,12 +252,6 @@ async fn serve(host: &mut Host<'_>) {
             observer: &mut host.observing,
             commander: &mut host.commanding,
         },
-        Broken,
     )
-    .await;
-    // Without its console the probe serves nobody: the next boot says why.
-    StartFault::from(name!("console"; 32)).record_and_reset()
+    .await
 }
-
-/// The console's transport broke its contract.
-struct Broken;

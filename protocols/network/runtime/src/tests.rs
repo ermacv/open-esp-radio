@@ -24,8 +24,8 @@ use oer_protocols_network_contracts_ethernet::{
     Holding, Keep, LinkSnapshot, LinkState, PortWakes, Taken, Unpublished, WorkLeft,
 };
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Eviction, Group, Interface, NetworkClaim, NetworkOwner, OpenRefused,
-    Outcome, Remote, SendRefusal, claim, with_local_network,
+    Block, BlockPlace, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
+    OpenRefused, Outcome, Remote, SendRefusal, claim, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -546,8 +546,11 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-    let interface =
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
     bench_on(owner, wire)
 }
@@ -1358,8 +1361,11 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, BLOCKS, WirePort> =
@@ -1530,7 +1536,11 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
         let retired = ended.retired;
         let owner = NetworkOwner::new(
             retired.brand,
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap(),
+            Interface::new(
+                Eui48::new(LOCAL),
+                Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+                Mtu::ETHERNET,
+            ),
             retired.pool,
             retired.port,
         );
@@ -1650,8 +1660,11 @@ fn sockets_waiting_for_blocks_take_turns() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 1]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 1, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -1693,8 +1706,11 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -1759,8 +1775,11 @@ fn pair<'n, B: Brand + 'n>(
 ) {
     let storage_of_blocks = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
     let (pool, brand) = claim(right, storage_of_blocks);
-    let interface =
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
@@ -1943,8 +1962,11 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 3]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
         let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 3, WirePort> =
@@ -2069,8 +2091,11 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let wire = WirePort::default();
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire);
@@ -2128,8 +2153,11 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -2171,8 +2199,11 @@ fn before_the_service<'n, B: Brand + 'n>(
     let (mut pool, brand) = claim(right, memory);
     let absent = pool.group(usize::MAX).unwrap();
     let blocks = (0..held).map(|_| pool.take_as(absent).unwrap()).collect();
-    let interface =
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+    let interface = Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    );
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
@@ -2353,8 +2384,11 @@ fn a_block_outlives_its_service_and_reaches_the_next() {
         let (_, held) = run_tasks(clock, service.run(clock, &mut events), drive);
         let ended = service.retire();
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2399,8 +2433,11 @@ fn an_adopted_socket_brings_its_blocks_to_the_running_service() {
         let late = ended.sockets.each_mut().map(|late| late.take().unwrap());
         assert_eq!(ended.retired.pool.outstanding(), 2);
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2456,8 +2493,11 @@ fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
         let mut ended = service.retire();
         let [one, two] = ended.sockets.each_mut().map(|late| late.take().unwrap());
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2529,8 +2569,11 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         let mut ended = service.retire();
         let late = ended.sockets[0].take().unwrap();
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut middle: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2539,8 +2582,11 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         assert_eq!(ended.retired.pool.outstanding(), 1, "not dropped yet");
         let late = ended.adopted[0].take().unwrap();
         let retired = ended.retired;
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut last: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
@@ -2656,8 +2702,11 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
         pool.loans().grant(0, 1).unwrap();
         let held = pool.loans().lend(0).unwrap();
         let wire = WirePort::default();
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (mut ended, _, ()) = run(bench_on(owner, wire), async |_, _| {});
         let loans = ended.retired.pool.loans();
@@ -2693,8 +2742,11 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 4]));
         let (pool, brand) = claim(right, memory);
-        let interface =
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let interface = Interface::new(
+            Eui48::new(LOCAL),
+            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
@@ -2927,7 +2979,11 @@ fn a_new_service_starts_on_what_a_stopped_one_handed_on() {
         let wire = retired.port.clone();
         let owner = NetworkOwner::new(
             retired.brand,
-            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap(),
+            Interface::new(
+                Eui48::new(LOCAL),
+                Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+                Mtu::ETHERNET,
+            ),
             retired.pool,
             retired.port,
         );
@@ -3146,7 +3202,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
         let (pool, brand) = claim(right, memory);
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let interface = Interface::dhcp(Eui48::new(LOCAL), 1500, 3).unwrap();
+        let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, 3);
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let mut bench = bench_on(owner, wire);
         let mut watch = bench

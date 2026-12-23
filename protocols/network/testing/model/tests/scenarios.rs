@@ -19,8 +19,8 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_contracts_ethernet::FrameSource;
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Interface, NetEvent, NetworkClaim, NetworkOwner, Outcome, Remote,
-    claim, with_local_network,
+    Block, BlockPlace, Brand, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner, Outcome,
+    Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
     EndCause, Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes,
@@ -84,7 +84,11 @@ fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) 
 }
 
 fn interface() -> Interface {
-    Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap()
+    Interface::new(
+        Eui48::new(LOCAL),
+        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Mtu::ETHERNET,
+    )
 }
 
 /// One flow: a socket on `port` that always has a datagram for `address`.

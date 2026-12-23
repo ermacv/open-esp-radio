@@ -15,7 +15,7 @@ oer::entry!(boot);
 fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
     let mut aes = p.aes.open(&mut boot);
     let mut crypto = p.crypto.on();
-    let console = Console::open(p.console, &mut boot)?;
+    let mut console = Console::open(p.console, &mut boot)?;
     let evidence = boot.evidence();
     let records = Records {
         reset_cause: evidence.reset_cause,
@@ -38,8 +38,8 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 }
             })
         });
-        oer_hil_agent::serve::<_, Request, _, _, _>(
-            console,
+        oer_hil_agent::serve::<Request, _, _>(
+            &mut console,
             oer::boot_id(),
             &records,
             services::IMAGE,
@@ -48,7 +48,6 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
                 observer: &mut (),
                 commander: &mut commander,
             },
-            Error::Console,
         )
         .await
     }))

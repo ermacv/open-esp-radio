@@ -14,8 +14,8 @@ pub enum Op {
     /// The chip's arming step ran.
     Arm,
     Finish,
-    BeforeMapping,
-    Mapping,
+    BeforeContext,
+    Context,
 }
 
 pub struct Log {

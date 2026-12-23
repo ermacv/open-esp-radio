@@ -66,6 +66,32 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
     )
 }
 
+/// A brand's pool as [`claim_with_tcp`] gives it: every block of it is home.
+///
+/// [`claim_with_tcp`]: crate::claim_with_tcp
+#[derive(Debug)]
+#[must_use = "a brand has one pool"]
+pub struct NewPool<'m, B, const SIZE: usize, const BLOCKS: usize>(Pool<'m, B, SIZE, BLOCKS>);
+
+impl<'m, B, const SIZE: usize, const BLOCKS: usize> NewPool<'m, B, SIZE, BLOCKS> {
+    pub(crate) const fn of(pool: Pool<'m, B, SIZE, BLOCKS>) -> Self {
+        Self(pool)
+    }
+
+    /// The pool, which keeps no block for streams.
+    pub fn plain(self) -> Pool<'m, B, SIZE, BLOCKS> {
+        self.0
+    }
+
+    /// The pool, which keeps `blocks` for the streams' group as [`Pool::keep`] does;
+    /// more than it has are all it has. Nothing of it is out, so nothing refuses.
+    pub fn keeping(self, blocks: usize) -> Pool<'m, B, SIZE, BLOCKS> {
+        let Self(mut pool) = self;
+        pool.streams = blocks.min(BLOCKS);
+        pool
+    }
+}
+
 /// One block's place in a pool's storage. It holds nothing until a pool claims
 /// it: the pool makes the block where it lies, so no storage is ever built
 /// elsewhere and moved in. An array of them, `BlockPlace::uninit()` each, may lie

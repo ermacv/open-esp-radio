@@ -34,12 +34,12 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
 ```
 
 A probe opens the chip's console itself, draws its boot
-identity from its entropy owner and hands its own records and its own
-failure value.
+identity (`boot_identity`) and hands its own records.
 
 | Part | What it does |
 | --- | --- |
-| `serve` | Runs the HIL console over the chip's USB console until the chip resets, calling the image's handlers. The console answers the base module (Hello with the image's keys and the stage-two payload CRC-32, the boot evidence and link health) and the image's observations in the step that decoded them, and runs its commands one at a time. A transport fault ends it with the image's `console_fault` value. |
+| `serve` | Runs the HIL console over the chip's USB console until the chip resets, calling the image's handlers. The console answers the base module (Hello with the image's keys and the stage-two payload CRC-32, the boot evidence and link health) and the image's observations in the step that decoded them, and runs its commands one at a time. It ends for nothing but a trap a command asked for: the console's transport (`console::Transport`) refuses nothing. |
+| `boot_identity` | This boot's identity from the generator, never zero. A generator whose health test failed ends the image at once under the name `boot-identity`: its flag is cleared by the next boot alone. |
 | `Writer`, `Mount` | The console's state, the image's place in ordinary memory since only the console's task touches it, and what observes and what commands, two values split once at the image's composition, handed to `serve` together (`Mount`). |
 | `After::Trap` | For a service set that serves the fault service: its command returns `(answer, After::Trap(Trap))`, after whose write `serve` traps on an illegal instruction (`oer_portable_machine_riscv::illegal_instruction`). An answer that is not written whole gives no trap. |
 

@@ -1,18 +1,6 @@
 //! Adoption of an already initialized platform, without cold boot or a
 //! platform-runtime dependency. Isolated verifier sessions use this same API.
 
-/// Accept only the mapping the staged entry proves is already in use.
-/// The board implementation performs no reset, remap or clock programming.
-/// This contract is `contracts/layout`'s, not the staged runtime's.
-pub fn adopt_mapping<
-    B: oer_soc_espressif_family_contracts_layout::handoff::AdoptsBootstrapMapping,
->(
-    board: B,
-    proof: &oer_soc_espressif_family_contracts_layout::handoff::StageTwoHandoff,
-) -> B::Mapping {
-    board.adopt(proof)
-}
-
 /// The rate of the clock driving the CPU, in hertz: nonzero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CpuHz(core::num::NonZeroU32);

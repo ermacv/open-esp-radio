@@ -7,7 +7,7 @@
 //! work between the device and the host is done through this agent. The
 //! agent stands below the entry, over the chip's console and
 //! records: an image hands [`serve`] its boot identity, what it read before
-//! its boot ([`Records`]) and the value a console fault ends it with. It
+//! its boot ([`Records`]). It
 //! holds:
 //!
 //! - [`Writer`]: the console's state, which the image places once and only
@@ -33,4 +33,4 @@ pub use oer_protocols_hil_agent::serve::{self, After, Trap};
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;
 #[cfg(target_arch = "riscv32")]
-pub use esp32s31::{Image, Mount, Records, profile, serve};
+pub use esp32s31::{Image, Mount, Records, boot_identity, profile, serve};

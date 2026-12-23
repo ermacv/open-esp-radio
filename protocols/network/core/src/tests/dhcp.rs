@@ -20,7 +20,7 @@ const DNS: [u8; 4] = [1, 1, 1, 1];
 const SEED: u64 = 0x5EED;
 
 fn dhcp_interface() -> Interface {
-    Interface::dhcp(Eui48::new(LOCAL), 1500, SEED).unwrap()
+    Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, SEED)
 }
 
 macro_rules! leasing {
@@ -1936,7 +1936,7 @@ fn t1_and_t2_stay_in_order_at_their_bounds() {
 /// An outcome of a message that is not the one owed changes nothing.
 #[test]
 fn the_outcome_of_another_message_leaves_the_owed_one() {
-    let mut client = crate::dhcp::Client::new(Eui48::new(LOCAL), 1500, 1);
+    let mut client = crate::dhcp::Client::new(Eui48::new(LOCAL), Mtu::ETHERNET, 1);
     let mut serials = crate::serial::Serials::new();
     client.link_up(at(0), 1, &mut serials);
     let owed = client.owed().unwrap();

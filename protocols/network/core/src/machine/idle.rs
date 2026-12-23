@@ -7,7 +7,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::Core;
-use crate::{BlockPlace, Interface, claim, with_local_network};
+use crate::{BlockPlace, Interface, Ipv4, Mtu, claim, with_local_network};
 
 #[test]
 fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
@@ -16,12 +16,9 @@ fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
         let (_pool, brand) = claim(right, &mut storage);
         let interface = Interface::new(
             Eui48::new([2, 0, 0, 0, 0, 1]),
-            Ipv4Address::new([192, 0, 2, 1]),
-            24,
-            None,
-            1500,
-        )
-        .unwrap();
+            Ipv4::new(Ipv4Address::new([192, 0, 2, 1]), 24, None).unwrap(),
+            Mtu::ETHERNET,
+        );
         let mut core = Core::<'_, _, 64, 1, 1, 1, 2>::new(brand, interface);
         let now = Instant::from_micros(0);
         assert!(core.idle());

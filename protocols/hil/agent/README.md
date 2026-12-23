@@ -62,8 +62,9 @@ declares `traps = true` (the fault service) may ask for `After::Trap`, and
 `console::run` ends with the trap once the answer is written whole; a set
 without it cannot build one. The agent owns no hardware reset operation.
 
-`console::run` ends with a `RunFault` owning the endpoint on an invalid read
-length. Checkpoint and rate count overflows return typed faults before
+The chip's octets come through `console::Transport`: a read gives the part of the
+lent place it filled, and a write takes everything, so neither has an answer that
+could be wrong, and `console::run` ends by a trap or never. Checkpoint and rate count overflows return typed faults before
 mutation; images retain their observations and reset.
 
 The retained record is a value codec; placement and reset belong to the image.
