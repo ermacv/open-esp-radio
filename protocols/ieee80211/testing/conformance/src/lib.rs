@@ -1149,11 +1149,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
         panic!("the ring held two units");
     };
     assert!(round.staged().is_none());
-    let lendable = round
-        .unit(&handle)
-        .unwrap()
-        .lendable()
-        .expect("a unit can be lent");
+    let lendable = round.unit(&handle).lendable().expect("a unit can be lent");
     let unit = round.lend(handle, lendable);
     let _ = round.close();
     assert!(
