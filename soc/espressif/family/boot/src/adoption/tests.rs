@@ -5,11 +5,10 @@ use super::*;
     reason = "the staged runner uses the shared fake mapping events"
 )]
 mod support;
-use oer_portable_time_values::Duration;
 use support::{Log, Op, arm};
 
 #[test]
-fn adoption_preserves_order_owners_and_the_unarmed_window() {
+fn the_words_of_a_reset_and_the_watchdog_come_before_what_can_refuse() {
     let log = Log::new();
     let ready = initialize(log.owners(), arm).unwrap();
     assert_eq!(ready.resources.id, 15);
@@ -19,19 +18,13 @@ fn adoption_preserves_order_owners_and_the_unarmed_window() {
     assert_eq!(
         log.operations(),
         [
+            Op::Cores,
+            Op::Arm,
             Op::Cpu,
             Op::Console,
-            Op::Cores,
             Op::Debug,
-            Op::Arm,
             Op::Finish,
         ]
-    );
-    let events = log.events.borrow();
-    let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
-    assert_eq!(
-        at(Op::Arm).checked_duration_since(at(Op::Console)),
-        Some(Duration::from_micros(3))
     );
 }
 
@@ -73,11 +66,10 @@ fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
     let clock = owners.cpu_clock.id;
     let ready = initialize(owners, arm).ok();
     assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
-    assert_eq!(log.operations().first(), Some(&Op::Cpu), "sampled first");
 }
 
 #[test]
-fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
+fn an_unsupported_cpu_clock_stops_the_adoption_with_its_watchdog_armed() {
     let log = Log::new();
     assert_eq!(
         initialize(log.owners(), arm)
@@ -95,7 +87,7 @@ fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
     assert!(matches!(initialize(log.owners(), arm), Err(error) if error == failure));
     assert_eq!(
         log.operations(),
-        [Op::Cpu],
+        [Op::Cores, Op::Arm, Op::Cpu],
         "nothing after the clock's sample"
     );
     assert_eq!(failure.reason(), "cpu-clock-rate-unknown");

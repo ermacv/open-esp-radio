@@ -64,8 +64,8 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
     let events = log.events.borrow();
     let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
     assert_eq!(
-        at(Op::BeforeMapping).checked_duration_since(at(Op::Arm)),
-        Some(Duration::from_micros(2))
+        at(Op::BeforeMapping).checked_duration_since(at(Op::Finish)),
+        Some(Duration::from_micros(1))
     );
     assert_eq!(
         at(Op::Mapping).checked_duration_since(at(Op::BeforeMapping)),
@@ -88,7 +88,8 @@ fn an_unsupported_cpu_clock_never_reaches_mapping_or_the_image_callback() {
         |_| panic!("no adoption on initialization failure"),
     );
     assert!(matches!(result, Err(Error::CpuClock(actual)) if actual == unsupported));
-    assert!(!log.operations().contains(&Op::Arm));
+    // What it leaves is a chip its watchdog resets.
+    assert_eq!(log.operations(), [Op::Cores, Op::Arm, Op::Cpu]);
 }
 
 #[test]

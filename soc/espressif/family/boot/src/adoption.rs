@@ -125,12 +125,15 @@ pub struct Owners<P: Port> {
     pub resources: P::Resources,
 }
 
-/// Adopt existing clocks and install runtime owners in the original order:
-/// the CPU clock's sample, the console, the core control and the debug
-/// status, then `arm_watchdogs`, the chip's arming step, then the port's
-/// finish. This neither resets/remaps PSRAM nor starts a second cold boot.
-/// The output is hardware for a session or a staged runner, not a staged
-/// `Runtime`. A refusal before the arming leaves the watchdogs unwritten.
+/// Adopt existing clocks and install runtime owners: the core control, then
+/// `arm_watchdogs`, the chip's arming step, then the CPU clock's sample, the console
+/// and the debug status, then the port's finish. This neither resets/remaps PSRAM nor
+/// starts a second cold boot. The output is hardware for a session or a staged runner,
+/// not a staged `Runtime`.
+///
+/// # Errors
+/// [`UnsupportedCpuClock`]. The chip can be reset by then and its watchdog is armed, so
+/// a refusal never ends in a halt.
 pub fn initialize<P: Port>(
     owners: Owners<P>,
     arm_watchdogs: impl FnOnce(P::Watchdogs) -> P::ArmedWatchdogs,
@@ -143,11 +146,13 @@ pub fn initialize<P: Port>(
         watchdogs,
         resources,
     } = owners;
+    // First what a refusal below needs: the words its fatal path resets the chip with,
+    // and a watchdog that does it where they do not.
+    let cores = P::install_core_control(core_control);
+    let watchdogs = arm_watchdogs(watchdogs);
     let cpu = adopt_cpu_clock(&cpu_clock)?;
     P::install_console(console);
-    let cores = P::install_core_control(core_control);
     P::publish_debug_status(debug);
-    let watchdogs = arm_watchdogs(watchdogs);
     Ok(P::finish(resources, cores, watchdogs, cpu, cpu_clock))
 }
 

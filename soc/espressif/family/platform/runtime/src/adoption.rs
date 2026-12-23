@@ -16,7 +16,7 @@ pub trait Binding {
     type Controller: Controller;
 
     /// The chip's arming step of its watchdogs, which the driver runs in
-    /// its order, after the debug status and before the port's finish.
+    /// its order, after the core control and before anything that can refuse.
     fn arm_watchdogs(
         watchdogs: <Self::Driver as Port>::Watchdogs,
     ) -> <Self::Driver as Port>::ArmedWatchdogs;
