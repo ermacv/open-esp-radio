@@ -765,6 +765,7 @@ impl Client {
             Eui48::new(AP),
             oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(self.replay),
             Nonce::new(self.nonce),
+            oer_protocols_ieee80211_core_security_rsn::frames::SecureBit::Clear,
             &ies,
         ))
     }

@@ -74,15 +74,18 @@ fn begin(
     connected.on_message1(frame, &test_pmk(), supplicant_nonce, &mut SoftwareAes128)
 }
 
-/// The renewal a Message 3 gives, or why it gives none.
+/// The renewal a Message 3 gives, or why it gives none; a repeat gives
+/// `None`.
 fn renew(
     connected: &mut RsnConnectedSupplicant,
     frame: crate::OwnedEapolFrame<512>,
-) -> Result<RsnPairwiseRenewal<512>, RsnConnectedSupplicantError<Infallible>> {
-    match connected.on_message3(frame, &mut SoftwareAes128)? {
-        RsnConnectedMessage3::Renewed(renewal) => Ok(renewal),
-        RsnConnectedMessage3::Repeat(_) => panic!("a repeat gives no pairwise key"),
-    }
+) -> Result<Option<RsnPairwiseRenewal<512>>, RsnConnectedSupplicantError<Infallible>> {
+    connected
+        .on_message3(frame, &mut SoftwareAes128)
+        .map(|message3| match message3 {
+            RsnConnectedMessage3::Renewed(renewal) => Some(renewal),
+            RsnConnectedMessage3::Repeat(_) => None,
+        })
 }
 
 fn refused<T>(
@@ -110,7 +113,9 @@ fn a_second_handshake_gives_the_new_key_and_the_supplicant_follows_it() {
     let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
     assert!(key.check_mic(&new, &mut SoftwareAes128).is_ok());
 
-    let renewal = renew(&mut connected, message3(4, NEW_ANONCE, &new)).unwrap();
+    let renewal = renew(&mut connected, message3(4, NEW_ANONCE, &new))
+        .unwrap()
+        .unwrap();
     assert_eq!(renewal.pairwise.kind(), RsnKeyKind::Pairwise);
     assert_eq!(
         renewal.pairwise.key().as_bytes(),
@@ -182,7 +187,11 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
     );
     assert_eq!(connected.replay_counter(), ReplayCounter::new(2));
     let new = ptk_of(NEW_ANONCE, NEW_SNONCE);
-    assert!(renew(&mut connected, message3(4, NEW_ANONCE, &new)).is_ok());
+    assert!(
+        renew(&mut connected, message3(4, NEW_ANONCE, &new))
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(connected.replay_counter(), ReplayCounter::new(4));
 }
 
@@ -210,7 +219,11 @@ fn a_repeated_message_1_keeps_its_nonce_and_a_new_one_takes_another() {
         refused(renew(&mut connected, abandoned)),
         RsnConnectedSupplicantError::AuthenticatorNonceMismatch
     );
-    assert!(renew(&mut connected, message3(5, OTHER, &ptk_of(OTHER, OTHER))).is_ok());
+    assert!(
+        renew(&mut connected, message3(5, OTHER, &ptk_of(OTHER, OTHER)))
+            .unwrap()
+            .is_some()
+    );
 }
 
 /// A Message 1 is refused under a counter used before, without a nonce on
