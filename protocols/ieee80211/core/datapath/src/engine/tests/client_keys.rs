@@ -130,7 +130,7 @@ fn each_client_is_sent_under_its_own_keys_numbers() {
             .iter()
             .map(|publication| packet_number(&publication.frames[0]))
             .collect();
-        assert_eq!(numbers, [1, 2, 1], "A's two and B's");
+        assert_eq!(numbers, [1, 1, 2], "A's, B's, A's again");
     });
 }
 
