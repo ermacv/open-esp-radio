@@ -9,6 +9,7 @@ publish = false
 description = "Staged-boot layout contract of the Espressif chips: address map type, stage-two header, zeroed sections and the linker binding"
 
 [dependencies]
+oer-portable-memory-dma = { path = "../../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 
 [build-dependencies]

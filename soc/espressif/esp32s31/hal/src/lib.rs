@@ -61,6 +61,4 @@ pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 /// PAC: the protocol layers above reach them through these types only.
 pub use oer_soc_espressif_esp32s31_pac::layouts;
 
-#[doc(hidden)]
-pub use oer_soc_espressif_family_contracts_layout::section;
 pub mod peripherals;

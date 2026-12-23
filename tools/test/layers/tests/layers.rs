@@ -219,7 +219,6 @@ const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[(
     "soc/espressif/esp32s31/hal",
     &[
         "radio::ieee80211::dma::",
-        "system::memory::",
         "system::platform::interrupt_controller::",
         "system::root::",
     ],
@@ -6993,14 +6992,13 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 320, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/descriptor.rs", 236, WIFI_DMA),
+    ("radio/ieee80211/dma/receive.rs", 805, RX_RING_ATOMS),
     (
         "radio/ieee80211/dma/transmit.rs",
-        368,
+        338,
         TX_INSTALLATION_ATOMS,
     ),
-    ("radio/ieee80211/dma/space.rs", 69, WIFI_DMA),
     ("radio/phy/i2c.rs", 206, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
 ];
@@ -8614,7 +8612,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/contracts/layout/src/statics.rs",
-        1,
+        2,
         "correct: what the statics' macros name in their caller",
     ),
     ("oer/src/print.rs", 1, BY_PUMP),
@@ -10706,24 +10704,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog` / the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the one module that makes typed DMA addresses",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
-        "unsafe_code",
-        4,
-        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced",
-    ),
-    (
-        "soc/espressif/esp32s31/hal/src/system/memory/dma_static.rs",
-        "unsafe_code",
-        2,
-        "the caller promises the placement / the placement constructor's claim: a DMA static gives its value once, with its address",
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/system/root.rs",
         "clippy::disallowed_methods",
         1,
@@ -11344,8 +11324,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/dma/src/arena.rs",
         "unsafe_code",
-        8,
-        "a brand names its one place / a held buffer's CPU bytes / a held buffer's floor, copied out / a release proof is a claim about the hardware / the borrowed release proof's one constructor / the place's bytes are reached only by custody / the placement proves the address of its static",
+        6,
+        "a held buffer's CPU bytes / a held buffer's floor, copied out / a release proof is a claim about the hardware / the borrowed release proof's one constructor / the place's bytes are reached only by custody",
     ),
     (
         "portable/memory/placement/src/claim_cell.rs",
@@ -11360,10 +11340,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the owner proves serialization of each cell / the private proof confines access to one context / the proof and borrow flag admit one reference",
     ),
     (
-        "portable/memory/dma/src/dma_address.rs",
+        "portable/memory/dma/src/placed.rs",
         "unsafe_code",
-        2,
-        "the caller promises a placed address / the caller promises a placed layout",
+        1,
+        "the caller promises the placement",
     ),
     (
         "soc/espressif/family/interrupt-table/src/execution_context.rs",

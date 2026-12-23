@@ -1,9 +1,4 @@
-//! The DMA memory core: typed DMA addresses of placed statics
-//! ([`dma_address`]) and the placement of DMA statics ([`dma_static`]);
-//! the memory map's windows the HAL maps ([`map`]).
-
-pub mod dma_address;
-pub mod dma_static;
+//! The memory map's windows the HAL maps ([`map`]).
 
 /// The flash and PSRAM windows: the chip knowledge's rendered facts, each
 /// as the layout's region.

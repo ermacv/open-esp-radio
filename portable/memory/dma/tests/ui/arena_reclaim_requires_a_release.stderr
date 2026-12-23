@@ -1,7 +1,7 @@
 error[E0308]: mismatched types
-  --> tests/ui/arena_reclaim_requires_a_release.rs:43:27
+  --> tests/ui/arena_reclaim_requires_a_release.rs:33:27
    |
-43 |     let _ = arena.reclaim(lent); // ui-error: E0308
+33 |     let _ = arena.reclaim(lent); // ui-error: E0308
    |                   ------- ^^^^ expected `Released<Rx>`, found `BufferIndex<Rx>`
    |                   |
    |                   arguments to this method are incorrect

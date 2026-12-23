@@ -50,13 +50,8 @@ fn a_field_takes_a_number_of_its_width_and_a_wider_one_is_refused_where_it_is_ma
 
 #[test]
 fn descriptor_cells_hold_what_was_written() {
-    // SAFETY: host descriptors no hardware reads; the addresses only
-    // round-trip through the cells.
-    #[expect(unsafe_code, reason = "host-only typed addresses")]
-    let buffer = unsafe { DmaWindowAddress::new_unchecked(0x2f00_1000) };
-    // SAFETY: as above.
-    #[expect(unsafe_code, reason = "host-only typed addresses")]
-    let next = unsafe { DmaRef::<WifiRxDmaDescriptor>::new_unchecked(0x2f00_2000) };
+    let buffer = DmaWindowAddress::model(0x2f00_1000);
+    let next = DmaRef::<WifiRxDmaDescriptor>::model(0x2f00_2000);
     let rx = WifiRxDmaDescriptor::zeroed();
     assert_eq!(rx.control().read(), WifiRxDmaDescriptorControl::ZERO);
     let value = WifiRxDmaDescriptorControl::ZERO.with_owner();
@@ -83,9 +78,7 @@ fn descriptor_cells_hold_what_was_written() {
 
 #[test]
 fn a_reference_keeps_its_address() {
-    // SAFETY: as above.
-    #[expect(unsafe_code, reason = "host-only typed addresses")]
-    let reference = unsafe { DmaRef::<WifiTxDmaDescriptor>::new_unchecked(0x2f00_4000) };
+    let reference = DmaRef::<WifiTxDmaDescriptor>::model(0x2f00_4000);
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference.address().get(), 0x2f00_4000);
     assert_eq!(reference, reference);

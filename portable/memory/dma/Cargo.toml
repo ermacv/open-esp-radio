@@ -7,12 +7,18 @@ license.workspace = true
 repository.workspace = true
 description = "Memory the hardware reads or writes: its typed addresses, the volatile words of its layouts and the custody of its buffers"
 
+[features]
+# A host model's placement and references, for tests: enabled only by a
+# dev-dependency or a dependent's own test-support (tools/test/layers, "Test
+# support").
+test-support = []
+
 [dependencies]
+oer-portable-memory-placement = { path = "../placement" }
 oer-portable-values-bounded = { path = "../../values/bounded" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["const_zeroed", "derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 
 [dev-dependencies]
-oer-portable-memory-placement = { path = "../placement" }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 
 [lints]

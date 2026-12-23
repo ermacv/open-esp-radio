@@ -14,6 +14,7 @@ use core::mem::MaybeUninit;
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_memory_dma::placed::Placed;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::{Index, Length};
@@ -28,7 +29,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TX_ENTRY_BYTES, TxInstallation, TxPlace,
 };
@@ -38,7 +38,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
-use oer_soc_espressif_esp32s31_hal::system::memory::dma_static::Placed;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
@@ -336,10 +335,7 @@ fn link<'c, 'id>(
     let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
         Box::leak(Box::new(MaybeUninit::uninit()));
     let mut rooms = Vec::new();
-    let claimed = TxInstallation::claim::<HostDma>(into, place, |_, room| rooms.push(room));
-    let Ok(mut installation) = claimed else {
-        return Err("the installation is not placed".to_owned());
-    };
+    let mut installation = TxInstallation::claim(into, place, |_, room| rooms.push(room));
     let mut rooms = <[_; FRAMES]>::try_from(rooms).map_err(|_| "a room a buffer")?;
     let mut air = MaybeUninit::uninit();
     let mut air = TxAir::<'id, Minted, u8>::build(&mut air, TxQueues::for_host_model());

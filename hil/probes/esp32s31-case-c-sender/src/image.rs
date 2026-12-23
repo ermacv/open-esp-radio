@@ -38,10 +38,7 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
-        dma::{
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
-            space::ChipDma,
-        },
+        dma::receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
         registers::WifiRxDmaRegisters,
     },
     system::owner::RadioAccess,
@@ -63,11 +60,10 @@ const BYTES: usize = BUFFERS * SIZE;
 oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
     pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static
-        as oer_soc_espressif_esp32s31_hal::system::memory::dma_static::DmaStatic
+        placed by oer_soc_espressif_family_contracts_layout::dma_static
         in block "case_c_sender_rx";
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_family_contracts_layout::dma_static! {
     static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table";
 }
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
@@ -945,7 +941,7 @@ struct Claims {
 impl Claims {
     fn claim(sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
         let table = RX_TABLE.share().ok_or((phase::RING, 0))?;
-        let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
+        let table = RxTable::new(table);
         let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let ring: [Handle<SenderRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let place = RING_PLACE

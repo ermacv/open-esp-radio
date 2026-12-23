@@ -24,6 +24,9 @@ oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 [build-dependencies]
 oer-build-registers-model = { path = "../../../../build/registers/model" }
 
+[dev-dependencies]
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+
 [lints]
 workspace = true
 

@@ -5,7 +5,6 @@
 extern crate std;
 
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicPtr, Ordering};
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::format;
@@ -13,9 +12,11 @@ use std::string::String;
 use std::vec;
 use std::vec::Vec;
 
-use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic, Span};
-use oer_portable_memory_placement::Occupied;
-use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_memory_dma::{
+    arena::{Arena, ArenaPlace, Brand, Handle, Span},
+    placed::SharedPlaced,
+};
+use oer_portable_memory_placement::{Occupied, zeroed::ZeroedStatic};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
 
@@ -71,11 +72,9 @@ where
     }
 }
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
-use crate::radio::ieee80211::dma::descriptor::rx_landed_word;
-use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
+use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, rx_landed_word};
 use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
-use crate::system::memory::dma_static::SharedPlaced;
 
 /// The walker's registers as the ring uses them: what it was told, and the
 /// cursor each read reports (the last one again when none is queued); or,
@@ -212,7 +211,7 @@ impl Links {
         crate::radio::ieee80211::dma::descriptor::descriptor_ring_index(address, self.base, RING)
     }
     fn link(&self, index: usize) -> Option<usize> {
-        match self.descriptors().ring[index].next_address() {
+        match RxDescriptor::of(&self.descriptors()[index]).next_address() {
             0 => None,
             address => self.index(address),
         }
@@ -261,7 +260,7 @@ impl Links {
             self.written[*index] = true;
             let terminal = position + 1 == count;
             let bytes = if terminal { length } else { SIZE as u32 };
-            self.descriptors().ring[*index].write_word0(rx_landed_word(
+            RxDescriptor::of(&self.descriptors()[*index]).write_word0(rx_landed_word(
                 SIZE as u32,
                 bytes,
                 terminal,
@@ -306,42 +305,20 @@ impl Links {
     }
 }
 
-/// A host placement whose place the test writes as the hardware: its first
-/// byte is published when the arena claims it.
-pub(crate) struct HostPlace<T: 'static>(ZeroedStatic<T>, AtomicPtr<u8>);
-
-impl<T> HostPlace<T> {
-    fn first_byte(&'static self) -> *mut u8 {
-        self.1.load(Ordering::Acquire)
-    }
-}
-
-/// The arena's model address, apart from the table's.
-const ARENA_BASE: u32 = HOST_ARENA_BASE + 0x1_0000;
-
-#[expect(unsafe_code, reason = "the tests' placement")]
-// SAFETY: the value is the static's own, claimed once by `try_share`; the
-// model address is followed by no hardware.
-unsafe impl<T: crate::layouts::DmaLayout> PlacedStatic<T> for HostPlace<T> {
-    fn claim(&'static self) -> Option<(&'static T, DmaRef<T>)> {
-        let value = self.0.try_share()?.into_ref();
-        self.1.store(
-            core::ptr::from_ref(value).cast_mut().cast(),
-            Ordering::Release,
-        );
-        Some((
-            value,
-            crate::system::memory::dma_address::model_reference(ARENA_BASE),
-        ))
-    }
-}
-
-macro_rules! host_place {
+/// The tests' own placement: a static of the test's image, never published.
+macro_rules! test_static {
     (static $name:ident: $ty:ty = zeroed in $section:literal;) => {
-        static $name: HostPlace<$ty> =
-            HostPlace(ZeroedStatic::new(), AtomicPtr::new(core::ptr::null_mut()));
+        static $name: oer_portable_memory_dma::placed::DmaStatic<$ty> =
+            // SAFETY: the test publishes no address of it to any hardware.
+            unsafe { oer_portable_memory_dma::placed::DmaStatic::placed() };
     };
 }
+
+/// The table's model address, apart from the arena's.
+const TABLE_BASE: u32 = ARENA_BASE + 0x1_0000;
+
+/// Where the host model places the arena, as each placed static.
+const ARENA_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>();
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -351,17 +328,24 @@ const BYTES: usize = COUNT * SIZE;
 /// One test a brand: a brand's place is claimed once.
 macro_rules! brand {
     ($name:ident) => {
+        #[expect(unsafe_code, reason = "the tests' placement")]
         mod $name {
-            use super::{AtomicPtr, HostPlace, ZeroedStatic};
             oer_portable_memory_dma::arena! {
                 pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 64,
-                    placed by host_place as HostPlace in ".dma.bss.receive_test";
+                    placed by test_static in ".dma.bss.receive_test";
             }
         }
     };
 }
 
 type Ring<B> = RxRing<B, BYTES, RING, ModelWalker>;
+
+impl<B: Brand<Window = DmaWindow>> Ring<B> {
+    /// The descriptor `index`, for the test that is its hardware.
+    fn descriptor(&self, index: usize) -> RxDescriptor<'_> {
+        RxDescriptor::of(&self.table.descriptors[index])
+    }
+}
 
 /// The ring over its own brand, built cold, with the spares the arena has
 /// beyond the ring, the walker's start and the first byte of the
@@ -378,15 +362,14 @@ fn core_open() -> MacCoreOpen {
     MacCoreOpen { _private: () }
 }
 
-fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>() -> Bench<B> {
+fn bench<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>>>() -> Bench<B> {
     let (arena, fresh) = Arena::<B, BYTES>::claim().unwrap();
     let mut fresh: Vec<_> = fresh.collect();
     let spares = fresh.split_off(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().unwrap();
     let table: &'static ZeroedStatic<RxDescriptors<RING>> =
         Box::leak(Box::new(ZeroedStatic::new()));
-    let table = SharedPlaced::host(table).unwrap();
-    let table = RxTable::place::<HostDma>(table).ok().unwrap();
+    let table = RxTable::new(SharedPlaced::host(table, TABLE_BASE).unwrap());
     let place: &'static mut MaybeUninit<Ring<B>> = Box::leak(Box::new(MaybeUninit::uninit()));
     let parts = RxRingParts {
         table,
@@ -399,14 +382,14 @@ fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>
         ring,
         start: Some(start),
         spares,
-        place: B::place().first_byte(),
+        place: arena.hardware(),
     }
 }
 
 impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
     /// Descriptor `index`'s DMA address.
     fn descriptor_address(&self, index: usize) -> u32 {
-        self.ring.table.base + 12 * index as u32
+        self.ring.table.base() + 12 * index as u32
     }
 
     /// The walker started, once.
@@ -417,11 +400,9 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
 
     /// The walker completes descriptor `index` with `length` bytes.
     fn complete(&self, index: usize, length: u32, terminal: bool) {
-        self.ring.table.descriptors.ring[index].write_word0(rx_landed_word(
-            SIZE as u32,
-            length,
-            terminal,
-        ));
+        self.ring
+            .descriptor(index)
+            .write_word0(rx_landed_word(SIZE as u32, length, terminal));
     }
 
     /// The walker writes `bytes` from the first byte of arena buffer `buffer`.
@@ -448,7 +429,7 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
     fn follow_links(&mut self) {
         let links = Links {
             descriptors: core::ptr::NonNull::from(&*self.ring.table.descriptors),
-            base: self.ring.table.base,
+            base: self.ring.table.base(),
             last: None,
             next: None,
             written: [false; RING],
@@ -485,7 +466,7 @@ fn the_cold_publication_arms_and_links_the_ring_and_publishes_its_head_as_base()
     let bench = bench::<cold::Rx>();
     let ring = &bench.ring;
     for index in 0..RING {
-        let descriptor = &ring.table.descriptors.ring[index];
+        let descriptor = ring.descriptor(index);
         assert_eq!(
             descriptor.word0(),
             bench.arm_word(),
@@ -566,7 +547,7 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
         [0xaa; 64],
         "its header below"
     );
-    let descriptor = &ring.table.descriptors.ring[0];
+    let descriptor = ring.descriptor(0);
     assert_eq!(descriptor.word0(), bench.arm_word());
     assert_eq!(
         descriptor.buffer_address(),
@@ -575,7 +556,7 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
     );
     assert_eq!(descriptor.next_address(), 0, "held");
     assert_eq!(
-        ring.table.descriptors.ring[RING - 2].next_address(),
+        ring.descriptor(RING - 2).next_address(),
         bench.descriptor_address(RING - 1),
         "the held one linked behind the old tail"
     );
@@ -687,7 +668,10 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
             // (its length is the capacity, `RX_DONE` clear): the
             // terminal descriptor's shows the unit is completed when
             // offered.
-            assert!(table.ring[2].word0().rx_done(), "completed when offered");
+            assert!(
+                RxDescriptor::of(&table[2]).word0().rx_done(),
+                "completed when offered"
+            );
             let length = chain.len();
             let mut out = [0; PLACE];
             let Ok(fit) = chain.fit::<PLACE>() else {
@@ -704,7 +688,7 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     assert_eq!(copied, expected, "the frame's bytes, in order");
     assert_eq!(copied.len(), (SIZE - 64) + SIZE + 40);
     for index in 0..3 {
-        let descriptor = &bench.ring.table.descriptors.ring[index];
+        let descriptor = bench.ring.descriptor(index);
         assert_eq!(descriptor.word0(), bench.arm_word());
         assert_eq!(
             descriptor.buffer_address(),
@@ -713,21 +697,13 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
         );
     }
     assert_eq!(
-        bench.ring.table.descriptors.ring[0].next_address(),
+        bench.ring.descriptor(0).next_address(),
         bench.descriptor_address(1)
     );
+    assert_eq!(bench.ring.descriptor(1).next_address(), 0, "the new tail");
+    assert_eq!(bench.ring.descriptor(2).next_address(), 0, "held");
     assert_eq!(
-        bench.ring.table.descriptors.ring[1].next_address(),
-        0,
-        "the new tail"
-    );
-    assert_eq!(
-        bench.ring.table.descriptors.ring[2].next_address(),
-        0,
-        "held"
-    );
-    assert_eq!(
-        bench.ring.table.descriptors.ring[RING - 1].next_address(),
+        bench.ring.descriptor(RING - 1).next_address(),
         bench.descriptor_address(0),
         "the appended one, then the chain behind it"
     );
@@ -816,7 +792,7 @@ fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
     ] {
         bench.complete(0, length, true);
         bench.cursor(Some(0), Some(1));
-        let word = bench.ring.table.descriptors.ring[0].word0();
+        let word = bench.ring.descriptor(0).word0();
         let clock = VirtualCounter::new(0, 0);
         let served = lend_first(&mut bench, &clock);
         assert!(
@@ -825,7 +801,7 @@ fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
         );
         assert_eq!(bench.ring.walker.rings, 0, "{case}: nothing re-armed");
         assert_eq!(
-            bench.ring.table.descriptors.ring[0].word0(),
+            bench.ring.descriptor(0).word0(),
             word,
             "{case}: the descriptor as the walker left it"
         );
@@ -876,7 +852,7 @@ fn a_doorbell_the_walker_does_not_accept_is_an_anomaly_with_the_unit_lent() {
     );
     assert_eq!(bench.ring.walker.rings, 1, "rung once, never accepted");
     assert_eq!(
-        bench.ring.table.descriptors.ring[RING - 2].next_address(),
+        bench.ring.descriptor(RING - 2).next_address(),
         bench.descriptor_address(RING - 1),
         "the held one linked"
     );
@@ -924,9 +900,8 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     let buffers: Vec<u32> = again
         .table
         .descriptors
-        .ring
         .iter()
-        .map(|descriptor| descriptor.buffer_address())
+        .map(|layout| RxDescriptor::of(layout).buffer_address())
         .collect();
     assert_eq!(
         buffers,
@@ -983,8 +958,8 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
     bench.complete(2, 40, true);
     bench.cursor(Some(2), None);
     bench.cursor(Some(2), Some(3));
-    let first = bench.ring.table.descriptors.ring[0].word0();
-    let middle = bench.ring.table.descriptors.ring[1].word0();
+    let first = bench.ring.descriptor(0).word0();
+    let middle = bench.ring.descriptor(1).word0();
     let clock = VirtualCounter::new(0, 0);
     let seen = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {

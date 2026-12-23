@@ -39,7 +39,6 @@ use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TX_ENTRY_BYTES, TX_TAIL_BYTES, TxInstallation, TxPlace, TxRoom,
 };
@@ -202,7 +201,7 @@ type Device<'a, 'm, 'id, K> =
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Queue, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_family_contracts_layout::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
@@ -392,8 +391,7 @@ pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
             voice: queue,
         },
     );
-    let installation = Installation::claim::<ChipDma>(into, place, |at, room| book.give(at, room))
-        .map_err(|_| (tx_phase::PLACE, 3))?;
+    let installation = Installation::claim(into, place, |at, room| book.give(at, room));
     let powers = POWERS
         .try_init(query_tx_power_table(sources))
         .ok_or((tx_phase::PLACE, 6))?;
