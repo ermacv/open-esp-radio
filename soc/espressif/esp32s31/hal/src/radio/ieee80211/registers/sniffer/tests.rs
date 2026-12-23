@@ -1,7 +1,7 @@
 //! The open promiscuous receive frontier over host memory.
 
+use oer_ip_espressif_wifi_mac_block::registers::{misc_packet_policy, policy};
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{misc_packet_policy, policy};
 
 use crate::radio::ieee80211::registers::HostWords;
 
@@ -30,7 +30,7 @@ fn promiscuous_receive_rewrites_only_the_sniffer_policy_and_misc_classes() {
     let sniffer = filter.read_policy(Index::constant::<3>());
     assert_eq!(
         sniffer.auto_ack_disable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+        oer_ip_espressif_wifi_mac_block::registers::policy::AutoAckDisable::NoAutoAck
     );
     for (cleared, name) in [
         (sniffer.dump_unicast_check_da(), "dump DA"),
@@ -59,7 +59,7 @@ fn promiscuous_receive_rewrites_only_the_sniffer_policy_and_misc_classes() {
         assert!(policy.abort_group());
         assert_eq!(
             policy.auto_ack_disable(),
-            oer_soc_espressif_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+            oer_ip_espressif_wifi_mac_block::registers::policy::AutoAckDisable::NoAutoAck
         );
     }
 }
@@ -92,7 +92,7 @@ fn promiscuous_receive_opens_every_misc_packet_class() {
     let sniffer = filter.read_policy(Index::constant::<3>());
     assert_eq!(
         sniffer.auto_ack_disable(),
-        oer_soc_espressif_esp32s31_pac::wifi_mac::policy::AutoAckDisable::NoAutoAck
+        oer_ip_espressif_wifi_mac_block::registers::policy::AutoAckDisable::NoAutoAck
     );
     // From an all-zero word only the auto-ACK disable is set.
     assert!(!(sniffer.pass_beacon() || sniffer.check_bssid() || sniffer.not_group()));

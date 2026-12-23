@@ -11,6 +11,7 @@ description = "The ESP32-S31 PAC: the exact hardware model generated from the ch
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-soc-espressif-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-bus-byte-registers = { path = "../../../../portable/bus/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }

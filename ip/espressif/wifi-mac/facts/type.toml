@@ -1,5 +1,6 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The Wi-Fi MAC's registers, known from the vendor's binaries and from runs on
+# the ESP32-S31: no vendor header or SVD describes this block. What it cites
+# is in sources.toml.
 schema = 3
 
 [type]
@@ -298,7 +299,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."RX_CONTROL.WALKER_ENABLE"]
-sources = ["ROM_REV0_HAL_MAC_RX_GATE", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_HAL_MAC_RX_GATE", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -308,7 +309,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_DESCRIPTOR_BASE"]
-sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -316,7 +317,7 @@ completeness = "complete"
 sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 
 [review.entity."RX_NEXT_DESCRIPTOR"]
-sources = ["HW18_RX_HEAD_LEADING_PRESERVATION_20261027", "HW18_RX_COMMITTED_PREFIX_20261027", "HW18_RX_UNCOMMITTED_WRITES_20261027", "HW18_RX_FCS_CORRELATION_20261027", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "HW18_RX_HEAD_LEADING_PRESERVATION_20261027", "HW18_RX_COMMITTED_PREFIX_20261027", "HW18_RX_UNCOMMITTED_WRITES_20261027", "HW18_RX_FCS_CORRELATION_20261027", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -327,7 +328,7 @@ sources = ["HW18_RX_HEAD_LEADING_PRESERVATION_20261027", "HW18_RX_COMMITTED_PREF
 sources = ["S31_MMIO_DECLARED_20104088", "ROM_REV0_WDEV_APPEND_RX_BLOCKS"]
 
 [review.entity."RX_LAST_DESCRIPTOR"]
-sources = ["HW18_RX_COMMITTED_PREFIX_20261027", "HW18_RX_UNCOMMITTED_WRITES_20261027", "HW18_RX_FCS_CORRELATION_20261027", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "HW18_RX_COMMITTED_PREFIX_20261027", "HW18_RX_UNCOMMITTED_WRITES_20261027", "HW18_RX_FCS_CORRELATION_20261027", "ROM_REV0_HAL_MAC_RX_LAST_DESCRIPTOR", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -7132,6 +7133,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "RX_CONTROL"
 offset = 0x80
+reset = { value = 0x80000000, mask = 0x80000000 }
 description = "RX descriptor-walker gate, hardware-beacon reload selection and live-list append doorbell."
 
 [[registers.fields]]
@@ -7192,6 +7194,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 [[registers]]
 name = "RX_DESCRIPTOR_BASE"
 offset = 0x84
+reset = { value = 0x800000 }
 description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations."
 
 [[registers.fields]]
@@ -7203,13 +7206,14 @@ pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", enco
 [[registers]]
 name = "RX_NEXT_DESCRIPTOR"
 offset = 0x88
+reset = { value = 0x0 }
 description = "Hardware current/next descriptor observation, not an exclusive live-write target: its sampled address can stay fixed while words in later buffers change without descriptor/cursor commit. In 23 sampled uncommitted-write clusters on one s31-b board with 128-byte buffers, the head leading word stays unchanged and changes start at the linked successor (0 after R, 3 after 2, 6 after 5); whole-head freshness and general release safety do not follow. The low 20 bits are the reviewed address projection; meanings of bits 31:20 remain unknown. Complete ROM rom[]::wDev_AppendRxBlocks compares the entire 32-bit word with zero after reload completion, not only ADDRESS_LOW, before it may read LAST and repair RX_DESCRIPTOR_BASE."
 
 [[registers.fields]]
 name = "ADDRESS_LOW"
 bits = "19:0"
 class = "read-only"
-pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH" }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
+pointer = { points-to = "WIFI_RX_DMA_DESCRIPTOR", placement = "dma-window", encoding = { width = 0x14, shift = 0x0, low-bits = true, high-field = "RX_DESCRIPTOR_HIGH_WINDOW.ADDRESS_HIGH", zero-is-none = true }, sources = ["ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
 
 [[registers.fields]]
 name = "BITS_20_31_OPAQUE"
@@ -7220,6 +7224,7 @@ description = "wDev_AppendRxBlocks compares the entire RX_NEXT_DESCRIPTOR word w
 [[registers]]
 name = "RX_LAST_DESCRIPTOR"
 offset = 0x8c
+reset = { value = 0x0 }
 description = "Low 20 bits of the last descriptor accepted by the RX walker."
 
 [[registers.fields]]

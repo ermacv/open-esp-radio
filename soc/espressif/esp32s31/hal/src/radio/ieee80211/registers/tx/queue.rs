@@ -3,14 +3,14 @@
 //! Logical queue `q` lives in physical bank `3 - q` of the queue-control and
 //! queue-vector arrays; every leaf here takes the logical queue.
 
+use crate::layouts::DmaWindow;
 use crate::types::MacTxQueueIndex;
-use oer_portable_machine_mmio::Placement;
+use oer_ip_espressif_wifi_mac_block::registers::{
+    AcknowledgeMacTxCompletionConsumed, TxCommon, TxQueueControl, TxQueueVector,
+};
+use oer_portable_machine_mmio::{Placement, Reaches};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_bounded::{Index, Set};
-use oer_soc_espressif_esp32s31_pac::wifi_mac::{
-    AcknowledgeMacTxCompletionConsumed, WifiMacTxCommon, WifiMacTxQueueControl,
-    WifiMacTxQueueVector,
-};
 
 use super::MacTxProtection;
 use crate::radio::ieee80211::registers::MacInterface;
@@ -44,7 +44,7 @@ pub(crate) const fn he_queue_control(queue: MacTxQueueIndex) -> Index<8> {
 /// replaces any CTS/RTS request retained from a previous PHY or attempt.
 #[inline(always)]
 pub(crate) fn configure_protection<P: Placement>(
-    control: &mut WifiMacTxQueueControl<P>,
+    control: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
     protection: MacTxProtection,
 ) {
@@ -61,12 +61,12 @@ pub(crate) fn configure_protection<P: Placement>(
 /// fresh-read update of the request bit.
 #[inline(always)]
 pub(crate) fn clear_software_rts<P: Placement>(
-    registers: &mut WifiMacTxQueueControl<P>,
+    registers: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_protection(bank(queue), |writer| {
         writer.set_software_rts(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::protection::SoftwareRts::None,
+            oer_ip_espressif_wifi_mac_block::registers::protection::SoftwareRts::None,
         );
     });
 }
@@ -75,7 +75,7 @@ pub(crate) fn clear_software_rts<P: Placement>(
 ///
 /// Complete `hal_he_disable_rts_threshold`; this does not clear software RTS.
 #[inline(always)]
-pub(crate) fn disable_he_rts_threshold<P: Placement>(vector: &mut WifiMacTxQueueVector<P>) {
+pub(crate) fn disable_he_rts_threshold<P: Placement>(vector: &mut TxQueueVector<P>) {
     for queue in MacTxQueueIndex::ALL {
         vector.modify_he_rts_control(bank(queue), |writer| {
             writer.set_he_rts_disabled();
@@ -85,8 +85,8 @@ pub(crate) fn disable_he_rts_threshold<P: Placement>(vector: &mut WifiMacTxQueue
 
 #[inline(always)]
 pub(crate) fn set_cca_force<P: Placement>(
-    registers: &mut WifiMacTxCommon<P>,
-    value: U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::cca_control::FORCE_WIDTH }>,
+    registers: &mut TxCommon<P>,
+    value: U32<{ oer_ip_espressif_wifi_mac_block::registers::cca_control::FORCE_WIDTH }>,
 ) -> u32 {
     registers.modify_cca_control(|writer| {
         writer.set_force(value);
@@ -102,7 +102,7 @@ const fn risen(bit: bool, queue: MacTxQueueIndex) -> Set<MacTxQueueIndex> {
 
 /// The queues whose completion rose, all of one read.
 #[inline(always)]
-pub(crate) fn completed<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<MacTxQueueIndex> {
+pub(crate) fn completed<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueueIndex> {
     let state = registers.read_complete_state();
     risen(state.queue_0(), MacTxQueueIndex::Zero)
         | risen(state.queue_1(), MacTxQueueIndex::One)
@@ -112,7 +112,7 @@ pub(crate) fn completed<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<Mac
 
 /// The queues whose timeout edge rose, all of one read.
 #[inline(always)]
-pub(crate) fn timed_out<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<MacTxQueueIndex> {
+pub(crate) fn timed_out<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueueIndex> {
     let state = registers.read_queue_state();
     risen(state.timeout_queue_0(), MacTxQueueIndex::Zero)
         | risen(state.timeout_queue_1(), MacTxQueueIndex::One)
@@ -122,7 +122,7 @@ pub(crate) fn timed_out<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<Mac
 
 #[inline(always)]
 pub(crate) fn completion_pending<P: Placement>(
-    registers: &WifiMacTxCommon<P>,
+    registers: &TxCommon<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_complete_state();
@@ -136,7 +136,7 @@ pub(crate) fn completion_pending<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn collision_pending<P: Placement>(
-    registers: &WifiMacTxCommon<P>,
+    registers: &TxCommon<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -150,7 +150,7 @@ pub(crate) fn collision_pending<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn timeout_pending<P: Placement>(
-    registers: &WifiMacTxCommon<P>,
+    registers: &TxCommon<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -164,7 +164,7 @@ pub(crate) fn timeout_pending<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn queue_in_trigger_flow<P: Placement>(
-    registers: &WifiMacTxCommon<P>,
+    registers: &TxCommon<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -193,7 +193,7 @@ const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionC
 /// `COMPLETE_CLEAR` and writes it back with the completed queue's bit set.
 #[inline(always)]
 pub(crate) fn acknowledge_completion<P: Placement>(
-    registers: &mut WifiMacTxCommon<P>,
+    registers: &mut TxCommon<P>,
     queue: MacTxQueueIndex,
 ) {
     let consumed = completion_event(queue);
@@ -203,7 +203,7 @@ pub(crate) fn acknowledge_completion<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn acknowledge_timeout<P: Placement>(
-    registers: &mut WifiMacTxCommon<P>,
+    registers: &mut TxCommon<P>,
     queue: MacTxQueueIndex,
 ) {
     match queue {
@@ -216,7 +216,7 @@ pub(crate) fn acknowledge_timeout<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn queue_enabled<P: Placement>(
-    registers: &WifiMacTxQueueControl<P>,
+    registers: &TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     registers.read_control_n(bank(queue)).enable()
@@ -224,15 +224,15 @@ pub(crate) fn queue_enabled<P: Placement>(
 
 #[inline(always)]
 pub(crate) fn queue_valid<P: Placement>(
-    registers: &WifiMacTxQueueControl<P>,
+    registers: &TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     registers.read_control_n(bank(queue)).valid()
 }
 
 #[inline(always)]
-pub(crate) fn invalidate_queue<P: Placement>(
-    registers: &mut WifiMacTxQueueControl<P>,
+pub(crate) fn invalidate_queue<P: Reaches<DmaWindow>>(
+    registers: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
@@ -241,8 +241,8 @@ pub(crate) fn invalidate_queue<P: Placement>(
 }
 
 #[inline(always)]
-pub(crate) fn disable_queue<P: Placement>(
-    registers: &mut WifiMacTxQueueControl<P>,
+pub(crate) fn disable_queue<P: Reaches<DmaWindow>>(
+    registers: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
@@ -251,8 +251,8 @@ pub(crate) fn disable_queue<P: Placement>(
 }
 
 #[inline(always)]
-pub(crate) fn publish_queue<P: Placement>(
-    registers: &mut WifiMacTxQueueControl<P>,
+pub(crate) fn publish_queue<P: Reaches<DmaWindow>>(
+    registers: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n(bank(queue), |writer| {
@@ -266,11 +266,11 @@ pub(crate) fn publish_queue<P: Placement>(
 /// Each field is a separate fresh-read RMW edge in this exact order.
 #[inline(always)]
 pub(crate) fn configure_edca<P: Placement>(
-    registers: &mut WifiMacTxQueueControl<P>,
+    registers: &mut TxQueueControl<P>,
     queue: MacTxQueueIndex,
-    aifsn: U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::config::AIFSN_WIDTH }>,
+    aifsn: U32<{ oer_ip_espressif_wifi_mac_block::registers::config::AIFSN_WIDTH }>,
     contention_window: U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::config::CONTENTION_WINDOW_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::config::CONTENTION_WINDOW_WIDTH },
     >,
     interface: MacInterface,
 ) {

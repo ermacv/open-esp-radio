@@ -441,6 +441,10 @@ impl Unit {
             ));
         }
         cite(&name, &file.inputs.sources)?;
+        for pair in &block.file.interrupt_pairs {
+            let entity = format!("{name}.{} -> {}", pair.status, pair.clear);
+            cite(&entity, &pair.sources)?;
+        }
         for roles in [&file.inputs.clocks, &file.inputs.resets] {
             let distinct = roles.iter().collect::<BTreeSet<_>>();
             if distinct.len() != roles.len() || roles.iter().any(|role| !names::valid(role)) {

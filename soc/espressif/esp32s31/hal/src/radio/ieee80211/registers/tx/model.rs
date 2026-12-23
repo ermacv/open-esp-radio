@@ -25,17 +25,16 @@ use core::cell::Cell;
 
 use alloc::vec;
 
+use oer_ip_espressif_wifi_mac_block::registers::{
+    TxQueueControl, complete_clear, complete_state, control_n, primary, queue_state,
+    queue_state_clear,
+};
 use oer_portable_machine_model::{Answers, Read, Write, offset};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    wifi_mac::{
-        WifiMacTxQueueControl, complete_clear, complete_state, control_n, primary, queue_state,
-        queue_state_clear,
-    },
-};
+use oer_soc_espressif_esp32s31_pac::instances;
 
+use crate::layouts::DmaWindow;
 use crate::types::MacTxQueueIndex;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -333,7 +332,7 @@ fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
 fn control_fields(queue: MacTxQueueIndex, word: u32) -> Option<(bool, bool)> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
-    let control = WifiMacTxQueueControl::host(&mut words).ok()?;
+    let control = TxQueueControl::host(&mut words).ok()?;
     let read = control.read_control_n(bank(queue));
     Some((read.enable(), read.valid()))
 }
@@ -342,11 +341,12 @@ fn control_fields(queue: MacTxQueueIndex, word: u32) -> Option<(bool, bool)> {
 fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) -> Option<u32> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
-    WifiMacTxQueueControl::host(&mut words)
-        .ok()?
-        .modify_control_n(bank(queue), |w| {
+    TxQueueControl::host(&mut words).ok()?.modify_control_n(
+        bank(queue),
+        |w: &mut control_n::W<DmaWindow>| {
             w.assign_enable(enable).assign_valid(valid);
-        });
+        },
+    );
     words.get(control_word(queue)).copied()
 }
 

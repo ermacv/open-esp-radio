@@ -74,21 +74,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // publishes the 16-QAM, QPSK and BPSK profiles in that order.
         init.modify_bf_report_rate(|w| {
             w.set_qam16_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::Qam16Rate::NormalizedRate0.into(),
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::Qam16Rate::NormalizedRate0.into(),
             )
             .set_qam16_signal_mode(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::Qam16SignalMode::Mode1.into(),
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::Qam16SignalMode::Mode1.into(),
             )
             .set_qam16_dcm(crate::types::MacHeBeamformingReportDcm::Disabled)
             .set_qam16_ersu(crate::types::MacHeBeamformingReportErsu::Disabled);
         });
         init.modify_bf_report_rate(|w| {
             w.set_qpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::QpskRate::NormalizedRate0
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::QpskRate::NormalizedRate0
                     .into(),
             )
             .set_qpsk_signal_mode(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::QpskSignalMode::Mode1
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::QpskSignalMode::Mode1
                     .into(),
             )
             .set_qpsk_dcm(crate::types::MacHeBeamformingReportDcm::Disabled)
@@ -96,11 +96,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         init.modify_bf_report_rate(|w| {
             w.set_bpsk_rate(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::BpskRate::NormalizedRate0
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::BpskRate::NormalizedRate0
                     .into(),
             )
             .set_bpsk_signal_mode(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::bf_report_rate::BpskSignalMode::Mode1
+                oer_ip_espressif_wifi_mac_block::registers::bf_report_rate::BpskSignalMode::Mode1
                     .into(),
             )
             .set_bpsk_dcm(crate::types::MacHeBeamformingReportDcm::Disabled)

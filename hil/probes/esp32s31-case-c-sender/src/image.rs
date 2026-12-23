@@ -423,14 +423,7 @@ pub(crate) enum Answer {
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
-    QueueBank(service::QueueBank),
     QueueRan(service::QueueRan),
-}
-
-impl From<service::QueueBank> for Answer {
-    fn from(answer: service::QueueBank) -> Self {
-        Self::QueueBank(answer)
-    }
 }
 
 impl From<service::QueueRan> for Answer {
@@ -535,7 +528,6 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::SentOne(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
-            Self::QueueBank(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
@@ -816,7 +808,6 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::Stream(_) => answer(identity, || {
             service::Streamed::of(service::StreamEnded::Refused(refusal))
         }),
-        SenderCommand::QueueWords(_) => answer(identity, || service::QueueBank::Refused(refusal)),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
@@ -1101,17 +1092,6 @@ async fn serving<'e, 'id>(
             }
             SenderCommand::QueueRun(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || service::QueueRan::Refused(Refusal::StepFailed));
-            }
-            SenderCommand::QueueWords(request) => {
-                inbox = answer(id, || {
-                    match oer_portable_values_bounded::Index::new(usize::from(request.queue)) {
-                        Ok(queue) => {
-                            let (bank, shared) = queues::words(queue);
-                            service::QueueBank::Read { bank, shared }
-                        }
-                        Err(_) => service::QueueBank::Refused(Refusal::NoSuchQueue),
-                    }
-                })
             }
             SenderCommand::QueueRun(request) => {
                 let lanes = match crate::lanes::lanes(&request) {

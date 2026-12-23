@@ -7,14 +7,11 @@
 //! acknowledgement; WDEVPWR uses the generated masked clear-every-event image
 //! (`clear_all_mac_power_interrupts`).
 
+use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::registers::{InterruptEnable, InterruptEvents};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{
-    modem_pwr,
-    modem_pwr::WifiMacPowerInterrupt,
-    wifi_mac,
-    wifi_mac::{WifiMacInterruptEnable, WifiMacInterruptEvents},
-};
+use oer_soc_espressif_esp32s31_pac::{modem_pwr, modem_pwr::WifiMacPowerInterrupt};
 
 use oer_portable_values_bounded::{Set, members};
 
@@ -382,21 +379,21 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 /// INT1 BSS-color source is outside this primary mask.
 /// [`MacInterruptMask`] holds only those two images.
 fn publish_mac_interrupt_mask<P: Placement>(
-    interrupt: &mut WifiMacInterruptEnable<P>,
+    interrupt: &mut InterruptEnable<P>,
     event_mask: MacInterruptMask,
 ) {
     let station = event_mask != MacInterruptMask::NONE;
     let (auxiliary_5, success, auxiliary_24) = if station {
         (
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled,
         )
     } else {
         (
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Disabled,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Disabled,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Disabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Disabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Disabled,
+            oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Disabled,
         )
     };
     interrupt.modify_enable(|w| {
@@ -538,12 +535,12 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
 /// events part ([`MacInterruptEventRegisters`]) has its other words.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacInterruptEnableRegisters<M: MacPlacement = Chip> {
-    pub(crate) enable: WifiMacInterruptEnable<M::Mac>,
+    pub(crate) enable: InterruptEnable<M::Mac>,
 }
 
 impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
     /// Take the enable word. This performs no MMIO.
-    pub(crate) const fn new(enable: WifiMacInterruptEnable<M::Mac>) -> Self {
+    pub(crate) const fn new(enable: InterruptEnable<M::Mac>) -> Self {
         Self { enable }
     }
 
@@ -573,20 +570,20 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
     pub fn set_mac_rx_interrupt_enable(&mut self, enabled: MacRxInterrupts) {
         self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(if enabled.contains(MacRxLane::Auxiliary5) {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled
             } else {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Disabled
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Disabled
             })
             .set_rx_success(if enabled.contains(MacRxLane::Success) {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled
             } else {
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Disabled
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Disabled
             })
             .set_rx_associated_auxiliary_24(
                 if enabled.contains(MacRxLane::Auxiliary24) {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled
+                    oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled
                 } else {
-                    oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Disabled
+                    oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Disabled
                 },
             );
         });
@@ -603,11 +600,11 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
     pub fn mask_rx_delivery_interrupts(&mut self) {
         self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Disabled,
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Disabled,
             )
-            .set_rx_success(oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Disabled)
+            .set_rx_success(oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Disabled)
             .set_rx_associated_auxiliary_24(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Disabled,
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Disabled,
             );
         });
         oer_portable_machine_riscv::fence();
@@ -623,11 +620,11 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
     pub fn unmask_rx_delivery_interrupts(&mut self) {
         self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled,
             )
-            .set_rx_success(oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled)
+            .set_rx_success(oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled)
             .set_rx_associated_auxiliary_24(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
+                oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled,
             );
         });
         oer_portable_machine_riscv::fence();
@@ -639,12 +636,12 @@ impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
 /// ([`MacInterruptEnableRegisters`]) has its enable word.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacInterruptEventRegisters<M: MacPlacement = Chip> {
-    pub(crate) events: WifiMacInterruptEvents<M::Mac>,
+    pub(crate) events: InterruptEvents<M::Mac>,
 }
 
 impl<M: MacPlacement> MacInterruptEventRegisters<M> {
     /// Take the event words. This performs no MMIO.
-    pub(crate) const fn new(events: WifiMacInterruptEvents<M::Mac>) -> Self {
+    pub(crate) const fn new(events: InterruptEvents<M::Mac>) -> Self {
         Self { events }
     }
 

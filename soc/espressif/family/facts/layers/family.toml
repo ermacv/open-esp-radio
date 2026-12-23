@@ -351,8 +351,9 @@ access = "rx"
 absent = ["cached"]
 consumer = "hot code runs from it without a cache miss"
 
-# A pointer the radio's DMA reads keeps the low bits of an address, and zero
-# there says "none" (the S31 model's `WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW`).
+# A pointer the radio's DMA reads keeps the low bits of an address, and the
+# receive walker's zero says "none": `zero-is-none` of the Wi-Fi MAC's facts
+# (`RX_NEXT_DESCRIPTOR`), which a layer test compares with this row.
 # The register model refuses a pointer whose memory crosses the bits it does not
 # keep (its test `pointers_require_placed_aligned_targets_and_one_address_prefix`),
 # so one address of that memory at most has zero low bits: its first.

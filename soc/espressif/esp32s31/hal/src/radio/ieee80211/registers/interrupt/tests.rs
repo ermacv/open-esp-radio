@@ -1,6 +1,6 @@
 use crate::radio::ieee80211::registers::{HostWords, MacInterruptMask};
+use oer_ip_espressif_wifi_mac_block::registers::InterruptEnable;
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEnable;
 
 #[test]
 fn opaque_enables_distinguish_unknown_images_without_writing_the_bank() {
@@ -196,8 +196,8 @@ fn clearing_power_stores_the_zero_enable_then_the_whole_clear_word() {
 fn raw_acknowledgement_does_not_select_a_fatal_cause_arriving_after_the_sample() {
     let mut words = HostWords::filled(u32::MAX);
     words.interrupt_events
-        [oer_soc_espressif_esp32s31_pac::wifi_mac::raw::OFFSET / size_of::<u32>()] &=
-        !oer_soc_espressif_esp32s31_pac::wifi_mac::raw::FATAL_ASSERTION_MASK;
+        [oer_ip_espressif_wifi_mac_block::registers::raw::OFFSET / size_of::<u32>()] &=
+        !oer_ip_espressif_wifi_mac_block::registers::raw::FATAL_ASSERTION_MASK;
     let sample = {
         let mut owners = words.owners();
         owners.mac_interrupt_enable.mask_all_mac_interrupts();
@@ -206,8 +206,8 @@ fn raw_acknowledgement_does_not_select_a_fatal_cause_arriving_after_the_sample()
     assert_eq!(sample.fatal_assertion_raw(), None);
     let sampled_bits = sample.0.bits();
     words.interrupt_events
-        [oer_soc_espressif_esp32s31_pac::wifi_mac::raw::OFFSET / size_of::<u32>()] |=
-        oer_soc_espressif_esp32s31_pac::wifi_mac::raw::FATAL_ASSERTION_MASK;
+        [oer_ip_espressif_wifi_mac_block::registers::raw::OFFSET / size_of::<u32>()] |=
+        oer_ip_espressif_wifi_mac_block::registers::raw::FATAL_ASSERTION_MASK;
     assert!(
         words
             .owners()
@@ -239,9 +239,9 @@ fn the_rx_delivery_group_masks_and_unmasks_alone() {
     owners.mac_interrupt_enable.mask_rx_delivery_interrupts();
     let enable = owners.mac_interrupt_enable.enable.read_enable();
     assert!(
-        !(enable.rx_success() == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled)
+        !(enable.rx_success() == oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled)
             && !(enable.rx_associated_auxiliary_5()
-                == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled)
+                == oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled)
     );
     assert!(enable.tx_complete(), "TX stays live");
     owners.mac_interrupt_enable.unmask_rx_delivery_interrupts();
@@ -352,8 +352,8 @@ fn preparing_a_connected_station_clears_the_beacon_filter_control_alone() {
 fn fatal_raw_is_visible_while_status_and_delivery_are_masked() {
     let mut words = HostWords::filled(0);
     words.interrupt_events
-        [oer_soc_espressif_esp32s31_pac::wifi_mac::raw::OFFSET / size_of::<u32>()] =
-        oer_soc_espressif_esp32s31_pac::wifi_mac::raw::FATAL_ASSERTION_MASK;
+        [oer_ip_espressif_wifi_mac_block::registers::raw::OFFSET / size_of::<u32>()] =
+        oer_ip_espressif_wifi_mac_block::registers::raw::FATAL_ASSERTION_MASK;
     let mut owners = words.owners();
     owners.mac_interrupt_enable.mask_all_mac_interrupts();
     assert!(
@@ -404,7 +404,7 @@ struct MacOpaqueInterruptEnables {
 }
 
 fn observe_mac_interrupt_enable<P: Placement>(
-    interrupt: &WifiMacInterruptEnable<P>,
+    interrupt: &InterruptEnable<P>,
 ) -> MacInterruptEnableState {
     let enable = interrupt.read_enable();
     let fixed_clear = enable.bits_0_4_opaque().get() == 0
@@ -418,19 +418,19 @@ fn observe_mac_interrupt_enable<P: Placement>(
         && enable.bits_29_31_opaque().get() == 0;
     let station_fields = [
         (enable.rx_associated_auxiliary_5()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled),
         enable.bit_6_opaque(),
         enable.tx_complete(),
         enable.watchdog(),
         enable.bit_12_opaque(),
         enable.bit_13_opaque(),
         (enable.rx_success()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled),
         enable.tx_timeout(),
         enable.fatal_assertion(),
         enable.bit_23_opaque(),
         (enable.rx_associated_auxiliary_24()
-            == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled),
+            == oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled),
         enable.wdev_timer_0(),
         enable.wdev_timer_1(),
     ];
@@ -444,7 +444,7 @@ fn observe_mac_interrupt_enable<P: Placement>(
 }
 
 fn opaque_interrupt_enable<P: Placement>(
-    interrupt: &WifiMacInterruptEnable<P>,
+    interrupt: &InterruptEnable<P>,
 ) -> MacOpaqueInterruptEnables {
     let value = interrupt.read_enable();
     MacOpaqueInterruptEnables {
@@ -455,24 +455,22 @@ fn opaque_interrupt_enable<P: Placement>(
     }
 }
 
-fn rx_interrupt_enable<P: Placement>(
-    interrupt: &WifiMacInterruptEnable<P>,
-) -> super::MacRxInterrupts {
+fn rx_interrupt_enable<P: Placement>(interrupt: &InterruptEnable<P>) -> super::MacRxInterrupts {
     use super::{MacRxInterrupts, MacRxLane};
     let value = interrupt.read_enable();
     MacRxInterrupts::of_present([
         (
             value.rx_associated_auxiliary_5()
-                == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
+                == oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary5::Enabled,
             MacRxLane::Auxiliary5,
         ),
         (
-            value.rx_success() == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled,
+            value.rx_success() == oer_ip_espressif_wifi_mac_block::registers::enable::RxSuccess::Enabled,
             MacRxLane::Success,
         ),
         (
             value.rx_associated_auxiliary_24()
-                == oer_soc_espressif_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
+                == oer_ip_espressif_wifi_mac_block::registers::enable::RxAssociatedAuxiliary24::Enabled,
             MacRxLane::Auxiliary24,
         ),
     ])

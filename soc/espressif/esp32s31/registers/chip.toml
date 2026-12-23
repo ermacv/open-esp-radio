@@ -73,29 +73,18 @@ types = [
     "types/usb-serial-jtag.toml",
     "types/wifi-bb-brx.toml",
     "types/wifi-bb.toml",
-    "types/wifi-mac.toml",
 ]
 units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
     "ip/espressif/timg",
+    "ip/espressif/wifi-mac",
 ]
 layouts = [
-    "layouts/wifi-rx-rate-control-flags.toml",
-    "layouts/wifi-tx-descriptor-prefix.toml",
     "layouts/phy-frequency-i2c-command.toml",
     "layouts/phy-frequency-memory-record.toml",
     "layouts/phy-rfpll-sdm-code.toml",
-    "layouts/wifi-rx-dma-descriptor.toml",
-    "layouts/wifi-beacon-rx-descriptor.toml",
-    "layouts/wifi-txop-entry.toml",
-    "layouts/wifi-txop-list.toml",
-    "layouts/wifi-txop-lists.toml",
-    "layouts/wifi-tx-dma-descriptor.toml",
     "layouts/axi-dma-descriptor.toml",
-    "layouts/wifi-rx-control-prefix.toml",
-    "layouts/wifi-rx-control-tail.toml",
-    "layouts/wifi-tx-metadata-entry.toml",
     "layouts/ble-buffer-header.toml",
     "layouts/ble-rx-packet-prefix.toml",
     "layouts/ble-tx-packet-prefix.toml",
@@ -2208,14 +2197,6 @@ name = "dma-window"
 memory = "internal-sram"
 
 [[layout-placements]]
-layout = "WIFI_RX_DMA_DESCRIPTOR"
-regions = ["dma-window"]
-
-[[layout-placements]]
-layout = "WIFI_TX_DMA_DESCRIPTOR"
-regions = ["dma-window"]
-
-[[layout-placements]]
 layout = "AXI_DMA_DESCRIPTOR"
 regions = ["dma-window"]
 
@@ -2293,6 +2274,7 @@ resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_R
 muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
 
 # Two observed bus views of the same fixed beacon memory, not independent allocations.
+# At its start lies the MAC's `WIFI_BEACON_RX_DESCRIPTOR` (ip/espressif/wifi-mac).
 # SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103. No allocator or alias access owner is exposed.
 [[ram-regions]]
 name = "wifi-beacon-apb"
@@ -2307,7 +2289,3 @@ view = { bus = "WIFI_MAC" }
 base = 0x408f0000
 size = 0x400
 sources = ["BLOB_MAC_BEACON_RX_MEMORY_20261103"]
-
-[[layout-placements]]
-layout = "WIFI_BEACON_RX_DESCRIPTOR"
-regions = ["wifi-beacon-apb", "wifi-beacon-dma"]

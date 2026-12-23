@@ -15,7 +15,7 @@ pub const MAC_TX_POWER_ENTRY_COUNT: usize = 26;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPowerIndex(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::tb_ru_power_tail::POWER_INDEX_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::tb_ru_power_tail::POWER_INDEX_WIDTH },
     >,
 );
 
@@ -35,7 +35,7 @@ impl MacTxPowerIndex {
     const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::wifi_mac::tb_ru_power_tail::POWER_INDEX_WIDTH },
+        { oer_ip_espressif_wifi_mac_block::registers::tb_ru_power_tail::POWER_INDEX_WIDTH },
     > {
         self.0
     }
@@ -277,58 +277,58 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // blob replaces these three fields through three separate RMWs for
         // every command word.
         let response: [(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode,
-            oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex,
+            oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode,
+            oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex,
             u8,
         ); 10] = [
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate00,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate00,
                 table.primary::<0>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate01,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate01,
                 table.primary::<0>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate05,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate05,
                 table.primary::<5>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate0b,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate0b,
                 table.primary::<11>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate0a,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate0a,
                 table.primary::<10>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate09,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format0,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate09,
                 table.primary::<9>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate10,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format2,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate10,
                 table.primary::<16>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate11,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format2,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate11,
                 table.primary::<17>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate12,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format2,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate12,
                 table.primary::<18>(),
             ),
             (
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
-                oer_soc_espressif_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate12,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::SigMode::Format2,
+                oer_ip_espressif_wifi_mac_block::registers::immediate_response::RateIndex::Rate12,
                 table.primary::<18>(),
             ),
         ];

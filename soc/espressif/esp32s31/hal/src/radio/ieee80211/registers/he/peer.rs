@@ -53,7 +53,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         control.modify_multi_bssid_control(|w| {
             w.set_bssid_select(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::multi_bssid_control::BssidSelect::Interface0
+                oer_ip_espressif_wifi_mac_block::registers::multi_bssid_control::BssidSelect::Interface0
                     .into(),
             );
         });

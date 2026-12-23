@@ -915,7 +915,7 @@ record of it. The kinds:
 | Kind | What it renders |
 | --- | --- |
 | `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
-| `partition-image-reads` | each part's readable, side-effect-free words, raw |
+| `partition-image-reads` | each part's readable, side-effect-free words, raw; a part that is a unit's division has none, its words being described in the unit |
 | `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
 | `zero-register-writes` (`register`) | a sourced zero publication to a `read-observed` word |
 | `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |

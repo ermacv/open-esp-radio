@@ -616,15 +616,17 @@ impl Template<'_> {
             .fold(self.reserved_reset, |image, bits| image | bits)
     }
 
-    /// Its writer names the instance's memory: a field holds an address in it,
-    /// or its high bits.
+    /// Its writer names the instance's memory: a field takes an address in it,
+    /// or its high bits. An address the hardware alone writes is read as its
+    /// bits and names no memory.
     pub fn of_instance(&self) -> bool {
         self.fields.iter().any(|field| {
             field.prefix == Some(Prefix::Instance)
-                || field
-                    .pointer
-                    .as_ref()
-                    .is_some_and(|pointer| pointer.of_instance)
+                || (field.class != FieldClass::ReadOnly
+                    && field
+                        .pointer
+                        .as_ref()
+                        .is_some_and(|pointer| pointer.of_instance))
         })
     }
 

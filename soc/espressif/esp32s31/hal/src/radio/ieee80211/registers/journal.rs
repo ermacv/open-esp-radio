@@ -26,7 +26,7 @@ fn registers<'l, A: Answers, M: Copy>(
 ) -> Result<WifiRadioRegisters<JournalPlacement<'l, A, M>>, HostTooSmall> {
     Ok(WifiRadioRegisters {
         mac: MacBlocks::hooked(log, memories)?,
-        interface: oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterfaceAddress::new(
+        interface: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::new(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
         local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
@@ -69,13 +69,13 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
         crate::radio::ieee80211::station_wake::StationWakeState::default(),
     );
     let walker = super::WifiRxDmaRegisters {
-        dma: oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacRxDma::new(
+        dma: oer_ip_espressif_wifi_mac_block::registers::RxDma::new(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
     };
     let bank = crate::system::owner::MacInterruptEnable {
         inner: super::MacInterruptEnableRegisters::new(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEnable::new(
+            oer_ip_espressif_wifi_mac_block::registers::InterruptEnable::new(
                 oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
             ),
         ),
@@ -128,9 +128,9 @@ impl WalkerEdge {
 /// each by its byte offset in the block: what a tool outside the HAL writes an
 /// expectation with.
 pub mod words {
+    use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
     use oer_portable_machine_model::{Region, offset};
     use oer_portable_values_address_space::Offset;
-    use oer_soc_espressif_esp32s31_pac::wifi_mac;
 
     /// The block's region.
     pub const REGION: Region = oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION;

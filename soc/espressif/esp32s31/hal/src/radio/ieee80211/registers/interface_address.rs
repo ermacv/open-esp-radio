@@ -1,8 +1,8 @@
 //! The MAC receive-interface address pairs.
 
 use crate::radio::ieee80211::registers::interface_index;
+use oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress;
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterfaceAddress;
 
 use super::{MacInterface, MacPlacement, WifiRadioRegisters};
 
@@ -17,7 +17,7 @@ use super::{MacInterface, MacPlacement, WifiRadioRegisters};
 /// enable. In particular, the enable edge must not be folded into the
 /// preceding high-address store.
 fn program<P: Placement>(
-    block: &mut WifiMacInterfaceAddress<P>,
+    block: &mut InterfaceAddress<P>,
     interface: MacInterface,
     address: [u8; 6],
 ) {
@@ -29,13 +29,13 @@ fn program<P: Placement>(
     block.modify_address_high(index, |w| {
         w.set_bytes_4_5(u16::from_le_bytes([a4, a5]))
             .set_rx_policy_enable(
-                oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Disabled,
+                oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Disabled,
             )
             .set_bits_17_31_opaque(oer_portable_values_bounded::bits::U32::constant::<0>());
     });
     block.modify_address_high(index, |w| {
         w.set_rx_policy_enable(
-            oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Enabled,
+            oer_ip_espressif_wifi_mac_block::registers::address_high::RxPolicyEnable::Enabled,
         );
     });
 }

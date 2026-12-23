@@ -1,7 +1,7 @@
 //! Cold MAC preparation over host memory.
 
 use crate::radio::ieee80211::registers::HostWords;
-use oer_soc_espressif_esp32s31_pac::wifi_mac::core_enable_control::Bits4_7Opaque;
+use oer_ip_espressif_wifi_mac_block::registers::core_enable_control::Bits4_7Opaque;
 
 #[test]
 fn hold_closes_the_gates_and_prepare_opens_them() {

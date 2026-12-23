@@ -12,10 +12,10 @@ use crate::radio::ieee80211::registers::{
 /// Keeping this as a bounded newtype means array and MMIO indexing cannot
 /// receive an arbitrary `u8`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacHeTid(U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }>);
+pub struct MacHeTid(U32<{ oer_ip_espressif_wifi_mac_block::registers::queue_control::TID_WIDTH }>);
 
 impl MacHeTid {
-    pub const COUNT: usize = oer_soc_espressif_esp32s31_pac::wifi_mac::hardware_bsr::COUNT;
+    pub const COUNT: usize = oer_ip_espressif_wifi_mac_block::registers::hardware_bsr::COUNT;
 
     pub const fn new(value: u8) -> Option<Self> {
         if value >= Self::COUNT as u8 {
@@ -34,7 +34,7 @@ impl MacHeTid {
     /// The TID as the queue control's field.
     pub const fn field(
         self,
-    ) -> U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::queue_control::TID_WIDTH }> {
+    ) -> U32<{ oer_ip_espressif_wifi_mac_block::registers::queue_control::TID_WIDTH }> {
         self.0
     }
 
@@ -47,7 +47,7 @@ impl MacHeTid {
 /// fourteen-bit length of its link entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeMpduLength(
-    U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }>,
+    U32<{ oer_ip_espressif_wifi_mac_block::registers::he_scratch::MPDU_LENGTH_WIDTH }>,
 );
 
 impl MacHeMpduLength {
@@ -65,7 +65,7 @@ impl MacHeMpduLength {
     /// The length as its link entry's field.
     pub const fn field(
         self,
-    ) -> U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::MPDU_LENGTH_WIDTH }> {
+    ) -> U32<{ oer_ip_espressif_wifi_mac_block::registers::he_scratch::MPDU_LENGTH_WIDTH }> {
         self.0
     }
 }
@@ -102,7 +102,7 @@ impl MacHeTbTidLimit {
 /// vendor allocator's disjoint queue ranges can be used deterministically
 /// without a global bitmap or dynamic allocation.
 /// One entry of the 120-entry HE MPDU-length table: its link index.
-pub type MacHeTbLink = Index<{ oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT }>;
+pub type MacHeTbLink = Index<{ oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT }>;
 
 /// The entry an MPDU-length entry links to: another entry, or the end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,9 +190,9 @@ const _: () = {
         let one = link_range(MacHeTbTidLimit::One, at);
         let more = link_range(MacHeTbTidLimit::Three, at);
         if one.0.get() + one.1 as usize
-            > oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT
+            > oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT
             || more.0.get() + more.1 as usize
-                > oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT
+                > oer_ip_espressif_wifi_mac_block::registers::he_scratch::COUNT
         {
             panic!("a queue's link range passes the MPDU-length table");
         }
@@ -279,7 +279,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         if mpdu_lengths.len() != usize::from(reservation.count) {
             return Err(MacHeTbProgramError::LengthCountMismatch);
         }
-        let queued: U32<{ oer_soc_espressif_esp32s31_pac::wifi_mac::software_bsr::VALUE_WIDTH }> =
+        let queued: U32<{ oer_ip_espressif_wifi_mac_block::registers::software_bsr::VALUE_WIDTH }> =
             U32::new(queued_msdu_bytes).map_err(|_| MacHeTbProgramError::QueuedBytesTooLarge)?;
 
         let queue = reservation.queue;
@@ -358,7 +358,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 w.set_mpdu_length(length.field()).set_next_link(match next {
                     MacHeTbNextLink::Link(link) => U32::from(link),
                     MacHeTbNextLink::End => {
-                        oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::NextLink::End.into()
+                        oer_ip_espressif_wifi_mac_block::registers::he_scratch::NextLink::End.into()
                     }
                 });
             });
@@ -492,10 +492,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_value(U32::constant::<0x000f_ffff>());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
-            w.set_class_disable(oer_soc_espressif_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::ClassDisable::AllDisabled.into());
+            w.set_class_disable(oer_ip_espressif_wifi_mac_block::registers::he_obss_narrow_band_ru_control::ClassDisable::AllDisabled.into());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
-            w.set_global_disable(oer_soc_espressif_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::GlobalDisable::Disabled);
+            w.set_global_disable(oer_ip_espressif_wifi_mac_block::registers::he_obss_narrow_band_ru_control::GlobalDisable::Disabled);
         });
     }
 
@@ -507,10 +507,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_value(U32::constant::<0>());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
-            w.set_class_disable(oer_soc_espressif_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::ClassDisable::AllEnabled.into());
+            w.set_class_disable(oer_ip_espressif_wifi_mac_block::registers::he_obss_narrow_band_ru_control::ClassDisable::AllEnabled.into());
         });
         registers.modify_he_obss_narrow_band_ru_control(|w| {
-            w.set_global_disable(oer_soc_espressif_esp32s31_pac::wifi_mac::he_obss_narrow_band_ru_control::GlobalDisable::Enabled);
+            w.set_global_disable(oer_ip_espressif_wifi_mac_block::registers::he_obss_narrow_band_ru_control::GlobalDisable::Enabled);
         });
     }
 }
