@@ -122,6 +122,8 @@ mod tests {
                 .is_some_and(|extension| extension == "toml")
             {
                 found.push(path);
+            } else {
+                // Not a facts file.
             }
         }
     }

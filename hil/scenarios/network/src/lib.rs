@@ -5,16 +5,6 @@
 //! The wire is a [`Device`]: the board over the HIL link in the scenario's
 //! program, and the image's own composition in memory in the image's tests.
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 pub mod cases;
 mod host;

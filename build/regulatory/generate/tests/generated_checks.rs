@@ -8,14 +8,6 @@
 //! a build directory of its own below `CARGO_TARGET_TMPDIR`, the one
 //! exception of the repository's test rule for a program of the pinned
 //! toolchain.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::panic,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 use std::{
     io::Write as _,
     path::{Path, PathBuf},

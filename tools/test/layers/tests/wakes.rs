@@ -1,7 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 //! Grep gate for the notification audit in docs/execution-wakes.md.
 use std::{collections::BTreeMap, path::Path};
 
@@ -28,6 +24,8 @@ fn visit(directory: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Resu
             && !name.starts_with("test")
         {
             files.push(path);
+        } else {
+            // Not a production source.
         }
     }
     Ok(())

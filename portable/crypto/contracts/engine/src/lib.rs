@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! What a protocol and whoever computes for it agree on: the AES-128 key's
 //! owner, the engine, an operation on a curve and the source of random octets.

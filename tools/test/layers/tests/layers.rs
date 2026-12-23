@@ -1,17 +1,3 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    elided_lifetimes_in_paths,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test code: a test may panic"
-)]
 //! Structural rules read from package manifests and sources: names, the
 //! unsafe boundary, layer roles and their dependencies, protocol core/runtime
 //! isolation from backends, and the HAL's atoms (`README.md`).
@@ -23,6 +9,7 @@ use std::{
 };
 
 use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_tools_lint::image_code;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Whether the crate root `source` takes an unstable feature, always or under
@@ -194,6 +181,81 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/drivers/psram",
     "hil/probes/",
 ];
+
+/// The homes whose library's tests Miri does not run, by the boundary's
+/// entry, each with why. Every other one is run by CI's `miri` job, a new one
+/// from the day it is below the boundary.
+const OUTSIDE_MIRI: &[(&str, &str)] = &[
+    (
+        "soc/espressif/esp32s31/pac",
+        "its library has no test: its one block is the chip's claim",
+    ),
+    (
+        "soc/espressif/esp32s31/hal",
+        "the receive ring's tests write as the hardware by the static's own pointer, which the \
+         arena's exclusive borrow forbids them, and its 725 tests would take some quarter of an hour",
+    ),
+    (
+        "soc/espressif/esp32s31/platform/board",
+        "its library has no test: its blocks are the chip's",
+    ),
+    (
+        "os/process",
+        "its tests start processes and join their pipes, which Miri does not run",
+    ),
+    ("os/serial", "its library has no test: it opens a port"),
+    (
+        "soc/espressif/esp32s31/bootstrap",
+        "it is built for the chip alone",
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/psram",
+        "its one block is the slice over the mapped window, which its tests do not make, and \
+         they take some five minutes",
+    ),
+    ("hil/probes/", "a probe is built for the chip alone"),
+];
+
+/// The packages, by name, whose tests Miri runs: those below the boundary
+/// that [`OUTSIDE_MIRI`] does not name.
+fn miri_packages() -> Vec<String> {
+    packages(&root())
+        .into_iter()
+        .filter(|(path, _)| {
+            below_the_boundary(path)
+                && !OUTSIDE_MIRI.iter().any(|(entry, _)| {
+                    path == entry || path.starts_with(entry) && entry.ends_with('/')
+                })
+        })
+        .filter_map(|(_, manifest)| {
+            Some(manifest.get("package")?.get("name")?.as_str()?.to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn every_home_outside_miri_is_a_home_and_some_are_inside() {
+    for (entry, why) in OUTSIDE_MIRI {
+        assert!(
+            BELOW_THE_BOUNDARY.contains(entry),
+            "{entry} is not below the boundary: its entry goes"
+        );
+        assert!(!why.is_empty());
+    }
+    let packages = miri_packages();
+    for home in ["oer-portable-memory-dma", "oer-portable-memory-placement"] {
+        assert!(packages.iter().any(|package| package == home), "{home}");
+    }
+}
+
+/// CI's `miri` job reads what this prints, a line `miri: <package>` each.
+#[test]
+#[ignore = "prints the packages whose tests CI runs under Miri"]
+fn print_the_packages_miri_runs() {
+    for package in miri_packages() {
+        std::println!("miri: {package}");
+    }
+}
 
 fn below_the_boundary(package: &str) -> bool {
     BELOW_THE_BOUNDARY
@@ -500,6 +562,8 @@ fn crate_roots(directory: &Path, manifest: &toml::Value) -> BTreeSet<PathBuf> {
                     roots.insert(path.join("main.rs"));
                 } else if path.extension().is_some_and(|extension| extension == "rs") {
                     roots.insert(path);
+                } else {
+                    // Not a source.
                 }
             }
         }
@@ -687,6 +751,8 @@ fn production_sources(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
             let text = std::fs::read_to_string(&path).expect("a source file");
             let production = text.split("#[cfg(test)]").next().unwrap_or("").to_owned();
             found.push((path, production));
+        } else {
+            // Not a production source.
         }
     }
 }
@@ -747,6 +813,8 @@ fn manifests(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if path.file_name().is_some_and(|name| name == "Cargo.toml") {
             found.push(path);
+        } else {
+            // Not a manifest.
         }
     }
 }
@@ -851,6 +919,8 @@ fn forbidden_paths(
                 next.push(dependency.clone());
                 pending.push(next);
             }
+        } else {
+            // Outside the graph: it leads nowhere.
         }
     }
     found.sort();
@@ -1011,29 +1081,6 @@ other = { package = "oer-chip-hal", version = "1" }
     assert!(forbidden_paths(&graph, "unrelated", forbidden_dependency).is_empty());
 }
 
-fn lint_paths(config: &toml::Value, key: &str) -> BTreeSet<String> {
-    config
-        .get(key)
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|entry| {
-            entry
-                .as_str()
-                .or_else(|| entry.get("path").and_then(toml::Value::as_str))
-                .expect("lint entry has a path")
-                .to_owned()
-        })
-        .collect()
-}
-
-fn missing_lints(config: &toml::Value, required: &toml::Value, key: &str) -> BTreeSet<String> {
-    lint_paths(required, key)
-        .difference(&lint_paths(config, key))
-        .cloned()
-        .collect()
-}
-
 fn clippy_configs(directory: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("source tree") {
         let entry = entry.expect("source entry");
@@ -1044,233 +1091,298 @@ fn clippy_configs(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if entry.file_name() == "clippy.toml" {
             found.push(path);
+        } else {
+            // Not a configuration.
         }
     }
 }
 
-/// The common method bans: the root's entries that carry their reason. The
-/// rest of the root's list is the catalogue of methods that panic.
-fn common_method_bans(root: &toml::Value) -> BTreeSet<String> {
-    root.get("disallowed-methods")
-        .and_then(toml::Value::as_array)
+/// Clippy reads the nearest `clippy.toml` and merges none, so one file
+/// serves the tree: a second would lose every ban it does not repeat.
+#[test]
+fn one_clippy_configuration_serves_the_tree() {
+    let root = root();
+    let mut configs = Vec::new();
+    clippy_configs(&root, &mut configs);
+    assert_eq!(configs, [root.join("clippy.toml")]);
+}
+
+/// The lints of `table` in the root manifest, each with its level.
+fn listed_lints(manifest: &toml::Value, path: &[&str]) -> BTreeMap<String, String> {
+    path.iter()
+        .try_fold(manifest, |table, key| table.get(key))
+        .and_then(toml::Value::as_table)
         .into_iter()
         .flatten()
-        .filter_map(|entry| entry.get("path").and_then(toml::Value::as_str))
-        .map(str::to_owned)
+        .map(|(lint, level)| {
+            let level = level
+                .as_str()
+                .or_else(|| level.get("level").and_then(toml::Value::as_str))
+                .unwrap_or_default();
+            (lint.clone(), level.to_owned())
+        })
         .collect()
 }
 
-/// The common method bans a `clippy.toml` lacks.
-fn lost_method_bans(config: &toml::Value, common: &toml::Value) -> BTreeSet<String> {
-    common_method_bans(common)
-        .difference(&lint_paths(config, "disallowed-methods"))
-        .cloned()
-        .collect::<BTreeSet<_>>()
-}
-
-#[test]
-fn every_clippy_config_retains_all_common_method_bans() {
-    let root = root();
-    let common = read_toml(&root.join("clippy.toml"));
-    let mut configs = Vec::new();
-    clippy_configs(&root, &mut configs);
-    let missing = configs
-        .into_iter()
-        .filter_map(|path| {
-            let missing = lost_method_bans(&read_toml(&path), &common);
-            (!missing.is_empty()).then(|| format!("{}: {missing:?}", path.display()))
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        missing.is_empty(),
-        "lost common method bans:\n{}",
-        missing.join("\n")
-    );
-}
-
-#[test]
-/// The root's `clippy.toml` holds the bans for every product crate: a
-/// sans-IO package has no configuration of its own, and a local file of
-/// another package names in its first line what removes it.
-fn a_local_clippy_configuration_is_the_exception_and_names_its_step() {
-    let root = root();
-    let mut problems = Vec::new();
-    for (package, manifest) in packages(&root) {
-        let path = root.join(&package).join("clippy.toml");
-        if !path.is_file() {
-            continue;
-        }
-        if sans_io(&manifest) && !package.split('/').any(|part| part == "testing") {
-            problems.push(std::format!(
-                "{package}: a sans-IO package has no clippy.toml"
-            ));
-        }
-        let text = std::fs::read_to_string(&path).expect("read clippy.toml");
-        if !text.starts_with("# ") {
-            problems.push(std::format!(
-                "{package}: its clippy.toml does not name in its first line what removes it"
-            ));
-        }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
-}
-
-/// The lists of a `clippy.toml` whose entries are bans.
-const BAN_LISTS: [&str; 4] = [
-    "disallowed-methods",
-    "disallowed-macros",
-    "disallowed-types",
-    "await-holding-invalid-types",
+/// The three lists of the root manifest, each lint in one of them: the
+/// rules of all code and of all tests, of all code without its tests, and of
+/// an image's code alone.
+const LISTS: [(&str, &[&str]); 3] = [
+    ("all code and all tests", &["workspace", "lints", "clippy"]),
+    (
+        "all code without its tests",
+        &[
+            "workspace",
+            "metadata",
+            "open-radio",
+            "code-lints",
+            "clippy",
+        ],
+    ),
+    (
+        "an image's code alone",
+        &[
+            "workspace",
+            "metadata",
+            "open-radio",
+            "image-lints",
+            "clippy",
+        ],
+    ),
 ];
 
-/// The bans a configuration holds, each as `list: path`.
-fn bans(config: &toml::Value) -> BTreeSet<String> {
-    BAN_LISTS
-        .iter()
-        .flat_map(|list| {
-            lint_paths(config, list)
-                .into_iter()
-                .map(move |path| std::format!("{list}: {path}"))
-        })
-        .collect()
+/// What the second and the third list must hold whatever else they hold: the
+/// lints `CLAUDE.md` names (**Panic lints**, **A state is a sum**).
+fn rules_of_the_lists() -> [Vec<String>; 2] {
+    let code = [
+        "unwrap_used",
+        "expect_used",
+        "panic",
+        "unreachable",
+        "indexing_slicing",
+        "arithmetic_side_effects",
+        "cast_possible_truncation",
+        "cast_sign_loss",
+        "cast_possible_wrap",
+    ];
+    let bans = [
+        "disallowed_macros",
+        "disallowed_methods",
+        "disallowed_types",
+    ];
+    [
+        code.map(str::to_owned).to_vec(),
+        bans.map(str::to_owned)
+            .into_iter()
+            .chain(bool_lints())
+            .collect(),
+    ]
 }
 
-/// The paths a local file's first line names as its debt, each written in
-/// backticks. The first line is the file's leading comment, continued over
-/// its `#` lines up to the first line that is not a comment.
-fn named_debts(text: &str) -> BTreeSet<String> {
-    let first = text
-        .lines()
-        .take_while(|line| line.starts_with('#'))
-        .map(|line| line.trim_start_matches('#'))
-        .collect::<Vec<_>>()
-        .join(" ");
-    first
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect()
+/// What is wrong with the lists of the root manifest.
+fn faults_of_the_lists(manifest: &toml::Value) -> Vec<String> {
+    let [common, code, image] = LISTS.map(|(name, path)| (name, listed_lints(manifest, path)));
+    let mut faults = Vec::new();
+    for ((name, list), rules) in [&code, &image].into_iter().zip(rules_of_the_lists()) {
+        for rule in rules {
+            if !list.contains_key(&rule) {
+                faults.push(format!("{rule} is not in the list of {name}"));
+            }
+        }
+        for (lint, level) in list {
+            if level != "deny" {
+                faults.push(format!("{lint} is \"{level}\" in the list of {name}"));
+            }
+            // Denied in the first, it would hold every test again.
+            if common.1.get(lint).is_some_and(|level| level != "allow") {
+                faults.push(format!(
+                    "{lint} is in the lists of {} and of {name}",
+                    common.0
+                ));
+            }
+        }
+    }
+    for lint in code.1.keys().filter(|lint| image.1.contains_key(*lint)) {
+        faults.push(format!(
+            "{lint} is in the lists of {} and of {}",
+            code.0, image.0
+        ));
+    }
+    for (lint, level) in &common.1 {
+        if level == "allow" && !code.1.contains_key(lint) && !image.1.contains_key(lint) {
+            faults.push(format!("{lint} is allowed, and no other list has it"));
+        }
+    }
+    faults
 }
 
-/// The root's bans a local file lacks and its first line does not name as
-/// its debt.
-fn unnamed_lost_bans(local: &str, root: &toml::Value) -> BTreeSet<String> {
-    let config: toml::Value = toml::from_str(local).expect("valid clippy.toml");
-    let debts = named_debts(local);
-    bans(root)
-        .difference(&bans(&config))
-        .filter(|ban| {
-            let path = ban.split_once(": ").map_or(ban.as_str(), |(_, path)| path);
-            !debts.contains(path)
-        })
-        .cloned()
-        .collect()
-}
-
-/// Clippy reads the nearest `clippy.toml` and never merges two, so a local
-/// file of a product package carries every ban of the root's: a ban it
-/// lacks is named in its first line as its debt, with the step that removes
-/// it. The host code (`on_the_developers_machine`) reads `tools/clippy.toml`,
-/// which is outside this rule.
 #[test]
-fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
-    let root = root();
-    let common = read_toml(&root.join("clippy.toml"));
-    let mut configs = Vec::new();
-    clippy_configs(&root, &mut configs);
-    let lost = configs
+fn each_lint_is_in_one_of_the_three_lists() {
+    let faults = faults_of_the_lists(&read_toml(&root().join("Cargo.toml")));
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn a_lint_in_two_lists_or_in_none_is_found() {
+    let [code, image] = rules_of_the_lists().map(|rules| {
+        rules
+            .iter()
+            .map(|rule| format!("{rule} = \"deny\"\n"))
+            .collect::<String>()
+    });
+    let faults = |common: &str, code: &str, image: &str| {
+        let manifest: toml::Value = toml::from_str(&format!(
+            "[workspace.lints.clippy]\n{common}\n\
+             [workspace.metadata.open-radio.code-lints.clippy]\n{code}\n\
+             [workspace.metadata.open-radio.image-lints.clippy]\n{image}"
+        ))
+        .expect("a manifest");
+        faults_of_the_lists(&manifest)
+    };
+    let common = "todo = \"deny\"\ndisallowed_types = \"allow\"";
+    assert!(faults(common, &code, &image).is_empty());
+    assert_eq!(
+        faults("panic = \"deny\"", &code, &image),
+        ["panic is in the lists of all code and all tests and of all code without its tests"]
+    );
+    assert_eq!(
+        faults("", &code, &format!("{image}panic = \"deny\"")),
+        ["panic is in the lists of all code without its tests and of an image's code alone"]
+    );
+    assert_eq!(
+        faults("todo = \"allow\"", &code, &image),
+        ["todo is allowed, and no other list has it"]
+    );
+    assert_eq!(
+        faults("", &code.replace("panic = \"deny\"\n", ""), &image),
+        ["panic is not in the list of all code without its tests"]
+    );
+    assert_eq!(
+        faults(
+            "",
+            &code.replace("panic = \"deny\"", "panic = \"warn\""),
+            &image
+        ),
+        ["panic is \"warn\" in the list of all code without its tests"]
+    );
+}
+
+/// The same input, the same bytes: the hashed containers and their hashers,
+/// whose order and algorithm are not ours to state.
+const HASHED: [&str; 4] = ["HashMap", "HashSet", "DefaultHasher", "RandomState"];
+
+fn hashed(tokens: &[TokenTree], at: usize) -> Option<String> {
+    match tokens.get(at)? {
+        TokenTree::Ident(word) => HASHED
+            .into_iter()
+            .find(|name| word == name)
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// `clippy.toml`'s bans of types are an image's, whose code has no such
+/// container; the host's code names none either: its containers are
+/// ordered.
+#[test]
+fn the_hosts_code_names_no_hashed_container() {
+    let found = scan_hits(&|path| !image_code(path), &hashed, &|_| None)
         .into_iter()
-        .filter(|path| {
-            let relative = path.strip_prefix(&root).expect("a file below the root");
-            relative != Path::new("clippy.toml")
-                && !on_the_developers_machine(&relative.to_string_lossy())
+        .map(|(file, name)| format!("{file}: {name}"))
+        .collect::<Vec<_>>();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn a_hashed_container_is_found_by_its_name_alone() {
+    let count = |source: &str| {
+        let tokens = source
+            .parse::<TokenStream>()
+            .expect("tokens")
+            .into_iter()
+            .collect::<Vec<_>>();
+        (0..tokens.len())
+            .filter(|at| hashed(&tokens, *at).is_some())
+            .count()
+    };
+    assert_eq!(count("use std::collections::HashMap;"), 1);
+    assert_eq!(count("let seen = std::hash::RandomState::new();"), 1);
+    assert_eq!(
+        count("use std::collections::BTreeMap; const S: &str = \"HashMap\";"),
+        0
+    );
+}
+
+/// The inner attributes of a crate root that silence a lint where Clippy
+/// does not ask why: an `allow` (`allow_attributes` reads outer ones
+/// alone), anything for tests alone, and either lint that asks for the
+/// reason.
+fn silent_roots(source: &str) -> Vec<String> {
+    let file = syn::parse_file(source).expect("a crate root parses");
+    file.attrs
+        .iter()
+        .filter_map(|attribute| {
+            let list = attribute.meta.require_list().ok()?;
+            let word = list.path.get_ident()?;
+            Some(format!("{word}({})", list.tokens).replace([' ', '\n'], ""))
         })
-        .filter_map(|path| {
-            let text = std::fs::read_to_string(&path).expect("read clippy.toml");
-            let lost = unnamed_lost_bans(&text, &common);
-            (!lost.is_empty()).then(|| std::format!("{}: {lost:?}", path.display()))
+        .filter(|text| {
+            let silences = text.contains("allow(") || text.contains("expect(");
+            text.contains("allow(")
+                || (silences && text.starts_with("cfg_attr(test,"))
+                || (silences && text.contains("clippy::allow_attributes"))
+        })
+        .collect()
+}
+
+#[test]
+fn no_crate_root_silences_a_lint_in_silence_or_for_its_tests() {
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    let found = files
+        .into_iter()
+        .filter(|file| {
+            let relative = file.strip_prefix(&root).expect("below the root");
+            !relative.components().any(|part| {
+                ["fixtures", "ui", "cases"].contains(&part.as_os_str().to_string_lossy().as_ref())
+            }) && (relative.ends_with("src/lib.rs")
+                || relative.ends_with("src/main.rs")
+                || relative
+                    .parent()
+                    .is_some_and(|directory| directory.ends_with("tests")))
+        })
+        .flat_map(|file| {
+            let source = std::fs::read_to_string(&file).expect("a source");
+            silent_roots(&source)
+                .into_iter()
+                .map(move |attribute| format!("{}: {attribute}", file.display()))
         })
         .collect::<Vec<_>>();
-    assert!(
-        lost.is_empty(),
-        "root bans a local clippy.toml lacks without naming them as debt:\n{}",
-        lost.join("\n")
-    );
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
-fn a_lost_root_ban_fails_unless_the_first_line_names_it() {
-    let root: toml::Value = toml::from_str(
-        "disallowed-macros = ['core::assert']\n\
-         disallowed-types = [{ path = 'core::cell::RefCell', reason = 'one owner' }]\n\
-         await-holding-invalid-types = [\n\
-             { path = 'critical_section::CriticalSection', reason = 'no wait' },\n\
-         ]",
-    )
-    .expect("root config");
-    let body = "await-holding-invalid-types = ['critical_section::CriticalSection']";
-    let lacking = std::format!("# Removed by step 9.\n{body}");
-    assert_eq!(
-        unnamed_lost_bans(&lacking, &root),
-        BTreeSet::from([
-            "disallowed-macros: core::assert".to_owned(),
-            "disallowed-types: core::cell::RefCell".to_owned(),
-        ]),
-        "a ban the file lacks and does not name"
-    );
-    let named = std::format!(
-        "# Removed by step 9: its `core::assert`s and its\n# `core::cell::RefCell`.\n{body}"
-    );
-    assert!(
-        unnamed_lost_bans(&named, &root).is_empty(),
-        "the first line, over two comment lines, names both as debt"
-    );
-    let later =
-        std::format!("# Removed by step 9.\n\n# `core::assert` `core::cell::RefCell`\n{body}");
-    assert_eq!(
-        unnamed_lost_bans(&later, &root).len(),
-        2,
-        "a comment after the first line names no debt"
-    );
-    let complete = std::format!(
-        "# Removed by step 9.\n\
-         disallowed-macros = ['core::assert']\n\
-         disallowed-types = ['core::cell::RefCell']\n{body}"
-    );
-    assert!(
-        unnamed_lost_bans(&complete, &root).is_empty(),
-        "a file with every ban, written as plain strings, lacks none"
-    );
-}
-
-#[test]
-fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_paths() {
-    let common: toml::Value = toml::from_str(
-        "disallowed-methods = [{ path = 'oer_portable_machine_mmio::assume_owned', reason = 'ownership' }]",
-    )
-    .expect("common config");
-    let complete: toml::Value = toml::from_str(
-        "disallowed-methods = ['oer_portable_machine_mmio::assume_owned', 'slice::split_at']",
-    )
-    .expect("complete config");
-    assert!(missing_lints(&complete, &common, "disallowed-methods").is_empty());
-    let empty: toml::Value = toml::from_str("").expect("empty config");
-    assert_eq!(
-        missing_lints(&empty, &common, "disallowed-methods"),
-        BTreeSet::from(["oer_portable_machine_mmio::assume_owned".into()])
-    );
-    // The common bans are the reasoned entries; the catalogue's strings
-    // are not among them.
-    assert_eq!(
-        common_method_bans(&complete),
-        BTreeSet::new(),
-        "a plain catalogue entry is no common ban"
-    );
-    assert_eq!(
-        common_method_bans(&common),
-        BTreeSet::from(["oer_portable_machine_mmio::assume_owned".into()])
-    );
+fn a_silent_root_is_found_in_each_of_its_forms() {
+    for source in [
+        "#![allow(clippy::panic, reason = \"x\")]",
+        "#![cfg_attr(test, allow(clippy::panic, reason = \"x\"))]",
+        "#![cfg_attr(test, expect(clippy::todo, reason = \"x\"))]",
+        "#![cfg_attr(feature = \"y\", allow(dead_code))]",
+        "#![expect(clippy::allow_attributes, reason = \"x\")]",
+        "#![expect(clippy::allow_attributes_without_reason, reason = \"x\")]",
+    ] {
+        assert_eq!(silent_roots(source).len(), 1, "{source}");
+    }
+    for source in [
+        "#![expect(clippy::indexing_slicing, reason = \"x\")]",
+        "#![cfg_attr(target_arch = \"riscv32\", expect(clippy::panic, reason = \"x\"))]",
+        "#![cfg_attr(test, feature(type_alias_impl_trait))]",
+        "#![cfg_attr(not(test), deny(clippy::let_underscore_untyped))]",
+        "#![forbid(unsafe_code)]",
+    ] {
+        assert!(silent_roots(source).is_empty(), "{source}");
+    }
 }
 
 /// Protocol roles follow the leaf directory, including nested protocols such
@@ -2716,7 +2828,7 @@ fn walk(
     directory: &Path,
     file: &Path,
     nesting: Nesting,
-    visit: &mut Visit,
+    visit: &mut Visit<'_>,
 ) {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let mut index = 0;
@@ -2820,7 +2932,7 @@ fn walk(
 
 /// Walk a module file: `lib.rs` and `mod.rs` own their directory; another
 /// file `name.rs` owns `name/`.
-fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit<'_>) {
     let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
@@ -2840,7 +2952,7 @@ fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
 
 /// Walk a crate root: it owns its directory, whatever its name (a binary's
 /// `src/hardware.rs` declares its modules beside it).
-fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit<'_>) {
     let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
@@ -3702,6 +3814,8 @@ fn bt_hci_controller_sources(directory: &Path, found: &mut Vec<PathBuf>) -> Resu
             if bt_hci_controller(tokens, BtHci::Elsewhere) {
                 found.push(path);
             }
+        } else {
+            // Not a source.
         }
     }
     Ok(())
@@ -8260,7 +8374,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/binding.rs",
-        9,
+        7,
         BY_PUMP,
     ),
     (
@@ -8270,7 +8384,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "soc/espressif/family/interrupt-table/src/router.rs",
-        4,
+        3,
         BY_PUMP,
     ),
     (
@@ -9115,14 +9229,15 @@ fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             found.push(path);
+        } else {
+            // Not a source.
         }
     }
 }
 
-/// The packages outside the two lints: the developer's machine, which reads
-/// `tools/clippy.toml`.
+/// The packages outside the two lints: what is not an image's code.
 fn outside_the_bool_lints(path: &str) -> bool {
-    on_the_developers_machine(path)
+    !image_code(path)
 }
 
 /// The Wi-Fi path, never deferred: every package under
@@ -9231,25 +9346,6 @@ fn may_expect_a_bool_lint(file: &str, source: &str) -> bool {
     (deferred || only_parameters) && expected_only
 }
 
-/// The Clippy configuration a package reads, as Clippy finds it: the
-/// nearest `clippy.toml` from the package's directory up to the root.
-fn clippy_config_of(path: &str) -> (PathBuf, toml::Value) {
-    let root = root();
-    let mut directory = root.join(path);
-    let file = loop {
-        let candidate = directory.join("clippy.toml");
-        if candidate.is_file() || directory == root {
-            break candidate;
-        }
-        match directory.parent() {
-            Some(parent) => directory = parent.to_path_buf(),
-            None => break root.join("clippy.toml"),
-        }
-    };
-    let config = read_toml(&file);
-    (file, config)
-}
-
 #[test]
 fn no_source_allows_or_expects_a_bool_lint() {
     let root = root();
@@ -9339,52 +9435,14 @@ fn a_bool_lint_silenced_by_any_spelling_is_found() {
     ));
 }
 
+/// A state is a sum: more than one `bool` field and any `bool` parameter
+/// is what the two lints find.
 #[test]
-fn every_clippy_config_holds_the_rules_thresholds() {
-    let root = root();
-    let common = read_toml(&root.join("clippy.toml"));
-    let mut problems = Vec::new();
-    for (path, _) in packages(&root) {
-        let (file, config) = clippy_config_of(&path);
-        // One threshold for every package: the tools' file never fires;
-        // a package with sites left expects the lints at its root.
-        let (struct_bools, fn_bools) = if outside_the_bool_lints(&path) {
-            (255, 255)
-        } else {
-            (1, 0)
-        };
-        // The file the package reads keeps every common ban, wherever it
-        // stands: one between the root and the package checks for each
-        // package below it.
-        let missing = lost_method_bans(&config, &common);
-        if !missing.is_empty() {
-            problems.push(std::format!(
-                "{path}: {} lost common bans: {missing:?}",
-                file.display()
-            ));
-        }
-        if config
-            .get("max-struct-bools")
-            .and_then(toml::Value::as_integer)
-            != Some(struct_bools)
-        {
-            problems.push(std::format!(
-                "{path}: max-struct-bools is not {struct_bools} in {}",
-                file.display()
-            ));
-        }
-        if config
-            .get("max-fn-params-bools")
-            .and_then(toml::Value::as_integer)
-            != Some(fn_bools)
-        {
-            problems.push(std::format!(
-                "{path}: max-fn-params-bools is not {fn_bools} in {}",
-                file.display()
-            ));
-        }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+fn the_clippy_configuration_holds_the_rules_thresholds() {
+    let config = read_toml(&root().join("clippy.toml"));
+    let threshold = |key: &str| config.get(key).and_then(toml::Value::as_integer);
+    assert_eq!(threshold("max-struct-bools"), Some(1));
+    assert_eq!(threshold("max-fn-params-bools"), Some(0));
 }
 
 #[test]
@@ -9500,28 +9558,6 @@ fn no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint() {
         "a Cargo configuration lowers a lint:\n{}",
         lowering.join("\n")
     );
-}
-
-#[test]
-fn the_workspace_denies_both_bool_lints() {
-    let manifest = read_toml(&root().join("Cargo.toml"));
-    let table = manifest
-        .get("workspace")
-        .and_then(|workspace| workspace.get("lints"))
-        .and_then(|lints| lints.get("clippy"));
-    for lint in bool_lints() {
-        let level = table
-            .and_then(|table| table.get(lint.as_str()))
-            .and_then(|level| {
-                level
-                    .as_str()
-                    .or_else(|| level.get("level").and_then(toml::Value::as_str))
-            });
-        assert!(
-            matches!(level, Some("deny" | "forbid")),
-            "clippy::{lint} is {level:?} in the workspace's table"
-        );
-    }
 }
 
 #[test]
@@ -10091,7 +10127,8 @@ fn lint_arguments(arguments: &TokenStream) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Every lint an attribute silences in the built code outside tests, one
+/// Every lint an attribute silences in an image's code outside tests, and
+/// in the host's every lint of the list of all code without its tests, one
 /// hit a lint, `file: lint`, with the attribute's reason. Outer attributes
 /// come from the walk; an inner one (`#![…]`) is a `#` token followed by
 /// `!` and its bracket.
@@ -10112,8 +10149,29 @@ fn silencing_hits() -> Vec<(String, String, Option<String>)> {
         silenced_lints(&attribute.stream()).map(encode)
     };
     let outer: &AttributeFinder = &|attribute| silenced_lints(attribute).map(encode);
-    scan_hits(&|_| true, inner, outer)
-        .into_iter()
+    let manifest = read_toml(&root().join("Cargo.toml"));
+    let [_, (_, code), _] = LISTS;
+    let code = listed_lints(&manifest, code);
+    let mut hits = scan_hits(&image_code, inner, outer);
+    // Of the host's code, the lints of the list it shares with an image's:
+    // the reason of any other is held by the compiler.
+    hits.extend(
+        scan_hits(&|path| !image_code(path), inner, outer)
+            .into_iter()
+            .filter_map(|(file, lints)| {
+                let kept = lints
+                    .lines()
+                    .filter(|line| {
+                        line.split('\t')
+                            .next()
+                            .and_then(|lint| lint.strip_prefix("clippy::"))
+                            .is_some_and(|lint| code.contains_key(lint))
+                    })
+                    .collect::<Vec<_>>();
+                (!kept.is_empty()).then(|| (file, kept.join("\n")))
+            }),
+    );
+    hits.into_iter()
         .flat_map(|(file, lints)| {
             lints
                 .lines()
@@ -10131,7 +10189,8 @@ fn silencing_hits() -> Vec<(String, String, Option<String>)> {
 }
 
 /// Every attribute that silences a lint (`allow`, `expect`, and either
-/// under a `cfg_attr` not for tests) in the built code outside tests is
+/// under a `cfg_attr` not for tests) in an image's code outside tests, or a
+/// lint of the second list in the host's, is
 /// listed by file and lint with its reason; the list only shrinks.
 #[test]
 fn attributes_that_silence_a_lint_are_listed_and_only_shrink() {
@@ -10179,9 +10238,46 @@ fn a_silencing_attribute_is_found_in_each_of_its_forms() {
     assert!(lints("doc = \"allow(dead_code)\"").is_empty());
 }
 
-/// S8d: every attribute that silences a lint in the built code outside
+/// S8d: every attribute that silences a lint in an image's code, or a lint
+/// of the list of all code without its tests in the host's, outside
 /// tests: file, lint, count, reason.
 const SILENCED: &[(&str, &str, usize, &str)] = &[
+    (
+        "soc/espressif/family/platform/runtime/src/stacks.rs",
+        "clippy::disallowed_macros",
+        1,
+        "the platform's step removes it",
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs",
+        "clippy::disallowed_methods",
+        1,
+        "R2 (tasks/323) removes it",
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/peripherals/usb_serial_jtag.rs",
+        "clippy::disallowed_methods",
+        2,
+        "R2 (tasks/323) removes it",
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/power/sleep.rs",
+        "clippy::disallowed_methods",
+        1,
+        "R2 (tasks/323) removes it",
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "a macro's attribute, of which only some expansions have a use",
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/task.rs",
+        "clippy::allow_attributes",
+        1,
+        "a macro's attribute, of which only some expansions have a use",
+    ),
     (
         "soc/espressif/esp32s31/entry/src/lib.rs",
         "clippy::let_underscore_must_use",
@@ -10557,14 +10653,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/binding.rs",
         "clippy::disallowed_types",
-        4,
+        3,
         "kept binding: removed by step 17",
-    ),
-    (
-        "build/chip/render/src/link.rs",
-        "clippy::print_stdout",
-        1,
-        "the directives it prints are the build script's output to Cargo",
     ),
     (
         "soc/espressif/family/platform/runtime/src/hart.rs",
@@ -10605,7 +10695,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "soc/espressif/family/interrupt-table/src/lib.rs",
         "dead_code",
-        3,
+        2,
         "an image without bindings takes no token / no build binds the absent part",
     ),
     (
@@ -10895,30 +10985,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "tasks/380: the probe's second claim of the system timer, approved by the architect",
-    ),
-    (
-        "hil/scenarios/aes/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/scenarios/aes/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "hil/scenarios/radio-pair/src/bin/compare.rs",
-        "clippy::print_stderr",
-        1,
-        "its usage and read errors are its output",
-    ),
-    (
-        "hil/scenarios/radio-pair/src/bin/compare.rs",
-        "clippy::print_stdout",
-        1,
-        "the differences it prints are its output",
     ),
     (
         "hil/services/radio-pair/src/lib.rs",
@@ -11251,60 +11317,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_CONFORMANCE,
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::disallowed_macros",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::disallowed_methods",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::panic",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/model/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_CONFORMANCE,
-    ),
-    (
         "protocols/ieee80211/wire/src/data.rs",
         "clippy::too_many_arguments",
         1,
@@ -11341,46 +11353,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "board/device/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "board/device/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "board/device/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
@@ -11402,57 +11378,15 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "analysis/blobray-analysis/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::enum_glob_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::large_types_passed_by_value",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-analysis/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "analysis/blobray-application/src/lib.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/blobray-application/src/lib.rs",
@@ -11469,18 +11403,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "analysis/blobray-application/src/lib.rs",
         "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11497,58 +11419,16 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "analysis/blobray-application/src/lib.rs",
-        "clippy::wildcard_imports",
+        "analysis/blobray-artifacts/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-application/src/library.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "analysis/blobray-application/src/library/queries.rs",
-        "clippy::too_many_arguments",
-        3,
-        "unknown, to read",
-    ),
-    (
-        "analysis/blobray-application/src/library/summaries.rs",
-        "clippy::too_many_arguments",
-        6,
-        "unknown, to read",
-    ),
-    (
-        "analysis/blobray-application/src/mmio_diff.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "analysis/blobray-application/src/registers.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/blobray-artifacts/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-artifacts/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/blobray-artifacts/src/lib.rs",
@@ -11557,10 +11437,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/blobray-artifacts/src/lib.rs",
-        "clippy::wildcard_imports",
+        "analysis/blobray-domain/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/blobray-domain/src/lib.rs",
@@ -11569,56 +11449,20 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "analysis/blobray-domain/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/blobray-domain/src/lib.rs",
-        "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/blobray-domain/src/lib.rs",
-        "clippy::wildcard_imports",
+        "analysis/cli/src/lib.rs",
+        "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
         "analysis/cli/src/lib.rs",
         "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11641,58 +11485,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/blobray/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/cli/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/elf/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "analysis/riscv-analysis/src/lib.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
@@ -11711,36 +11507,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::enum_glob_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::large_types_passed_by_value",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/riscv-analysis/src/lib.rs",
@@ -11773,58 +11539,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/riscv-analysis/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-analysis/src/tables.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "analysis/riscv-analysis/src/values.rs",
-        "clippy::too_many_arguments",
-        3,
-        "unknown, to read",
-    ),
-    (
-        "analysis/riscv-analysis/src/values/alignment.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "analysis/riscv-analysis/src/values/alignment/relations.rs",
-        "clippy::too_many_arguments",
-        4,
-        "unknown, to read",
-    ),
-    (
-        "analysis/riscv-decode/src/lib.rs",
-        "clippy::enum_glob_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "analysis/riscv-decode/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-decode/src/lib.rs",
-        "clippy::option_option",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
@@ -11834,7 +11552,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "analysis/riscv-lift/src/lib.rs",
-        "clippy::else_if_without_else",
+        "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11851,28 +11569,16 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/riscv-lift/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "analysis/riscv-model/src/lib.rs",
-        "clippy::cast_lossless",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/riscv-model/src/lib.rs",
@@ -11893,10 +11599,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/riscv-model/src/lib.rs",
-        "clippy::wildcard_imports",
+        "analysis/riscv-program/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "analysis/riscv-program/src/lib.rs",
@@ -11906,111 +11612,27 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "analysis/riscv-program/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "analysis/riscv-program/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "analysis/riscv-program/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/cli/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/cli/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
+        "board/device/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "hil/host/harness/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/harness/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/link/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "hil/host/link/src/test_support.rs",
+        "board/device/src/lib.rs",
         "clippy::expect_used",
         1,
-        "test support: a test may panic",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
-        "hil/host/link/src/test_support.rs",
+        "board/device/src/lib.rs",
         "clippy::indexing_slicing",
         1,
-        "test support: a test may panic",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "build/image/build/src/lib.rs",
@@ -12025,40 +11647,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "build/image/build/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/build/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/interrupts/code.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "build/image/checks/src/lib.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "build/image/checks/src/lib.rs",
@@ -12068,24 +11660,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "build/image/checks/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -12098,85 +11672,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "build/image/checks/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/checks/src/lib.rs",
         "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/fw/src/main.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/esp-idf/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/esp-idf/src/lib.rs",
-        "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -12193,52 +11689,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "build/image/compiler-facts/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/cha.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "build/image/stack/src/cha/audit.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "build/image/stack/src/dwarf.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "build/image/stack/src/dwarf/locations.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
         "build/image/stack/src/lib.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "build/image/stack/src/lib.rs",
@@ -12257,30 +11711,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "build/image/stack/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "build/image/stack/src/lib.rs",
@@ -12307,16 +11737,100 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "build/image/stack/src/lib.rs",
-        "clippy::use_debug",
+        "build/registers/evidence/src/lib.rs",
+        "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "build/image/stack/src/lib.rs",
-        "clippy::wildcard_imports",
+        "build/registers/generate/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "build/registers/generate/src/lib.rs",
+        "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "build/registers/generate/src/lib.rs",
+        "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "build/registers/generate/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "build/registers/generate/src/lib.rs",
+        "clippy::string_slice",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "build/registers/model/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "build/registers/model/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "build/registers/model/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "hil/host/harness/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "hil/host/link/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "hil/host/link/src/test_support.rs",
+        "clippy::expect_used",
+        1,
+        "test support: a test may panic",
+    ),
+    (
+        "hil/host/link/src/test_support.rs",
+        "clippy::indexing_slicing",
+        1,
+        "test support: a test may panic",
+    ),
+    (
+        "hil/scenarios/aes/src/main.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        BY_UNOWNED_ROWS,
+    ),
+    (
+        "hil/scenarios/aes/src/main.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "lab/arbiter/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "lab/arbiter/src/lib.rs",
@@ -12331,40 +11845,16 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "lab/arbiter/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/arbiter/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/arbiter/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "lab/arbiter/src/lib.rs",
-        "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "lab/board/src/lib.rs",
-        "clippy::print_stderr",
+        "lab/cli/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "lab/cli/src/lib.rs",
@@ -12380,33 +11870,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "lab/cli/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "lab/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "lab/cli/src/lib.rs",
@@ -12415,52 +11881,22 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "lab/cli/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/cli/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/client/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "lab/client/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "lab/client/src/lib.rs",
-        "let_underscore_drop",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
@@ -12469,34 +11905,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::print_stderr",
+        "lab/fixture/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "lab/fixture/src/lib.rs",
@@ -12506,55 +11918,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "lab/fixture/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "lab/fixture/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "lab/fixture/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/model/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/model/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/model/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "lab/model/src/lib.rs",
         "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/router/src/lib.rs",
-        "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -12577,42 +11947,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "lab/router/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::exit",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::infinite_loop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "lab/service/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
@@ -12620,27 +11954,15 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "lab/service/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/service/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "lab/stand/src/main.rs",
-        "clippy::print_stderr",
+        "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
         "os/process/src/lib.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "os/process/src/lib.rs",
@@ -12655,218 +11977,74 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "os/process/src/lib.rs",
-        "clippy::let_underscore_must_use",
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
+        "the suite's checks are assertions over a test's port",
     ),
     (
-        "os/process/src/lib.rs",
-        "let_underscore_drop",
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::cast_possible_truncation",
         1,
-        "host tool: the rule covers the code an image reaches",
+        BY_CONFORMANCE,
     ),
     (
-        "os/process/src/lib.rs",
-        "unsafe_code",
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::expect_used",
         1,
-        "adopts the socket descriptor systemd passes and clears its variables",
+        "the suite's checks are assertions over a test's port",
     ),
     (
-        "os/process/src/lib.rs",
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::panic",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/conformance/src/lib.rs",
+        "clippy::unwrap_used",
+        1,
+        "the suite's checks are assertions over a test's port",
+    ),
+    (
+        "protocols/ieee80211/testing/model/src/lib.rs",
+        "clippy::cast_possible_truncation",
+        1,
+        BY_CONFORMANCE,
+    ),
+    (
+        "tools/fw/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "os/process/src/linux_socket.rs",
-        "unsafe_code",
-        1,
-        "rustix binds foreign address types through SocketAddrArg",
-    ),
-    (
-        "os/serial/src/lib.rs",
-        "clippy::allow_attributes",
+        "tools/fw/src/main.rs",
+        "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "os/serial/src/lib.rs",
-        "unsafe_code",
-        1,
-        "adopts the port descriptor serialport hands over",
-    ),
-    (
-        "build/pins/artifacts/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/pins/artifacts/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/pins/cli/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/pins/cli/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/cli/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/cli/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/evidence/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/evidence/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/evidence/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
+        "tools/fw/src/main.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "build/registers/generate/src/lib.rs",
-        "clippy::arithmetic_side_effects",
+        "tools/fw/src/main.rs",
+        "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "build/registers/generate/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/generate/src/lib.rs",
+        "tools/fw/src/main.rs",
         "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/chip_model/facts.rs",
-        "clippy::too_many_arguments",
-        1,
-        "one pointer fact and the facts it is checked against",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/registers/model/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/regulatory/generate/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/regulatory/generate/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "build/regulatory/generate/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/test/ui-cases/src/lib.rs",
-        "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -12883,28 +12061,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a test runner reports a broken case by panicking with its name",
     ),
     (
-        "tools/vendor/blobray/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/copies.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/vendor/cli/src/main.rs",
-        "clippy::allow_attributes",
+        "clippy::arithmetic_side_effects",
         1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
+        "host tool: the ban covers the code an image reaches",
     ),
     (
         "tools/vendor/cli/src/main.rs",
@@ -12914,81 +12074,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/cli/src/main.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/cli/src/main.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/registry.rs",
-        "clippy::type_complexity",
-        1,
-        "read once and split by the survey",
     ),
 ];
 

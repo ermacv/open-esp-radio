@@ -1116,6 +1116,10 @@ fn a_stop_wakes_a_waiting_observer_and_a_waiting_credit() {
                     .is_pending()
             );
             let _ = pin!(second.finished()).poll(&mut Context::from_waker(Waker::noop()));
+            #[expect(
+                clippy::mem_forget,
+                reason = "the case is handles whose destructors never run"
+            )]
             core::mem::forget((first, second));
             (observed, credited)
         });

@@ -7,26 +7,6 @@
 //! build under `CARGO_TARGET_TMPDIR`. The chip's profile and stack policy
 //! are read from the layer files this test compiled in, held in a
 //! [`Memory`] tree.
-#![expect(
-    clippy::panic_in_result_fn,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 
 use std::{
     path::Path,

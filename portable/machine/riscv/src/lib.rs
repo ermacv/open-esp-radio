@@ -1,16 +1,6 @@
 #![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 //! Architectural RISC-V instructions and constants: CSR access, local interrupt
 //! admission, waits, barriers, and the definitions firmware and analysis share.

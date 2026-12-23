@@ -1,8 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! The strict placement laid out by the pinned lld through the link's part
 //! (`oer_build_chip_render::parts::link`): two handlers of one interrupt
 //! level, which the interrupt check places as strict code, both move into

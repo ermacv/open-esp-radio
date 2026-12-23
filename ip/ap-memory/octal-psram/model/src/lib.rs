@@ -18,13 +18,6 @@
 //! first register in the data's low byte).
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use core::cell::Cell;
 

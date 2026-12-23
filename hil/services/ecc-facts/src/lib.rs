@@ -1,15 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 //! The HIL ECC facts service (`tasks/718`): one calculation of the S31's ECC
 //! accelerator at a time, with the operands the host sends, and beside it
 //! the software curve and one AES block, so that their times come from one

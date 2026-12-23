@@ -10,20 +10,6 @@
 //! It runs with the crate's tests (a few seconds). It uses only the pinned toolchain's llvm-tools component, with no
 //! environment override, and hands it the probes through a pipe: no file is
 //! written.
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 
 use oer_analysis_riscv_decode::{Extensions, FileSet, decode};
 

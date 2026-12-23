@@ -11,13 +11,11 @@ fn a_descriptor_publishes_its_three_words() {
     let descriptor = RxDescriptor::new();
     let armed = rx_armed_word(1664).expect("fits");
     // SAFETY: a host descriptor no hardware reads; the addresses only round-trip.
-    #[allow(unsafe_code, reason = "host-only typed addresses")]
-    let (buffer, next) = unsafe {
-        (
-            DmaWindowAddress::new_unchecked(0x2f00_1000),
-            Some(DmaRef::new_unchecked(0x2f00_2000)),
-        )
-    };
+    #[expect(unsafe_code, reason = "host-only typed addresses")]
+    let buffer = unsafe { DmaWindowAddress::new_unchecked(0x2f00_1000) };
+    // SAFETY: as above.
+    #[expect(unsafe_code, reason = "host-only typed addresses")]
+    let next = Some(unsafe { DmaRef::new_unchecked(0x2f00_2000) });
     descriptor.publish_owned(armed, buffer, next);
     assert_eq!(
         (

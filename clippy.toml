@@ -1,15 +1,13 @@
-# The one Clippy configuration of every product crate (CLAUDE.md, Panic
-# lints). A crate that cannot yet pass it keeps a local `clippy.toml` that
-# names in its first line the step that removes it; the tools read
-# `tools/clippy.toml`.
+# The one Clippy configuration of the tree (CLAUDE.md, Panic lints): Clippy
+# reads the nearest file and merges none. Which lint holds which code is said
+# by the three lists of the root `Cargo.toml`: the bans of methods, macros and
+# types below are an image's; `await-holding-invalid-types` holds all code.
 # `clippy::large_futures` is a report until its own gate: CI's chip step
 # forces it to a warning (`-- --force-warn clippy::large_futures`) in every
 # chip package, which the table's denial of every warning does not raise, and
 # lists what it finds. Allowed by default, it is silent elsewhere.
 future-size-threshold = 1024
 disallowed-methods = [
-    # Only the interrupt table's once gate constructs entry tokens. Binding
-    # independently checks table membership and refuses claimed storage.
     { path = "core::mem::zeroed", reason = "zero initialization uses a Zeroable proof" },
     { path = "core::mem::transmute", reason = "representation changes use typed conversions or a documented narrow boundary" },
     { path = "std::mem::zeroed", reason = "zero initialization uses a Zeroable proof" },
@@ -27,6 +25,13 @@ disallowed-methods = [
     # Typed register blocks are claimed once, by the chip PAC's root from
     # the single reset root (docs/unsafe.md, Generated access).
     { path = "oer_portable_machine_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },
+    # The joins of `embassy_futures` take each output by `take_output`, which
+    # panics in its source: an image with a network had three panic sites of it.
+    { path = "embassy_futures::join::join", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join3", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join4", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join5", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
+    { path = "embassy_futures::join::join_array", reason = "its `take_output` panics in the image; `embassy_futures::select` where the end of one ends all, or one future that polls both" },
     # The catalogue of methods that panic or read past a bound: what a
     # sans-IO crate never calls, and every product crate with it. The
     "slice::split_at",
@@ -430,14 +435,13 @@ disallowed-methods = [
     { path = "oer_portable_machine_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
-# The workspace panic lints (`unwrap_used`, `expect_used`, `panic`,
-# `indexing_slicing`) apply to production code; tests may assert freely.
+# The panic lints are given to code without its tests, by a pass that reads no
+# test target; what follows says the same to an editor or a run that gives
+# them to both.
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
-# A test's printing is its report; `print_stdout` and `print_stderr` hold
-# the code an image or a host program runs.
 allow-print-in-tests = true
 
 # Check runtime-accessible const functions as well as ordinary code.

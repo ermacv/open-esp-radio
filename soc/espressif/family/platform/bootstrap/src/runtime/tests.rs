@@ -170,6 +170,10 @@ fn image() -> [u8; 64] {
 }
 
 #[test]
+#[expect(
+    clippy::host_endian_bytes,
+    reason = "the words lie in memory as this machine writes them"
+)]
 fn stage_copies_payload_clears_only_bss_and_reports_in_order() {
     let payload = image();
     let mut words = [0x5a5a_5a5a_u32; 256];

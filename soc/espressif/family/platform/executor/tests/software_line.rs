@@ -1,14 +1,4 @@
 #![cfg(not(target_os = "none"))]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 // Inline const checks in a runtime constructor are evaluated when it is
 // monomorphized. A metadata-only UI check cannot observe their rejection.

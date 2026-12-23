@@ -1,14 +1,4 @@
 #![cfg(not(target_os = "none"))]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 #![forbid(unsafe_code)]
 
 use oer_tools_test_ui_cases::BuildIn;
@@ -142,7 +132,7 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
         ),
         (
             "direct-proof",
-            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<&'static mut TimerIrq> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
+            "{ use oer_soc_espressif_family_interrupt_table::__private::ClaimCell; static CELL: ClaimCell<TimerIrq> = ClaimCell::new(); extern \"C\" fn mine() {} oer_soc_espressif_family_interrupt_table::__private::EntryProof::<TimerToken>::new(mine, &CELL) }",
         ),
         (
             "direct-vector",
@@ -220,9 +210,6 @@ impl oer_soc_espressif_family_interrupt_table::Entry for Forged {
     const LEVEL: u8 = 2;
     const HART: u8 = 0;
     const CLASS: oer_soc_espressif_family_interrupt_table::Class = oer_soc_espressif_family_interrupt_table::Class::Hardware;
-    fn storage() -> &'static oer_soc_espressif_family_interrupt_table::__private::StaticCell<TimerIrq> {
-        <TimerToken as oer_soc_espressif_family_interrupt_table::Entry>::storage()
-    }
 }"#,
             "not all trait items implemented",
         ),

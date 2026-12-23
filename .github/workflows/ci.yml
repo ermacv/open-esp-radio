@@ -1,5 +1,6 @@
 # The host checks run on every pull request, whatever its base, and on the
-# result of every merge into `main`. The mutants of
+# result of every merge into `main`, and beside them the tests of the packages
+# that hold `unsafe` under Miri. The mutants of
 # a pull request's diff in the sans-IO crates it changes run beside them,
 # a report. The chip target, the image builds and their reports, and the
 # comparisons with the vendor's pinned code (`cargo vendor-run`), run once a
@@ -52,9 +53,10 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        # The workspace's lint table denies every warning of the compiler and
-        # of Clippy, in every package: the command's exit is the gate.
-        run: cargo clippy --workspace --all-targets --locked
+        # The three lists of lints: all code and all tests, all code without
+        # its tests, an image's code alone (tools/lint). The command's exit is
+        # the gate.
+        run: cargo lint --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
         # This includes host tests of soc/espressif/family/interrupt-table.
@@ -119,6 +121,37 @@ jobs:
         # entry of its lists is a warning, which `-D warnings` refuses.
         run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
 
+  # The tests of the packages that hold `unsafe` under Miri, by tree borrows:
+  # `BELOW_THE_BOUNDARY` less `OUTSIDE_MIRI` of the layer tests, so a new home
+  # is taken the day it appears.
+  miri:
+    if: github.event_name != 'workflow_dispatch' || inputs.mutants-package == ''
+    runs-on: ubuntu-latest
+    env:
+      # Miri comes with a nightly alone: this job's own, by its date. No other
+      # job and no build of ours takes it. It is not older than the pinned
+      # toolchain, so the two move together.
+      MIRI_TOOLCHAIN: nightly-2026-07-12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Miri's toolchain
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src
+      - name: The homes of unsafe
+        # Tests end with their process, so what a claimed static keeps is no
+        # leak; the lints are the `host` job's, by the pinned compiler.
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows -Zmiri-ignore-leaks -Zmiri-disable-isolation
+        run: |
+          cargo test --locked -q -p oer-tools-test-layers --test layers -- \
+            --ignored --nocapture print_the_packages_miri_runs > "$RUNNER_TEMP/homes.txt"
+          mapfile -t homes < <(sed -n 's/^.*miri: //p' "$RUNNER_TEMP/homes.txt")
+          if [ "${#homes[@]}" -eq 0 ]; then echo "no home is listed"; exit 1; fi
+          printf '%s\n' "${homes[@]}"
+          RUSTFLAGS="--cap-lints warn" cargo "+$MIRI_TOOLCHAIN" miri test --locked --no-fail-fast \
+            --lib "${homes[@]/#/-p}"
+
   chip:
     # Once a day and by hand: not on a pull request, nor on a push.
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
@@ -157,12 +190,15 @@ jobs:
           json="$RUNNER_TEMP/chip-clippy.json"
           : > "$json"
           status=0
+          # An image's code and its rules, as `cargo lint` holds them on the
+          # host; `--no-deps` keeps those rules off a build recipe's tools.
+          image=$(cargo lint packages --locked | jq -R . | jq -s .)
+          mapfile -t rules < <(cargo lint flags --locked)
           libraries() {
-            jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
-              | select(.name != "oer-protocols-network-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-model"
-                and .name != "oer-protocols-ieee80211-testing-conformance")
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+            jq -r --argjson image "$image" '.packages[]
+              | select(.name | IN($image[]))
+              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
@@ -196,12 +232,16 @@ jobs:
               | if ([.dependencies[].name] | index("oer")) then "--features", "oer/esp32s31" else empty end' <<<"$meta"
           }
           chip() {
-            cargo clippy --locked --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
-              -- --force-warn clippy::large_futures >> "$json" || status=$?
+            cargo clippy --locked --no-deps --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
+              -- --force-warn clippy::large_futures "${rules[@]}" >> "$json" || status=$?
           }
-          chip $(libraries)
           # The image pipeline selects the chip of the application entry; a
           # type-check names it here.
+          chip --features oer/esp32s31 $(libraries)
+          # The entry's code by its features: the images that turn them on are
+          # read alone (`--no-deps`), and the run above names the chip only.
+          chip --features oer/esp32s31,oer/console,oer/network,oer/group \
+            -p oer -p oer-soc-espressif-esp32s31-entry
           chip --features oer/esp32s31 $(firmware)
           chip $(probes)
           while read -r flag package; do

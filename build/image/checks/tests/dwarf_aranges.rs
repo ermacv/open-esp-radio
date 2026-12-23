@@ -1,9 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! The pinned compiler and its linker on the fixture of
 //! `tests-fixtures/dwarf-aranges`. The fixture's files, compiled in, and
 //! the fixed part every entry script ends with (`oer-build-link-script`)

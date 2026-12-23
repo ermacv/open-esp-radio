@@ -6,13 +6,6 @@
 //!
 //! The correspondence is reached through `support/budget.rs`, which holds
 //! the charge and the signature; this file names neither.
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
 
 mod support;
 

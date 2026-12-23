@@ -69,7 +69,6 @@ impl FunctionSink for Buffer<'_> {
 /// the module describes. `input.jumps` are followed on every pass, such as
 /// the dispatches a caller located otherwise; the source proves the rest.
 /// Returns the summary of the reported pass and the tables it followed.
-#[allow(clippy::too_many_arguments)]
 pub fn research_following_tables<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,
@@ -93,7 +92,6 @@ pub fn research_following_tables<S: JumpTableSource + ?Sized>(
 }
 
 /// The same table-following driver with an explicit value-proof profile.
-#[allow(clippy::too_many_arguments)]
 pub fn research_following_tables_with_options<S: JumpTableSource + ?Sized>(
     input: FunctionInput<'_>,
     source: &S,

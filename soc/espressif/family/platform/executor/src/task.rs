@@ -851,6 +851,7 @@ macro_rules! tasks {
             const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;
             #[allow(
                 unused_doc_comments,
+                clippy::allow_attributes,
                 reason = "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled"
             )]
             fn poll(

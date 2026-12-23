@@ -1,14 +1,3 @@
-#![allow(
-    clippy::disallowed_methods,
-    reason = "test code: what the in-tests options of clippy.toml do not cover"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::disallowed_macros,
-    clippy::expect_used,
-    reason = "test code: a test may panic"
-)]
-
 //! The named settle on a virtual counter: one cycle a microsecond, each
 //! sample advancing it by its step.
 

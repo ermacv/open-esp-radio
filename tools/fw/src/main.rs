@@ -3,31 +3,8 @@
 //! command line; its modules hold the commands, over the image pipeline
 //! (`oer-build-image-build`) and the stand's one board path (`oer-lab-board`).
 #![expect(
-    clippy::print_stdout,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::unwrap_in_result,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
 )]
 #![expect(
     clippy::cast_possible_wrap,
@@ -38,25 +15,23 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::let_underscore_must_use,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![forbid(unsafe_code)]
 
 use std::{process::ExitCode, time::Duration};
 

@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_macros, reason = "test code: a test may panic")]
 //! The virtual settle counter: one cycle a microsecond, each sample
 //! advancing it by its step.
 

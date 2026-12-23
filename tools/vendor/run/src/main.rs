@@ -14,13 +14,6 @@
 //! ([`table`]), a report whose exit code is 0 whatever they found.
 
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unreachable,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 mod after;
 mod blocks;

@@ -757,7 +757,10 @@ const MAX_SLICE: usize = 32;
 /// constant, an image address or a symbol. A base the block or a loop's
 /// preheader forms holds on every pass while the index may merge; one
 /// a later pass merges leaves that pass without the record.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one dispatch and the graph it is proved over"
+)]
 fn table_dispatch(
     input: &FunctionInput<'_>,
     at: usize,
@@ -978,7 +981,10 @@ pub(super) fn analyze(
             .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
     )
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function's graph, its decoder and its budget"
+)]
 pub(super) fn analyze_with(
     input: &FunctionInput<'_>,
     nodes: &[Node],
@@ -1011,7 +1017,10 @@ pub(super) fn analyze_with(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one function's graph, its decoder and its budget"
+)]
 fn analyze_with_symbols(
     input: &FunctionInput<'_>,
     nodes: &[Node],

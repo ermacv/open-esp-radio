@@ -273,7 +273,7 @@ mod tests {
             panic!("the range ends past the storage");
         };
         assert_eq!(owner.0, [7; 32]);
-        #[allow(clippy::reversed_empty_ranges, reason = "the refused shape")]
+        #[expect(clippy::reversed_empty_ranges, reason = "the refused shape")]
         let reversed = LentFrame::new(
             Owned([7; 32]),
             Eui48::new([1; 6]),

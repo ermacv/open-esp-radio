@@ -3,12 +3,13 @@
 //! PAC renderer over them (`chip_render`) and the evidence catalogs every
 //! fact cites.
 #![expect(
-    clippy::allow_attributes,
+    clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "host tool: the ban covers the code an image reaches"
 )]
 #![expect(
     clippy::else_if_without_else,
@@ -18,37 +19,11 @@
     clippy::match_wildcard_for_single_variants,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::unwrap_in_result,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![expect(
     clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    reason = "host tool: the ban covers the code an image reaches"
-)]
 
 use std::{
     ops::Range,

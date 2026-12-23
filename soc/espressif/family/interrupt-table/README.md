@@ -59,7 +59,7 @@ twice fails to compile. For each entry the macro defines:
   `InterruptTable`, and makes it every entry's `Entry::Table`: an entry, its
   table element, its class and its handler and cell come from one
   declaration, so `Router::bind` asks nothing of the table at run time.
-  Claimed storage yields `StorageClaimed` in quarantine;
+  A part of an earlier binding in the entry's cell is refused in quarantine;
 - with `#[cfg(...)]` before its doc comment, nothing at all in a build that
   leaves the entry out: its table element has no handler (a zero word).
 
@@ -174,8 +174,8 @@ entry binds is routed on no bank:
   is routed to it), and returns
   `Bound<Entry>`, carrying `LEVEL`, `HART` and `CONTEXT` from that entry, the proof a driver takes before it enables the peripheral's
   interrupt. An entry of another table or another hart than the router's
-  fails to compile; what `bind` can still answer is its storage claimed or
-  its handler cell occupied, with its owners in `Quarantined`;
+  fails to compile. What `bind` can still answer is that the entry's cell is
+  occupied, with its owners in `Quarantined`;
 - `Router::silent` returns `Silent<Part>`, the proof that each of the part's
   sources is routed nowhere (read from the hardware) and no entry of the
   table binds it (at compile time), which a driver that
@@ -194,7 +194,7 @@ entry binds is routed on no bank:
   (`LineExpectation::Task`, its control byte made at compile time from the
   table), and every other line is disabled.
 
-A faulted binding records four words (`BindFault::diagnostic`): the binding
+A faulted binding records four words (`BindFault::observations`): the binding
 (the line in bits 0..8, the hart in 8..16; a line on a hart has one entry,
 so they name it, a level task's as any other), then three zero words; the
 reason names the fault. A wrong line `verify` finds is
@@ -266,9 +266,11 @@ or service. No transferable handle exposes the owner or context proof.
 
 ## The handler's cell
 
-A bound entry's part lies in a static, and its `&'static mut` in a `ClaimCell`
-of `portable/memory/placement`: the router installs it at the bind, and each
-call of the entry's vector borrows it (`docs/unsafe.md`). The executor's
+A bound entry's part lies in a `ClaimCell` of `portable/memory/placement`: the
+router installs it at the bind, and each call of the entry's vector borrows it
+(`docs/unsafe.md`). The part moves there by value, so the table refuses at build
+one of more than two words, unless its entry names how many (`Hardware, words 6;`)
+and says why; what is no handle lies in a place of its own. The executor's
 comparator bank and the program-counter sampler's state lie in such a cell too,
 each beside the handler that writes it.
 

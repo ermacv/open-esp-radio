@@ -1,10 +1,3 @@
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 //! The vocabulary of a space of 8-bit registers by index, whatever carries
 //! it: a field of one byte register, its dictionary of named values and a
 //! code that fits it, and a value placed in a field.
@@ -17,16 +10,6 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_methods,
-        clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 use core::marker::PhantomData;
 

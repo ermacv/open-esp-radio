@@ -1,4 +1,3 @@
-#![allow(clippy::unwrap_used, reason = "test code")]
 use super::*;
 use object::write::{
     Object as Writer, Relocation as WriteRelocation, StandardSection, Symbol as WriteSymbol,

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "test code: a test may panic"
-)]
 //! The S31's bootstrap script (`bootstrap.x`, with the module's part it
 //! includes) laid out by the pinned lld, and the placement check's verdict
 //! on its output. The scripts are the checkout's generated ones, taken at

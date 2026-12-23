@@ -16,14 +16,6 @@
 //! - Every other word of the block reads as written.
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::disallowed_macros,
-        clippy::disallowed_methods,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
 
 extern crate alloc;
 

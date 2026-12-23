@@ -1,16 +1,7 @@
-#![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::expect_used,
-    reason = "test code: a test may panic"
-)]
 //! An unsafe implementation of `Sync` or `Send` lies with its value, as every
-//! block does; outside the cells and the DMA memory each is counted by its file.
+//! block does; each is listed here by its file, its trait and its value.
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     io,
     path::{Path, PathBuf},
 };
@@ -18,37 +9,81 @@ use std::{
 use oer_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
-// Exact lexical counts by file, tests included: a new file or another count is
-// looked at, in a probe too.
-const HOMES: [&str; 2] = ["portable/memory/dma", "portable/memory/placement"];
-const EXCEPTIONS: &[(&str, usize)] = &[
-    ("soc/espressif/family/platform/executor/src/task.rs", 1),
-    // The waker cell's home: sharing it is the crate's whole purpose.
-    ("portable/memory/waker/src/lib.rs", 1),
-    // The hand-over's queue, moved from the memory core with its one
-    // implementation: its slots are shared by its two ends.
-    ("portable/memory/hand-over/src/queue.rs", 1),
-    // The request slot, moved from the memory core: its one place is entered
-    // by the side its state names.
-    ("portable/memory/hand-over/src/request_slot.rs", 1),
-    // The level task's place, moved from the memory core to its one
-    // reader: its line's entry and its owner enter it at disjoint times.
+/// Every value of the repository that is shared or sent by an unsafe
+/// implementation, tests and probes included: its file, the trait, the type.
+/// A new one, or one in another file, is looked at. What each argues from
+/// stands at its implementation.
+const SHARED: &[(&str, &str, &str)] = &[
+    ("portable/memory/dma/src/arena.rs", "Sync", "ArenaPlace"),
+    (
+        "portable/memory/hand-over/src/queue.rs",
+        "Sync",
+        "AffineSpscQueue",
+    ),
+    (
+        "portable/memory/hand-over/src/request_slot.rs",
+        "Sync",
+        "RequestSlot",
+    ),
+    (
+        "portable/memory/placement/src/claim_cell.rs",
+        "Sync",
+        "ClaimCell",
+    ),
+    (
+        "portable/memory/placement/src/context_cell.rs",
+        "Sync",
+        "ContextCell",
+    ),
+    (
+        "portable/memory/placement/src/once_value.rs",
+        "Sync",
+        "OnceValue",
+    ),
+    (
+        "portable/memory/placement/src/retained.rs",
+        "Sync",
+        "RetainedStorage",
+    ),
+    (
+        "portable/memory/placement/src/zeroed.rs",
+        "Sync",
+        "ZeroedStatic",
+    ),
+    ("portable/memory/waker/src/lib.rs", "Sync", "AtomicWaker"),
     (
         "soc/espressif/family/platform/executor/src/level/place.rs",
-        1,
+        "Sync",
+        "LevelPlace",
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/task.rs",
+        "Sync",
+        "Task",
     ),
 ];
 
-fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {
+/// The trait and the type of an implementation whose tokens after
+/// `unsafe impl` are `tokens`, where the trait is `Sync` or `Send`: a type by
+/// its name, or by its first token where it has none (a tuple, a pointer).
+fn sync_or_send<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> Option<(String, String)> {
     let mut angles = 0_usize;
     let mut previous: Option<&TokenTree> = None;
-    for token in tokens {
+    let mut tokens = tokens.peekable();
+    while let Some(token) = tokens.next() {
         match token {
             TokenTree::Ident(name) if angles == 0 && name == "for" => {
-                return matches!(previous, Some(TokenTree::Ident(name)) if ["Sync", "Send", "r#Sync", "r#Send"].contains(&name.to_string().as_str()));
+                let Some(TokenTree::Ident(shared)) = previous else {
+                    return None;
+                };
+                let shared = shared.to_string();
+                let shared = shared.trim_start_matches("r#");
+                return ["Sync", "Send"]
+                    .contains(&shared)
+                    .then(|| (shared.to_owned(), type_name(&mut tokens)));
             }
             TokenTree::Group(group) if angles == 0 && group.delimiter() == Delimiter::Brace => {
-                return false;
+                return None;
             }
             TokenTree::Punct(punct) => match punct.as_char() {
                 '<' => angles += 1,
@@ -56,34 +91,49 @@ fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {
                 {
                     angles = angles.saturating_sub(1);
                 }
-                ';' if angles == 0 => return false,
+                ';' if angles == 0 => return None,
                 _ => {}
             },
             _ => {}
         }
         previous = Some(token);
     }
-    false
+    None
 }
 
-fn implementations(tokens: TokenStream) -> usize {
+/// The last name of the path `tokens` begin with, or their first token.
+fn type_name<'a>(tokens: &mut impl Iterator<Item = &'a TokenTree>) -> String {
+    let mut name = String::new();
+    for token in tokens {
+        match token {
+            TokenTree::Ident(part) => name = part.to_string(),
+            TokenTree::Punct(punct) if punct.as_char() == ':' => {}
+            _ if name.is_empty() => return token.to_string(),
+            _ => break,
+        }
+    }
+    name
+}
+
+/// The unsafe implementations of `Sync` and `Send` among `tokens`, each with
+/// its type.
+fn implementations(tokens: TokenStream) -> Vec<(String, String)> {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
-    let mut count = 0;
+    let mut found = Vec::new();
     for (index, pair) in tokens.windows(2).enumerate() {
         if let [TokenTree::Ident(qualifier), TokenTree::Ident(keyword)] = pair
             && qualifier == "unsafe"
             && keyword == "impl"
-            && sync_or_send_trait(tokens.iter().skip(index + 2))
         {
-            count += 1;
+            found.extend(sync_or_send(tokens.iter().skip(index + 2)));
         }
     }
     for token in tokens {
         if let TokenTree::Group(group) = token {
-            count += implementations(group.stream());
+            found.extend(implementations(group.stream()));
         }
     }
-    count
+    found
 }
 
 /// What `path` names, through a symbolic link; `None` where nothing answers.
@@ -105,58 +155,51 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             }
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
+        } else {
+            // Not a source.
         }
     }
 }
 
-/// The unsafe `Sync` and `Send` implementations of the tree `fs` holds below
-/// `root` that `exceptions` does not list exactly.
-fn violations(fs: &dyn FileSystem, root: &Path, exceptions: &[(&str, usize)]) -> Vec<String> {
+/// How the unsafe `Sync` and `Send` implementations of the tree `fs` holds
+/// below `root` differ from `listed`.
+fn violations(fs: &dyn FileSystem, root: &Path, listed: &[(&str, &str, &str)]) -> Vec<String> {
     let mut files = Vec::new();
     sources(fs, root, &mut files);
-    let mut actual = BTreeMap::new();
+    let mut found = Vec::new();
     for path in files {
-        let owner = path
-            .ancestors()
-            .skip(1)
-            .find(|directory| kind(fs, &directory.join("Cargo.toml")) == Some(Kind::File))
-            .expect("each source has a package manifest");
-        let package = owner.strip_prefix(root).expect("package is below root");
-        if HOMES.iter().any(|home| package == Path::new(home)) {
-            continue;
-        }
         let text = read_to_string(fs, &path).expect("source is readable");
         if !text.contains("unsafe") {
             continue;
         }
-        let count = implementations(text.parse().expect("Rust source tokenizes"));
-        if count != 0 {
-            let relative = path.strip_prefix(root).expect("source is below root");
-            actual.insert(relative.to_string_lossy().into_owned(), count);
+        let relative = path.strip_prefix(root).expect("source is below root");
+        for (shared, value) in implementations(text.parse().expect("Rust source tokenizes")) {
+            found.push(format!("{}: {shared} for {value}", relative.display()));
         }
     }
+    let listed = listed
+        .iter()
+        .map(|(file, shared, value)| format!("{file}: {shared} for {value}"))
+        .collect::<BTreeSet<_>>();
+    // A second implementation for one name in one file is as a new one.
+    let mut seen = BTreeSet::new();
     let mut violations = Vec::new();
-    for &(file, expected) in exceptions {
-        let count = actual.remove(file).unwrap_or_default();
-        if count != expected || expected == 0 {
-            violations.push(format!(
-                "{file}: expected {expected} unsafe Sync/Send impls, found {count}"
-            ));
+    for entry in found {
+        if !listed.contains(&entry) {
+            violations.push(format!("not listed: {entry}"));
+        } else if !seen.insert(entry.clone()) {
+            violations.push(format!("listed once and found again: {entry}"));
+        } else {
+            // Listed, and found the first time.
         }
     }
-    for (file, count) in actual {
-        violations.push(format!("{file}: {count} unlisted unsafe Sync/Send impls"));
-    }
+    violations.extend(
+        listed
+            .difference(&seen)
+            .map(|entry| format!("gone, remove its entry: {entry}")),
+    );
     violations.sort();
     violations
-}
-
-fn assert_sync_impl_boundary(fs: &dyn FileSystem, root: &Path, exceptions: &[(&str, usize)]) {
-    assert_eq!(
-        violations(fs, root, exceptions),
-        Vec::<String>::new(),
-        "unsafe Sync/Send implementation ownership"
-    );
 }
 
 /// The synthetic tree's root.
@@ -180,121 +223,109 @@ fn fixture(package: &str, file: &str, source: &str) -> Memory {
 }
 
 #[test]
-fn unsafe_sync_and_send_impls_stay_in_oer_memory() {
+fn every_value_shared_by_an_unsafe_implementation_is_listed() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    assert_sync_impl_boundary(&Host, &root, EXCEPTIONS);
+    let violations = violations(&Host, &root, SHARED);
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+/// The file the fixtures' cell lies in.
+const CELL: &str = "portable/memory/placement/src/cell.rs";
+
+fn cell(source: &str) -> Memory {
+    fixture("portable/memory/placement", "src/cell.rs", source)
 }
 
 #[test]
-#[should_panic(expected = "unsafe Sync/Send implementation ownership")]
-fn a_new_crate_with_unsafe_sync_is_rejected_even_below_the_unsafe_boundary() {
-    let fs = fixture(
-        "hil/probes/unreviewed",
-        "src/lib.rs",
-        "struct Cell; unsafe impl Sync for Cell {}",
-    );
-    assert_sync_impl_boundary(&fs, Path::new(TREE), &[]);
-}
-
-#[test]
-fn exception_counts_must_match_including_removed_files_and_zero_entries() {
-    let file = "soc/espressif/family/interrupt-table/src/signal.rs";
-    let fs = fixture(
-        "soc/espressif/family/interrupt-table",
-        "src/signal.rs",
-        "struct Cell; unsafe impl Sync for Cell {}",
-    );
-    assert_sync_impl_boundary(&fs, Path::new(TREE), &[(file, 1)]);
-    for expected in [0, 2] {
+fn a_new_value_is_refused_in_a_home_of_cells_and_in_a_probe() {
+    for (package, file) in [
+        ("portable/memory/placement", "src/lib.rs"),
+        ("portable/memory/dma", "tests/sharing.rs"),
+        ("hil/probes/unreviewed", "src/main.rs"),
+    ] {
+        let fs = fixture(package, file, "struct Cell; unsafe impl Sync for Cell {}");
         assert_eq!(
-            violations(&fs, Path::new(TREE), &[(file, expected)]),
-            [format!(
-                "{file}: expected {expected} unsafe Sync/Send impls, found 1"
-            )]
+            violations(&fs, Path::new(TREE), &[]),
+            [format!("not listed: {package}/{file}: Sync for Cell")]
         );
     }
-    fs.put(&Path::new(TREE).join(file), b"struct Cell;")
-        .expect("remove implementation");
-    assert_eq!(
-        violations(&fs, Path::new(TREE), &[(file, 1)]),
-        [format!(
-            "{file}: expected 1 unsafe Sync/Send impls, found 0"
-        )]
-    );
-    fs.remove_file(&Path::new(TREE).join(file))
-        .expect("remove source");
-    assert_eq!(
-        violations(&fs, Path::new(TREE), &[(file, 1)]),
-        [format!(
-            "{file}: expected 1 unsafe Sync/Send impls, found 0"
-        )]
-    );
-    assert!(!violations(&fs, Path::new(TREE), &[(file, 0)]).is_empty());
 }
 
 #[test]
-fn an_exception_does_not_allow_more_impls_or_another_file() {
-    let file = "soc/espressif/family/interrupt-table/src/signal.rs";
-    let fs = fixture(
-        "soc/espressif/family/interrupt-table",
-        "src/signal.rs",
-        "struct Cell; unsafe impl Sync for Cell {} unsafe impl Send for Cell {}",
+fn another_trait_another_value_and_a_second_one_are_refused() {
+    let listed: &[_] = &[(CELL, "Sync", "Cell")];
+    let refused = |source: &str| violations(&cell(source), Path::new(TREE), listed);
+    assert!(refused("unsafe impl<T: Send> Sync for Cell<T> {}").is_empty());
+    assert_eq!(
+        refused("unsafe impl Sync for Cell {} unsafe impl Send for Cell {}"),
+        [format!("not listed: {CELL}: Send for Cell")]
     );
     assert_eq!(
-        violations(&fs, Path::new(TREE), &[(file, 1)]),
+        refused("unsafe impl Sync for Other {}"),
+        [
+            format!("gone, remove its entry: {CELL}: Sync for Cell"),
+            format!("not listed: {CELL}: Sync for Other"),
+        ]
+    );
+    assert_eq!(
+        refused("unsafe impl Sync for Cell<u8> {} unsafe impl Sync for Cell<u16> {}"),
         [format!(
-            "{file}: expected 1 unsafe Sync/Send impls, found 2"
+            "listed once and found again: {CELL}: Sync for Cell"
         )]
     );
+}
+
+#[test]
+fn an_entry_goes_with_its_value_its_file_and_its_move() {
+    let gone = [format!("gone, remove its entry: {CELL}: Sync for Cell")];
+    let listed: &[_] = &[(CELL, "Sync", "Cell")];
+    assert_eq!(
+        violations(&cell("struct Cell;"), Path::new(TREE), listed),
+        gone
+    );
+    let fs = cell("unsafe impl Sync for Cell {}");
+    let root = Path::new(TREE);
     fs.rename(
-        &Path::new(TREE).join(file),
-        &Path::new(TREE).join("soc/espressif/family/interrupt-table/src/other.rs"),
+        &root.join(CELL),
+        &root.join("portable/memory/placement/src/other.rs"),
     )
     .expect("move source");
-    assert_eq!(violations(&fs, Path::new(TREE), &[(file, 2)]).len(), 2);
+    assert_eq!(violations(&fs, root, listed).len(), 2);
 }
 
 #[test]
-fn memory_ownership_does_not_extend_to_other_packages_even_in_tests() {
-    for package in [
-        "portable/memory/dma",
-        "portable/memory/placement",
-        "portable/memory",
-        "portable/memory/dma-extra",
-        "portable/memory/placement/nested",
-    ] {
-        for file in ["src/lib.rs", "tests/sharing.rs"] {
-            let fs = fixture(package, file, "struct Cell; unsafe impl Send for Cell {}");
-            assert_eq!(
-                violations(&fs, Path::new(TREE), &[]).is_empty(),
-                HOMES.contains(&package)
-            );
-        }
-    }
-}
-
-#[test]
-fn tokens_find_qualified_multiline_and_macro_impls_without_counting_text_or_bounds() {
+fn tokens_find_qualified_multiline_and_macro_impls_without_text_or_bounds() {
     let source = r##"
         // unsafe impl Sync for Comment {}
         /* unsafe impl Send for Comment {} */
         const EXAMPLE: &str = r#"unsafe impl Sync for String {}"#;
         const EXAMPLE2: &str = "unsafe impl Send for String {}";
         unsafe impl<T: for<'a> Fn(&'a ()) -> &'a (), const N: usize>
-            ::core::marker::Sync for Cell<T, N> {}
+            ::core::marker::Sync for cells::Cell<T, N> {}
         unsafe impl<T: Bound<{ 1 }>> std::marker::Send for Cell<T> {}
         macro_rules! cell {
             () => { unsafe impl<T> Sync for Cell<T> {} };
         }
         #[cfg(test)] mod tests { unsafe impl Send for TestCell {} }
         unsafe impl core::marker::r#Sync for RawIdentCell {}
-        unsafe impl r#Send for RawIdentCell {}
+        unsafe impl r#Send for *mut u8 {}
         unsafe impl<T: Sync + Send> Other for Cell<T> {}
         impl<T: Sync> Other for Cell<T> {}
         impl Sync for Cell {}
     "##;
+    let found = implementations(source.parse().expect("fixture tokenizes"))
+        .into_iter()
+        .map(|(shared, value)| format!("{shared} {value}"))
+        .collect::<Vec<_>>();
     assert_eq!(
-        implementations(source.parse().expect("fixture tokenizes")),
-        6
+        found,
+        [
+            "Sync Cell",
+            "Send Cell",
+            "Sync RawIdentCell",
+            "Send *",
+            "Sync Cell",
+            "Send TestCell",
+        ]
     );
 }
