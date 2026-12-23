@@ -60,6 +60,7 @@ fails it, and so does a stale entry.
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
+| | That a block is reset by its owner alone, goes into its reset by value and comes back as another type; that nothing is released by a token | types where the block has them, review elsewhere |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
 | A level is a guard | Lints: `mem_forget` (the spelling and not the property: a guard can be leaked another way), `let_underscore_drop` (a guard dropped at once) | build |
 | | `clippy.toml` bans `core::mem::ManuallyDrop` (`disallowed_types`): the executor's task stage (a union's fields) expects it at its unsafe home with its reason; each quarantine kept until its step expects it at its site, naming the step | build |
