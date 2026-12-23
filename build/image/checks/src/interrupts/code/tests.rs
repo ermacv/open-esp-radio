@@ -182,7 +182,7 @@ fn p2_task_psram_and_strict_rom_are_allowed_but_task_flash_is_not() {
             stacks.code_placement.functions[&Address::new(task)].role,
             Role::Task
         );
-        // A direct task poll assumes nothing.
+        // A direct task poll.
         let warnings = stacks.check(Required::Product).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         let report = stacks.render();

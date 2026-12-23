@@ -144,7 +144,6 @@ fn each_part_prints_its_report_from_the_record_alone() {
          \x20 unknown\t0x00002000\tdeeper\n\
          \x20 unknown\tlinked=0\tselector=missing::function\n\
          \x20 hole\t0x00003004\tregister call\ttask\n\
-         \x20 assumption\tthe executor invariant\n\
          \n\
          IRQ contexts: no staged interrupt table; no IRQ completeness claim.\n"
     );
@@ -170,9 +169,8 @@ fn each_part_prints_its_report_from_the_record_alone() {
          \x20       32 leaf\n\
          \x20 unresolved: 1 (1 register call); a hole may reach deeper\n\
          \x20   register call at 0x00002004 in leaf (needs: a known target)\n\
-         CPU0 task stack: `runtime_main` needs 512 bytes, conditional (ExecutorInvariant); \
+         CPU0 task stack: `runtime_main` needs 512 bytes, proven; \
          budget 4096 bytes (4096 bytes of `TASK` less 0 bytes free), 3584 bytes of headroom\n\
-         \x20 assumes the executor invariant\n\
          \x20 deepest path:\n\
          path end: stage-two entry `_runtime_start` (0x50000000); it installs its stack \
          pointer before any stack access\n\

@@ -1090,7 +1090,7 @@ fn resolved_through(fact: Fact) -> (CoveragePolicy, StackPolicy, Image) {
 }
 
 #[test]
-fn a_bound_is_proven_only_without_an_assumption() {
+fn a_complete_bound_is_proven() {
     let (reviews, policy, image) = resolved_through(Fact::Classes);
     let mut audit = audit_of(&reviews, &policy, &image);
     audit
@@ -1123,8 +1123,6 @@ fn the_site_report_lists_each_taken_site_with_its_fact() {
     };
     assert_eq!(root.label, format!("CPU{}", 0));
     assert_eq!(root.root, "indirect");
-    // The classes hold their premises by their refusals: their sites are
-    // proven.
     assert_eq!(
         root.sites,
         [oer_build_image_report::sites::Site {
@@ -1133,16 +1131,14 @@ fn the_site_report_lists_each_taken_site_with_its_fact() {
             offset: 0xc,
             targets: 1,
             facts: vec![kind],
-            assumptions: Vec::new(),
         }]
     );
     assert_eq!(report.totals.sites, 1);
     assert_eq!(report.totals.by_fact, [(kind, 1)]);
-    assert_eq!(report.totals.proven, 1);
     let text = report.render();
     assert!(
         text.contains(&format!(
-            "  {site:#010x}\t1\t{}\tnone\tindirect+0xc\n",
+            "  {site:#010x}\t1\t{}\tindirect+0xc\n",
             kind.name()
         )),
         "{text}"

@@ -778,17 +778,12 @@ fn a_resolution_gives_an_unresolved_site_each_of_its_targets() {
     let bound = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(16 + 32)));
     assert_eq!(bound.path.last(), Some(&(at(large), Offset::new(32))));
-    // The bound records the site it took, its fact and that fact's assumption.
+    // The bound records the site it took and its fact.
     let taken = TakenSite {
         targets: 2,
         source: SiteSource::Facts(BTreeSet::from([Fact::Classes])),
     };
-    assert_eq!(bound.sites, BTreeMap::from([(at(site), taken.clone())]));
-    assert_eq!(
-        taken.source.assumptions(),
-        BTreeSet::from([Assumption::ExecutorInvariant])
-    );
-    assert_eq!(bound.assumptions, taken.source.assumptions());
+    assert_eq!(bound.sites, BTreeMap::from([(at(site), taken)]));
     // A site the analysis resolved keeps its own target.
     let mut only_small = Resolutions::new();
     only_small.add(at(site), Fact::Classes, [small].map(at));
@@ -1188,7 +1183,6 @@ fn a_resolved_external_tail_closes_an_unframed_trampoline() {
         bound.path,
         [(at(TEXT), Offset::new(0)), (at(TEXT + 8), Offset::new(32))]
     );
-    assert!(bound.assumptions.is_empty());
 }
 
 #[test]
@@ -1670,13 +1664,12 @@ fn a_call_through_a_constant_table_object_reaches_every_entry() {
         bound.path,
         [(at(TEXT), Offset::new(16)), (at(large), Offset::new(32))]
     );
-    // The machine code's own table resolves the site, on no assumption.
+    // The machine code's own table resolves the site.
     let taken = TakenSite {
         targets: 2,
         source: SiteSource::Code(CodeFact::JumpTable),
     };
     assert_eq!(bound.sites, BTreeMap::from([(at(TEXT + 32), taken)]));
-    assert!(bound.assumptions.is_empty());
 }
 
 #[test]
@@ -3221,34 +3214,6 @@ fn a_trap_entry_must_not_lower_the_level_before_its_handler() {
         error.message.contains("lowers the interrupt level"),
         "{error:?}"
     );
-}
-
-#[test]
-fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
-    // `caller` calls through a5; the site resolves to `callee`.
-    let caller = Symbol {
-        name: "caller",
-        words: vec![SP_DOWN_16, SAVE_RA, CALL_A5, LOAD_RA, SP_UP_16, RET],
-        frame: Some(16),
-    };
-    let callee = Symbol {
-        name: "callee",
-        words: vec![RET],
-        frame: Some(0),
-    };
-    let elf = executable(&[caller, callee]);
-    let analysis = analyze(&elf, &[]).unwrap();
-    let (caller, callee, site) = (TEXT, TEXT + 24, TEXT + 8);
-    let assumed = |fact| {
-        let mut resolutions = Resolutions::new();
-        resolutions.add(at(site), fact, [callee].map(at));
-        analysis
-            .bound_with(at(caller), &resolutions)
-            .unwrap()
-            .assumptions
-    };
-    // The classes hold their premises by their refusals.
-    assert_eq!(assumed(Fact::Classes), BTreeSet::new());
 }
 
 #[test]

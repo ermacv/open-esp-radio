@@ -81,7 +81,6 @@ fn stack() -> InterruptStack {
             bound: Depth::Partial(1000),
             usable: Measured::Unknown("no range".into()),
             state: "partial".into(),
-            assumptions: Vec::new(),
             drops: vec![(0x10, "csrw".into())],
             levels: vec![Level {
                 label: "level 1 (Hardware)".into(),

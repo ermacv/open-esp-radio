@@ -57,47 +57,15 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 use crate::stack::contract::Contract;
 
-/// The assumptions a check admits in a bound, each by name: a bound resting
-/// on one is conditional and passes with a warning; any other fails. Each
-/// leaves this list in the pull request that proves it.
-pub const ADMITTED: &[oer_build_image_stack::Assumption] =
-    &[oer_build_image_stack::Assumption::ExecutorInvariant];
-
-/// Every assumption the analysis can make is admitted: the stacks' sizing
-/// (`linker::stack`, `linker::isr_stacks`) asks no assumption of a
-/// bound. A new assumption fails to compile here, where it is admitted
-/// (and added to [`ADMITTED`]) or the sizing asks for it again.
-const _: fn(oer_build_image_stack::Assumption) = |assumption| match assumption {
-    oer_build_image_stack::Assumption::ExecutorInvariant => {}
-};
-
-/// What a bound with a number rests on, by short name: each assumption, and
-/// `nesting` where a handler may lower the interrupt level. `None` when it
-/// rests on nothing: the bound is proven.
-pub fn conditions(
-    assumptions: &BTreeSet<oer_build_image_stack::Assumption>,
-    nesting: bool,
-) -> Option<String> {
-    let names: Vec<&str> = assumptions
-        .iter()
-        .map(|assumption| assumption.name())
-        .chain(nesting.then_some("nesting"))
-        .collect();
-    (!names.is_empty()).then(|| names.join(", "))
-}
-
-/// A bound's state in a report: `proven` only when it rests on nothing,
-/// `conditional (…)` naming what it rests on, `partial` without a number.
-pub fn bound_state(
-    bytes: Option<Offset>,
-    assumptions: &BTreeSet<oer_build_image_stack::Assumption>,
-    nesting: bool,
-) -> String {
-    match (bytes, conditions(assumptions, nesting)) {
-        (None, _) => "partial".to_owned(),
-        (Some(_), None) => "proven".to_owned(),
-        (Some(_), Some(conditions)) => format!("conditional ({conditions})"),
+/// A bound's state in a report: `proven`, `conditional (nesting)` where a
+/// handler may lower the interrupt level, `partial` without a number.
+pub fn bound_state(bytes: Option<Offset>, nesting: bool) -> String {
+    match (bytes, nesting) {
+        (None, _) => "partial",
+        (Some(_), false) => "proven",
+        (Some(_), true) => "conditional (nesting)",
     }
+    .to_owned()
 }
 
 /// What a standalone analysis of an image runs on: the file system that
@@ -873,8 +841,8 @@ impl StackAudit {
 
     /// The gate: full frame coverage, and each linked stack's bound, or the
     /// part a `partial + ?` bound proves, within its storage less its
-    /// minimum free bytes, on no assumption the gate does not admit. Returns
-    /// a warning for each bound left `partial + ?` or conditional.
+    /// minimum free bytes. Returns a warning for each bound left
+    /// `partial + ?`.
     pub fn check(&self) -> Result<Vec<String>> {
         if !self.coverage.unreviewed.is_empty() {
             return Err(format!(
@@ -901,23 +869,6 @@ impl StackAudit {
                         stack.minimum_free_bytes.get()
                     )
                 })?;
-            if let Some(assumption) = bound
-                .assumptions
-                .iter()
-                .find(|assumption| !ADMITTED.contains(assumption))
-            {
-                return Err(format!(
-                    "the {}'s bound assumes {assumption}, which the gate does not admit",
-                    stack.name
-                )
-                .into());
-            }
-            for assumption in &bound.assumptions {
-                warnings.push(format!(
-                    "the {}'s bound is conditional on {assumption}",
-                    stack.name
-                ));
-            }
             let (bytes, shown) = match bound.bytes {
                 Some(bytes) => (bytes, bytes.get().to_string()),
                 None => (bound.partial, format!("{} + ?", bound.partial.get())),
@@ -1042,10 +993,10 @@ impl StackAudit {
 }
 
 impl StackBound {
-    /// The bound's state: `proven`, `conditional (…)` or `partial`.
+    /// The bound's state: `proven` or `partial`.
     pub fn state(&self) -> String {
         let bound = &self.linked.1;
-        bound_state(bound.bytes, &bound.assumptions, false)
+        bound_state(bound.bytes, false)
     }
 
     /// This stack's section of the report.
@@ -1067,14 +1018,6 @@ impl StackBound {
                 Some(bytes) => stack::Depth::Bound(u64::from(bytes.get())),
                 None => stack::Depth::Partial(u64::from(bound.partial.get())),
             },
-            assumptions: bound
-                .assumptions
-                .iter()
-                .map(|assumption| stack::Assumption {
-                    name: assumption.name().to_owned(),
-                    description: assumption.to_string(),
-                })
-                .collect(),
             path: self
                 .path
                 .iter()

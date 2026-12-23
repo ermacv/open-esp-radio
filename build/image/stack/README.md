@@ -160,7 +160,7 @@ it goes to that dispatch alone. No source expression names such a table;
 only the compiler can read it. Which site's address reaches which dispatch
 is not checked: a base the compiler hoists out of a loop reaches its
 dispatch across merges of paths. The premise is a precondition of every
-bound, not an `Assumption` a bound names.
+bound.
 
 **Checked** ([`jump_tables`](src/jump_tables.rs)), from the image. A table
 that fails any of these refuses every bound (`JumpTable`), naming what
@@ -505,25 +505,12 @@ its root reaches (`Bound::level_drops`, over what is resolved), and
 the nesting rule checked; one with any is conditional on the rule those
 sites may break.
 
-A bound also names what it assumes (`Bound::assumptions`, `Assumption`): the
-facts found from the image's types but not enumerated whole (field types)
-rest on the executor invariant, that an erased pointer is read back as its
-own type; the interrupt table, the executor's direct task polls and the
-compiler's classes, whose refusals hold their premises, name no
-assumption.
-`HartStack::assumptions` gathers a hart's. A hart with
-a bound and no assumption is proven; with some, conditional on them. The
-firmware gate admits exactly the named ones, each until a change proves it.
-
 A bound also records every indirect site its walk took (`Bound::sites`, a
 `TakenSite` by site): how many targets the site reaches and where they come
 from (`SiteSource`). The machine code's own resolutions are a `CodeFact`
 (`JumpTable`, a table of exactly known entries; `ValueAnalysis`, a target
 register the value analysis knows), which the analysis keeps per function
-(`FunctionFacts::code_facts`) and which assume nothing; the others are the
-site's `Fact`s, each with its `Fact::assumption`
-(`SiteSource::assumptions`). `Bound::assumptions` is the union of the
-assumptions of these sites.
+(`FunctionFacts::code_facts`); the others are the site's `Fact`s.
 
 A bound also lists every function its root reaches over what is resolved
 (`Bound::reached`), and each function its floating-point instructions and

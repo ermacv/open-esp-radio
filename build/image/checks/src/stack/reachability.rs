@@ -224,7 +224,6 @@ impl<'a> Report<'a> {
                     ),
                 })
                 .collect(),
-            assumptions: bound.assumptions.iter().map(ToString::to_string).collect(),
         })
     }
 }

@@ -248,9 +248,8 @@ pub struct Hart {
     pub core: u32,
     pub bound: Depth,
     pub usable: Measured,
-    /// The bound's state: `proven`, `conditional (…)` or `partial`.
+    /// The bound's state: `proven`, `conditional (nesting)` or `partial`.
     pub state: String,
-    pub assumptions: Vec<String>,
     /// The sites where a handler lowers the interrupt level, and how.
     pub drops: Vec<(u32, String)>,
     pub levels: Vec<Level>,
@@ -679,9 +678,6 @@ impl InterruptStack {
                 hart.usable.text(),
                 hart.state
             );
-            for assumption in &hart.assumptions {
-                push_line!(out, "  assumes {assumption}");
-            }
             if hart.drops.is_empty() {
                 push_line!(
                     out,

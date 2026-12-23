@@ -352,7 +352,7 @@ pub struct Observed {
 }
 
 /// One root: its bound's entry, which observed functions it reaches and
-/// how, its holes and assumptions.
+/// how, and its holes.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReachedRoot {
@@ -364,7 +364,6 @@ pub struct ReachedRoot {
     pub witnesses: Vec<Witness>,
     /// Each unresolved site of the bound.
     pub holes: Vec<Hole>,
-    pub assumptions: Vec<String>,
 }
 
 /// The first-discovery path from the root to an observed function.
@@ -482,9 +481,6 @@ impl Reachability {
                 hole.function
             );
         }
-        for assumption in &root.assumptions {
-            push_line!(out, "  assumption\t{assumption}");
-        }
         out.push('\n');
     }
 }
@@ -575,7 +571,6 @@ pub struct MainStack {
     pub capacity: u64,
     pub minimum_free_bytes: u64,
     pub depth: Depth,
-    pub assumptions: Vec<Assumption>,
     /// The deepest path, root first.
     pub path: Vec<PathStep>,
     /// Each unresolved site the root reaches.
@@ -591,15 +586,6 @@ pub struct MainStack {
 pub enum Depth {
     Bound(u64),
     Partial(u64),
-}
-
-/// What a bound with a number rests on.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Assumption {
-    /// Its short name.
-    pub name: String,
-    pub description: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -655,19 +641,11 @@ pub struct Allocated {
 }
 
 impl MainStack {
-    /// The bound's state: `proven`, `conditional (…)` or `partial`.
-    pub fn state(&self) -> String {
+    /// The bound's state: `proven` or `partial`.
+    pub fn state(&self) -> &'static str {
         match self.depth {
-            Depth::Partial(_) => "partial".to_owned(),
-            Depth::Bound(_) if self.assumptions.is_empty() => "proven".to_owned(),
-            Depth::Bound(_) => format!(
-                "conditional ({})",
-                self.assumptions
-                    .iter()
-                    .map(|assumption| assumption.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            Depth::Partial(_) => "partial",
+            Depth::Bound(_) => "proven",
         }
     }
 
@@ -694,9 +672,6 @@ impl MainStack {
             self.storage,
             self.minimum_free_bytes
         );
-        for assumption in &self.assumptions {
-            push_line!(out, "  assumes {}", assumption.description);
-        }
         push_line!(out, "  deepest path:");
         for step in &self.path {
             push_line!(out, "    {:>6} {}", step.frame, step.function);

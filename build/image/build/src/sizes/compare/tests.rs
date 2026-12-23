@@ -66,7 +66,6 @@ fn summary() -> Report {
                             bytes: 2048,
                             complete: false,
                             holes: BTreeSet::from([hole("old")]),
-                            assumptions: BTreeSet::new(),
                             maximum_frame: 256,
                         },
                     )]),

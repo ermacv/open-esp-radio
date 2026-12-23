@@ -154,7 +154,7 @@ contracts: [Hardware memory](hardware-memory.md).
 - Stack roots, storage, the margin, the guards and the analysis
   placeholders are policy inputs:
   [S31 policy](../soc/espressif/esp32s31/facts/stack.toml).
-- Static bounds and their assumptions: the
+- Static bounds: the
   [RV32 stack analyzer](../build/image/stack/README.md).
 
 ## Panic

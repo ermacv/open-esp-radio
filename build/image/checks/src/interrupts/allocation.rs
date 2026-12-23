@@ -92,12 +92,10 @@ impl InterruptStacks {
                     .get(&hart.core)
                     .is_some_and(|stack| stack.from_bound)
                 {
-                    match crate::stack::conditions(
-                        &hart.assumptions(),
-                        !hart.level_drops().is_empty(),
-                    ) {
-                        None => "proven bound".to_owned(),
-                        Some(conditions) => format!("conditional bound ({conditions})"),
+                    if hart.level_drops().is_empty() {
+                        "proven bound".to_owned()
+                    } else {
+                        "conditional bound (nesting)".to_owned()
                     }
                 } else {
                     "declared size".to_owned()

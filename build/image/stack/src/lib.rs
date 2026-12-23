@@ -101,7 +101,7 @@ pub use interrupts::{
 pub use oer_analysis_riscv_analysis::TrapSemantics;
 use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
 pub use relocations::taken_addresses;
-pub use resolutions::{Assumption, Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
+pub use resolutions::{Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
 pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
@@ -242,7 +242,7 @@ pub struct AlternateReturn {
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
-/// fact from outside it and no assumption.
+/// fact from outside it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum CodeFact {
     /// A table of exactly known entries: the link's relocations, a sized
@@ -267,19 +267,8 @@ pub struct TakenSite {
 pub enum SiteSource {
     /// The machine code itself.
     Code(CodeFact),
-    /// Facts outside the machine code ([`Resolutions`]); each names what it
-    /// assumes ([`Fact::assumption`]).
+    /// Facts outside the machine code ([`Resolutions`]).
     Facts(BTreeSet<Fact>),
-}
-
-impl SiteSource {
-    /// What the site's targets assume: none for the machine code's own.
-    pub fn assumptions(&self) -> BTreeSet<Assumption> {
-        match self {
-            Self::Code(_) => BTreeSet::new(),
-            Self::Facts(facts) => facts.iter().filter_map(|fact| fact.assumption()).collect(),
-        }
-    }
 }
 
 /// Why a reachable site or function leaves a bound unknown.
@@ -488,11 +477,8 @@ pub struct Bound {
     /// Instructions that can lower the interrupt level in every function the
     /// root reaches over what is resolved.
     pub level_drops: Vec<(Address<Image>, LevelDrop)>,
-    /// What the resolutions the root's walk took assume: a bound with any
-    /// is conditional on them.
-    pub assumptions: BTreeSet<Assumption>,
-    /// Every indirect site the walk took, by site: the facts behind
-    /// [`Self::assumptions`] and the machine code's own resolutions.
+    /// Every indirect site the walk took, by site: the facts and the machine
+    /// code's own resolutions that gave its targets.
     pub sites: BTreeMap<Address<Image>, TakenSite>,
     /// Every function the root reaches over what is resolved, the root
     /// included: what checks of a context's code read.
@@ -1206,7 +1192,6 @@ impl Analysis {
                 .iter()
                 .map(|refused| (refused.at, refused.reason))
                 .collect(),
-            assumptions: BTreeSet::new(),
             sites: BTreeMap::new(),
             root,
             predecessors: BTreeMap::new(),
@@ -1270,7 +1255,6 @@ impl Analysis {
             unresolved: walk.unresolved.into_iter().collect(),
             path,
             level_drops,
-            assumptions: walk.assumptions,
             sites: walk.sites,
             reached,
             predecessors: std::sync::Arc::new(walk.predecessors),
@@ -1353,7 +1337,6 @@ struct Walk<'a> {
     memo: BTreeMap<(Address<Image>, bool), DepthPath>,
     stack: Vec<(Address<Image>, bool)>,
     unresolved: BTreeSet<(Place, Reason)>,
-    assumptions: BTreeSet<Assumption>,
     sites: BTreeMap<Address<Image>, TakenSite>,
     root: Address<Image>,
     predecessors: BTreeMap<Address<Image>, Predecessor>,
@@ -1452,8 +1435,6 @@ impl Walk<'_> {
                         vec![target]
                     }
                     (None, Some(resolved)) if resolved.resolves() => {
-                        self.assumptions
-                            .extend(resolved.facts.iter().filter_map(|fact| fact.assumption()));
                         self.sites
                             .entry(transfer.site)
                             .or_insert_with(|| TakenSite {

@@ -17,7 +17,7 @@ use oer_build_image_stack::{
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-use crate::stack::{ADMITTED, Image, contract::Contract};
+use crate::stack::{Image, contract::Contract};
 use oer_analysis_riscv_program::facts::ImageFacts;
 
 mod placement;
@@ -348,25 +348,6 @@ impl InterruptStacks {
                     )),
                 }
             }
-            let assumptions = hart.assumptions();
-            if let Some(assumption) = assumptions
-                .iter()
-                .find(|assumption| !ADMITTED.contains(assumption))
-            {
-                return Err(format!(
-                    "hart {}'s interrupt stack assumes {assumption}, which the gate does not \
-                     admit:\n{}",
-                    hart.core,
-                    self.render()
-                )
-                .into());
-            }
-            for assumption in &assumptions {
-                warnings.push(format!(
-                    "hart {}'s interrupt stack is conditional on {assumption}",
-                    hart.core
-                ));
-            }
             let bytes = match (hart.bytes, required) {
                 (Some(bytes), _) => bytes,
                 (None, Required::Product) => {
@@ -516,16 +497,7 @@ impl InterruptStacks {
                     Ok(bytes) => recorded::Measured::Bytes(u64::from(bytes.get())),
                     Err(error) => recorded::Measured::Unknown(error.to_string()),
                 },
-                state: crate::stack::bound_state(
-                    hart.bytes,
-                    &hart.assumptions(),
-                    !hart.level_drops().is_empty(),
-                ),
-                assumptions: hart
-                    .assumptions()
-                    .into_iter()
-                    .map(|assumption| assumption.to_string())
-                    .collect(),
+                state: crate::stack::bound_state(hart.bytes, !hart.level_drops().is_empty()),
                 drops: hart
                     .level_drops()
                     .into_iter()
@@ -1310,7 +1282,6 @@ pub(crate) mod tests {
     }
 
     use super::*;
-    use oer_build_image_stack::Assumption;
 
     pub(crate) use super::fixture::{contract, partial};
 
@@ -1845,7 +1816,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_bound_on_an_admitted_assumption_passes_conditional() {
+    fn a_stack_sized_from_a_bound_a_handler_may_break_reads_conditional() {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
         stacks.allocations.insert(
@@ -1859,32 +1830,18 @@ pub(crate) mod tests {
         );
         assert!(stacks.render().contains(", proven\n"));
         assert!(stacks.render().contains("\tproven bound\n"));
-        stacks.harts[0]
-            .exception
-            .bound
-            .assumptions
-            .insert(Assumption::ExecutorInvariant);
-        // The gate names it in a warning and the report; neither the hart nor
-        // the size source of its allocation reads proven.
+        stacks.harts[0].exception.bound.level_drops = vec![(
+            Address::new(0x2f00_1000),
+            oer_build_image_stack::LevelDrop::Return,
+        )];
+        // Neither the hart nor the size source of its allocation reads proven.
         let report = stacks.render();
+        assert!(report.contains(", conditional (nesting)\n"), "{report}");
         assert!(
-            report.contains(", conditional (ExecutorInvariant)\n"),
-            "{report}"
-        );
-        assert!(
-            report.contains("\tconditional bound (ExecutorInvariant)\n"),
+            report.contains("\tconditional bound (nesting)\n"),
             "{report}"
         );
         assert!(!report.contains("proven"), "{report}");
-        let warnings = stacks.check(Required::Product).unwrap();
-        assert_eq!(warnings.len(), 1);
-        assert!(
-            warnings
-                .iter()
-                .any(|warning| warning.contains("executor invariant")),
-            "{warnings:?}"
-        );
-        assert!(stacks.render().contains("assumes the executor invariant"));
     }
 
     #[test]

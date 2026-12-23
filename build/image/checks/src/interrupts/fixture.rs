@@ -34,7 +34,6 @@ pub(crate) fn partial(partial: u32) -> InterruptStacks {
         unresolved: Vec::new(),
         path: Vec::new(),
         level_drops: Vec::new(),
-        assumptions: BTreeSet::new(),
         sites: BTreeMap::new(),
         reached: BTreeSet::new(),
         predecessors: Default::default(),

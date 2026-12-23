@@ -162,8 +162,7 @@ pub(super) fn select(
 ///
 /// A complete bound has no unresolved site: the analysis gives `bytes` only
 /// when its walk left nothing unresolved (`oer_build_image_stack`'s one
-/// constructor of `Bound`), and the stack's sites are that walk's. Every
-/// assumption is admitted (`crate::stack::ADMITTED`, held at compile time).
+/// constructor of `Bound`), and the stack's sites are that walk's.
 fn proven(stack: &crate::stack::StackBound, coverage: &crate::stack::Coverage) -> Option<Offset> {
     let bound = &stack.linked.1;
     bound.bytes.filter(|_| {

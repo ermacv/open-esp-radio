@@ -50,16 +50,14 @@
               ]
             }
           ],
-          "holes": [],
-          "assumptions": []
+          "holes": []
         },
         {
           "label": "T0",
           "entry": 12288,
           "entry_function": "task",
           "witnesses": [],
-          "holes": [ { "site": 12292, "reason": "register call", "function": "task" } ],
-          "assumptions": ["the executor invariant"]
+          "holes": [ { "site": 12292, "reason": "register call", "function": "task" } ]
         }
       ],
       "omitted": ["IRQ contexts: no staged interrupt table; no IRQ completeness claim."]
@@ -90,7 +88,6 @@
           "capacity": 8192,
           "minimum_free_bytes": 1024,
           "depth": { "state": "partial", "bytes": 7500 },
-          "assumptions": [],
           "path": [ { "frame": 16, "function": "bootstrap_main" }, { "frame": 32, "function": "leaf" } ],
           "unresolved": [
             { "reason": "register call", "site": 8196, "function": "leaf", "needs": "a known target" }
@@ -104,7 +101,6 @@
           "capacity": 4096,
           "minimum_free_bytes": 0,
           "depth": { "state": "bound", "bytes": 512 },
-          "assumptions": [ { "name": "ExecutorInvariant", "description": "the executor invariant" } ],
           "path": [],
           "unresolved": [],
           "reasons": []

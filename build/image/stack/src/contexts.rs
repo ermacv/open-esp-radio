@@ -21,7 +21,7 @@
 //! half, that each line's CLIC level is its table entry's and stays so, is
 //! the image's configuration: the firmware gate checks where its writers run
 //! ([`crate::instances`]).
-use crate::{Analysis, Assumption, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
+use crate::{Analysis, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
 use oer_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,16 +114,6 @@ impl HartStack {
         drops.sort_unstable();
         drops.dedup();
         drops
-    }
-
-    /// What the bounds of its levels and the exception assume: a hart with
-    /// a bound and none is proven, with some conditional on them.
-    pub fn assumptions(&self) -> BTreeSet<Assumption> {
-        self.levels
-            .iter()
-            .chain([&self.exception])
-            .flat_map(|level| level.bound.assumptions.iter().copied())
-            .collect()
     }
 }
 
