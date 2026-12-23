@@ -94,7 +94,7 @@ fn a_run_of_grants_is_as_long_as_the_next_publication_and_what_may_be_out() {
 }
 
 /// A work raised just after the network said that no more waits is granted: "no more"
-/// takes no bit.
+/// takes no bit. The two cross on their lanes: the engine reads the raise first.
 #[test]
 fn a_raise_beside_an_answer_that_says_no_more_is_not_lost() {
     on_later(|engine, mut around| {
@@ -102,7 +102,12 @@ fn a_raise_beside_an_answer_that_says_no_more_is_not_lost() {
         let _ = engine.offered(&mut around.turn());
         around.net.answer_oldest();
         around.net.offer(2, UP0, DESTINATION);
+        let unread = core::mem::take(&mut around.net.answers);
         let _ = engine.offered(&mut around.turn());
+        assert_eq!(out(&around), 1, "1's, whose answer is not read");
+        around.net.answers = unread;
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(laid(&around), [1]);
         assert_eq!(out(&around), 1, "2 is granted");
     });
 }
