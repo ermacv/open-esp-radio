@@ -10,9 +10,10 @@
 //!    the memory PLL selected as its source;
 //! 2. the PHY's supply: current limited, level set, detector on, powered,
 //!    current unlimited, then held for its settle;
-//! 3. the memory PLL: its analog setting written over the analog bus, its
-//!    references set, powered and kept in the PMU's active state, the
-//!    controller's function clock opened;
+//! 3. the memory PLL: its references set, powered and kept in the PMU's
+//!    active state, its calibration's end waited for, then the controller's
+//!    function clock opened. The PLL calibrates by itself as it gets its power,
+//!    with its analog values as its reset leaves them (HW_S31_MPLL_START_20261224);
 //! 4. the controller's and the command port's bus clocks, the DLL, the
 //!    pads and the chip select's timing;
 //! 5. the mode registers: MR0 (read latency, fixed latency, drive
@@ -39,7 +40,7 @@
 //! `components/esp_psram/device/esp_psram_impl_ap_oct.c:70-131` (the mode
 //! registers' fields), `:418-475` (the order and the densities) and
 //! `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:200-208`
-//! (the memory PLL's power).
+//! (the memory PLL's power); ESP-IDF b30ad8ba, the same file `:551` (the wait).
 
 #[cfg(test)]
 extern crate std;
@@ -51,7 +52,6 @@ use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, FieldValue, Master, Request};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
 use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
@@ -111,8 +111,6 @@ pub const TRANSACTION_WAIT: BootWait = const {
 pub struct PsramProfile {
     /// The PSRAM's size: the board's, which MR2's density must name.
     size: Size,
-    /// The memory PLL's analog setting, written before it is powered.
-    memory_pll_analog: FieldValue<Request>,
 }
 
 impl PsramProfile {
@@ -121,28 +119,16 @@ impl PsramProfile {
         self.size
     }
 
-    /// The memory PLL's analog setting.
-    pub const fn memory_pll_analog(&self) -> FieldValue<Request> {
-        self.memory_pll_analog
-    }
-
-    /// The octal PSRAM of `size` bytes, its memory PLL's analog setting
-    /// `memory_pll_analog`. Its supply, clocks and latencies are this
+    /// The octal PSRAM of `size` bytes. Its supply, clocks and latencies are this
     /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
     ///
     /// # Errors
     ///
     /// No byte, or more than the data cache drops by one command: a board's
     /// profile is a constant, so such a size does not build.
-    pub const fn octal(
-        size: Size,
-        memory_pll_analog: FieldValue<Request>,
-    ) -> Result<Self, LinesRefused> {
+    pub const fn octal(size: Size) -> Result<Self, LinesRefused> {
         match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
-            Ok(_) => Ok(Self {
-                size,
-                memory_pll_analog,
-            }),
+            Ok(_) => Ok(Self { size }),
             Err(refused) => Err(refused),
         }
     }
@@ -153,8 +139,8 @@ impl PsramProfile {
 pub struct PsramWaits {
     /// The PHY supply's settle after it is powered, a hold.
     pub supply_settle: BootWait,
-    /// Each wait of the memory PLL's analog write.
-    pub memory_pll_analog: BootWait,
+    /// The end of the memory PLL's calibration.
+    pub memory_pll_calibration: BootWait,
     /// Each poll of a mode register transaction, the port idle and its
     /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
@@ -173,7 +159,6 @@ pub struct PsramDevices<
     E = memspi2::Placed,
     F = oer_soc_espressif_esp32s31_ip_memspi3_block::Placed,
     G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
-    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Placed,
 > where
     A: Placement,
     B: Placement,
@@ -182,7 +167,6 @@ pub struct PsramDevices<
     E: Placement,
     F: Placement,
     G: Placement,
-    N: Placement,
 {
     /// The controller's bus and function clocks, its reset and the memory
     /// PLL's references.
@@ -193,9 +177,6 @@ pub struct PsramDevices<
     pub gates: &'a mut PllGates<C>,
     /// The memory PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, D>,
-    /// The analog bus's master, its clock on, for the memory PLL's analog
-    /// setting.
-    pub analog: Master<'a, N>,
     /// The cache's controller.
     pub controller: &'a mut PsramController<E>,
     /// The command port.
@@ -209,8 +190,6 @@ pub struct PsramDevices<
 pub enum PsramStartFailure {
     /// A named wait passed its bound or the boot's deadline.
     Wait(WaitFailure),
-    /// The memory PLL's analog write did not end: the bus's fault.
-    Analog(Fault<WaitFailure>),
     /// MR2 holds a density code the model does not name.
     UnsupportedDensity(u8),
     /// MR2's density, in bytes, differs from the profile's size.

@@ -5,11 +5,7 @@ use oer_portable_time_values::Instant;
 /// The earlier of two optional deadlines.
 pub const fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
     match (left, right) {
-        (Some(left), Some(right)) => Some(if left.as_micros() <= right.as_micros() {
-            left
-        } else {
-            right
-        }),
+        (Some(left), Some(right)) => Some(left.earlier(right)),
         (Some(deadline), None) | (None, Some(deadline)) => Some(deadline),
         (None, None) => None,
     }

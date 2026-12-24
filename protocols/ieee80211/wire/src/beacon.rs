@@ -7,6 +7,7 @@
 //! reads none.
 
 use core::num::{NonZeroU8, NonZeroU64};
+use oer_portable_time_values::NonZeroDomainDuration;
 
 use oer_portable_values_bounded::{Index, Length, bits::U8};
 use oer_protocols_ieee802_wire::Eui48;
@@ -93,7 +94,8 @@ impl DtimPeriod {
     /// that go before the next DTIM one. The count is the TSF's, so the first
     /// beacon of a TSF counts down from the whole period.
     pub fn count_at(self, interval: BeaconInterval, tsf: TsfInstant) -> DtimCount {
-        let phase = tsf.as_micros() / interval.micros() % NonZeroU64::from(self.0);
+        let phase = tsf.periods(NonZeroDomainDuration::from_micros(interval.micros()))
+            % NonZeroU64::from(self.0);
         // Below the period, so one octet holds it whole and the count is not
         // below zero.
         let phase = U8::<8>::field_u64::<0>(phase).get();

@@ -25,31 +25,29 @@
 //!
 //! Received bytes reach [`SaeTokenKey::check`]; nothing here panics on them.
 
-use core::num::NonZeroU64;
-
 use zeroize::Zeroizing;
 
 use super::{ConstantTimeEq, Eui48, Zeroize, ZeroizeOnDrop, hmac_sha256};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_wire::sae::SAE_ANTI_CLOGGING_TOKEN_LEN;
 
 /// How long a period of the tokens lasts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SaeTokenPeriod(NonZeroU64);
+pub struct SaeTokenPeriod(NonZeroDomainDuration<Monotonic>);
 
 impl SaeTokenPeriod {
     /// Periods of `length`; `None` when it is no time.
     pub const fn new(length: Duration) -> Option<Self> {
-        match NonZeroU64::new(length.as_micros()) {
-            Some(micros) => Some(Self(micros)),
+        match NonZeroDomainDuration::new(length) {
+            Some(length) => Some(Self(length)),
             None => None,
         }
     }
 
     /// The number of the period at `now`.
-    fn number(self, now: Instant) -> u64 {
-        now.as_micros() / self.0
+    const fn number(self, now: Instant) -> u64 {
+        now.periods(self.0)
     }
 }
 

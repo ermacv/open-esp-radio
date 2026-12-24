@@ -104,7 +104,7 @@ impl LeaseTime {
     /// What is left at `now` of a lease until `until`: none when less than a
     /// second is.
     fn left(now: Instant, until: Instant) -> Option<Self> {
-        let secs = until.saturating_duration_since(now).as_micros() / 1_000_000;
+        let secs = until.saturating_duration_since(now).whole_secs();
         u32::try_from(secs).ok().and_then(Self::from_secs)
     }
 }

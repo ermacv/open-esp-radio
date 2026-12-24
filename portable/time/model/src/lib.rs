@@ -29,7 +29,7 @@ use core::{
 
 use oer_portable_time_contracts_clock::{CLOCK_EPOCH_OFFSET, Clock, TimeOverflow, Timer};
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Deadlines, DomainInstant, Duration, Instant};
 use oer_portable_values_counter::{Reading, Ticks};
 
 /// A settle's counter on the host: one cycle a microsecond, each sample
@@ -198,6 +198,24 @@ impl<const WAITERS: usize> VirtualClock<WAITERS> {
             first.set(Some(waker));
         }
         Self::wake(waiting);
+    }
+}
+
+/// A [`VirtualClock`] lent as the clock of another domain than the image's: the
+/// boot's, for one, whose deadlines are kept on the same time.
+#[derive(Clone, Copy)]
+pub struct LentClock<'c, const WAITERS: usize = DEFAULT_WAITERS>(&'c VirtualClock<WAITERS>);
+
+impl<const WAITERS: usize> VirtualClock<WAITERS> {
+    /// This clock, for code that keeps another domain's deadlines.
+    pub const fn lent(&self) -> LentClock<'_, WAITERS> {
+        LentClock(self)
+    }
+}
+
+impl<D: Deadlines, const WAITERS: usize> Clock<D> for LentClock<'_, WAITERS> {
+    fn now(&self) -> DomainInstant<D> {
+        DomainInstant::from_micros(self.0.now.get().as_micros())
     }
 }
 

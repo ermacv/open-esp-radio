@@ -1,6 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 
 //! The one named settle: a busy-wait of known length, at most
 //! [`SettleLimit::MAX`], counted in the cycles of the caller's counter.
@@ -25,7 +24,7 @@ impl SettleLimit {
 
     /// Reject a zero limit, and one beyond [`Self::MAX`].
     pub const fn new(limit: Duration) -> Option<Self> {
-        if limit.as_micros() == 0 || limit.as_micros() > Self::MAX.as_micros() {
+        if limit.is_zero() || Self::MAX.is_shorter_than(limit) {
             None
         } else {
             Some(Self(limit))
@@ -55,13 +54,7 @@ impl SettleLimit {
 
     /// The limit in whole microseconds: at most 20.
     pub const fn micros(self) -> u32 {
-        // A limit is at most `MAX`, 20 µs: it fits a `u32`.
-        const {
-            if Self::MAX.as_micros() > u32::MAX as u64 {
-                panic!("a settle's longest limit fits a u32 of microseconds");
-            }
-        };
-        self.0.as_micros() as u32
+        self.0.record_micros()
     }
 }
 

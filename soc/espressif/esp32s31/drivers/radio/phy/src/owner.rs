@@ -35,7 +35,7 @@ pub const fn tracking_due(state: &PhyState, now: Instant, period: Duration) -> T
         return Tracking::Due;
     };
     match last.checked_add(period) {
-        Some(at) if now.as_micros() <= at.as_micros() => Tracking::NotBefore(at),
+        Some(at) if !at.is_before(now) => Tracking::NotBefore(at),
         Some(_) | None => Tracking::Due,
     }
 }

@@ -147,6 +147,8 @@ pub fn read(latch: &impl CounterLatch) -> Result<u64, Unverified> {
 #[cfg(test)]
 extern crate std;
 
+use oer_soc_espressif_family_boot::wait::{Boot, BootInstant};
+
 #[cfg(test)]
 mod tests;
 

@@ -4,7 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU64};
 
-use oer_portable_time_values::{DomainDuration, DomainInstant};
+use oer_portable_time_values::{DomainDuration, DomainInstant, NonZeroDomainDuration};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
 /// microseconds of a BSS's TSF (IEEE Std 802.11-2020 11.1.3), the protocol
@@ -85,7 +85,7 @@ impl BeaconInterval {
 
     /// How many intervals reach over `span`: none over no time.
     pub fn covering<D>(self, span: DomainDuration<D>) -> u64 {
-        NonZeroU64::new(span.as_micros()).map_or(0, |span| span.div_ceil(self.micros()).get())
+        span.covering(NonZeroDomainDuration::from_micros(self.micros()))
     }
 }
 
@@ -110,8 +110,8 @@ impl ComebackTime {
     /// The least time that covers `span`, and never none: a zero asks for
     /// nothing. The longest a field holds, for a longer one.
     pub fn covering<D>(span: DomainDuration<D>) -> Self {
-        let units = NonZeroU64::new(span.as_micros()).map_or(1, |span| span.div_ceil(MICROS).get());
-        Self(u32::try_from(units).unwrap_or(u32::MAX))
+        let units = span.covering(NonZeroDomainDuration::from_micros(MICROS));
+        Self(u32::try_from(units).unwrap_or(u32::MAX).max(1))
     }
 
     /// The count of time units.

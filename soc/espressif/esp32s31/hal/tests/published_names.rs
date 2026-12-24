@@ -2,8 +2,7 @@
 //! the HAL alone: this crate names no PAC path.
 
 use oer_soc_espressif_esp32s31_hal::types::{
-    MacDsssPreamble, MacHeBeamformingReportDcm, MacHeBeamformingReportErsu,
-    MacHeBeamformingReportProfile, MacLegacyRate, MacPlcpRate, MacRtsRate,
+    MacHeBeamformingReportDcm, MacHeBeamformingReportErsu, MacHeBeamformingReportProfile,
 };
 
 #[test]
@@ -20,11 +19,4 @@ fn a_beamforming_profile_takes_and_returns_the_published_names() {
         profile.extended_range_single_user(),
         MacHeBeamformingReportErsu::Disabled
     );
-}
-
-#[test]
-fn a_legacy_rate_gives_its_published_plcp_and_rts_rates() {
-    let rate = MacLegacyRate::Dsss2M(MacDsssPreamble::Short);
-    assert_eq!(rate.plcp_rate(), MacPlcpRate::Dsss2mShort);
-    assert_eq!(rate.rts_rate(), MacRtsRate::Dsss2mShort);
 }

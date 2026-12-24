@@ -1,6 +1,5 @@
 //! The BlockAck register leaves over host memory.
 
-use crate::types::MacTxQueueIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{
     bitmap_high, bitmap_low, extra_softap_rx_block_ack_bitmap_high,
     extra_softap_rx_block_ack_bitmap_low, extra_softap_rx_block_ack_control,
@@ -9,9 +8,6 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     rx_block_ack_entry_bitmap_high_load, rx_block_ack_entry_bitmap_low_load,
     rx_block_ack_entry_control, rx_block_ack_entry_peer_head,
     rx_block_ack_entry_peer_tail_and_policy, rx_block_ack_entry_start_sequence_load,
-    tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q7, tx_block_ack_bitmap_low_q0,
-    tx_block_ack_bitmap_low_q7, tx_block_ack_control_sequence_q7,
-    tx_block_ack_transmitter_address_high_q7, tx_block_ack_transmitter_address_low_q7,
 };
 
 use super::{
@@ -51,15 +47,6 @@ fn changed(before: &HostWords, after: &HostWords) -> std::vec::Vec<(&'static str
         .into_iter()
         .map(|(part, offset, _)| (part, offset))
         .collect()
-}
-
-/// Store `value` at byte `offset` of the BlockAck part's memory.
-fn store(words: &mut HostWords, offset: usize, value: u32) {
-    let word = words
-        .wifi_mac_block_ack
-        .get_mut(offset / 4)
-        .expect("the offset lies in the part");
-    *word = value;
 }
 
 #[test]
@@ -316,44 +303,6 @@ fn an_extra_softap_delete_clears_validity_and_the_staged_bitmap() {
         update.extra_softap_readback_latch(),
         oer_ip_espressif_wifi_mac_block::registers::rx_block_ack_agreement_update::ExtraSoftapReadbackLatch::Released
     );
-}
-
-#[test]
-fn tx_block_ack_results_are_read_by_vendor_queue() {
-    let mut words = HostWords::filled(0);
-    store(&mut words, tx_block_ack_bitmap_low_q0::OFFSET, 0x0102_0304);
-    store(&mut words, tx_block_ack_bitmap_high_q0::OFFSET, 0x0506_0708);
-    store(
-        &mut words,
-        tx_block_ack_control_sequence_q7::OFFSET,
-        u32::MAX,
-    );
-    store(&mut words, tx_block_ack_bitmap_low_q7::OFFSET, 0xaaaa_aaaa);
-    store(&mut words, tx_block_ack_bitmap_high_q7::OFFSET, 0x5555_5555);
-    store(
-        &mut words,
-        tx_block_ack_transmitter_address_low_q7::OFFSET,
-        0x3322_1102,
-    );
-    store(
-        &mut words,
-        tx_block_ack_transmitter_address_high_q7::OFFSET,
-        0x0000_5544,
-    );
-    let before = words.clone();
-    let owners = words.owners();
-    let payload = owners
-        .registers
-        .read_tx_block_ack_payload(MacTxQueueIndex::Zero);
-    assert_eq!(payload.bitmap(), 0x0506_0708_0102_0304);
-    assert_eq!(payload.bitmap_low(), 0x0102_0304);
-    assert_eq!(payload.bitmap_high(), 0x0506_0708);
-    let observation = owners
-        .registers
-        .read_tx_block_ack_observation(MacTxQueueIndex::Zero);
-    assert!(!observation.block_ack_received);
-
-    assert_eq!(before.changes(&words), []);
 }
 
 #[test]

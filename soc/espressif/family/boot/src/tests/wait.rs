@@ -167,7 +167,8 @@ fn a_failure_names_its_reason_and_wait() {
 fn a_hold_that_overflows_time_is_refused_without_shortening_it() {
     let clock: VirtualClock =
         VirtualClock::starting_at(oer_portable_time_values::Instant::from_micros(u64::MAX));
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let boot = clock.lent();
+    let deadline = BootDeadline::start(&boot, budget(1_000));
     assert_eq!(
         deadline.hold(WAIT),
         Err(WaitFailure::DeadlineExceeded("test-wait"))
@@ -179,7 +180,8 @@ fn a_hold_that_overflows_time_is_refused_without_shortening_it() {
 fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
     let clock: VirtualClock =
         VirtualClock::starting_at(oer_portable_time_values::Instant::from_micros(u64::MAX));
-    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let boot = clock.lent();
+    let deadline = BootDeadline::start(&boot, budget(1_000));
     assert_eq!(deadline.poll(WAIT, || Some(7)), Ok(7));
     assert_eq!(
         deadline.poll(WAIT, || None::<()>),
@@ -235,11 +237,11 @@ struct Fine {
     step_nanos: Cell<u64>,
 }
 
-impl Clock for Fine {
-    fn now(&self) -> oer_portable_time_values::Instant {
+impl Clock<crate::wait::Boot> for Fine {
+    fn now(&self) -> crate::wait::BootInstant {
         let nanos = self.nanos.get() + self.step_nanos.get();
         self.nanos.set(nanos);
-        oer_portable_time_values::Instant::from_micros(nanos / 1_000)
+        crate::wait::BootInstant::from_micros(nanos / 1_000)
     }
 }
 

@@ -36,11 +36,9 @@ impl StaAssociationRetrySchedule {
         if ordinal == 0 {
             return None;
         }
-        let micros = (ordinal as u64)
-            .saturating_sub(1)
-            .saturating_mul(Self::INTERVAL.as_micros());
-        if micros < STA_RESPONSE_TIMEOUT.as_micros() {
-            Some(Duration::from_micros(micros))
+        let offset = Self::INTERVAL.saturating_mul((ordinal as u64).saturating_sub(1));
+        if offset.is_shorter_than(STA_RESPONSE_TIMEOUT) {
+            Some(offset)
         } else {
             None
         }

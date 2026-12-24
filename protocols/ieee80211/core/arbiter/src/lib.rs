@@ -662,15 +662,12 @@ impl ArbiterPolicy {
             return Err(ArbiterPolicyError::ReservationTooLong);
         }
         let needed = publication_bound
-            .as_micros()
-            .checked_add(self.retune.as_micros())
+            .checked_add(self.retune)
             .and_then(|one| one.checked_mul(2))
-            .and_then(|moves| moves.checked_add(self.min_listen.as_micros()))
+            .and_then(|moves| moves.checked_add(self.min_listen))
             .ok_or(ArbiterPolicyError::AbsenceBudgetOverflow)?;
-        if needed > self.absence.as_micros() {
-            return Err(ArbiterPolicyError::AbsenceTooShort {
-                needed: Duration::from_micros(needed),
-            });
+        if needed > self.absence {
+            return Err(ArbiterPolicyError::AbsenceTooShort { needed });
         }
         Ok(CheckedArbiterPolicy {
             policy: self,
@@ -712,11 +709,6 @@ pub enum ArbiterPolicyError {
     AbsenceBudgetOverflow,
     /// The configured absence cannot contain both moves and minimum listening.
     AbsenceTooShort { needed: Duration },
-}
-
-/// `a + b`, at most the longest duration.
-const fn sum(a: Duration, b: Duration) -> Duration {
-    Duration::from_micros(a.as_micros().saturating_add(b.as_micros()))
 }
 
 /// What the arbiter asked of the port's transmit gate and was told: the
@@ -1282,12 +1274,14 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
         earliest: Instant,
         dwell: Option<Duration>,
     ) -> Option<(Instant, Instant)> {
-        let retune = sum(self.publication_bound, self.policy.retune);
+        let retune = self.publication_bound.saturating_add(self.policy.retune);
         let from = match self.schedule() {
             Some(schedule) => slot(schedule, earliest, self.policy.guard)?,
             None => earliest,
         };
-        let wanted = dwell.map_or(self.policy.absence, |dwell| sum(sum(dwell, retune), retune));
+        let wanted = dwell.map_or(self.policy.absence, |dwell| {
+            dwell.saturating_add(retune).saturating_add(retune)
+        });
         let length = if wanted < self.policy.absence {
             wanted
         } else {
@@ -1297,7 +1291,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     }
 
     fn lease_value(&self, granted: &Granted<'id, K, Path>) -> Lease<'id, K, Path> {
-        let retune = sum(self.publication_bound, self.policy.retune);
+        let retune = self.publication_bound.saturating_add(self.policy.retune);
         Lease {
             access_point: self.schedule().map(|_| self.home),
             id: granted.id,
@@ -1412,7 +1406,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 earliest,
                 dwell.map(|dwell| {
                     earliest
-                        .saturating_add(sum(self.publication_bound, self.policy.retune))
+                        .saturating_add(self.publication_bound.saturating_add(self.policy.retune))
                         .saturating_add(dwell)
                 }),
                 false,
@@ -1964,7 +1958,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     /// The cycle that starts or ends the lease at `now`, if it is due.
     fn lease_cycle(&mut self, which: Which, now: Instant) -> Option<Cycle<K, R::Reserve>> {
         let home = self.home;
-        let retune = sum(self.publication_bound, self.policy.retune);
+        let retune = self.publication_bound.saturating_add(self.policy.retune);
         let pending_due = self.move_due(now);
         let granted = self.granted(which)?;
         match granted.step {
@@ -2172,11 +2166,11 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
         // The outbound gate is already closed at this check. Only the
         // return move still has a current publication to drain.
         let listening = if granted.returns {
-            sum(policy.min_listen, publication_bound)
+            policy.min_listen.saturating_add(publication_bound)
         } else {
             policy.min_listen
         };
-        let needed = (0..retunes).fold(listening, |needed, _| sum(needed, policy.retune));
+        let needed = (0..retunes).fold(listening, |needed, _| needed.saturating_add(policy.retune));
         now.saturating_add(needed) > until
     }
 
@@ -2187,7 +2181,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
         if self.cycle.is_some() {
             return None;
         }
-        let retune = sum(self.publication_bound, self.policy.retune);
+        let retune = self.publication_bound.saturating_add(self.policy.retune);
         let lease = |granted: &Granted<'id, K, Path>| match granted.step {
             LeaseStep::Waiting { .. } => Some(granted.from),
             LeaseStep::AwaitingMove { deadline } => Some(deadline),

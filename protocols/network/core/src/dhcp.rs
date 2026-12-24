@@ -18,6 +18,8 @@
 //! No address conflict detection: an offered address is bound without an ARP
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
+use core::num::NonZeroU64;
+
 use crate::Mtu;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
@@ -315,10 +317,10 @@ impl Random {
     /// `wait` less up to a quarter of it: the draw's high half scales the
     /// quarter, so no 64-bit division runs.
     fn jitter(&mut self, wait: Duration) -> Duration {
-        let quarter = u32::try_from(wait.as_micros() / 4).unwrap_or(u32::MAX);
+        let quarter = wait.divided(QUARTERS).record_micros();
         let draw = u32::try_from(self.next() >> 32).unwrap_or(0);
         let less = u64::from(draw).saturating_mul(u64::from(quarter)) >> 32;
-        Duration::from_micros(wait.as_micros().saturating_sub(less))
+        wait.saturating_sub(Duration::from_micros(less))
     }
 }
 
@@ -445,11 +447,7 @@ const fn identifier(hardware: Eui48) -> [u8; 7] {
 
 /// `wait` doubled, to [`DISCOVER_MOST`].
 fn doubled(wait: Duration) -> Duration {
-    Duration::from_micros(
-        wait.as_micros()
-            .saturating_mul(2)
-            .min(DISCOVER_MOST.as_micros()),
-    )
+    wait.saturating_mul(2).lesser(DISCOVER_MOST)
 }
 
 /// The next message's serial.
@@ -652,7 +650,7 @@ impl Client {
             Phase::Init | Phase::Bound(_) => return None,
         };
         let secs = oer_protocols_network_wire::dhcp::ElapsedSeconds::new(
-            u16::try_from(now.saturating_duration_since(self.began).as_micros() / 1_000_000)
+            u16::try_from(now.saturating_duration_since(self.began).whole_secs())
                 .unwrap_or(u16::MAX),
         );
         let destination = match self.destination() {
@@ -724,11 +722,8 @@ impl Client {
                 (turn, random.jitter(*wait))
             }
             Phase::Requesting { turn, tries, .. } => {
-                let doubled = REQUEST_FIRST
-                    .as_micros()
-                    .checked_shl(u32::from(*tries / 2))
-                    .unwrap_or(u64::MAX);
-                (turn, random.jitter(Duration::from_micros(doubled)))
+                let doublings = 1_u64.checked_shl(u32::from(*tries / 2)).unwrap_or(u64::MAX);
+                (turn, random.jitter(REQUEST_FIRST.saturating_mul(doublings)))
             }
             // RFC 2131, 4.4.5: half the time left to T2, or to the end, no
             // less than 60 s; a renewal never waits past T2.
@@ -928,28 +923,25 @@ fn lease(
 /// included, the defaults, half and seven eighths. A lease is at least one
 /// second, so each of these is strict.
 fn times(length: Duration, t1: Option<Duration>, t2: Option<Duration>) -> (Duration, Duration) {
-    let (total, half_lease) = (length.as_micros(), length.as_micros() / 2);
+    let half_lease = half(length);
     match (t1, t2) {
         (Some(t1), Some(t2)) if t1 < t2 && t2 < length => (t1, t2),
         (Some(t1), None) if t1 < length => {
-            let gap = total.saturating_sub(t1.as_micros());
+            let gap = length.saturating_sub(t1);
             (
                 t1,
-                Duration::from_micros(t1.as_micros().saturating_add((gap / 4).saturating_mul(3))),
+                t1.saturating_add(gap.divided(QUARTERS).saturating_mul(3)),
             )
         }
-        (None, Some(t2)) if t2.as_micros() > 0 && t2 < length => {
-            let t1 = if half_lease < t2.as_micros() {
+        (None, Some(t2)) if !t2.is_zero() && t2 < length => {
+            let t1 = if half_lease < t2 {
                 half_lease
             } else {
-                t2.as_micros() / 2
+                half(t2)
             };
-            (Duration::from_micros(t1), t2)
+            (t1, t2)
         }
-        _ => (
-            Duration::from_micros(half_lease),
-            Duration::from_micros((total / 8).saturating_mul(7)),
-        ),
+        _ => (half_lease, length.divided(EIGHTHS).saturating_mul(7)),
     }
 }
 
@@ -958,8 +950,13 @@ fn xid(random: &mut Random) -> u32 {
     u32::try_from(random.next() >> 32).unwrap_or(0)
 }
 
-fn half(duration: Duration) -> Duration {
-    Duration::from_micros(duration.as_micros() / 2)
+/// The parts that a wait or a lease is cut into.
+const HALVES: NonZeroU64 = NonZeroU64::MIN.saturating_add(1);
+const QUARTERS: NonZeroU64 = NonZeroU64::MIN.saturating_add(3);
+const EIGHTHS: NonZeroU64 = NonZeroU64::MIN.saturating_add(7);
+
+const fn half(duration: Duration) -> Duration {
+    duration.divided(HALVES)
 }
 
 /// One IPv4 address, an option of exactly four octets.

@@ -2,7 +2,7 @@
 //! analysis reports; where images live and what their bundle is belong to
 //! `oer_build_image_build::images`.
 
-use std::path::Path;
+use std::{num::NonZeroU32, path::Path};
 
 pub use oer_build_image_build::images::{CHIP, bundle, package};
 use oer_build_image_build::{Enforced, Result, images};
@@ -19,6 +19,9 @@ pub struct Choice {
     /// What the code is optimised for, `--level`: the product's size by
     /// default.
     pub level: oer_build_image_build::Level,
+    /// What the code and the read-only data are shuffled by,
+    /// `--layout-seed`: the linker's natural order by default.
+    pub layout_seed: Option<NonZeroU32>,
 }
 
 /// Build `image` into its bundle.
@@ -55,7 +58,15 @@ fn specification(
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<oer_build_image_build::ImageSpec> {
-    let mut specification = images::spec(fs, root, profile, image, enforced, choice.level)?;
+    let mut specification = images::spec(
+        fs,
+        root,
+        profile,
+        image,
+        enforced,
+        choice.level,
+        choice.layout_seed,
+    )?;
     if let Some(binary) = binary {
         specification.application.binary = binary.to_owned();
     }
@@ -147,6 +158,7 @@ mod tests {
                 features: features.to_vec(),
                 default_features: true,
                 level: oer_build_image_build::Level::Size,
+                layout_seed: None,
             },
         )
         .unwrap();
@@ -163,6 +175,7 @@ mod tests {
                 features: Vec::new(),
                 default_features: true,
                 level: oer_build_image_build::Level::Size,
+                layout_seed: None,
             },
         )
         .unwrap();
@@ -178,6 +191,7 @@ mod tests {
                 features: Vec::new(),
                 default_features: false,
                 level: oer_build_image_build::Level::Size,
+                layout_seed: None,
             },
         )
         .unwrap();
@@ -269,7 +283,12 @@ mod tests {
         let fs = repository();
         let root = Path::new(ROOT);
         let profile = profile();
-        let output = output(root, "esp32s31-hart-1", oer_build_image_build::Level::Size);
+        let output = output(
+            root,
+            "esp32s31-hart-1",
+            oer_build_image_build::Level::Size,
+            None,
+        );
         let built = ImageBundle::new(
             &output,
             &profile,
@@ -285,7 +304,7 @@ mod tests {
         fs.put(&output.join(oer_build_image_report::FILE), b"not read")
             .unwrap();
         let published = built.publish(&fs).unwrap();
-        let loaded = bundle(&fs, root, "esp32s31-hart-1").unwrap();
+        let loaded = bundle(&fs, root, "esp32s31-hart-1", None).unwrap();
         assert_eq!(loaded, published);
         assert!(loaded.snapshot(&fs).is_ok());
     }
@@ -299,6 +318,7 @@ mod tests {
             root,
             "esp32s31-timer-facts",
             oer_build_image_build::Level::Size,
+            None,
         );
         for purpose in [Purpose::Analysis, Purpose::Flash] {
             let mut built = ImageBundle::new(
@@ -315,7 +335,7 @@ mod tests {
             built.publish(&fs).unwrap();
             // Both commands' write_image uses this loader, then the common
             // board writer requests a flash snapshot before writing.
-            let loaded = bundle(&fs, root, "esp32s31-timer-facts").unwrap();
+            let loaded = bundle(&fs, root, "esp32s31-timer-facts", None).unwrap();
             let snapshot = loaded.snapshot(&fs);
             if purpose == Purpose::Analysis {
                 assert!(

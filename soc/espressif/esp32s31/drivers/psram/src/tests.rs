@@ -11,7 +11,7 @@ use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
-    Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
+    Answers, Direction, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
@@ -19,9 +19,6 @@ use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, Line};
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{
-    AnalogBus, Fault, FieldValue, Request, routed_field,
-};
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{
     ENTRIES, Entry as MmuEntry, EntryIndex, PAGE_BITS, PsramController, PsramMmu,
@@ -30,23 +27,16 @@ use oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::Address,
     cache::{CacheBoot, sync_ctrl},
     dictionaries::{ClockGate, L1CacheMap, MspiClockDivision, Reset},
     hp_alive_sys::HpAliveSysPllClock,
-    hp_sys_clkrst::HpSysClkrstBootClock,
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
-    i2c_ana_mst_mem::PhyI2cCommandRam,
+    hp_sys_clkrst::{HpSysClkrstBootClock, ana_pll_ctrl0},
     iomux_mspi_pin::IomuxMspiPsramPins,
     pmu::{PmuActiveCkPower, PmuBootClock},
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
     spi1_mem_s::Memspi3Psram,
 };
 use oer_soc_espressif_esp32s31_testing_models::{
-    analog_bus::{
-        AnalogAsWritten, AnalogMaster, Command as AnalogCommand, HostScript, OnTheBus, bus_view,
-    },
-    host_idle::HostIdle,
     psram::{Psram as Model, Transaction},
     regions,
 };
@@ -70,45 +60,31 @@ const fn wait(name: &'static str, bound: Duration) -> BootWait {
 
 const WAITS: PsramWaits = PsramWaits {
     supply_settle: wait("psram-supply", Duration::from_micros(1000)),
-    memory_pll_analog: wait("psram-mpll-analog", Duration::from_micros(1000)),
+    memory_pll_calibration: wait("psram-mpll-calibration", Duration::from_micros(100)),
     transaction: wait("psram-transaction", Duration::from_micros(50)),
     cache_sync: wait("cache-sync", Duration::from_micros(50)),
 };
 
-/// A field of the memory PLL's analog block, placed: what the profile
-/// carries to the bus.
-const ANALOG: FieldValue<Request> = const {
-    match routed_field(
-        oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
-    ) {
-        Some(field) => match field.place(3) {
-            Some(value) => value,
-            None => panic!("3 fits the field"),
-        },
-        None => panic!("a host serves the memory PLL's block"),
-    }
-};
-
 fn profile(bytes: u32) -> PsramProfile {
-    PsramProfile::octal(Size::new(usize::try_from(bytes).unwrap()).unwrap(), ANALOG).unwrap()
+    PsramProfile::octal(Size::new(usize::try_from(bytes).unwrap()).unwrap()).unwrap()
 }
 
 /// The mode registers a die leaves after its reset, MR2 naming 16 MiB.
 const REGISTERS: [u8; 10] = [0xa5, 0x0d, 0xc5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5];
-
-/// The byte an analog read is answered with before any write.
-const ANSWERED: u8 = 0b1010_0101;
 
 /// What of the stand never ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Stuck {
     /// Nothing.
     Nothing,
-    /// The analog bus's hosts.
-    AnalogBus,
+    /// The memory PLL's calibration.
+    Calibration,
     /// The cache's sync command.
     CacheSync,
 }
+
+/// The word of the PLLs' calibrations.
+const CALIBRATIONS: oer_portable_values_address_space::Offset = offset!(ana_pll_ctrl0::OFFSET);
 
 /// The PSRAM MMU's content word.
 const CONTENT: oer_portable_values_address_space::Offset =
@@ -118,7 +94,8 @@ const CONTENT: oer_portable_values_address_space::Offset =
 struct Timed {
     /// The command port and the PSRAM behind it.
     model: Model,
-    analog: AnalogMaster<AnalogAsWritten>,
+    /// The memory PLL says that it is calibrated.
+    calibrates: bool,
     caches: Caches,
     /// The sync engine's commands.
     synced: RefCell<Vec<cache::Started>>,
@@ -130,7 +107,6 @@ struct Timed {
 impl Answers for Timed {
     fn written(&self, write: &Write) {
         self.model.written(write);
-        self.analog.written(write);
         self.synced.borrow_mut().extend(self.caches.written(write));
         self.writes
             .borrow_mut()
@@ -143,9 +119,17 @@ impl Answers for Timed {
         {
             return 0;
         }
-        self.analog
+        if read.region == regions::hp_sys_clkrst::REGION && read.offset == CALIBRATIONS {
+            use ana_pll_ctrl0::{REG_MSPI_CAL_END_START, REG_MSPI_CAL_END_WIDTH};
+            let ended = if self.calibrates {
+                U32::<REG_MSPI_CAL_END_WIDTH>::ONES
+            } else {
+                U32::ZERO
+            };
+            return ended.place::<REG_MSPI_CAL_END_START>(read.written());
+        }
+        self.caches
             .answer(read)
-            .or_else(|| self.caches.answer(read))
             .unwrap_or_else(|| Answers::answer(&self.model, read))
     }
 }
@@ -160,8 +144,6 @@ struct Memories {
     memspi2: JournalBlock,
     memspi3: JournalBlock,
     pins: JournalBlock,
-    analog: JournalBlock,
-    analog_memory: JournalBlock,
     cache: JournalBlock,
 }
 
@@ -172,14 +154,7 @@ fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
 fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (Log, Memories) {
     let mut log = JournalLog::new(Timed {
         model: Model::new(registers, completion),
-        analog: AnalogMaster::new(
-            HostScript::Idle(if stuck == Stuck::AnalogBus {
-                HostIdle::Never
-            } else {
-                HostIdle::AtFirstRead
-            }),
-            AnalogAsWritten::new(ANSWERED),
-        ),
+        calibrates: stuck != Stuck::Calibration,
         caches: Caches::new(
             regions::cache::REGION,
             if stuck == Stuck::CacheSync {
@@ -199,8 +174,6 @@ fn journal_with(registers: [u8; 10], completion: Completion, stuck: Stuck) -> (L
         memspi2: log.block(regions::memspi2::REGION, 0),
         memspi3: log.block(regions::memspi3::REGION, 0),
         pins: log.block(regions::iomux_mspi_pin::REGION, 0),
-        analog: log.block(regions::i2c_ana_mst::REGION, 0),
-        analog_memory: log.block(regions::i2c_ana_mst_mem::REGION, 0),
         cache: log.block(regions::cache::REGION, 0),
     };
     (log, memories)
@@ -228,18 +201,6 @@ fn synced(log: &Log) -> Vec<cache::Started> {
     log.answers().synced.borrow().clone()
 }
 
-/// The analog bus's commands of `log`, in order, each with its place in the
-/// journal.
-fn on_the_bus(log: &Log) -> Vec<(usize, AnalogCommand)> {
-    bus_view(&log.entries())
-        .into_iter()
-        .filter_map(|(at, entry)| match entry {
-            Entry::Mark(OnTheBus::Command(command)) => Some((at.get(), command)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Memory of `range`'s lines for good, zeroed and never touched, so that the
 /// host gives it no pages.
 fn lent(range: MappedRange) -> &'static mut [Line] {
@@ -254,10 +215,6 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
     let ticking = log.read_time();
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
     let deadline = BootDeadline::start(&ticking, budget);
-    let mut bus = AnalogBus::new(
-        I2cAnaMst::new(Block::hooked(log, memories.analog).unwrap()),
-        PhyI2cCommandRam::new(Block::hooked(log, memories.analog_memory).unwrap()),
-    );
     let mut cache = L1Cache::new(CacheBoot::new(Block::hooked(log, memories.cache).unwrap()));
     let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
         Block::hooked(log, memories.clkrst).unwrap(),
@@ -285,7 +242,6 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
             power: &mut power,
             gates: &mut gates,
             active: &mut active,
-            analog: bus.master(),
             controller: &mut controller,
             port: &mut port,
             pads: &mut pads,
@@ -554,100 +510,66 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
 }
 
 #[test]
-fn the_memory_pll_s_analog_setting_is_the_bus_s_one_field_after_the_supply_and_before_the_pll() {
-    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
-    let run = run(&log, &memories, profile(16 * MIB));
-    assert!(run.answered.is_ok());
-    // The profile's value, 3, in the field's bits of the byte the bus
-    // answered.
-    let byte = Address::new(0x0b, 1);
-    let commands = on_the_bus(&log);
-    let [(after, read), (_, written)] = commands[..] else {
-        panic!("one field over the bus: {commands:?}");
-    };
-    assert_eq!(
-        (read.direction, read.address, read.byte),
-        (ReadWrite::Read, byte, ANSWERED)
-    );
-    assert_eq!(
-        (written.direction, written.address, written.byte),
-        (ReadWrite::Write, byte, ANALOG.apply(ANSWERED))
-    );
-    let powered = writes_at(
-        &log,
-        regions::pmu::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::pmu::psram_cfg::OFFSET),
-    );
-    let references = writes_at(
-        &log,
-        regions::hp_sys_clkrst::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_25m_ctrl0::OFFSET),
-    );
-    let gate = writes_at(
-        &log,
-        regions::hp_alive_sys::REGION,
-        offset!(oer_soc_espressif_esp32s31_pac::hp_alive_sys::hp_clk_ctrl::OFFSET),
-    );
-    assert!(
-        powered.iter().all(|(index, _)| *index < after),
-        "supply first"
-    );
-    assert!(references.iter().all(|(index, _)| *index >= after));
-    assert!(gate.iter().all(|(index, _)| *index >= after));
-}
-
-#[test]
-fn the_analog_write_waits_the_supply_s_settle_after_the_supply_is_powered() {
+fn the_memory_pll_is_powered_after_the_supply_s_settle_and_calibrated_before_the_first_command() {
     let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
     assert!(run(&log, &memories, profile(16 * MIB)).answered.is_ok());
-    // The supply's last write (its current limit lifted) and the memory
-    // PLL's analog write, on the journal's one time: the settle lies
-    // between them, and no other wait of the run does.
+    let writes = log.answers().writes.borrow();
     let supply = offset!(oer_soc_espressif_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
-    let lifted = log
-        .answers()
-        .writes
-        .borrow()
-        .iter()
-        .rev()
-        .find(|(region, offset, _)| *region == regions::pmu::REGION && *offset == supply)
-        .map(|(_, _, now)| *now)
+    let ties = offset!(oer_soc_espressif_esp32s31_pac::pmu::imm_hp_ck_power_1::OFFSET);
+    let pmu = |wanted| {
+        writes
+            .iter()
+            .filter(move |(region, at, _)| *region == regions::pmu::REGION && *at == wanted)
+            .map(|(_, _, now)| *now)
+    };
+    // The supply's last write (its current limit lifted) and the memory PLL's first
+    // tie, on the journal's one time: the settle lies between them.
+    let settled = pmu(ties)
+        .next()
+        .and_then(|tied| tied.checked_sub(pmu(supply).next_back()?))
         .unwrap();
-    let first = log
-        .answers()
-        .writes
-        .borrow()
-        .iter()
-        .find(|(region, ..)| *region == regions::i2c_ana_mst::REGION)
-        .map(|(_, _, now)| *now)
-        .unwrap();
-    let settled = first.checked_sub(lifted).unwrap();
     let bound = WAITS.supply_settle.bound().as_micros();
     assert!(settled >= bound, "{settled} µs after the supply");
     assert!(settled < bound + 50, "{settled} µs: only the settle");
+    // The calibration's end is read after the PLL's power and before the first
+    // command, and its word is not written: the PLL calibrates by itself.
+    let accesses = log.accesses();
+    let calibrated: Vec<_> = accesses
+        .iter()
+        .enumerate()
+        .filter(|(_, access)| {
+            access.region == regions::hp_sys_clkrst::REGION && access.offset == CALIBRATIONS
+        })
+        .collect();
+    let powered = writes_at(
+        &log,
+        regions::pmu::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::pmu::hp_active_hp_ck_power::OFFSET),
+    );
+    let command = writes_at(
+        &log,
+        regions::memspi3::REGION,
+        offset!(oer_soc_espressif_esp32s31_pac::spi1_mem_s::cmd::OFFSET),
+    );
+    assert!(!calibrated.is_empty());
+    for (index, access) in calibrated {
+        assert_eq!(access.direction, Direction::Read);
+        assert!(powered.last().unwrap().0 < index && index < command[0].0);
+    }
 }
 
 #[test]
-fn an_analog_write_that_does_not_end_keeps_the_owner_before_the_memory_pll_is_set() {
-    let (log, memories) = journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::AnalogBus);
+fn a_memory_pll_that_does_not_calibrate_stops_the_bring_up_before_any_command() {
+    let (log, memories) =
+        journal_with(REGISTERS, Completion::AfterBusyReads(0), Stuck::Calibration);
     let run = run(&log, &memories, profile(16 * MIB));
     assert_eq!(
         run.answered,
-        Err(PsramStartFailure::Analog(Fault {
-            address: Address::new(0x0b, 1),
-            exhausted: WaitFailure::TimedOut("psram-mpll-analog"),
-        }))
+        Err(PsramStartFailure::Wait(WaitFailure::TimedOut(
+            "psram-mpll-calibration"
+        )))
     );
     assert!(run.owner_returned, "the failure gives the owner back");
-    assert!(
-        writes_at(
-            &log,
-            regions::hp_sys_clkrst::REGION,
-            offset!(oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::ref_25m_ctrl0::OFFSET),
-        )
-        .is_empty(),
-        "no reference set"
-    );
     assert!(log.answers().model.transactions().is_empty());
 }
 

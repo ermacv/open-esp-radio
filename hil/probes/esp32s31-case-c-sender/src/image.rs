@@ -1338,13 +1338,10 @@ async fn serving<'e, 'id>(
                     timer,
                     &mut cases,
                 ));
-                let micros = u32::try_from(
-                    EmbassyClock
-                        .now()
-                        .saturating_duration_since(began)
-                        .as_micros(),
-                )
-                .unwrap_or(u32::MAX);
+                let micros = EmbassyClock
+                    .now()
+                    .saturating_duration_since(began)
+                    .record_micros();
                 match sent {
                     Ok(()) => {
                         inbox = answer(id, || service::Sent::Sent {
@@ -1382,13 +1379,10 @@ async fn serving<'e, 'id>(
     // once the MAC is home.
     drop((bank, down.power));
     questions.home.call(down.mac.into()).await;
-    let micros = u32::try_from(
-        EmbassyClock
-            .now()
-            .saturating_duration_since(began)
-            .as_micros(),
-    )
-    .unwrap_or(u32::MAX);
+    let micros = EmbassyClock
+        .now()
+        .saturating_duration_since(began)
+        .record_micros();
     match stopped {
         Stop::Asked(id) => Left::Stopped(id, micros),
         Stop::Needed(inbox) => Left::Ended(inbox),

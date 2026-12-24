@@ -4,7 +4,6 @@ use super::*;
 
 #[test]
 fn a_legacy_length_is_the_mpdu_its_mic_and_its_fcs() {
-    use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
     assert_eq!(
         MacLegacyLength::of_psdu(TxPsdu::of(Length::<2304>::ZERO, TxMic::None)).get(),
         4
@@ -47,6 +46,9 @@ fn a_timeout_is_its_time_units_whole() {
 
 #[test]
 fn the_contention_values_are_their_slots_whole() {
+    // A value narrower than its field is held too.
+    assert_eq!(MacAifsn::slots(U8::<3>::constant::<5>()).get(), 5);
+    assert_eq!(MacBackoff::slots(U16::<9>::constant::<300>()).get(), 300);
     assert_eq!(MacAifsn::slots(U8::<4>::constant::<15>()).get(), 15);
     assert_eq!(MacBackoff::slots(U16::<10>::constant::<1023>()).get(), 1023);
 }
@@ -68,7 +70,6 @@ fn a_key_names_its_entry_and_the_field_holds_it() {
 /// octets is 32 of APEP, one of 25 to 27 the same.
 #[test]
 fn an_he_single_s_length_is_its_filled_psdu_and_a_delimiter() {
-    use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
     for (mpdu, apep) in [
         (0, 8),
         (21, 32),
@@ -94,5 +95,30 @@ fn an_ampdu_s_length_is_its_octets_up_to_the_field_s_longest() {
     ] {
         assert_eq!(MacHtLength::of_ampdu(octets).get(), held);
         assert_eq!(MacHeApepLength::of_ampdu(octets).get(), held);
+    }
+}
+
+/// The longest buffer whose every PSDU a length holds builds; its last PSDU is
+/// the field's most.
+#[test]
+fn the_longest_buffer_s_psdu_fills_the_length() {
+    let legacy = TxPsdu::of(Length::<4_083>::constant::<4_083>(), TxMic::Ccmp128);
+    assert_eq!(MacLegacyLength::of_psdu(legacy).get(), 4_095);
+    let ht = TxPsdu::of(Length::<65_523>::constant::<65_523>(), TxMic::Ccmp128);
+    assert_eq!(MacHtLength::of_psdu(ht).get(), 65_535);
+    let ht = TxPsdu::of(Length::<2_304>::constant::<100>(), TxMic::None);
+    assert_eq!(MacHtLength::of_psdu(ht).get(), 104);
+    let he = TxPsdu::of(Length::<65_516>::constant::<65_516>(), TxMic::Ccmp128);
+    assert_eq!(MacHeApepLength::of_smpdu(he).get(), 65_532);
+}
+
+/// HE's lanes hold the octets asked, HT's no fewer than the vendor's least.
+#[test]
+fn a_least_length_is_its_octets_and_ht_s_at_least_twenty() {
+    for (octets, ht) in [(0, 20), (19, 20), (20, 20), (21, 21), (300, 300)] {
+        let length = MacMinimumMpduLength::octets(U32::new(octets).expect("the field holds it"));
+        assert_eq!(length.get(), octets);
+        assert_eq!(length.field().get(), octets);
+        assert_eq!(length.ht_field().get(), ht);
     }
 }

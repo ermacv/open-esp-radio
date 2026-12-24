@@ -10,6 +10,7 @@
 //! it bounds what a chain holds, chosen before the port sees it.
 
 use core::marker::PhantomData;
+use oer_portable_time_values::{Monotonic, NonZeroDomainDuration};
 
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -235,9 +236,10 @@ impl RemainingLifetime {
     /// [`SupportedEdca`] admits.
     pub const MAX_TIME_UNITS: u16 = 500;
     /// The microseconds of one TU, 2^10.
-    const TIME_UNIT_MICROS: u64 = 1 << Self::TIME_UNIT_SHIFT;
+    const TIME_UNIT_MICROS: u64 = 1 << 10;
+    const TIME_UNIT: NonZeroDomainDuration<Monotonic> =
+        NonZeroDomainDuration::constant::<{ Self::TIME_UNIT_MICROS }>();
     /// The shift of one TU's microseconds.
-    const TIME_UNIT_SHIFT: u32 = 10;
 
     /// The time in whole TU, 1..=[`MAX_TIME_UNITS`](Self::MAX_TIME_UNITS).
     pub const fn time_units(self) -> U16<9> {
@@ -263,16 +265,10 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
         category: WmmAccessCategory,
         age: oer_portable_time_values::Duration,
     ) -> RemainingLifetime {
-        let lifetime = self.msdu_lifetime(category);
-        let micros = lifetime.as_micros().saturating_sub(age.as_micros());
-        // A TU is 2^10 µs: the whole TU, and one more for a part begun.
-        let whole = micros >> RemainingLifetime::TIME_UNIT_SHIFT;
-        let begun = micros & (RemainingLifetime::TIME_UNIT_MICROS - 1) != 0;
-        let units = if begun {
-            whole.saturating_add(1)
-        } else {
-            whole
-        };
+        let units = self
+            .msdu_lifetime(category)
+            .saturating_sub(age)
+            .covering(RemainingLifetime::TIME_UNIT);
         let units = if units == 0 { 1 } else { units };
         // The set's lifetimes are at most 500 TU (`SupportedEdca::new`), so
         // `units <= 500 < 2^9`: taking the field's bits keeps it whole.

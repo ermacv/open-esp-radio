@@ -16,6 +16,12 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::{
+    MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacKeyEntryIndex, MacLegacyLength, MacLegacyRate,
+    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacTxControlFrame, MacTxKey,
+    MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxQueueIndex,
+    MacTxQueueSettings, MacTxTimeout, Pti, TxMic,
+};
 use oer_portable_machine_mmio::Fence;
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
@@ -25,14 +31,9 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxInstallation, TxMic, TxPlace, TxPublication, TxRoom,
+    TxInstallation, TxPlace, TxPublication, TxRoom,
 };
-use oer_soc_espressif_esp32s31_hal::types::{
-    MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacInterface, MacKeyEntryIndex, MacLegacyLength,
-    MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacPti,
-    MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiCount,
-    MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
-};
+use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
 /// A frame's octets, without its FCS.
@@ -482,7 +483,7 @@ const RTS_RATE: u8 = RATE.rts_rate().bits().get().to_le_bytes()[0];
 /// frame that solicits nothing.
 fn program(
     lane: &Lane,
-    psdu: oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPsdu<OCTETS>,
+    psdu: oer_ip_espressif_wifi_mac_block::TxPsdu<OCTETS>,
     powers: &TxPowerTable,
 ) -> MacTxProgram {
     let power = powers.at(RATE.power_entry());
@@ -499,8 +500,8 @@ fn program(
         response: MacLegacyTxResponse::None,
         queue: MacTxQueueSettings {
             timeout: MacTxTimeout::time_units(U16::<12>::constant::<LIFETIME_TU>()),
-            scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
-            packet_priority: MacPti::from_bits(U32::constant::<1>()),
+            scheduler_priority: Pti::from_bits(U32::constant::<1>()),
+            packet_priority: Pti::from_bits(U32::constant::<1>()),
             priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
             aifsn: MacAifsn::slots(lane.aifsn),
             backoff: MacBackoff::slots(lane.backoff),
@@ -631,8 +632,7 @@ impl Frames {
                 .ok_or((PHASE, 4))?;
             for poll in 0_u32.. {
                 let now = timer.now();
-                let micros = u32::try_from(now.saturating_duration_since(began).as_micros())
-                    .unwrap_or(u32::MAX);
+                let micros = now.saturating_duration_since(began).record_micros();
                 let mut open = false;
                 let mut interrupt = None;
                 for running in core::iter::once(&mut lane).chain(&mut against) {

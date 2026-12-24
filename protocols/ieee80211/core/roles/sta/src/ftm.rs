@@ -95,16 +95,16 @@ impl FtmRequesterConfig {
         session_timeout: Duration,
         request_attempt_limit: u8,
     ) -> Result<Self, FtmRequesterConfigError> {
-        if response_timeout.as_micros() == 0 {
+        if response_timeout.is_zero() {
             return Err(FtmRequesterConfigError::ZeroResponseTimeout);
         }
-        if retry_interval.as_micros() == 0 {
+        if retry_interval.is_zero() {
             return Err(FtmRequesterConfigError::ZeroRetryInterval);
         }
-        if session_timeout.as_micros() == 0 {
+        if session_timeout.is_zero() {
             return Err(FtmRequesterConfigError::ZeroSessionTimeout);
         }
-        if session_timeout.as_micros() < response_timeout.as_micros() {
+        if session_timeout.is_shorter_than(response_timeout) {
             return Err(FtmRequesterConfigError::SessionShorterThanResponse);
         }
         if request_attempt_limit == 0 {

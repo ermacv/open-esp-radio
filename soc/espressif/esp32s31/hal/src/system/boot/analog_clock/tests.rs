@@ -69,8 +69,21 @@ fn the_end_writes_the_known_values_whatever_it_found() {
 #[test]
 fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     use super::AnalogBus;
-    use crate::system::boot::clock::MEMORY_PLL_IR_CAL_EXT_CAP as FIELD;
-    use oer_portable_time_values::{Duration, Instant};
+    /// Some byte of host 0's, with a value of a field in it.
+    const FIELD: oer_portable_bus_byte_registers::FieldValue<
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Request,
+    > = const {
+        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(
+            oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
+        ) {
+            Some(field) => match field.place(3) {
+                Some(value) => value,
+                None => panic!("3 fits the field"),
+            },
+            None => panic!("a host serves the block"),
+        }
+    };
+    use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_pac::{
         i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
         i2c_ana_mst_mem::PhyI2cCommandRam,
@@ -80,11 +93,15 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     /// The boot's clock over the test's virtual time: each reading one
     /// microsecond on, so a wait that never ends meets its bound.
     struct Ticking(oer_portable_time_model::VirtualClock);
-    impl oer_portable_time_contracts_clock::Clock for Ticking {
-        fn now(&self) -> Instant {
-            self.0
+    impl oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot>
+        for Ticking
+    {
+        fn now(&self) -> oer_soc_espressif_family_boot::wait::BootInstant {
+            let now = self
+                .0
                 .advance(Duration::from_micros(1))
-                .expect("the test's virtual time does not overflow")
+                .expect("the test's virtual time does not overflow");
+            oer_soc_espressif_family_boot::wait::BootInstant::from_micros(now.as_micros())
         }
     }
     let mut master = words(instances::i2c_ana_mst::SIZE, 0);

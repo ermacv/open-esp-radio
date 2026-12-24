@@ -4,7 +4,7 @@
 
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 
 mod flash;
 mod mmu;
@@ -28,10 +28,12 @@ impl<'a> Ticking<'a> {
     }
 }
 
-impl Clock for Ticking<'_> {
-    fn now(&self) -> Instant {
-        self.clock
+impl Clock<crate::wait::Boot> for Ticking<'_> {
+    fn now(&self) -> crate::wait::BootInstant {
+        let now = self
+            .clock
             .advance(self.step)
-            .expect("the test's virtual time does not overflow")
+            .expect("the test's virtual time does not overflow");
+        crate::wait::BootInstant::from_micros(now.as_micros())
     }
 }

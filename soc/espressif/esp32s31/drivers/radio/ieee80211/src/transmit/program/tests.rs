@@ -4,6 +4,9 @@
 extern crate std;
 
 use oer_ip_espressif_wifi_mac_block::TX_POWER_ENTRY_COUNT;
+use oer_ip_espressif_wifi_mac_block::{
+    MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount, MacTxTimeout, Pti, TxMic,
+};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::RadioPort;
@@ -12,11 +15,7 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, HeMcs, HtGuardInterval, HtMcs, PhyRate, SpatialStreams,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxMic;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount, MacTxTimeout,
-};
-use oer_soc_espressif_esp32s31_hal::types::{MacInterface, MacPti};
+use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 
 use super::*;
 
@@ -55,8 +54,8 @@ fn ht_rate(mcs: u8, width: PpduBandwidth, guard: HtGuardInterval) -> HtRate {
 
 const SETTINGS: MacTxQueueSettings = MacTxQueueSettings {
     timeout: MacTxTimeout::time_units(U16::<9>::constant::<9>()),
-    scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
-    packet_priority: MacPti::from_bits(U32::constant::<1>()),
+    scheduler_priority: Pti::from_bits(U32::constant::<1>()),
+    packet_priority: Pti::from_bits(U32::constant::<1>()),
     priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
     aifsn: MacAifsn::slots(U8::<4>::constant::<3>()),
     backoff: MacBackoff::slots(U16::<10>::constant::<11>()),
@@ -136,7 +135,7 @@ fn an_he_single_is_an_s_mpdu_in_its_links_color() {
             control: exchange(MacTxProtection::None, MacLegacyRate::Ofdm24M, 9),
             rate: MacHeRate {
                 mcs: MacHeMcs::Mcs4,
-                guard_interval_and_ltf: MacHeGiLtf::TwoLtf800ns,
+                guard_interval_and_ltf: GiLtf::TwoLtf800ns,
                 fec_coding: FecCoding::Ldpc,
                 dcm: MacHeDcm::Off,
             },
@@ -170,7 +169,7 @@ fn an_he_aggregate_holds_its_count_its_octets_and_its_minimum() {
             control: exchange(MacTxProtection::RtsCts, MacLegacyRate::Ofdm12M, 10),
             rate: MacHeRate {
                 mcs: MacHeMcs::Mcs1,
-                guard_interval_and_ltf: MacHeGiLtf::FourLtf3200ns,
+                guard_interval_and_ltf: GiLtf::FourLtf3200ns,
                 fec_coding: FecCoding::Bcc,
                 dcm: MacHeDcm::On,
             },
@@ -221,7 +220,7 @@ fn an_ht_aggregate_holds_its_count_its_octets_and_its_minimum() {
             data_power_primary: MacTxPowerCode::of_index(23),
             data_power_alternate: MacTxPowerCode::of_index(73),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<73>()),
-            txop: MacTxop::None,
+            txop: Txop::None,
             queue: SETTINGS,
         }))
     );
@@ -272,7 +271,7 @@ fn a_non_ht_and_an_ht_single_hold_their_psdu_and_response() {
             data_power_primary: MacTxPowerCode::of_index(16),
             data_power_alternate: MacTxPowerCode::of_index(66),
             minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
-            txop: MacTxop::None,
+            txop: Txop::None,
             queue: SETTINGS,
         }))
     );

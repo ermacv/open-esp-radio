@@ -294,7 +294,7 @@ pub(crate) fn bring_up<S: Second>(
     parts: Hart1Parts,
     own: <S::Table as Table>::Own,
     cores: &mut Cores,
-    clock: &impl oer_portable_time_contracts_clock::Clock,
+    clock: &impl oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot>,
 ) -> Result<Hart1<S>, Hart1Failure> {
     let Hart1Parts {
         permit,

@@ -46,13 +46,13 @@ impl ApPolicy {
     ///
     /// A time is zero.
     pub const fn new(values: ApPolicyValues) -> Result<Self, ApPolicyZeroTime> {
-        if values.association.as_micros() == 0
-            || values.handshake_first.as_micros() == 0
-            || values.handshake_later.as_micros() == 0
-            || values.inactivity.as_micros() == 0
-            || values.sae.kept.as_micros() == 0
-            || values.sa_query.retry.as_micros() == 0
-            || values.sa_query.timeout.as_micros() == 0
+        if values.association.is_zero()
+            || values.handshake_first.is_zero()
+            || values.handshake_later.is_zero()
+            || values.inactivity.is_zero()
+            || values.sae.kept.is_zero()
+            || values.sa_query.retry.is_zero()
+            || values.sa_query.timeout.is_zero()
         {
             return Err(ApPolicyZeroTime);
         }

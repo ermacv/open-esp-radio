@@ -445,12 +445,10 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
     /// A join the access point moved for failed: the next follow waits
     /// twice as long, up to the policy's ceiling.
     pub fn follow_failed(&mut self) {
-        let doubled = Duration::from_micros(self.follow_interval.as_micros().saturating_mul(2));
-        self.follow_interval = if doubled > self.policy.max_follow_interval {
-            self.policy.max_follow_interval
-        } else {
-            doubled
-        };
+        self.follow_interval = self
+            .follow_interval
+            .saturating_mul(2)
+            .lesser(self.policy.max_follow_interval);
     }
 
     /// Since when the upstream is searched for, while it is.

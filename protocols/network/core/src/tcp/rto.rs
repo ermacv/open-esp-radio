@@ -3,6 +3,8 @@
 //! SOURCE: RFC 6298, 2 (The Basic Algorithm), 3 (Taking RTT Samples) and 5
 //! (Managing the RTO Timer).
 
+use core::num::NonZeroU64;
+
 use oer_portable_time_values::Duration;
 
 /// (2.1): before a round trip was measured.
@@ -94,15 +96,15 @@ impl Rto {
         let measured = match self.measured {
             Measured::Nothing | Measured::LostSyn => Measured::RoundTrip {
                 smoothed: trip,
-                varies: part(trip, 2),
+                varies: trip.divided(HALVES),
             },
             Measured::RoundTrip { smoothed, varies } => {
                 let off = smoothed.max(trip).saturating_sub(smoothed.min(trip));
                 Measured::RoundTrip {
                     // RTTVAR = 3/4 RTTVAR + 1/4 |SRTT - R'|, then
                     // SRTT = 7/8 SRTT + 1/8 R'.
-                    varies: mean(varies, 3, off, 4),
-                    smoothed: mean(smoothed, 7, trip, 8),
+                    varies: mean(varies, 3, off, QUARTERS),
+                    smoothed: mean(smoothed, 7, trip, EIGHTHS),
                 }
             }
         };
@@ -113,22 +115,15 @@ impl Rto {
     }
 }
 
-/// `one` in `of` parts.
-const fn part(one: Duration, of: u64) -> Duration {
-    match one.as_micros().checked_div(of) {
-        Some(micros) => Duration::from_micros(micros),
-        None => one,
-    }
-}
+/// The parts RFC 6298, 2 cuts a trip into.
+const HALVES: NonZeroU64 = NonZeroU64::MIN.saturating_add(1);
+const QUARTERS: NonZeroU64 = NonZeroU64::MIN.saturating_add(3);
+const EIGHTHS: NonZeroU64 = NonZeroU64::MIN.saturating_add(7);
 
 /// `weight` parts of `old` and one of `new`, of `of` parts: both at most
 /// [`MOST`], so nothing saturates.
-const fn mean(old: Duration, weight: u64, new: Duration, of: u64) -> Duration {
-    let sum = old
-        .as_micros()
-        .saturating_mul(weight)
-        .saturating_add(new.as_micros());
-    part(Duration::from_micros(sum), of)
+const fn mean(old: Duration, weight: u64, new: Duration, of: NonZeroU64) -> Duration {
+    old.saturating_mul(weight).saturating_add(new).divided(of)
 }
 
 #[cfg(test)]

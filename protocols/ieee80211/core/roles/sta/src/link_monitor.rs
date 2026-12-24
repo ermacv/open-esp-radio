@@ -45,7 +45,7 @@ impl StaBeaconLossConfig {
         if miss_limit == 0 {
             return Err(StaBeaconLossConfigError::ZeroMissLimit);
         }
-        if timeout.as_micros() == 0 {
+        if timeout.is_zero() {
             return Err(StaBeaconLossConfigError::ZeroTimeout);
         }
         Ok(Self {
@@ -180,7 +180,7 @@ impl StaBeaconMonitor {
     }
 
     pub const fn expired(&self, now: Instant) -> bool {
-        matches!(self.deadline, Some(deadline) if now.as_micros() >= deadline.as_micros())
+        matches!(self.deadline, Some(deadline) if !now.is_before(deadline))
     }
 }
 

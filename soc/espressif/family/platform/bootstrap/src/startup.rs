@@ -207,8 +207,7 @@ pub trait BootProfile: Sized {
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
     /// Bring the board's PSRAM up with the chip's PSRAM driver over
-    /// `psram`'s devices, `clock`, `active` and the analog bus lent, the
-    /// bus on, and its window's lines dropped from the data cache through
+    /// `psram`'s devices, `clock` and `active` lent, and its window's lines dropped from the data cache through
     /// `caches`: the PSRAM's bytes, lent once.
     ///
     /// # Errors
@@ -216,7 +215,6 @@ pub trait BootProfile: Sized {
     fn psram(
         psram: Self::Psram,
         clock: &mut Self::Clock,
-        analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
         caches: &mut Self::Caches,
         deadline: &BootDeadline<'_, Self::Monotonic>,
@@ -370,12 +368,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     let memory = checked::<B, _>(B::psram(
         psram,
         &mut clock,
-        &mut B::analog_on(&mut analog),
         &mut active,
         &mut caches,
         deadline,
     ));
-    // The analog bus's last use is over.
+    // The analog bus's last use, the brownout's, is over.
     B::rest_radio_power(&mut radio_power, &mut active);
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,

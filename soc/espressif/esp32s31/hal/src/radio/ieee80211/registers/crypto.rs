@@ -1,10 +1,11 @@
 //! The finite Wi-Fi CCMP key-table transactions.
 
+use oer_ip_espressif_wifi_mac_block::MacKeyEntryIndex;
 use oer_ip_espressif_wifi_mac_block::registers::{CryptoControl, KeyTable};
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::Index;
 
-use super::{MacInterface, MacKeyEntryIndex, MacPlacement, WifiRadioRegisters, element};
+use super::{MacInterface, MacPlacement, WifiRadioRegisters, element};
 use oer_portable_values_bounded::bits::U32;
 
 const KEY_ENTRY_COUNT: usize =

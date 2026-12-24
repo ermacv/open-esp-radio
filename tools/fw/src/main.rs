@@ -24,7 +24,7 @@
 )]
 #![forbid(unsafe_code)]
 
-use std::{process::ExitCode, time::Duration};
+use std::{num::NonZeroU32, process::ExitCode, time::Duration};
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 mod command;
@@ -81,6 +81,11 @@ enum Command {
         /// default) or `speed` (level 3), into target/fw/speed/<image>/.
         #[arg(long, value_enum, default_value_t = LevelArg::Size)]
         level: LevelArg,
+        /// Shuffle the ordinary code and read-only data by this number, from
+        /// 1 up: another placement of the same source, into layout-<number>/
+        /// of its level's directory.
+        #[arg(long, value_name = "NUMBER")]
+        layout_seed: Option<NonZeroU32>,
     },
     /// Print the `--cfg` flags of the instrumentation a build of `package`
     /// compiles, as the image pipeline sets them; builds nothing.
@@ -144,6 +149,9 @@ enum Command {
         /// The board's stand id or MAC.
         #[arg(long)]
         board: String,
+        /// The image that `build` made with this seed.
+        #[arg(long, value_name = "NUMBER")]
+        layout_seed: Option<NonZeroU32>,
     },
     /// Build and flash an image, then read the board's console until its
     /// `OER-RESULT:` line: exit 0 on pass, 1 on fail, 2 on a timeout.
@@ -161,6 +169,10 @@ enum Command {
         /// Build without the image package's default features.
         #[arg(long)]
         no_default_features: bool,
+        /// Shuffle the ordinary code and read-only data by this number, from
+        /// 1 up: another placement of the same source, as `build` does.
+        #[arg(long, value_name = "NUMBER")]
+        layout_seed: Option<NonZeroU32>,
     },
     /// Print a board's console without resetting it, or after a reset into
     /// its flashed image with `--start`. A board rests in its ROM's download
@@ -247,6 +259,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 features,
                 no_default_features,
                 level,
+                layout_seed,
             } => command::build(
                 parent,
                 &root,
@@ -257,6 +270,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                     features,
                     default_features: !no_default_features,
                     level: level.into(),
+                    layout_seed,
                 },
             )?,
             Command::Sizes {
@@ -330,8 +344,12 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
             Command::Probe { package, jobs } => {
                 println!("{}", probe::build(parent, &root, &package, jobs)?.display());
             }
-            Command::Flash { image, board } => {
-                return command::flash_image(parent, &root, &image, &board);
+            Command::Flash {
+                image,
+                board,
+                layout_seed,
+            } => {
+                return command::flash_image(parent, &root, &image, &board, layout_seed);
             }
             Command::Run {
                 image,
@@ -339,6 +357,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 timeout,
                 features,
                 no_default_features,
+                layout_seed,
             } => {
                 let timeout = timeout.unwrap_or(Duration::from_secs(30));
                 return command::run(
@@ -352,6 +371,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                         features,
                         default_features: !no_default_features,
                         level: oer_build_image_build::Level::Size,
+                        layout_seed,
                     },
                 );
             }
@@ -432,6 +452,25 @@ mod tests {
             }
         }
         assert!(parse("fw build esp32s31-rx-ring --level fast").is_err());
+        // The seed: none by default, and never zero, which the linker reads
+        // as a random one.
+        for command in [
+            "build example",
+            "flash example --board b",
+            "run example --board b",
+        ] {
+            for (option, asked) in [("", None), (" --layout-seed 7", NonZeroU32::new(7))] {
+                match parse(&format!("fw {command}{option}")).unwrap().command {
+                    Command::Build { layout_seed, .. }
+                    | Command::Flash { layout_seed, .. }
+                    | Command::Run { layout_seed, .. } => assert_eq!(layout_seed, asked),
+                    _ => panic!("a command of an image"),
+                }
+            }
+            for refused in ["0", "-1", "seven", "4294967296"] {
+                assert!(parse(&format!("fw {command} --layout-seed {refused}")).is_err());
+            }
+        }
         assert_eq!(
             oer_build_image_build::Level::from(LevelArg::Speed).profile(),
             "firmware-speed"

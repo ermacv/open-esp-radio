@@ -8,19 +8,69 @@
 
 use core::num::NonZeroU16;
 
-use oer_ip_espressif_wifi_mac_block::registers::{
+use crate::registers::{
     config, data_length, he_su_signal_a1, ht_descriptor_counts, plcp1, protection,
 };
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
 
-use crate::radio::ieee80211::dma::transmit::TxPsdu;
-use crate::radio::ieee80211::registers::MacKeyEntryIndex;
+use crate::mac::values::MacKeyEntryIndex;
+
+/// The MIC the MAC appends after a frame's MPDU, by the frame's cipher.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxMic {
+    /// An open frame: no MIC.
+    None,
+    /// CCMP-128: eight octets (IEEE 802.11-2020 12.5.3.2).
+    Ccmp128,
+}
+
+/// The FCS the MAC appends after the MPDU and its MIC.
+pub const TX_FCS_BYTES: usize = 4;
+
+/// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
+/// FCS the MAC appends.
+pub const TX_TAIL_BYTES: usize = TX_CCMP_MIC_BYTES + TX_FCS_BYTES;
+
+/// The octets of a CCMP-128 MIC (IEEE Std 802.11-2020, 12.5.3.2).
+pub const TX_CCMP_MIC_BYTES: usize = 8;
+
+/// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
+/// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
+/// most [`Self::MAX`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxPsdu<const BYTES: usize>(Length<BYTES>, TxMic);
+
+impl<const BYTES: usize> TxPsdu<BYTES> {
+    /// The longest PSDU of the buffer: its MPDU room and the tail.
+    pub const MAX: usize = BYTES + TX_TAIL_BYTES;
+
+    /// The PSDU of an MPDU of `mpdu` octets with `mic`.
+    pub const fn of(mpdu: Length<BYTES>, mic: TxMic) -> Self {
+        Self(mpdu, mic)
+    }
+
+    /// The MPDU's octets.
+    pub const fn mpdu(self) -> Length<BYTES> {
+        self.0
+    }
+
+    /// The octets.
+    pub const fn octets(self) -> usize {
+        // At most the room and the tail: `Self::MAX`.
+        let Self(mpdu, mic) = self;
+        let mic = match mic {
+            TxMic::None => 0,
+            TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
+        };
+        mpdu.get().saturating_add(TX_FCS_BYTES).saturating_add(mic)
+    }
+}
 
 /// The time a queue's chain may wait to go, in TU (1 024 µs): the queue
 /// configuration's `TIMEOUT` field, `CONFIG[11:0]`.
 ///
-/// SOURCE: `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` (pinned
+/// SOURCE(esp32s31): `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` (pinned
 /// `libpp.a` `4b9cd74b…`) writes it from `lmacSetTxFrame`'s remaining MSDU
 /// lifetime, in TU. When the time has passed the MAC raises
 /// `STATUS.TX_TIMEOUT` and `QUEUE_STATE.TIMEOUT_QUEUE_n`, and the vendor's
@@ -185,11 +235,13 @@ impl MacHtLength {
     /// the field's; a longer one, which it never makes, reads as the
     /// longest.
     pub const fn of_ampdu(octets: u32) -> Self {
-        const LONGEST: u32 = u16::MAX as u32;
-        let [low, high, ..] = if octets < LONGEST { octets } else { LONGEST }.to_le_bytes();
+        let held = match octets.to_le_bytes() {
+            [low, high, 0, 0] => u16::from_le_bytes([low, high]),
+            _ => u16::MAX,
+        };
         // An A-MPDU holds a delimiter, so it is not empty: one more than its
         // octets less one is its octets.
-        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
+        Self(NonZeroU16::MIN.saturating_add(held.saturating_sub(1)))
     }
 
     /// The octets as HT-SIG's LENGTH holds them.
@@ -199,12 +251,8 @@ impl MacHtLength {
 
     /// The octets as `DATA_LENGTH.HT40_LENGTH` holds them, which is wider.
     pub(super) const fn ht40_field(self) -> U32<{ data_length::HT40_LENGTH_WIDTH }> {
-        const {
-            if data_length::HT40_LENGTH_WIDTH < u16::BITS {
-                panic!("the HT40 length holds every HT-SIG length");
-            }
-        };
-        U32::field::<0>(word_of_u16(self.0.get()))
+        // The widening builds only while the field holds every halfword.
+        U32::<{ u16::BITS }>::field::<0>(word_of_u16(self.0.get())).widen()
     }
 }
 
@@ -222,10 +270,18 @@ impl MacHeApepLength {
     /// The S-MPDU of the PSDU a lay of the installation made: its delimiter's
     /// four octets, and the PSDU filled to a multiple of four.
     ///
-    /// SOURCE: complete `libpp[pp_he.o]::ppCalTxHESMPDULength` (`0x58`
+    /// SOURCE(esp32s31): complete `libpp[pp_he.o]::ppCalTxHESMPDULength` (`0x58`
     /// bytes), which rounds the MPDU with its FCS up to four, and complete
     /// `libpp[pp_he.o]::ppCalSubFrameLength` (`0x3e` bytes), which adds the
     /// delimiter.
+    ///
+    /// A buffer of one octet more than the length holds does not build:
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_ip_espressif_wifi_mac_block::{MacHeApepLength, TxMic, TxPsdu};
+    /// use oer_portable_values_bounded::Length;
+    /// let _ = MacHeApepLength::of_smpdu(TxPsdu::<65_517>::of(Length::ZERO, TxMic::None));
+    /// ```
     pub const fn of_smpdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
         const {
             if TxPsdu::<BYTES>::MAX > u16::MAX as usize - 7 {
@@ -288,7 +344,7 @@ impl MacTxDescriptorCount {
 /// the frame's Protected bit; the index names the entry only, so an open
 /// frame carries any entry, entry 0 by convention.
 ///
-/// SOURCE: every unprotected frame of the stand's runs went with entry 0
+/// SOURCE(esp32s31): every unprotected frame of the stand's runs went with entry 0
 /// and no key in it; "no key entry" (status 4/16) arises only for a
 /// protected frame (HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -366,7 +422,7 @@ impl MacMinimumMpduLength {
     /// least value. No QoS MPDU is a shorter subframe (a delimiter, a header
     /// of 26 octets and an FCS), so it asks no empty delimiter.
     ///
-    /// SOURCE: `BLOB_LIBPP_TRC_AMPDU_PARAM`: the spacing codes 0 to 4 are 20.
+    /// SOURCE(esp32s31): `BLOB_LIBPP_TRC_AMPDU_PARAM`: the spacing codes 0 to 4 are 20.
     pub(super) const fn ht_field(self) -> U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> {
         const LEAST: U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> = U32::constant::<20>();
         if self.0.get() < LEAST.get() {

@@ -71,7 +71,8 @@ run and is never offered.
 Nothing is guessed. The run stops at:
 
 - a register read before the entry or an instruction set it (`UnsetRegister`);
-- a stack byte read before it was written (`UnwrittenStack`);
+- a stack byte read before it was written (`UnwrittenStack`), unless the user
+  said what such a byte holds (`Memory::with_unwritten`);
 - a fetch, load or store nobody owns, or misaligned to its width;
 - a parcel outside the machine's set (`Undecoded`): an extension it was not
   given or does not implement (A, F, Zicsr, Zb*, Zcmp), RV64's shift past 31

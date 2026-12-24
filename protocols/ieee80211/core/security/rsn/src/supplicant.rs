@@ -105,7 +105,7 @@ impl RsnStaResponseDeadline {
 
     /// Whether the wait expired at `now`.
     pub const fn poll(&self, now: Instant) -> RsnStaDeadlineEvent {
-        if now.as_micros() >= self.deadline.as_micros() {
+        if !now.is_before(self.deadline) {
             RsnStaDeadlineEvent::Expired {
                 wait: self.wait,
                 elapsed: now.saturating_duration_since(self.started),

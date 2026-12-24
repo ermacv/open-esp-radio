@@ -41,7 +41,7 @@ extern crate std;
 
 pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
-use oer_portable_time_values::Duration;
+use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
@@ -91,23 +91,17 @@ pub const RUNTIME_HOLD: Stage0Hold = match stage0_hold(RTC_SLOW_CLOCK, RTC_WATCH
     None => panic!("the word carries the budget"),
 };
 
-const MICROS_PER_SECOND: u64 = 1_000_000;
-
 /// Stage 0's hold for a reset `timeout` after the last feed, counted on a
 /// slow clock measured at `rate`: the timeout's ticks, rounded up. On a chip
 /// whose eFuse selects the longer delay the reset follows twice the
 /// timeout ([`Stage0Hold`]). `None` when the word cannot carry it.
 pub const fn stage0_hold(rate: Hertz, timeout: Duration) -> Option<Stage0Hold> {
-    // A product past 64 bits is past the word's 33 bits of ticks too.
-    let Some(product) = timeout.as_micros().checked_mul(rate.get() as u64) else {
-        return None;
-    };
-    let Some(rounded) = product.checked_add(MICROS_PER_SECOND - 1) else {
-        return None;
-    };
-    let Some(ticks) = rounded.checked_div(MICROS_PER_SECOND) else {
-        return None;
-    };
+    /// The slow clock, whose ticks the word counts.
+    enum SlowClock {}
+    // A span past 64 bits is held at them, and is past the word's 33 bits too.
+    let ticks = CounterRate::<SlowClock>::new(rate)
+        .ticks_up(timeout)
+        .count();
     Stage0Hold::of(SlowTicks::new(ticks))
 }
 

@@ -501,7 +501,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
                     None => alarm.disarm(),
                     Some(deadline) => {
                         let delay = deadline.saturating_duration_since(timer.clock.now());
-                        if delay.as_micros() == 0 {
+                        if delay.is_zero() {
                             cx.waker().wake_by_ref();
                         } else {
                             alarm.arm_after(delay);

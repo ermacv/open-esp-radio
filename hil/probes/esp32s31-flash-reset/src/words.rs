@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_soc_espressif_family_boot::flash::{self, FlashStart};
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
+use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline, BootInstant};
 
 /// A reset as the service carries it.
 #[inline(always)]
@@ -187,11 +187,11 @@ impl Cycles {
 /// The CPU's cycles in a microsecond, at the CPU PLL's rate.
 pub const MICROSECOND: Ticks<HartCycles> = CounterRate::new(CPLL).micro_up();
 
-impl oer_portable_time_contracts_clock::Clock for Cycles {
+impl oer_portable_time_contracts_clock::Clock<Boot> for Cycles {
     #[inline(always)]
-    fn now(&self) -> Instant {
+    fn now(&self) -> BootInstant {
         let passed = oer_portable_machine_riscv::cycle32().since(self.begun);
-        Instant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
+        BootInstant::from_micros(passed.whole(MICROSECOND).map_or(0, u64::from))
     }
 }
 
