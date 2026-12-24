@@ -119,31 +119,44 @@ pub struct Frame {
     pub(crate) psdu: u16,
     /// When its MSDU was admitted.
     pub(crate) admitted: Instant,
-    /// The aggregates it went in that may have reached a receiver: counted
-    /// against the agreement's `AggregateRetry::attempts`.
-    pub(crate) attempts: u8,
-    /// Its transmissions as a single MPDU that may have reached a receiver:
-    /// counted against its plan's transmissions, and the index of its
-    /// plan's stage. A member that leaves the aggregates starts its plan
-    /// from the first stage.
-    pub(crate) singles: u8,
-    /// Whether a transmission of it may have reached a receiver. The two counts do not say
-    /// it: a miss of a client that fell asleep is none of its attempts ([`Miss::Excused`]).
-    pub(crate) seen: Seen,
+    /// What went of it on the air.
+    pub(crate) tries: Tries,
 }
 
-/// Whether a frame's number may have been seen.
+/// The transmissions of a frame that may have reached a receiver.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Seen {
+pub(crate) enum Tries {
+    /// None did: nobody has seen its number.
     Never,
-    Maybe,
+    /// One did, or more. The counts are its attempts and may both be nought: a miss of a client
+    /// that fell asleep is none of them ([`Miss::Excused`]).
+    Maybe {
+        /// The aggregates it went in: counted against the agreement's
+        /// `AggregateRetry::attempts`.
+        aggregates: u8,
+        /// Its transmissions as a single MPDU: counted against its plan's transmissions, and
+        /// the index of its plan's stage. A member that leaves the aggregates starts its plan
+        /// from the first stage.
+        singles: u8,
+    },
 }
 
 impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
     pub(crate) const fn reached_air(&self) -> bool {
-        matches!(self.seen, Seen::Maybe)
+        matches!(self.tries, Tries::Maybe { .. })
+    }
+
+    /// Its attempts in aggregates, and as a single.
+    pub(crate) const fn attempts(&self) -> (u8, u8) {
+        match self.tries {
+            Tries::Never => (0, 0),
+            Tries::Maybe {
+                aggregates,
+                singles,
+            } => (aggregates, singles),
+        }
     }
 
     /// Since when it could go: it was laid, and its link's data was let go at `let_go`. Its
@@ -163,9 +176,7 @@ impl Default for Frame {
             link: LinkSerial::BEFORE_ANY,
             psdu: 0,
             admitted: Instant::EPOCH,
-            attempts: 0,
-            singles: 0,
-            seen: Seen::Never,
+            tries: Tries::Never,
         }
     }
 }
@@ -271,6 +282,12 @@ pub(crate) enum Miss {
     Counts,
     /// Neither: the client fell asleep under it, and says nothing of the rate or of the
     /// frames. The category's window moves as after any miss.
+    ///
+    /// DEPARTURE: IEEE Std 802.11-2020, 10.23.2.12.1, counts every failed transmission of an MSDU.
+    /// What is buffered for a client that sleeps stays until it asks (11.2.3.6, a) and g)), and a
+    /// miss that its sleep made is no word of the frame. Every scan of a phone begins so.
+    /// What this leaves open: a client that falls asleep under each chain keeps its frame
+    /// each time, until the MSDU's lifetime ends it at a settlement.
     Excused,
 }
 
@@ -513,31 +530,33 @@ where
                 matches!(outcome, TxOutcome::Ended(AggregateEnd::Delivered { .. })),
             ),
         };
-        if went {
-            record.seen = Seen::Maybe;
-        }
         tally.miss = if answered { Miss::Counts } else { link.miss };
         // A frame goes once a publication: its count of the publication's
         // kind counts those that may have reached a receiver, this one
         // included, unless its miss is excused.
-        let attempt = u8::from(went && tally.miss == Miss::Counts);
+        let (mut aggregates, mut singles) = record.attempts();
+        if went {
+            let attempt = u8::from(tally.miss == Miss::Counts);
+            match &self.sent {
+                Sent::Single { .. } => singles = singles.saturating_add(attempt),
+                Sent::Aggregate { .. } => aggregates = aggregates.saturating_add(attempt),
+            }
+            record.tries = Tries::Maybe {
+                aggregates,
+                singles,
+            };
+        }
         let delivered = match &self.sent {
-            Sent::Single { .. } => {
-                record.singles = record.singles.saturating_add(attempt);
-                answered
-            }
-            Sent::Aggregate { outcome, .. } => {
-                record.attempts = record.attempts.saturating_add(attempt);
-                match outcome {
-                    // The BlockAck names sequence numbers, not positions: a
-                    // frame kept from an earlier chain leaves a gap before
-                    // the younger ones it goes with.
-                    TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) => {
-                        acknowledges(*report, record.sequence)
-                    }
-                    _ => false,
+            Sent::Single { .. } => answered,
+            Sent::Aggregate { outcome, .. } => match outcome {
+                // The BlockAck names sequence numbers, not positions: a
+                // frame kept from an earlier chain leaves a gap before
+                // the younger ones it goes with.
+                TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) => {
+                    acknowledges(*report, record.sequence)
                 }
-            }
+                _ => false,
+            },
         };
         if delivered {
             tally.delivered = tally.delivered.saturating_add(1);
@@ -572,11 +591,12 @@ where
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out.
-            Sent::Single { .. } => (u16::from(record.singles) >= (self.budget)(self.queue))
-                .then_some(DataLoss::RetryLimit),
+            Sent::Single { .. } => {
+                (u16::from(singles) >= (self.budget)(self.queue)).then_some(DataLoss::RetryLimit)
+            }
             Sent::Aggregate { .. } => link
                 .retry
-                .is_none_or(|retry| record.attempts >= retry.attempts)
+                .is_none_or(|retry| aggregates >= retry.attempts)
                 .then_some(DataLoss::RetryLimit),
         };
         let loss = loss.or(match buffer {
@@ -623,6 +643,8 @@ pub struct Ended<K, B, D, const PEERS: usize> {
     /// What the end teaches the rate selection; `None` for a chain of an
     /// ended link, at the radio's stop, or that a client missed as it fell asleep.
     pub lesson: Option<RateLesson<K, B, D>>,
+    /// Frames delivered.
+    pub delivered: u8,
     /// Frames dropped.
     pub dropped: u8,
     /// The number its TID's window moves to: the oldest kept, else the one
@@ -661,8 +683,9 @@ where
         };
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;
+        let miss = tally.miss;
         let lesson = match sent {
-            _ if !current || tally.miss == Miss::Excused => None,
+            _ if !current => None,
             Sent::Single { outcome, .. } => Some(RateLesson::Single(outcome)),
             Sent::Aggregate { outcome, .. } => {
                 let settled = AggregateSettled {
@@ -680,12 +703,15 @@ where
                     .and_then(|went| BlockAckTally::new(went, u16::from(tally.delivered)).ok())
                     .map(|tally| RateLesson::Aggregate { tally, outcome })
             }
-        };
+        }
+        // It is told as any end; the lesson alone is withheld.
+        .filter(|_| miss == Miss::Counts);
         Ended {
             queue,
             window,
             cost,
             lesson,
+            delivered: tally.delivered,
             dropped: tally.dropped,
             window_to: tally.moves.window_to().filter(|_| current),
         }

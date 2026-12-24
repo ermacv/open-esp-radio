@@ -94,7 +94,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 };
 #[cfg(test)]
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpRxReplayState};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
@@ -397,8 +397,8 @@ pub enum Goes {
     Again(WmmUserPriority),
     /// Nothing, of a group that a sleeper holds: one frame is laid ahead for the next DTIM beacon.
     Ahead,
-    /// Before any frame of the access point's clients, one at a time: the group's, behind a
-    /// DTIM beacon.
+    /// Before any frame of the access point's clients, and of its own category before any frame,
+    /// one at a time: the group's, behind a DTIM beacon.
     First,
 }
 
@@ -1095,7 +1095,7 @@ where
     /// The queues that ask for a turn: their data goes, and something waits for one that may
     /// be lent a buffer, or a frame of it is being written or waits in the port.
     fn asking(&self, port: &P) -> QueueSet<PEERS> {
-        let going = self.going(port);
+        let going = self.going_now(port);
         let mut asking = self.parts.grantees(&self.waiting(|queue| going.has(queue)));
         for queue in going.each() {
             if here(port, queue) != 0 {
@@ -1123,6 +1123,19 @@ where
             }
         }
         going
+    }
+
+    /// The queues whose data goes now: those of [`Self::going`] but the clients' behind the
+    /// group's window ([`Parts::behind`]). Who waits there asks for nothing, is lent nothing
+    /// and bars nobody, the station least of all: its frames are another BSS's.
+    fn going_now(&self, port: &P) -> QueueSet<PEERS> {
+        self.going(port).less(&self.parts.behind(port))
+    }
+
+    /// The group's queue, while its window is open and it may go ([`Goes::First`]).
+    fn first(&self) -> Option<QueueId<PEERS>> {
+        let group = names::group();
+        (self.parts.goes(group) == Goes::First).then(|| QueueId::new(group, GROUP_TID))
     }
 
     /// The queue that answers `peer`'s poll: of the highest access category that has
@@ -1390,20 +1403,14 @@ where
         if matches!(self.parts.goes(queue.peer()), Goes::Ahead | Goes::First) {
             return self.parts.may_lend(port, |_| false, queue);
         }
+        let first = self.first();
         let bars = |other: QueueId<PEERS>| {
             let past = || self.queues.had_less(queue, other) && free(port) > LENT;
-            going.has(other) && !past()
+            // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
+            // what is laid meanwhile is ready for the moment that the group has none here.
+            going.has(other) && first != Some(other) && !past()
         };
         self.parts.may_lend(port, bars, queue)
-    }
-
-    /// The queue of `among` that the next buffer is lent for: the group's behind a DTIM beacon,
-    /// else the one the air is owed to.
-    fn next_grant(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
-        among
-            .each()
-            .find(|queue| self.parts.goes(queue.peer()) == Goes::First)
-            .or_else(|| self.queues.least_air(among))
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the
@@ -1426,14 +1433,17 @@ where
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
         }
-        let going = self.going(turn.port);
+        // Whose frames stay when a buffer is short: also a poll's answer behind the window.
+        let standing = self.going(turn.port);
+        let going = self.going_now(turn.port);
         let mut done = Granting::Nothing;
         // The group waits with one frame ahead, which it is lent a buffer for.
         let ahead = |queue: QueueId<PEERS>| self.parts.goes(queue.peer()) == Goes::Ahead;
         let mut among = self
             .parts
             .grantees(&self.waiting(|queue| going.has(queue) || ahead(queue)));
-        while let Some(queue) = self.next_grant(&among) {
+        let first = self.first();
+        while let Some(queue) = first_of(first, &among, &self.queues) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
             // Of the queue one work waits for certain, and more as an answer says so. A held
@@ -1454,7 +1464,7 @@ where
                     return done;
                 }
                 let Ok(room) = turn.port.lend(queue, front) else {
-                    if certain && give_up_held(turn.port, &mut self.parts, &going, turn.events) {
+                    if certain && give_up_held(turn.port, &mut self.parts, &standing, turn.events) {
                         continue;
                     }
                     return done;
@@ -1478,8 +1488,8 @@ where
     ) -> Publishing {
         self.end_polls(turn.port);
         self.parts.end_window(turn.port, &self.queues);
-        let going = self.going(turn.port);
-        let behind = self.parts.behind(turn.port);
+        let going = self.going_now(turn.port);
+        let first = self.first();
         let GateNow::Open(gate) = self.gate.now() else {
             return Publishing::Nothing;
         };
@@ -1492,8 +1502,8 @@ where
         let events = &mut *turn.events;
         publish_chosen(
             turn.port,
-            |queue| going.has(queue) && !behind.has(queue),
-            |among| queues.least_air(among),
+            |queue| going.has(queue),
+            |among| first_of(first, among, queues),
             |port, queue| {
                 let form = match parts.goes(queue.peer()) {
                     // The poll ended in this pass, with the frame given up.
@@ -2091,6 +2101,10 @@ where
     }
 
     /// Hold the link's data.
+    ///
+    /// A client that is held holds back no group: it has no keys yet and hears none. So the hold
+    /// of the last sleeper lets the group's frames go at once. That is right for keys, and wrong
+    /// for a radio that is away, whose access point rests as a whole and not client by client.
     pub fn hold<
         N: Network<P::Room, P::Lent, PEERS, MSDU>,
         R: Rates<'id, P::Caps>,
@@ -3249,21 +3263,6 @@ pub struct FreeGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
 /// A linked group's handle.
 pub struct LinkedGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
 
-/// What the place of the group's key is now.
-pub enum GroupTxKeyPlace<'a, E, G> {
-    /// Empty: a key may be installed.
-    Empty(EmptyGroupTxKey<'a, E, G>),
-    Installed(InstalledGroupTxKey<'a, E, G>),
-    /// The key leaves once the group's last frame is off the air ([`Told::key_ended`]).
-    Leaving(WritingKey<'a, E>),
-}
-
-/// The handle of the group key's empty place.
-pub struct EmptyGroupTxKey<'a, E, G>(Reach<'a, E, G>);
-
-/// The handle of the place of the group's installed key.
-pub struct InstalledGroupTxKey<'a, E, G>(Reach<'a, E, G>);
-
 impl<
     'a,
     'id,
@@ -3389,9 +3388,10 @@ where
 
     /// A DTIM beacon that announced the group's frames went. All that waited goes now, before
     /// any frame of a client of the access point (IEEE Std 802.11-2020, 11.2.3.4 and 11.2.3.6,
-    /// f)): at most what the network's store holds ([`Sends::GROUP_FRAMES`]) and the one frame
-    /// ahead. What came since then waits for the next DTIM beacon, so no stream of frames to
-    /// the group keeps the clients waiting for longer.
+    /// f)): at most as many frames as the network's store holds ([`Sends::GROUP_FRAMES`]) and the
+    /// one ahead. The count is the whole store's and not of what waited, which nobody tells, so
+    /// a frame that comes while others go may go with them. No stream of frames to the group
+    /// keeps the clients waiting for longer.
     ///
     /// What the hardware was given before the beacon, a chain a category at most, goes as it
     /// goes. A frame to the group among it that says that no more follows is the window's last.
@@ -3421,88 +3421,22 @@ where
     }
 
     /// The place of the group's key.
-    pub fn key(&mut self) -> GroupTxKeyPlace<'_, engine!(), GroupPeer<'id, P, GROUPS>> {
-        let engine = self.0.lent();
-        match engine.part().key_is() {
-            GroupKeyIs::Empty => GroupTxKeyPlace::Empty(EmptyGroupTxKey(engine)),
-            GroupKeyIs::Installed => GroupTxKeyPlace::Installed(InstalledGroupTxKey(engine)),
-            GroupKeyIs::Leaving => GroupTxKeyPlace::Leaving(WritingKey(PhantomData)),
-        }
+    pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id, P, PEERS> {
+        self.0.part_mut().key_now()
     }
 }
 
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
-    const PEERS: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-> EmptyGroupTxKey<'a, engine!(), GroupPeer<'id, P, GROUPS>>
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// Install `key` at once: its packet numbers begin anew, `step` apart, and the group's data
-    /// goes.
-    pub fn install<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        (key_id, key): (GroupKeyId, &Ccmp128Key),
-        step: CcmpPacketNumberStep,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self(mut engine) = self;
-        engine.part_mut().install((key_id, key), step, turn.port);
-        turn.told
-            .key_ended(names::group::<PEERS>(), KeyWritten::Installed);
-        engine.0.intake(turn)
-    }
-}
-
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES> + Has<GroupPeer<'id, P, GROUPS>>,
-    const PEERS: usize,
-    const LENT: usize,
-    const GROUPS: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-> InstalledGroupTxKey<'a, engine!(), GroupPeer<'id, P, GROUPS>>
-where
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-{
-    /// Remove the key, once the group's last frame is off the air ([`Told::key_ended`]). What
-    /// is laid stays, and goes under the next key.
-    pub fn remove<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let Self(mut engine) = self;
-        engine.part_mut().key_leaves();
-        engine.0.goes_on(turn)
-    }
+/// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's
+/// too, else the one that the air is owed to. So the window is as long as the group's own
+/// frames, and all pay for it alike.
+fn first_of<const PEERS: usize>(
+    first: Option<QueueId<PEERS>>,
+    among: &QueueSet<PEERS>,
+    queues: &TxQueues<PEERS>,
+) -> Option<QueueId<PEERS>> {
+    first
+        .filter(|queue| among.has(*queue))
+        .or_else(|| queues.least_air(among))
 }
 
 /// Whether anything waits for `peer` beside `without` frames that are laid: at the
@@ -3787,8 +3721,8 @@ mod keys;
 mod part;
 mod receive;
 mod senders;
-use group::{GROUP_ADDRESS, GROUP_TID, GroupKeyIs, Sleeper, WindowIs};
-pub use group::{GroupPeer, NewGroupLink};
+pub use group::{EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, InstalledGroupTxKey, NewGroupLink};
+use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
 pub use keys::NewKey;
 use keys::{Asked, KeyIs};
 use part::{AccessPointParts, Both, Data, Has, Interface, Parts, StationParts, disown};

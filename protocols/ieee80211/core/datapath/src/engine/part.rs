@@ -307,7 +307,11 @@ pub trait Parts<
     fn end_window(&mut self, _port: &P, _queues: &TxQueues<PEERS>) {}
 
     /// The queues that wait for the group's: the clients', while its window is open and a frame
-    /// of it is on the air or may go.
+    /// of it is on the air, may go, or is being written: all of the group's frames go before any
+    /// frame to one client (IEEE Std 802.11-2020, 11.2.3.4).
+    ///
+    /// The wait for a frame that is being written has its bound: the buffer is lent as the frame
+    /// before it goes, so the network has the whole flight of that one to answer.
     fn behind(&self, _port: &P) -> QueueSet<PEERS> {
         QueueSet::EMPTY
     }
@@ -619,6 +623,9 @@ macro_rules! of_one_part {
                     // answered a poll was delivered or given up.
                     if ended.window == NextWindow::Least {
                         part.answered(own, queue.tid());
+                    }
+                    if ended.delivered != 0 {
+                        part.answered_by_another(own);
                     }
                     ended
                 },
@@ -1301,6 +1308,19 @@ impl<
         if let Some(linked) = self.plane.linked_mut(peer)
             && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
             && *poll == Retrieval::Sent(tid)
+        {
+            *poll = Retrieval::Nothing;
+        }
+    }
+
+    /// A chain of `peer` was delivered. While its poll is owed an answer that chain is from before
+    /// the client slept: it takes it for the answer, and dozes when no more was said to wait. So
+    /// the poll is over: an MSDU that went now would go to nobody, through its whole plan. If the
+    /// client had heard it before it polled, it polls again at the next beacon.
+    fn answered_by_another(&mut self, peer: PeerOf<I, COUNT>) {
+        if let Some(linked) = self.plane.linked_mut(peer)
+            && let Sleep::Asleep { poll, .. } = &mut linked.kept.sleep
+            && *poll == Retrieval::Owed
         {
             *poll = Retrieval::Nothing;
         }

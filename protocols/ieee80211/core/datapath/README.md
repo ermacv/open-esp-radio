@@ -236,7 +236,8 @@ another fact, whether the link has its keys, and what a sleeping client sends is
 | it says that it sleeps | nothing goes from this frame on, what is on the air settles | nothing | nothing |
 | it says that it listens | nothing | all goes; the section answers `Rest::Round` | the same, what a poll brought among it |
 | it polls (`LinkedPeer::polled`) | nothing | one MSDU, or none when nothing waits | nothing |
-| its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan |
+| its chain misses | kept, and goes again | kept, and stays: no lesson for the rates and no attempt of its frames | goes again within its plan; a chain from before the sleep as when no poll is open |
+| a chain from before the sleep is delivered | | nothing | the poll is over, while nothing went for it: the client takes that chain for its answer |
 
 - **A poll brings one MSDU**, of the highest access category that has one, in one MPDU
   whatever its TID's agreement, and is open until that one was delivered or given up. When what
@@ -258,10 +259,11 @@ installs its key.
 
 | Event | Nobody sleeps | A client sleeps | A DTIM beacon announced it: its window |
 |---|---|---|---|
-| something waits for it | goes in its turn | one frame is laid ahead, the rest stays | goes at once, before any frame of a client |
+| something waits for it | goes in its turn | one frame is laid ahead, the rest stays | goes at once, before any frame of a client, and in best effort before the station's |
 | a DTIM beacon went (`LinkedGroup::after_beacon`) | what waits goes | the window opens | it is as long again, but behind its last frame |
 | the last sleeper wakes, leaves or is held | | all goes, its lifetime from now | the same |
-| a client's frame waits | goes in its turn | the same | waits for the window's end, a poll's answer too |
+| a client's frame waits | goes in its turn | the same | waits for the window's end, a poll's answer too, and bars nobody |
+| the station's frame waits | goes in its turn | the same | goes; in best effort where no frame of the group lies |
 
 - **It has one queue**, best effort, without QoS. A receiver keeps one replay counter for its
   frames (IEEE Std 802.11-2020, 12.5.3.4.4, b)): of two queues the one that overtakes would
@@ -278,7 +280,8 @@ installs its key.
   under the last number drawn again, which Message 3 tells a client that joins
   (`LinkedGroup::last_number`), and a frame that lies here then is above it.
 - **Its frame ahead is not given up** for another's data. A group that has no buffer at all, or
-  whose key left, does not keep the clients back in its window: their frames may have every buffer.
+  whose key left, does not keep the clients back in its window: their frames may have every buffer. One that is
+  being written does: the network has the flight of the frame before it to answer.
 - **A beacon says what the group's place is** (`LinkedGroup::traffic`): nothing, frames that
   wait, or an open window, which the bit of the beacons behind the DTIM one stands for.
 

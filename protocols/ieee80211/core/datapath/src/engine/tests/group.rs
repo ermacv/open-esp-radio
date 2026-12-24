@@ -83,6 +83,73 @@ pub(super) fn beacon<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
     });
 }
 
+/// The network with a store of one frame to the group: all else is the model's.
+struct Shallow<'n, G>(&'n mut Net<G>);
+
+impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
+    for Shallow<'_, Grant<ModelRoom, PEERS, MSDU>>
+{
+    const GROUP_FRAMES: u8 = 1;
+
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48) {
+        self.0.linked(peer, station);
+    }
+
+    fn left(&mut self, peer: Peer<PEERS>) {
+        self.0.left(peer);
+    }
+
+    fn raised(&mut self) -> QueueSet<PEERS> {
+        self.0.raised()
+    }
+
+    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
+        self.0.grant(grant);
+    }
+
+    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
+        self.0.answer()
+    }
+}
+
+impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Shallow<'_, G> {
+    fn room(&self, peer: Peer<PEERS>) -> Room {
+        self.0.room(peer)
+    }
+
+    fn lent(&mut self, peer: Peer<PEERS>, permit: LendPermit, unit: ModelLent, at: EthernetSpan) {
+        self.0.lent(peer, permit, unit, at);
+    }
+
+    fn copied(&mut self, peer: Peer<PEERS>, permit: CopyPermit, frame: &[u8]) {
+        self.0.copied(peer, permit, frame);
+    }
+}
+
+/// The same of a network whose store holds one frame to the group.
+pub(super) fn beacon_of_a_shallow_store<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>) {
+    let Turn {
+        port,
+        network,
+        rates,
+        events,
+        told,
+        draws,
+        now,
+    } = around.turn();
+    group!(engine, Linked, |mut group| {
+        let _ = group.after_beacon(&mut Turn {
+            port,
+            network: &mut Shallow(network),
+            rates,
+            events,
+            told,
+            draws,
+            now,
+        });
+    });
+}
+
 pub(super) fn traffic<'id>(engine: &mut Two<'id>, around: &Beside<'id>) -> GroupTraffic {
     group!(engine, Linked, |group| group.traffic(&around.port))
 }
@@ -373,12 +440,14 @@ pub(super) fn install<'id>(engine: &mut Two<'id>, around: &mut Beside<'id>, id: 
         let GroupTxKeyPlace::Empty(empty) = group.key() else {
             panic!("no key is installed");
         };
-        let _ = empty.install(
+        let rest = empty.install(
             (key_id(id), &KEY),
             CcmpPacketNumberStep::ONE,
             &mut around.turn(),
         );
+        assert_eq!(rest, Rest::Round);
     });
+    let _ = engine.round(&mut around.turn());
 }
 
 /// The packet number and the key ID of each frame that went.
@@ -449,8 +518,8 @@ fn the_groups_key_leaves_when_its_air_is_quiet() {
             let GroupTxKeyPlace::Installed(key) = group.key() else {
                 panic!("the key is installed");
             };
-            let _ = key.remove(&mut around.turn());
-            assert!(matches!(group.key(), GroupTxKeyPlace::Leaving(_)));
+            assert_eq!(key.remove(), Rest::Round);
+            assert!(matches!(group.key(), GroupTxKeyPlace::Leaving));
         });
         assert_eq!(around.told.keys, [KeyWritten::Installed]);
         ends(engine, &mut around, BEST_EFFORT, Air::Ack);
@@ -529,7 +598,7 @@ fn a_group_whose_key_left_keeps_nobody_back() {
             let GroupTxKeyPlace::Installed(key) = group.key() else {
                 panic!("the key is installed");
             };
-            let _ = key.remove(&mut around.turn());
+            assert_eq!(key.remove(), Rest::Round);
         });
         offer(engine, &mut around, (CLIENT_B, UP0), 11..12);
         assert_eq!(ids(&around), [21], "its last frame is on the air");
@@ -540,5 +609,31 @@ fn a_group_whose_key_left_keeps_nobody_back() {
         assert_eq!(ids(&around), [21, 11, 22]);
         ends(engine, &mut around, BEST_EFFORT, Air::Ack);
         assert_eq!(traffic(engine, &around), GroupTraffic::Nothing);
+    });
+}
+
+/// A frame laid under the last key waits for the next one, however long that takes: its age
+/// counts from the installation.
+#[test]
+fn what_waited_for_a_key_lives_from_its_installation() {
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        assert_eq!(laid(&around), [21]);
+        group!(engine, Linked, |mut group| {
+            let GroupTxKeyPlace::Installed(key) = group.key() else {
+                panic!("the key is installed");
+            };
+            assert_eq!(key.remove(), Rest::Round);
+        });
+        let _ = engine.round(&mut around.turn());
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        around.pass(10 * AP_LIFETIME.as_micros());
+        let _ = engine.round(&mut around.turn());
+        assert!(went(&around).is_empty(), "it has no key");
+        install(engine, &mut around, 2);
+        assert_eq!(ids(&around), [21]);
+        assert!(around.seen.0.is_empty());
     });
 }

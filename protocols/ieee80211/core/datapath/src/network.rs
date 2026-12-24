@@ -66,10 +66,11 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// DTIM beacon, in which the group's frames go before the clients': all that waited goes,
     /// so the window is as long as the store is deep ([`LinkedGroup::after_beacon`]).
     ///
-    /// **It is a share of the air as well.** A full frame at 1 Mbit/s takes some 12.5 ms, and a
-    /// beacon interval has 102.4 ms. With a DTIM in every beacon each window may be full: four
-    /// frames take half of the interval, eight take all of it, and the clients get nothing. A
-    /// faster lowest basic rate and a longer DTIM period make the share less in proportion.
+    /// **It is a share of the air as well.** A full frame at 1 Mbit/s takes some 12.8 ms with its
+    /// access, and a beacon interval has 102.4 ms. The window is the store and the frame ahead,
+    /// and with a DTIM in every beacon each may be full: a store of three takes half of the
+    /// interval, one of seven all of it, and the clients get nothing. A faster lowest basic
+    /// rate and a longer DTIM period make the share less in proportion.
     ///
     /// [`LinkedGroup::after_beacon`]: crate::engine::LinkedGroup::after_beacon
     const GROUP_FRAMES: u8;

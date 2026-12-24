@@ -1086,7 +1086,7 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
         size_of::<StationPart<'static>>(),
         size_of::<ApPart<'static, 2, 3>>(),
     );
-    let queues = size_of::<TxQueues<3>>() - size_of::<TxQueues<2>>();
+    let queues = size_of::<TxQueues<4>>() - size_of::<TxQueues<3>>();
     std::println!(
         "engine: station {} (its part {station}), access point of two {} (its part {ap}), \
          both {} (a peer's queues {queues})",
@@ -1097,52 +1097,126 @@ fn the_sizes_of_an_engine_of_one_interface_and_of_both() {
     assert!(size_of::<BothEngine<'static>>() <= size_of::<ApAlone>() + station + queues);
 }
 
-/// The group's window keeps back the clients of our access point alone: the station's frames
-/// are another BSS's, and take their turns with the group's.
-#[test]
-fn the_groups_window_leaves_the_station_its_turns() {
-    on_both(|engine, mut around| {
-        let link = NewGroupLink {
-            access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
-            protection: LinkProtection::Open,
-            port: ModelLink { key: None },
-            sequence: SequenceCounter::new(SequenceNumber::ZERO),
-            rate: around
-                .port
-                .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
-                .unwrap(),
+/// The group of our access point linked, open, its frames at 6 Mb/s, and client A asleep.
+pub(super) fn group_before_a_sleeper<'id>(
+    engine: &mut BothEngine<'id>,
+    around: &mut Around<'id, Layout>,
+) {
+    let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
+    let link = NewGroupLink {
+        access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
+        protection: LinkProtection::Open,
+        port: ModelLink { key: None },
+        sequence: SequenceCounter::new(SequenceNumber::ZERO),
+        rate: around.port.rate(rate).unwrap(),
+    };
+    {
+        let mut data = flowing!(engine, access_point);
+        let GroupPlaceNow::Free(free) = data.group::<MODEL_GROUPS>() else {
+            panic!("the group has no link");
         };
-        {
-            let mut data = flowing!(engine, access_point);
-            let GroupPlaceNow::Free(free) = data.group::<MODEL_GROUPS>() else {
-                panic!("the group has no link");
+        let _ = free.link(link, &mut around.turn());
+    }
+    let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
+    asleep[4..10].copy_from_slice(&OWN);
+    around.port.land(&asleep, meta());
+    let _ = engine.received(&mut around.turn());
+}
+
+/// A DTIM beacon that announced the group went.
+pub(super) fn beacon_went<'id>(engine: &mut BothEngine<'id>, around: &mut Around<'id, Layout>) {
+    let mut data = flowing!(engine, access_point);
+    let GroupPlaceNow::Linked(mut group) = data.group::<MODEL_GROUPS>() else {
+        panic!("the group is linked");
+    };
+    let _ = group.after_beacon(&mut around.turn());
+}
+
+pub(super) const TO_ALL: [u8; 6] = [0xff; 6];
+
+/// Every MSDU of `ids` of `priority` is offered.
+pub(super) fn offer_of<'id>(
+    engine: &mut BothEngine<'id>,
+    around: &mut Around<'id, Layout>,
+    (to, priority): ([u8; 6], WmmUserPriority),
+    ids: core::ops::Range<u32>,
+) {
+    for id in ids {
+        around.net.offer(id, priority, to);
+    }
+    let _ = engine.offered(&mut around.turn());
+}
+
+/// A client's voice waits behind the group's window. It bars nobody there: the station's voice
+/// goes, chain after chain, though the client had the less air.
+#[test]
+fn a_client_behind_the_groups_window_bars_no_station() {
+    const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
+    const UP6: WmmUserPriority = WmmUserPriority::UP6;
+    on_both(|engine, mut around| {
+        around.port.set_air(VOICE, Air::Hold);
+        group_before_a_sleeper(engine, &mut around);
+        offer_of(engine, &mut around, (TO_ALL, UP0), 21..24);
+        beacon_went(engine, &mut around);
+        offer_of(engine, &mut around, (CLIENT_B, UP6), 11..12);
+        offer_of(engine, &mut around, (ACCESS_POINT_ADDRESS, UP6), 1..4);
+        for _ in 0..2 {
+            around.port.set_air(VOICE, Air::Ack);
+            let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            around.port.set_air(VOICE, Air::Hold);
+        }
+        assert_eq!(went(&around), [21, 1, 2, 3], "the client waits");
+    });
+}
+
+/// In best effort the group's frame goes before the station's too, so the window is as long as the
+/// group's own frames. The station goes where no frame of the group lies: as the network has not
+/// written the next one yet.
+#[test]
+fn in_best_effort_the_group_goes_before_the_station_in_its_window() {
+    for pace in [Pace::AtOnce, Pace::Later] {
+        on_both(|engine, mut around| {
+            group_before_a_sleeper(engine, &mut around);
+            offer_of(engine, &mut around, (TO_ALL, UP0), 21..24);
+            offer_of(engine, &mut around, (ACCESS_POINT_ADDRESS, UP0), 1..2);
+            assert_eq!(went(&around), [1], "the group waits for its beacon");
+            beacon_went(engine, &mut around);
+            offer_of(engine, &mut around, (ACCESS_POINT_ADDRESS, UP0), 2..3);
+            around.net.pace = pace;
+            for _ in 0..5 {
+                ends(engine, &mut around, Air::Ack);
+                if pace == Pace::Later && went(&around).len() == 4 {
+                    while !around.net.held.is_empty() {
+                        around.net.answer_oldest();
+                    }
+                    let _ = engine.offered(&mut around.turn());
+                }
+            }
+            let expected: &[u32] = match pace {
+                Pace::AtOnce => &[1, 21, 22, 23, 2],
+                Pace::Later => &[1, 21, 2],
             };
-            let _ = free.link(link, &mut around.turn());
-        }
-        let mut asleep = super::receive::uplink(0x1148, CLIENT_A);
-        asleep[4..10].copy_from_slice(&OWN);
-        around.port.land(&asleep, meta());
-        let _ = engine.received(&mut around.turn());
-        for id in 21..24 {
-            around.net.offer(id, UP0, [0xff; 6]);
-        }
-        let _ = engine.offered(&mut around.turn());
+            assert_eq!(went(&around)[..expected.len()], *expected);
+        });
+    }
+}
+
+/// With the last frame of the group the window is over, and the client and the station take their
+/// turns.
+#[test]
+fn the_groups_window_keeps_back_our_clients_alone() {
+    on_both(|engine, mut around| {
+        group_before_a_sleeper(engine, &mut around);
+        offer_of(engine, &mut around, (TO_ALL, UP0), 21..24);
         assert!(went(&around).is_empty());
-        {
-            let mut data = flowing!(engine, access_point);
-            let GroupPlaceNow::Linked(mut group) = data.group::<MODEL_GROUPS>() else {
-                panic!("the group is linked");
-            };
-            let _ = group.after_beacon(&mut around.turn());
-        }
-        offer(engine, &mut around, CLIENT_B, 11..12);
-        offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
+        beacon_went(engine, &mut around);
+        offer_of(engine, &mut around, (CLIENT_B, UP0), 11..12);
+        offer_of(engine, &mut around, (ACCESS_POINT_ADDRESS, UP0), 1..2);
         for _ in 0..4 {
             ends(engine, &mut around, Air::Ack);
         }
         let went = went(&around);
-        assert_eq!(went.last(), Some(&11), "a client waits for all of them");
-        let station = went.iter().position(|id| *id == 1).unwrap();
-        assert!(station < 3, "the station does not: {went:?}");
+        assert_eq!(went[..3], [21, 22, 23]);
+        assert!(went.contains(&1) && went.contains(&11), "{went:?}");
     });
 }

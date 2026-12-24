@@ -118,6 +118,15 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         *queue.peer.slot(&mut self.0) &= !queue.bit();
     }
 
+    /// The set without the queues of `other`.
+    #[must_use]
+    pub(crate) fn less(mut self, other: &Self) -> Self {
+        for (queues, others) in self.0.iter_mut().zip(&other.0) {
+            *queues &= !others;
+        }
+        self
+    }
+
     /// Every queue of `peer` leaves.
     pub(crate) fn remove_all(&mut self, peer: Peer<PEERS>) {
         *peer.slot(&mut self.0) = 0;

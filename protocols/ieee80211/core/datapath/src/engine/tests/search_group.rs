@@ -3,7 +3,7 @@
 //! beacons at any moment, and a client that sleeps, wakes, polls and leaves.
 //!
 //! What may go is kept here apart from the engine, by the words of IEEE Std 802.11-2020, 11.2.3.6,
-//! e) and f):
+//! e) and f), and 11.2.3.7, e):
 //!
 //! - `G1`: while a client sleeps a frame to the group goes behind a DTIM beacon alone, and none
 //!   behind one that said that no more follows: the sleeper listens no longer (11.2.3.7, e));
@@ -14,7 +14,7 @@
 //! - `G5`: what a beacon would say of the group is what is there;
 //! - `G6`: nothing that may go waits beside a free queue with no answer outstanding.
 
-use super::group::{ALL, beacon, group, install, link, offer, traffic};
+use super::group::{ALL, beacon, beacon_of_a_shallow_store, group, install, link, offer, traffic};
 use super::receive::{meta, uplink};
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, ends, polls, says};
@@ -38,6 +38,8 @@ enum Move {
     Answers,
     /// The chain of the category ends, delivered.
     Ends(WmmAccessCategory),
+    /// The frame to the group on the air is ended before the air.
+    Denied,
     /// A DTIM beacon was sent, and said of the group what the engine told.
     Beacon,
     Sleeps,
@@ -58,6 +60,10 @@ enum Fact {
     CameInTheWindow,
     /// A frame came as the one on the air had said that no more follows it.
     CameBehindTheLast,
+    /// The window ended by its count, with a frame waiting.
+    EndedByItsCount,
+    /// The last frame of a window never reached the air, and went in it again.
+    TheLastWentAgain,
     /// The window opened over a frame that the network had not written yet.
     OpenedOverAGrant,
     /// The client fell asleep with a frame to the group on the air.
@@ -78,10 +84,16 @@ struct Bounds {
     b: WmmUserPriority,
     polls: u8,
     beacons: u8,
+    /// Frames to the group that the port ends before the air.
+    denials: u8,
+    /// The frames to the group that the network's store holds.
+    store: u32,
 }
 
 /// A stream to the group and beacons, beside a client's voice.
 const STREAM: Bounds = Bounds {
+    denials: 1,
+    store: GROUP_FRAMES as u32,
     group: 3,
     a: false,
     b: WmmUserPriority::UP6,
@@ -89,8 +101,17 @@ const STREAM: Bounds = Bounds {
     beacons: 2,
 };
 
+/// The same with a window that is shorter than the stream.
+const SHALLOW: Bounds = Bounds {
+    denials: 0,
+    store: 1,
+    ..STREAM
+};
+
 /// A sleeper with an MSDU of its own, in one category with the other client and the group.
 const POLLS: Bounds = Bounds {
+    denials: 0,
+    store: GROUP_FRAMES as u32,
     group: 2,
     a: true,
     b: WmmUserPriority::UP0,
@@ -121,6 +142,8 @@ struct World<'w, 'id> {
     open: bool,
     /// The last frame to the group that was published said so.
     last: bool,
+    /// The frames that went in the window, whose bound is the store and the one ahead.
+    in_window: u32,
     read: usize,
     /// The next frame to the group, and the last packet number of one.
     next: u32,
@@ -191,6 +214,9 @@ impl World<'_, '_> {
                 moves.push(Move::Ends(of));
             }
         }
+        if self.left.denials > 0 && self.group_on_air() {
+            moves.push(Move::Denied);
+        }
         if self.left.beacons > 0 {
             moves.push(Move::Beacon);
         }
@@ -248,6 +274,17 @@ impl World<'_, '_> {
                 }
                 ends(self.engine, &mut self.around, of, Air::Ack);
             }
+            Move::Denied => {
+                self.left.denials -= 1;
+                self.next -= 1;
+                if self.open && self.last {
+                    // Nobody heard it, nor that it was the last: the window has room for it
+                    // yet, and for no other.
+                    self.in_window = self.left.store;
+                    self.reached.push(Fact::TheLastWentAgain);
+                }
+                ends(self.engine, &mut self.around, BEST_EFFORT, Air::Deny);
+            }
             Move::Beacon => {
                 self.left.beacons -= 1;
                 if traffic(self.engine, &self.around) != GroupTraffic::Nothing {
@@ -257,8 +294,18 @@ impl World<'_, '_> {
                     if self.granted_the_group() {
                         self.reached.push(Fact::OpenedOverAGrant);
                     }
+                    // A frame on its way that said it is the last is the window's.
+                    self.in_window = if self.group_on_air() && self.last {
+                        self.left.store + 1
+                    } else {
+                        0
+                    };
                     self.open = true;
-                    beacon(self.engine, &mut self.around);
+                    if self.left.store == 1 {
+                        beacon_of_a_shallow_store(self.engine, &mut self.around);
+                    } else {
+                        beacon(self.engine, &mut self.around);
+                    }
                 }
             }
             Move::Sleeps => {
@@ -330,7 +377,12 @@ impl World<'_, '_> {
                 self.problems.push("G2 it went twice, or out of its order");
             }
             (self.next, self.number, self.last) = (id + 1, frame[24], !more);
-            if more != (self.open && more_of_the_group) {
+            self.in_window += u32::from(self.open);
+            let fits = self.in_window <= self.left.store;
+            if self.open && more_of_the_group && !fits {
+                self.reached.push(Fact::EndedByItsCount);
+            }
+            if more != (self.open && more_of_the_group && fits) {
                 self.problems
                     .push("G4 it does not say whether more follows");
             }
@@ -380,8 +432,8 @@ impl World<'_, '_> {
         std::format!(
             "{:?}|{:?}|{:?}|{:?}|{}|{}|{}",
             (self.offered, self.slept),
-            (self.left.polls, self.left.beacons),
-            (self.is, self.open, self.last, self.polled),
+            (self.left.polls, self.left.beacons, self.left.denials),
+            (self.is, self.open, self.last, self.in_window, self.polled),
             (self.next, self.number),
             self.around.net.key(),
             self.engine.key(),
@@ -408,6 +460,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
             polled: false,
             open: false,
             last: false,
+            in_window: 0,
             read: 0,
             next: GROUP,
             number: 0,
@@ -446,7 +499,24 @@ fn search_every_order_of_a_stream_to_the_group() {
         Fact::LeftAndLetTheGroupGo,
     ];
     let of = |path: &[Move]| replay(STREAM, path);
+    let must = [&must[..], &[Fact::TheLastWentAgain]].concat();
     search("a stream to the group", 60_000, &must, of);
+}
+
+/// The same with a window shorter than the stream: it ends by its count, and what is left goes
+/// behind the next beacon.
+#[test]
+fn search_every_order_of_a_stream_past_a_shallow_store() {
+    let must = [
+        Fact::WaitedForASleeper,
+        Fact::WentBehindABeacon,
+        Fact::AClientWaited,
+        Fact::ABeaconInTheWindow,
+        Fact::EndedByItsCount,
+        Fact::CameBehindTheLast,
+    ];
+    let of = |path: &[Move]| replay(SHALLOW, path);
+    search("a stream past a shallow store", 60_000, &must, of);
 }
 
 /// The same beside a client that polls for an MSDU of its own.

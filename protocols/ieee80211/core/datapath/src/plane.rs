@@ -59,8 +59,8 @@ use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{LinkSpace, TxNumbers};
 use crate::queues::{QueueId, QueueSet};
 use crate::record::{
-    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, Seen,
-    Settling, SinglePlan, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
+    AggregatePlan, Attempt, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, Settling,
+    SinglePlan, Tries, engaged, expired, publish_chosen, settle_one, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -552,9 +552,7 @@ impl<L, X> Linked<L, X> {
                     link: self.generation,
                     psdu: Length::<{ u16::MAX as usize }>::clamped(psdu).to_u16(),
                     admitted: now,
-                    attempts: 0,
-                    singles: 0,
-                    seen: Seen::Never,
+                    tries: Tries::Never,
                 },
                 length: Length::clamped(mpdu),
             })
@@ -771,7 +769,7 @@ pub enum Waits {
 /// gives it its rate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PpduKind {
-    /// One MPDU that solicits an ACK.
+    /// One MPDU, which solicits an ACK of one device and none of a group.
     Single,
     /// An A-MPDU under the TID's agreement.
     Aggregate,
@@ -1736,13 +1734,14 @@ where
         } else {
             TxResponse::None
         };
+        let (_, singles) = head.attempts();
         let Some(stage) = self
             .rates
             .single(PpduPlan {
                 queue,
                 kind: PpduKind::Single,
             })
-            .stage_at(head.singles, response)
+            .stage_at(singles, response)
         else {
             self.head = Head::RetryLimit(head.sequence);
             return None;
