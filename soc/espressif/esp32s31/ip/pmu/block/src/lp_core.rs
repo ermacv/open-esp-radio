@@ -38,12 +38,12 @@ impl<P: Placement> LpCore<P> {
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_LP_CORE_STOP; HW_S31_LP_CORE_RESETS_20261224 (the
     /// writes after the request). The other fields of the word are its reset's
-    /// (`pmu_reg.h`: the stall's flag and the wait's are told, the stall is waited for
-    /// 255 cycles, no interrupt passes a sleep).
+    /// (`pmu_reg.h`: the stall's flag is told and the wait's is not, the stall is waited
+    /// for 255 cycles, no interrupt passes a sleep).
     pub fn hold(&mut self) {
         self.part.modify_lp_cpu_pwr0(|w| {
             w.clear_lp_cpu_force_stall()
-                .set_lp_cpu_slp_waiti_flag_en()
+                .clear_lp_cpu_slp_waiti_flag_en()
                 .set_lp_cpu_slp_stall_flag_en()
                 .set_lp_cpu_slp_stall_wait(255)
                 .set_lp_cpu_slp_stall_en()

@@ -5,7 +5,7 @@ use std::{cell::RefCell, vec, vec::Vec};
 
 use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Answers, JournalLog, Read, Write};
-use oer_soc_espressif_esp32s31_pac::pmu::{PmuLpCore, lp_cpu_pwr1};
+use oer_soc_espressif_esp32s31_pac::pmu::{PmuLpCore, lp_cpu_pwr0, lp_cpu_pwr1};
 use oer_soc_espressif_esp32s31_testing_models::regions::pmu::REGION as PMU;
 
 use super::LpCore;
@@ -69,4 +69,19 @@ fn the_core_is_held_whatever_was_found() {
             );
         }
     }
+}
+
+/// Of a core as the reset leaves it the hold changes two fields: that a sleep stalls it
+/// and that it lays it in reset.
+#[test]
+fn a_core_at_its_reset_is_changed_by_the_stall_and_the_reset_alone() {
+    // SOURCE: the model's reset of `LP_CPU_PWR0`; HW_S31_WORDS_AT_BOOT_20261224.
+    let before = 0x1ff0_0000_u32;
+    let mut words = vec![0; PMU.bytes() / 4];
+    words[lp_cpu_pwr0::OFFSET / 4] = before;
+    let mut device = LpCore::new(PmuLpCore::host(&mut words).expect("memory holds the block"));
+    device.hold();
+    drop(device);
+    let changed = words[lp_cpu_pwr0::OFFSET / 4] ^ before;
+    assert_eq!(changed.count_ones(), 2, "{changed:#x}");
 }
