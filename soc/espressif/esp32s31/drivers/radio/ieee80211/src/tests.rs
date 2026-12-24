@@ -55,6 +55,7 @@ impl KeeperRing for Script {
     type Edge = Edge;
     type Spares = Pool;
     type Control = u32;
+    const DESCRIPTORS: usize = 2;
 
     fn stop(&mut self, Enabled: Enabled) -> Edge {
         self.asked.borrow_mut().push(Asked::Stop);

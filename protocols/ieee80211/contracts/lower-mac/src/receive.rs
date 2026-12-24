@@ -326,6 +326,11 @@ impl RingUnits {
         )
     }
 
+    /// `units` of them: of a port that counts them itself.
+    pub const fn new(units: NonZeroU8) -> Self {
+        Self(units)
+    }
+
     /// Their number.
     pub const fn get(self) -> NonZeroU8 {
         self.0

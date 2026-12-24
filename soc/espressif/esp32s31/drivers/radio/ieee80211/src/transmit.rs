@@ -81,7 +81,7 @@ pub mod entries;
 mod program;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The hardware queues: the MAC's four ordinary queues.
 pub const TX_QUEUES: usize = 4;
@@ -293,6 +293,15 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
         )
     }
 
+    /// What the air of `hardware` is now ([`Device::air_is`]).
+    pub fn is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
+        match *hardware.entry(&self.queues) {
+            Air::Free => AirIs::Free,
+            Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
+            Air::Ended { chain, .. } => AirIs::Ended(chain),
+        }
+    }
+
     /// The MAC's reset ended every queue's chain
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
     /// ends aborted, for its settlement; one held for the reset and an ended
@@ -377,8 +386,9 @@ where
 
 /// The MAC's queues, as the device has them.
 pub enum TxMac<'a, 'm, M: MacPlacement> {
-    /// Of a MAC that runs.
-    Runs(&'a mut MacTransmit<'m, M>),
+    /// Of a MAC that runs, with the calibrated powers, given at the port's start and at a channel
+    /// change by the one that holds the PHY's answer.
+    Runs(&'a mut MacTransmit<'m, M>, &'a TxPowerTable),
     /// The radio is stopped: the MAC is at its reset or away, and nothing is asked of it.
     Stopped,
 }
@@ -393,9 +403,6 @@ where
     pub installation: &'a mut TxInstallation<N, BYTES>,
     /// The device's place.
     pub air: &'a mut TxAir<'id, Caps, C>,
-    /// The calibrated powers, given at the port's start and at a channel
-    /// change by the one that holds the PHY's answer.
-    pub powers: &'a TxPowerTable,
     /// The counter the abort's settle is held on.
     pub counter: &'a K,
     /// The one told of an anomaly.
@@ -449,6 +456,7 @@ where
     K: SettleCounter + ?Sized,
 {
     mac: &'d mut MacTransmit<'m, M>,
+    powers: &'a TxPowerTable,
     view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
 }
 
@@ -460,6 +468,7 @@ where
     K: SettleCounter + ?Sized,
 {
     mac: &'d mut MacTransmit<'m, M>,
+    powers: &'a TxPowerTable,
     view: TxView<'d, 'a, 'id, Caps, K, R, C, N, BYTES>,
     head: Index<N>,
     role: VifRole,
@@ -534,7 +543,7 @@ where
     /// before.
     pub fn has_ended(&self) -> Signal {
         let by_mac = || match &self.mac {
-            TxMac::Runs(mac) => self.parts.ended_by_mac(mac).is_some(),
+            TxMac::Runs(mac, _) => self.parts.ended_by_mac(mac).is_some(),
             TxMac::Stopped => false,
         };
         match self.parts.ended_by_reset().is_some() || by_mac() {
@@ -564,18 +573,15 @@ where
         Self: 'd;
 
     fn air_is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
-        match *hardware.entry(&self.parts.air.queues) {
-            Air::Free => AirIs::Free,
-            Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
-            Air::Ended { chain, .. } => AirIs::Ended(chain),
-        }
+        self.parts.air.is(hardware)
     }
 
     fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
         let Self { mac, parts } = self;
         match (hardware.entry(&parts.air.queues), mac) {
-            (Air::Free, TxMac::Runs(mac)) => Some(TxFree {
+            (Air::Free, TxMac::Runs(mac, powers)) => Some(TxFree {
                 mac,
+                powers,
                 view: TxView {
                     parts,
                     queue: hardware,
@@ -590,7 +596,7 @@ where
         let Self { mac, parts } = self;
         let (queue, by) = match (parts.ended_by_reset(), mac) {
             (Some(queue), _) => (queue, EndedBy::Reset),
-            (None, TxMac::Runs(mac)) => {
+            (None, TxMac::Runs(mac, _)) => {
                 let (queue, end) = parts.ended_by_mac(mac)?;
                 (queue, EndedBy::Mac(end, mac))
             }
@@ -656,7 +662,7 @@ where
         (first, laid): (Index<N>, TxLaid<BYTES>),
         plan: &SinglePpdu<'id, Caps>,
     ) -> Self::Linked {
-        let Self { mac, view } = self;
+        let Self { mac, powers, view } = self;
         // The format's container, and no delimiters.
         view.parts.installation.publish(
             first,
@@ -668,6 +674,7 @@ where
         view.parts.installation.link(first, None);
         TxLinked {
             mac,
+            powers,
             view,
             head: first,
             role: laid.role,
@@ -681,7 +688,7 @@ where
         rest: impl Iterator<Item = (Index<N>, TxLaid<BYTES>)>,
         plan: &AggregatePpdu<'id, Caps>,
     ) -> Self::Linked {
-        let Self { mac, view } = self;
+        let Self { mac, powers, view } = self;
         let minimum = program::minimum(plan);
         let installation = &mut *view.parts.installation;
         let mut length = AmpduLength::of_head(octets(laid.psdu));
@@ -706,6 +713,7 @@ where
         installation.link(last, None);
         TxLinked {
             mac,
+            powers,
             view,
             head: first,
             role: laid.role,
@@ -794,6 +802,7 @@ where
     ) {
         let Self {
             mac,
+            powers,
             mut view,
             head,
             role,
@@ -805,11 +814,11 @@ where
         let settings = settings(contention, lifetime, interface(role), key);
         let (program, ppdu) = match linked {
             Ppdu::Single((plan, psdu)) => (
-                program::single(&plan, psdu, settings, parts.powers),
+                program::single(&plan, psdu, settings, powers),
                 Ppdu::Single(plan),
             ),
             Ppdu::Aggregate((plan, ampdu)) => (
-                program::aggregate(&plan, ampdu, settings, parts.powers),
+                program::aggregate(&plan, ampdu, settings, powers),
                 Ppdu::Aggregate(plan),
             ),
         };

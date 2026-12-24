@@ -78,6 +78,7 @@ impl KeeperRing for Units {
     type Edge = Edge;
     type Spares = Pool;
     type Control = u32;
+    const DESCRIPTORS: usize = 2;
 
     fn stop(&mut self, Enabled: Enabled) -> Edge {
         self.log.borrow_mut().push(Event::Edge);

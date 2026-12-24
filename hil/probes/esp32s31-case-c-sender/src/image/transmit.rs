@@ -446,11 +446,10 @@ impl<'id> Sender<'_, 'id> {
         f: impl FnOnce(&mut ProbePort<'_, '_, '_, 'id, K>) -> T,
     ) -> T {
         let mut device = TxDevice {
-            mac: TxMac::Runs(&mut mac),
+            mac: TxMac::Runs(&mut mac, self.powers),
             parts: TxParts {
                 installation: &mut self.installation,
                 air: &mut self.air,
-                powers: self.powers,
                 counter,
                 indication: &mut self.raised,
             },

@@ -354,3 +354,56 @@ fn an_ended_rule_asks_for_nothing_of_its_own() {
         assert_eq!(writes.asks(&to_us), Asked::ByNone);
     });
 }
+
+/// A frame is an earlier key's from a key's write until a round behind the longest frame's time
+/// reads the queue down to empty, whichever comes last; a key of the other kind changes nothing of
+/// it, nor one of the other interface.
+#[test]
+fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
+    use RxCryptoStatus::{
+        DecryptedAndIntegrityVerified as Present, VerifiedUnderAnEarlierKey as Earlier,
+    };
+    let said = |writes: &LinkWrites, to: Eui48| {
+        let head = head([0x08, 0x42], [to, BSS, OTHER]);
+        writes.verified(head.header().unwrap())
+    };
+    let both = |writes: &LinkWrites| (said(writes, OURS), said(writes, Eui48::BROADCAST));
+    let at = |millis| {
+        Instant::EPOCH
+            .checked_add(Duration::from_millis(millis))
+            .unwrap()
+    };
+    let mut writes = LinkWrites::new();
+    written(|mac| {
+        writes.set_receive(
+            mac,
+            VifRole::Station,
+            one(OURS),
+            (member(VifRole::Station), SEALED),
+        );
+        writes.install_pairwise(mac, (VifRole::Station, PAIRWISE), one(BSS), &key());
+        assert_eq!(both(&writes), (Earlier, Present));
+        writes.round_opened(at(100));
+        // Empty, and a frame of the earlier key may run yet.
+        writes.round_emptied(at(100));
+        writes.round_opened(at(131));
+        writes.round_emptied(at(131));
+        assert_eq!(both(&writes), (Earlier, Present));
+        // Long enough, and the queue was not read to its end.
+        writes.round_opened(at(140));
+        assert_eq!(both(&writes), (Earlier, Present));
+        writes.round_emptied(at(140));
+        assert_eq!(both(&writes), (Present, Present));
+        // A write between two rounds is counted from the next one.
+        writes.install_group(
+            mac,
+            (VifRole::Station, GROUP),
+            GroupKeyId::new(1).unwrap(),
+            &key(),
+        );
+        writes.round_emptied(at(500));
+        assert_eq!(both(&writes), (Present, Earlier));
+        writes.install_pairwise(mac, (VifRole::AccessPoint, PAIRWISE), one(OTHER), &key());
+        assert_eq!(both(&writes), (Present, Earlier));
+    });
+}

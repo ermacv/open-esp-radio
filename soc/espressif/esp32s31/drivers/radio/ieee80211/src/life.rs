@@ -7,6 +7,7 @@
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped for the MAC at its
 //!   reset, which is lent to the call, or at a failed start by the session's word that none came.
 
+use oer_portable_memory_hand_over::QueueNotify;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LiveRunning, PortKey, Retired, RetuneFailed, Retuning, Running, Signal, Starting, StopFrom,
     StopRight, Stopped, Stopping, UnitsHome,
@@ -16,7 +17,14 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     registers::{MacInterruptSeen, MacPlacement},
 };
 
-use crate::{MacSeen, link::NoRadio, link::StopNeeded, transmit::TxIndication};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
+
+use crate::{
+    MacSeen,
+    link::{Ask, Lent, NeedsMac, NoRadio, StopNeeded},
+    staged::PlacesHome,
+    transmit::TxIndication,
+};
 
 /// Whether the port needs a stop, over one run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,11 +100,32 @@ impl TxIndication for Needs {
     }
 }
 
+/// The session's answer that it has no MAC. It is made of the answer to a question alone, where
+/// the question is asked ([`ask_mac`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoMac {
+    why: NoRadio,
+}
+
+impl NoMac {
+    /// What of the radio failed.
+    pub const fn why(self) -> NoRadio {
+        self.why
+    }
+}
+
+/// Ask the session for the MAC by `ask`, which comes back with the answer.
+pub async fn ask_mac<N: QueueNotify, M: MacPlacement>(
+    ask: Ask<NeedsMac, Lent<M>, N>,
+) -> (Ask<NeedsMac, Lent<M>, N>, Result<ResetMac<M>, NoMac>) {
+    let (answer, ask) = ask.ask(NeedsMac).answered().await;
+    (ask, answer.map_err(|why| NoMac { why }))
+}
+
 /// Why a start that failed leaves the radio stopped.
 pub enum NotRunning<'m, M: MacPlacement> {
-    /// The session had no MAC to lend: nothing began. It is the session's word and no proof: only
-    /// the port, whose question it answers, hands it on.
-    NoMac(NoRadio),
+    /// The session had no MAC to lend: nothing began.
+    NoMac(NoMac),
     /// The MAC is at its reset.
     Reset(&'m ResetMac<M>),
 }
@@ -196,8 +225,12 @@ impl<'id> Rights<'id> {
         self.key.stopped(stopping)
     }
 
-    /// Every unit and every transmit buffer is home.
-    pub const fn units_home(&self) -> UnitsHome<'id> {
+    /// Every unit and every transmit buffer is home, as the two that hold them show.
+    pub const fn units_home(
+        &self,
+        _buffers: BuffersHome<'_>,
+        _places: PlacesHome<'_>,
+    ) -> UnitsHome<'id> {
         self.key.units_home()
     }
 

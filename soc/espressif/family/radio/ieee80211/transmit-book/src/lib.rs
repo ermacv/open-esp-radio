@@ -442,6 +442,22 @@ impl<
         Length::clamped(self.buffers.iter().filter(out).count())
     }
 
+    /// The proof that every buffer is home.
+    ///
+    /// # Errors
+    ///
+    /// How many are out ([`Self::out`]).
+    pub fn home(&self) -> Result<BuffersHome<'_>, Length<N>> {
+        let out = self.out();
+        if out == Length::ZERO {
+            Ok(BuffersHome {
+                of: core::marker::PhantomData,
+            })
+        } else {
+            Err(out)
+        }
+    }
+
     /// The first free buffer is out, as `becomes` says: its memory and its place. `None`: none is
     /// free.
     fn take(&mut self, becomes: Buffer<Q, M>) -> Option<(M, Place<N>)> {
@@ -499,6 +515,56 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
         line.lent = line.lent().decrement().to_u8();
         Some(queue)
     }
+}
+
+/// The reads of a port's queues, which ask the device nothing but what the air of a hardware queue
+/// is: a port that lends its device to its writes alone answers them by these.
+impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUEUES: usize>
+    Book<Q, R, M, L, N, H, QUEUES>
+{
+    /// [`TxPort::queue`], `air` what [`Device::air_is`] answers.
+    pub fn queue(&self, queue: Q, air: impl FnOnce(Index<H>) -> AirIs<Chain<Q>>) -> QueueNow<N> {
+        let line = queue.place().read(&self.queues);
+        let (laid, lent) = (line.list.length(), line.lent());
+        // The chain out counts for its own queue alone: another one of the
+        // same hardware queue has no frame in it, nor has an empty one.
+        if laid.get() == 0 {
+            return QueueNow {
+                laid,
+                lent,
+                out: ChainLength::ZERO,
+            };
+        }
+        let out = match air(*self.hardware.at(queue.category())) {
+            AirIs::Sending(chain) | AirIs::Ended(chain) if chain.queue == queue => chain.count,
+            AirIs::Free | AirIs::Sending(_) | AirIs::Ended(_) => ChainLength::ZERO,
+        };
+        QueueNow { laid, lent, out }
+    }
+
+    /// [`TxPort::air`], `air` what [`Device::air_is`] answers.
+    pub fn air(
+        &self,
+        category: WmmAccessCategory,
+        air: impl FnOnce(Index<H>) -> AirIs<Chain<Q>>,
+    ) -> HardwareIs {
+        match air(*self.hardware.at(category)) {
+            AirIs::Free => HardwareIs::Free,
+            AirIs::Sending(_) | AirIs::Ended(_) => HardwareIs::Out,
+        }
+    }
+
+    /// [`TxPort::buffers_free`].
+    pub const fn buffers_free(&self) -> Length<N> {
+        self.free.length()
+    }
+}
+
+/// The proof that every buffer of a book is home: none is lent, disowned or a block. It borrows the
+/// book, so none goes out while it lives.
+#[derive(Clone, Copy, Debug)]
+pub struct BuffersHome<'b> {
+    of: core::marker::PhantomData<&'b ()>,
 }
 
 /// A device's types, apart from its geometry: what [`TxTypes`] of its port
@@ -769,29 +835,13 @@ where
     }
 
     fn queue(&self, queue: Q) -> QueueNow<N> {
-        let line = queue.place().read(&self.book.queues);
-        let (laid, lent) = (line.list.length(), line.lent());
-        // The chain out counts for its own queue alone: another one of the
-        // same hardware queue has no frame in it, nor has an empty one.
-        if laid.get() == 0 {
-            return QueueNow {
-                laid,
-                lent,
-                out: ChainLength::ZERO,
-            };
-        }
-        let out = match self.device.air_is(*self.book.hardware.at(queue.category())) {
-            AirIs::Sending(chain) | AirIs::Ended(chain) if chain.queue == queue => chain.count,
-            AirIs::Free | AirIs::Sending(_) | AirIs::Ended(_) => ChainLength::ZERO,
-        };
-        QueueNow { laid, lent, out }
+        self.book
+            .queue(queue, |hardware| self.device.air_is(hardware))
     }
 
     fn air(&self, category: WmmAccessCategory) -> HardwareIs {
-        match self.device.air_is(*self.book.hardware.at(category)) {
-            AirIs::Free => HardwareIs::Free,
-            AirIs::Sending(_) | AirIs::Ended(_) => HardwareIs::Out,
-        }
+        self.book
+            .air(category, |hardware| self.device.air_is(hardware))
     }
 
     fn withdraw(&mut self, queue: Q) -> Option<R> {

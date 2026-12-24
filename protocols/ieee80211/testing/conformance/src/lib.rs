@@ -1215,6 +1215,12 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
         "a pending poll leaves the place closing"
     );
     harness.release_air();
+    // A chain's air is over as it is settled.
+    assert_eq!(
+        harness.settle(),
+        Some((Ac::BestEffort, Acknowledged::Yes)),
+        "the chain that ended settles"
+    );
     let GateNow::Closing(closing) = rights.gate.now() else {
         panic!("the gate is closing");
     };
@@ -1222,11 +1228,6 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
         panic!("the gate closes once the air is quiet");
     };
     assert_eq!(rights.gate.is(), GateIs::Shut);
-    assert_eq!(
-        harness.settle(),
-        Some((Ac::BestEffort, Acknowledged::Yes)),
-        "the chain that ended settles"
-    );
     stop(harness, &mut rights, running);
     retire_whole(harness, rights);
 }
@@ -1252,7 +1253,7 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
-    // The closing is polled until it answers; the chain ends between two
+    // The closing is polled until it answers; the chain ends and is settled between two
     // polls. Which poll answers is the place's to say, not this case's.
     let mut released = false;
     loop {
@@ -1262,6 +1263,7 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
         }
         assert!(!released, "the gate closes once the air is quiet");
         harness.release_air();
+        let _ = harness.settle();
         released = true;
     }
     let channel = harness.channel();
@@ -2335,10 +2337,6 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
         "a unit that is taken keeps its buffer out"
     );
     drop(unit);
-    assert!(
-        harness.port().poll_units_home(&mut cx()).is_ready(),
-        "a buffer whose owner was dropped is home"
-    );
     assert_eq!(
         places_free(harness),
         staging.saturating_sub(1),
@@ -2346,6 +2344,10 @@ pub fn a_dropped_unit_keeps_its_place_until_the_stop<'id, H, const G: usize, con
     );
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
+    assert!(
+        harness.port().poll_units_home(&mut cx()).is_ready(),
+        "a buffer whose owner was dropped is home behind the stop"
+    );
     let (running, _live) = run(harness, &mut rights);
     let listening = listen(harness, &mut rights);
     assert_eq!(places_free(harness), staging, "the stop freed the place");
