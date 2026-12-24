@@ -23,8 +23,9 @@ impl<P: Placement> Mac<P> {
     /// cleared at a completion: what they hold without the fourth word's bit is
     /// an earlier one's.
     ///
-    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`, its three words; the
-    /// result bit is `dbg_read_rx_ba`'s.
+    /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`, its three words. The
+    /// bit is `BA` in the text of `libpp[hal_debug.o]::dbg_dump_txq_txinfo`; the
+    /// vendor prints it and decides nothing by it, so that it is asked is ours.
     pub(super) fn captured_block_ack(&self, queue: MacTxQueueIndex) -> Option<MacTxBlockAck> {
         let block = &self.block_ack;
         let (starting_sequence, bitmap_low, bitmap_high) = match queue {

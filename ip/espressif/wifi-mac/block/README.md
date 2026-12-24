@@ -53,6 +53,14 @@ What the literals mean is the vendor's: the pairs of
 made of them. A chain of these tests lies in a window of memory of their own:
 the unit knows no chip, and so no chip's window.
 
+## A queue's identity
+
+The four ordinary transmit queues have names, `MacTxQueueIndex::Zero` to `Three`,
+and no operation takes a number for one. The arrays of four words a queue has lie
+in reverse: a queue's bank is three less its number (`MacTxQueueIndex::bank`). Of
+the eight HE control words the ordinary queues have the upper four, in reverse too.
+Which access category goes on which queue is the driver's to say.
+
 ## Interface contexts
 
 What the MAC has once and what it has for each interface, as the lower MAC's
