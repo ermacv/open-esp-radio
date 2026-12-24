@@ -10,7 +10,10 @@ use oer_portable_memory_dma::arena::ArenaPlace;
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_lower_mac::{PortBase, ReceivePort, RingUnits, Round};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    EthernetAddresses, Lendable, OutsideTheUnit, PortBase, ReceivePort, RingUnits, Round,
+    UnitHandle, data::Sealed,
+};
 use oer_protocols_ieee80211_testing_model::{ModelCaps, StationModel};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::UnitBytes;
 
@@ -100,14 +103,15 @@ impl<H: Home> PortBase<'_> for Bench<H> {
 
 impl<H: Home> ReceivePort<'_> for Bench<H> {
     type Meta = RxMeta;
-    type Lent = Option<Loan<H, BYTES>>;
+    type Held = Held<H>;
+    type Lent = Loan<H, BYTES>;
     const STAGING: usize = STAGING;
     const RING: RingUnits = RingUnits::constant::<{ (RING + DOWN) as u8 }>();
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
         self.staging.open(self.ends.spares)
     }
-    fn round_service(&mut self, seal: &Sealed) -> StagedPlaces {
+    fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
         let Self {
             staging,
             arena,
@@ -116,25 +120,32 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
             rules,
             ..
         } = self;
-        let (staged, up) = staging.stage_by(seal, arena, ends, rules, |buffer| {
+        let (staged, up) = staging.stage_by(arena, ends, rules, |buffer| {
             headers.borrow()[&arena.bytes(buffer)[NUMBER]]
         });
         self.up.push(up);
         staged
     }
-    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> (&Staged<RxMeta>, &[u8]) {
-        self.staging.unit(&self.arena, place)
+    fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
+        self.staging.take(&self.arena, place)
     }
-    fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>) -> Self::Lent {
-        self.staging.lend(&self.arena, place)
+    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<RxMeta> {
+        self.staging.unit(place)
     }
-    fn round_write_addresses(
-        &mut self,
-        _: &Sealed,
-        place: Index<PLACES>,
-        addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit> {
-        self.staging.write_addresses(&self.arena, place, addresses)
+    fn round_held<'s>(&'s self, _: &Sealed, held: &'s Held<H>) -> &'s [u8] {
+        self.arena.held_bytes(held)
+    }
+    fn round_held_mut<'s>(&'s mut self, _: &Sealed, held: &'s mut Held<H>) -> &'s mut [u8] {
+        self.arena.held_bytes_mut(held)
+    }
+    fn round_joined(&self, _: &Sealed, place: Index<PLACES>) -> &[u8] {
+        self.staging.joined(place)
+    }
+    fn round_joined_mut(&mut self, _: &Sealed, place: Index<PLACES>) -> &mut [u8] {
+        self.staging.joined_mut(place)
+    }
+    fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: Held<H>) -> Self::Lent {
+        self.staging.lend(&self.arena, place, held)
     }
     fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
         let (rest, up) = self.staging.close(&self.ends, back);
@@ -220,6 +231,14 @@ where
     }
 }
 
+/// A unit that lies in its buffer.
+fn lendable<H: Home>(unit: UnitHandle<'_, Held<H>>) -> Lendable<'_, Held<H>> {
+    match unit {
+        UnitHandle::Lendable(unit) => unit,
+        UnitHandle::Joined(_) => panic!("the unit is joined"),
+    }
+}
+
 home!(Whole, WholeHome, "staged_test_whole");
 
 #[test]
@@ -240,7 +259,7 @@ fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() 
     );
 
     let mut round = bench.open();
-    let first = round.staged().unwrap().take();
+    let first = round.staged().unwrap();
     let read = round.unit(&first);
     assert_eq!(read.bytes, frame);
     let common = *read.meta;
@@ -249,9 +268,8 @@ fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() 
         RxEvidence::HardwareObserved(RxCryptoStatus::Unprotected)
     );
     assert_eq!(common.channel.number(), 13);
-    let lendable = read.lendable().unwrap();
-    let mut lent = round.lend(first, lendable).unwrap();
-    let second = round.staged().unwrap().take();
+    let mut lent = round.lend(lendable(first));
+    let second = round.staged().unwrap();
     assert_eq!(round.unit(&second).bytes[NUMBER], 2);
     // Two places, two units: the third waits down.
     assert!(round.staged().is_none());
@@ -266,7 +284,7 @@ fn a_unit_has_its_exact_bytes_and_a_loan_of_it_frees_a_place_as_it_comes_home() 
     // The lent place stays taken: one is left for the third, and nothing came home.
     let mut round = bench.open();
     assert_eq!(round.reclaimed(), 0);
-    let third = round.staged().unwrap().take();
+    let third = round.staged().unwrap();
     assert_eq!(round.unit(&third).bytes[NUMBER], 3);
     round.release(third);
     assert_eq!(round.close(), Rest::Signal);
@@ -349,9 +367,10 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
     bench.rules.earlier.set(true);
     bench.joined(place, &frame, header(102, 8, 0));
     let mut round = bench.open();
-    let unit = round.staged().unwrap().take();
+    let mut unit = round.staged().unwrap();
+    assert!(matches!(unit, UnitHandle::Joined(_)));
     let read = round.unit(&unit);
-    assert_eq!((read.bytes, read.lendable()), (&frame[..], None));
+    assert_eq!(read.bytes, frame);
     assert_eq!(
         read.meta.crypto,
         RxEvidence::HardwareObserved(RxCryptoStatus::VerifiedUnderAnEarlierKey)
@@ -363,12 +382,12 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
     };
     for outside in [11, 103] {
         assert_eq!(
-            round.write_addresses(&unit, to(outside)),
+            round.write_addresses(&mut unit, to(outside)),
             Err(OutsideTheUnit)
         );
         assert_eq!(round.unit(&unit).bytes, frame);
     }
-    assert_eq!(round.write_addresses(&unit, to(38)), Ok(()));
+    assert_eq!(round.write_addresses(&mut unit, to(38)), Ok(()));
     assert_eq!(round.unit(&unit).bytes[26..32], OURS);
     assert_eq!(round.unit(&unit).bytes[32..38], PEER);
     assert_eq!(round.unit(&unit).bytes[38..], frame[38..]);
@@ -384,10 +403,52 @@ fn a_joined_unit_is_read_and_rewritten_in_its_place_and_is_no_loan() {
         header(64, 0, 0),
     );
     let mut round = bench.open();
-    let unit = round.staged().unwrap().take();
+    let unit = round.staged().unwrap();
     assert_eq!(round.unit(&unit).meta.crypto, RxEvidence::Unavailable);
     round.release(unit);
     let _ = round.close();
+}
+
+home!(Dropped, DroppedHome, "staged_test_dropped");
+
+#[test]
+fn a_dropped_units_buffer_is_home_at_the_next_opening_and_its_place_at_the_stop() {
+    let (mut bench, _ring) = Bench::<DroppedHome>::new();
+    let resting = bench.ends.spares.resting();
+    for number in 1..=2 {
+        bench.lands(
+            bench.ends.spares.pick().unwrap(),
+            &data(OURS, FROM_DS, number, 8),
+            header(32, 0, 0),
+        );
+    }
+    let mut round = bench.open();
+    drop(round.staged().unwrap());
+    drop(round.staged().unwrap());
+    assert_eq!(round.close(), Rest::Signal);
+    assert_eq!(bench.ends.spares.resting(), resting - 2);
+    // No loan is out, so no place is freed; both buffers go up.
+    let round = bench.open();
+    assert_eq!(round.reclaimed(), 0);
+    let _ = round.close();
+    assert_eq!(bench.ends.spares.resting(), resting);
+    // Both places are taken, so what lands stays down, until the stop.
+    bench.lands(
+        bench.ends.spares.pick().unwrap(),
+        &data(OURS, FROM_DS, 3, 8),
+        header(32, 0, 0),
+    );
+    let mut round = bench.open();
+    assert!(round.staged().is_none());
+    assert_eq!(round.close(), Rest::Signal);
+    bench.staging.stop(&bench.ends);
+    let mut round = bench.open();
+    let unit = round.staged().unwrap();
+    assert_eq!(round.unit(&unit).bytes[NUMBER], 3);
+    // The stop takes what was staged and not read, too.
+    round.release(unit);
+    let _ = round.close();
+    assert_eq!(bench.ends.spares.resting(), resting);
 }
 
 home!(Any, AnyHome, "staged_test_any");
@@ -403,23 +464,31 @@ enum Event {
     Returns,
     /// The oldest loan comes home.
     Home,
+    /// A round whose units are dropped by who took them.
+    Drops,
 }
 
 /// In every order of six events no buffer is lost or had twice, and the units come in the order in
 /// which they landed.
 #[test]
 fn in_every_order_each_buffer_is_somewhere_once() {
-    const EVENTS: [Event; 4] = [Event::Lands, Event::Lends, Event::Returns, Event::Home];
+    const EVENTS: [Event; 5] = [
+        Event::Lands,
+        Event::Lends,
+        Event::Returns,
+        Event::Home,
+        Event::Drops,
+    ];
     const DEPTH: u32 = 6;
     let (mut bench, ring) = Bench::<AnyHome>::new();
     ring.into_iter()
         .for_each(|handle| bench.ends.spares.put(handle));
     let mut most = 0;
-    for sequence in 0..4_usize.pow(DEPTH) {
+    for sequence in 0..EVENTS.len().pow(DEPTH) {
         let mut loans = std::collections::VecDeque::new();
         let mut seen = bench.next;
         for step in 0..DEPTH {
-            let event = EVENTS[sequence / 4_usize.pow(step) % 4];
+            let event = EVENTS[sequence / EVENTS.len().pow(step) % EVENTS.len()];
             match event {
                 Event::Lands => {
                     // The queue down has room for all but the ring's own.
@@ -431,17 +500,15 @@ fn in_every_order_each_buffer_is_somewhere_once() {
                         bench.lands(buffer, &frame, header(32, 0, 0));
                     }
                 }
-                Event::Lends | Event::Returns => {
+                Event::Lends | Event::Returns | Event::Drops => {
                     let mut round = bench.open();
-                    while let Some(unit) = round.staged() {
-                        let handle = unit.take();
+                    while let Some(handle) = round.staged() {
                         let read = round.unit(&handle);
                         seen = seen.wrapping_add(1);
                         assert_eq!(read.bytes[NUMBER], seen, "{sequence}");
-                        match (event, read.lendable()) {
-                            (Event::Lends, Some(lendable)) => {
-                                loans.push_back(round.lend(handle, lendable).unwrap());
-                            }
+                        match event {
+                            Event::Lends => loans.push_back(round.lend(lendable(handle))),
+                            Event::Drops => drop(handle),
                             _ => round.release(handle),
                         }
                     }
@@ -456,13 +523,14 @@ fn in_every_order_each_buffer_is_somewhere_once() {
             assert_eq!(around, COUNT, "{sequence} {event:?}");
             most = most.max(loans.len());
         }
-        // Everything back for the next order: a round for the loans, and one for each unit down.
+        // Everything back for the next order: the stop for the places of what was dropped, a round
+        // for the loans, and one for each unit down.
         loans.clear();
+        bench.staging.stop(&bench.ends);
         for _ in 0..=DOWN {
             let mut round = bench.open();
             while let Some(unit) = round.staged() {
-                let handle = unit.take();
-                round.release(handle);
+                round.release(unit);
             }
             let _ = round.close();
         }

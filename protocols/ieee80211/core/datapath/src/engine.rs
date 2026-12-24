@@ -384,7 +384,7 @@ pub struct GroupKey {
 
 /// The owners the receive agreements hold: the port's slots and running
 /// agreements, and the handles of the units the reorder retains.
-pub struct EngineAgreements<'id, I, K>(PhantomData<(Brand<'id>, Of<I>, K)>);
+pub struct EngineAgreements<'id, I, K, H>(PhantomData<(Brand<'id>, Of<I>, K, Of<H>)>);
 
 /// The interface a type is of.
 type Of<I> = fn() -> I;
@@ -392,18 +392,18 @@ type Of<I> = fn() -> I;
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = fn(&'id ()) -> &'id ();
 
-impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
-    for EngineAgreements<'id, I, K>
+impl<'id, I: InterfaceRole, K: Ieee80211Capabilities, H> RxBlockAckTypes
+    for EngineAgreements<'id, I, K, H>
 {
-    type Frame = UnitHandle<'id>;
+    type Frame = UnitHandle<'id, H>;
     type Caps = K;
 }
 
 /// The receive agreements of the data: `AGREEMENTS` banks, each the port's
 /// slot's place, for the agreements of `PEERS` peers, and a cell for each
 /// place a port may have, since every unit the reorder retains is in one.
-type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, PEERS, AGREEMENTS, PLACES, WINDOW>;
+type Agreements<'id, I, K, H, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
+    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K, H>, PEERS, AGREEMENTS, PLACES, WINDOW>;
 
 /// Whether a link's data goes, as its controller says: at the link's making,
 /// and at each hold and release of it.
@@ -629,7 +629,7 @@ pub struct Engine<
     /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The received units the engine holds for the network.
-    receive: Receive<'id>,
+    receive: Receive<'id, P::Held>,
     queues: TxQueues<PEERS>,
     /// The interfaces, each with its places, built once.
     parts: S,

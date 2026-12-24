@@ -87,9 +87,14 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **The staging places** (`staged`) are where a unit lies from the queue down to
   its return, over the rounds of the port contract. A unit that the port cannot
   vouch for, or that no interface's rule asks for, goes back at once, counted by
-  its reason. A unit in its buffer may be lent: the loan comes home by its drop,
-  whoever drops it and in whatever order, and the next round frees a place for
-  each. A joined unit is read and rewritten in its long place and is never lent.
+  its reason. As a unit in its buffer is taken, the buffer's owner goes with it
+  (the arena's `Held`), and the table keeps what the unit is and the evidence of
+  it. The owner is lent on, let go by its reader, or dropped: each brings the
+  buffer to one set of handles at rest, from which a round's close takes one for
+  each unit released, and a round's opening every one there is, freeing a lent
+  place for each that has one. The place of a unit that was dropped is the
+  stop's to free (`Staging::stop`). A joined unit is read and rewritten in its
+  long place, which stays in the table, and is never lent.
   That the arena is the ring, a buffer a staging place and a reserve, and that
   the queue down has a cell for all that can be in it, is held at build.
 

@@ -101,18 +101,6 @@ impl RxHead {
     }
 }
 
-/// A unit can be lent: a property of the unit, read before the decision.
-/// The port makes it at the unit's staging, under the round's seal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Lendable(());
-
-impl Lendable {
-    /// The unit the port stages now can be lent.
-    pub const fn staged(_seal: &Sealed) -> Self {
-        Self(())
-    }
-}
-
 /// A staged unit, as the port holds it in its place.
 #[derive(Debug)]
 pub struct Staged<M> {
@@ -120,11 +108,6 @@ pub struct Staged<M> {
     pub head: RxHead,
     /// What the hardware observed of it.
     pub meta: M,
-    /// Whether it can be lent: [`Lendable`] when it can. One that cannot holds a place of the
-    /// port's of which there are few, beside its staging place: with all of them taken the port
-    /// leaves the next such unit in the ring, and what is behind it. So the engine keeps it for
-    /// nothing: it copies it or gives it back in the round that staged it.
-    pub lendable: Option<Lendable>,
 }
 
 impl<M> Staged<M> {
@@ -135,7 +118,6 @@ impl<M> Staged<M> {
         Self {
             head: RxHead::Control(FrameControlFields::from_bytes([0; 2])),
             meta,
-            lendable: None,
         }
     }
 }
@@ -149,14 +131,6 @@ pub struct Received<'a, M> {
     pub meta: &'a M,
     /// The MPDU, from its header to the end of its body.
     pub bytes: &'a [u8],
-    lendable: Option<Lendable>,
-}
-
-impl<M> Received<'_, M> {
-    /// Whether the unit can be lent.
-    pub const fn lendable(&self) -> Option<Lendable> {
-        self.lendable
-    }
 }
 
 /// The Ethernet addresses written in a taken unit's place, before an
@@ -173,22 +147,156 @@ pub struct EthernetAddresses {
     pub ether_type_at: u16,
 }
 
+impl EthernetAddresses {
+    /// Write them into `unit`, a unit's bytes.
+    fn write(self, unit: &mut [u8]) -> Result<(), OutsideTheUnit> {
+        let end = usize::from(self.ether_type_at);
+        let target = end
+            .checked_sub(12)
+            .and_then(|start| unit.get_mut(start..end))
+            .and_then(|target| target.first_chunk_mut::<12>())
+            .ok_or(OutsideTheUnit)?;
+        let [d0, d1, d2, d3, d4, d5] = self.destination.octets();
+        let [s0, s1, s2, s3, s4, s5] = self.source.octets();
+        *target = [d0, d1, d2, d3, d4, d5, s0, s1, s2, s3, s4, s5];
+        Ok(())
+    }
+}
+
 /// The addresses fall outside the unit's bytes: nothing was written.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OutsideTheUnit;
 
-/// The name of a unit the engine took: it stays in its place.
-#[must_use = "a taken unit is released or lent"]
+/// What the port gives of a staged unit as it is taken: the owner of its buffer, or nothing.
 #[derive(Debug)]
-pub struct UnitHandle<'id> {
+pub enum Taken<H> {
+    /// The unit's buffer goes with it.
+    Lendable(H),
+    /// The unit lies in the port's own memory and stays there.
+    Joined,
+}
+
+/// A taken unit that can be lent: its place, and the owner of its buffer.
+///
+/// Its head and its evidence stay in the port's table, its octets are read through the owner. One
+/// that is dropped brings its buffer home by itself, and nobody learns whose place that was: the
+/// place stays taken until the radio's stop, which frees it.
+#[must_use = "a taken unit is released or lent: dropped, it leaves its place taken until the stop"]
+#[derive(Debug)]
+pub struct Lendable<'id, H> {
+    place: Index<PLACES>,
+    held: H,
+    brand: Brand<'id>,
+}
+
+impl<H> Lendable<'_, H> {
+    /// The unit's place.
+    pub const fn place(&self) -> Index<PLACES> {
+        self.place
+    }
+}
+
+/// A taken unit that cannot be lent.
+///
+/// It holds a place of the port's of which there are few, beside its staging place: with all of
+/// them taken the port leaves the next such unit in the ring, and what is behind it. So the engine
+/// keeps it for nothing: it copies it or gives it back in the round that staged it.
+#[must_use = "a taken unit is released: dropped, it leaves its place taken until the stop"]
+#[derive(Debug)]
+pub struct Joined<'id> {
     place: Index<PLACES>,
     brand: Brand<'id>,
 }
 
-impl UnitHandle<'_> {
+/// A unit the engine took.
+#[must_use = "a taken unit is released or lent"]
+#[derive(Debug)]
+pub enum UnitHandle<'id, H> {
+    /// It can be lent.
+    Lendable(Lendable<'id, H>),
+    /// It cannot.
+    Joined(Joined<'id>),
+}
+
+impl<H> UnitHandle<'_, H> {
     /// The unit's place.
     pub const fn place(&self) -> Index<PLACES> {
-        self.place
+        match self {
+            Self::Lendable(unit) => unit.place,
+            Self::Joined(unit) => unit.place,
+        }
+    }
+}
+
+impl<'id, H> From<Lendable<'id, H>> for UnitHandle<'id, H> {
+    fn from(unit: Lendable<'id, H>) -> Self {
+        Self::Lendable(unit)
+    }
+}
+
+impl<'id, H> From<Joined<'id>> for UnitHandle<'id, H> {
+    fn from(unit: Joined<'id>) -> Self {
+        Self::Joined(unit)
+    }
+}
+
+/// A taken unit of either kind, to read.
+#[derive(Debug)]
+pub enum UnitRef<'u, 'id, H> {
+    /// One that can be lent.
+    Lendable(&'u Lendable<'id, H>),
+    /// One that cannot.
+    Joined(&'u Joined<'id>),
+}
+
+impl<'u, 'id, H> From<&'u UnitHandle<'id, H>> for UnitRef<'u, 'id, H> {
+    fn from(unit: &'u UnitHandle<'id, H>) -> Self {
+        match unit {
+            UnitHandle::Lendable(unit) => Self::Lendable(unit),
+            UnitHandle::Joined(unit) => Self::Joined(unit),
+        }
+    }
+}
+
+impl<'u, 'id, H> From<&'u Lendable<'id, H>> for UnitRef<'u, 'id, H> {
+    fn from(unit: &'u Lendable<'id, H>) -> Self {
+        Self::Lendable(unit)
+    }
+}
+
+impl<'u, 'id, H> From<&'u Joined<'id>> for UnitRef<'u, 'id, H> {
+    fn from(unit: &'u Joined<'id>) -> Self {
+        Self::Joined(unit)
+    }
+}
+
+/// A taken unit of either kind, to write.
+#[derive(Debug)]
+pub enum UnitMut<'u, 'id, H> {
+    /// One that can be lent.
+    Lendable(&'u mut Lendable<'id, H>),
+    /// One that cannot.
+    Joined(&'u mut Joined<'id>),
+}
+
+impl<'u, 'id, H> From<&'u mut UnitHandle<'id, H>> for UnitMut<'u, 'id, H> {
+    fn from(unit: &'u mut UnitHandle<'id, H>) -> Self {
+        match unit {
+            UnitHandle::Lendable(unit) => Self::Lendable(unit),
+            UnitHandle::Joined(unit) => Self::Joined(unit),
+        }
+    }
+}
+
+impl<'u, 'id, H> From<&'u mut Lendable<'id, H>> for UnitMut<'u, 'id, H> {
+    fn from(unit: &'u mut Lendable<'id, H>) -> Self {
+        Self::Lendable(unit)
+    }
+}
+
+impl<'u, 'id, H> From<&'u mut Joined<'id>> for UnitMut<'u, 'id, H> {
+    fn from(unit: &'u mut Joined<'id>) -> Self {
+        Self::Joined(unit)
     }
 }
 
@@ -233,6 +341,12 @@ impl RingUnits {
 pub trait ReceivePort<'id>: PortBase<'id> {
     /// What the hardware observed of a unit.
     type Meta: RxMetadata;
+    /// The owner of a taken unit's buffer, which the port alone makes, as the unit is taken.
+    ///
+    /// Dropped, it brings the buffer home by itself, wherever that is: a round's opening takes
+    /// every buffer that came home. It says nothing of the unit's place, which is given back by a
+    /// round's close, or freed by the radio's stop.
+    type Held;
     /// A unit lent to the network, in place.
     type Lent;
     /// The port's staging places: every unit out of the ring is in one. At
@@ -243,31 +357,31 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// round takes one of them at least, so what landed before a moment is read after as many units or rounds.
     const RING: RingUnits;
 
-    /// Open a round: take what the network gave back; its count.
+    /// Open a round: take every buffer that came home, and free a lent unit's place for each that
+    /// has one; how many were freed.
     fn round_open(&mut self, seal: &Sealed, now: Instant) -> usize;
     /// Service the ring once: the places it staged into, in ring order. What a
     /// unit's metadata says of its key is said of the keys installed now
     /// ([`RxCryptoStatus`](crate::RxCryptoStatus)).
     fn round_service(&mut self, seal: &Sealed) -> StagedPlaces;
-    /// The unit staged at `place`.
-    fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> (&Staged<Self::Meta>, &[u8]);
-    /// Lend the unit at `place`, in place.
-    fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>) -> Self::Lent;
-    /// Write `addresses` into the unit at `place`, a unit taken and not
-    /// lent. The place is the port's, not the hardware's, from the unit's
-    /// staging to its return: the write reaches no DMA in flight.
-    ///
-    /// # Errors
-    ///
-    /// The twelve octets fall outside the unit's bytes; nothing was
-    /// written.
-    fn round_write_addresses(
-        &mut self,
-        seal: &Sealed,
-        place: Index<PLACES>,
-        addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit>;
-    /// Close the round: the units of `back` go back to the ring.
+    /// Take the unit staged at `place`: its head and evidence stay there. `None`: no unit is
+    /// staged there.
+    fn round_take(&mut self, seal: &Sealed, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
+    /// What the unit at `place` is and the evidence of it, whoever has its octets.
+    fn round_unit(&self, seal: &Sealed, place: Index<PLACES>) -> &Staged<Self::Meta>;
+    /// The octets of the unit that `held` owns.
+    fn round_held<'s>(&'s self, seal: &Sealed, held: &'s Self::Held) -> &'s [u8];
+    /// The octets of the unit that `held` owns, to write. They are the port's, not the hardware's,
+    /// from the unit's staging to its return: a write reaches no DMA in flight.
+    fn round_held_mut<'s>(&'s mut self, seal: &Sealed, held: &'s mut Self::Held) -> &'s mut [u8];
+    /// The octets of the unit at `place`, taken as [`Taken::Joined`].
+    fn round_joined(&self, seal: &Sealed, place: Index<PLACES>) -> &[u8];
+    /// The octets of the unit at `place`, taken as [`Taken::Joined`], to write.
+    fn round_joined_mut(&mut self, seal: &Sealed, place: Index<PLACES>) -> &mut [u8];
+    /// Lend the unit of `held`, taken from `place`, in place.
+    fn round_lend(&mut self, seal: &Sealed, place: Index<PLACES>, held: Self::Held) -> Self::Lent;
+    /// Close the round: the places of `back` are free, and what lies in one goes back to the ring.
+    /// The buffer of one that was taken as [`Taken::Lendable`] came home before.
     fn round_close(&mut self, seal: &Sealed, back: PlaceSet) -> Rest;
 }
 
@@ -361,7 +475,7 @@ pub struct Round<'p, 'id, P: ReceivePort<'id>> {
     staged: Option<StagedPlaces>,
     /// How many of them were given.
     next: u8,
-    /// The units to go back at the close.
+    /// The units to go back at the close: those staged and not given, and those released.
     back: PlaceSet,
     brand: Brand<'id>,
 }
@@ -402,9 +516,9 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         self.reclaimed
     }
 
-    /// The next staged unit, in ring order: the ring is serviced once a
+    /// The next staged unit, in ring order, taken from the port: the ring is serviced once a
     /// round, at the first call.
-    pub fn staged(&mut self) -> Option<Unit<'_, 'p, 'id, P>> {
+    pub fn staged(&mut self) -> Option<UnitHandle<'id, P::Held>> {
         let Self {
             port,
             seal,
@@ -412,30 +526,38 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             next,
             back,
             ..
-        } = &mut *self;
-        let staged = staged.get_or_insert_with(|| port.round_service(seal));
+        } = self;
+        let staged = staged.get_or_insert_with(|| {
+            let staged = port.round_service(seal);
+            for place in staged.places() {
+                // One not asked for goes back at the close.
+                *back = back.with(*place);
+            }
+            staged
+        });
         let place = *staged.places().get(usize::from(*next))?;
         *next = next.saturating_add(1);
-        // A unit not taken goes back at the close.
-        *back = back.with(place);
-        Some(Unit { round: self, place })
+        let taken = port.round_take(seal, place)?;
+        *back = back.without(place);
+        let brand = PhantomData;
+        Some(match taken {
+            Taken::Lendable(held) => Lendable { place, held, brand }.into(),
+            Taken::Joined => Joined { place, brand }.into(),
+        })
     }
 
-    /// A taken unit, read in place: its handle is made only for a place the
-    /// port staged, which is given up only at the handle's release or loan.
-    pub fn unit(&self, handle: &UnitHandle<'id>) -> Received<'_, P::Meta> {
-        self.read(handle.place)
-    }
-
-    /// The unit staged at `place`.
-    fn read(&self, place: Index<PLACES>) -> Received<'_, P::Meta> {
-        let (staged, bytes) = self.port.round_unit(&self.seal, place);
-        Received {
-            head: &staged.head,
-            meta: &staged.meta,
-            bytes,
-            lendable: staged.lendable,
-        }
+    /// A taken unit, read in place.
+    pub fn unit<'u>(&'u self, unit: impl Into<UnitRef<'u, 'id, P::Held>>) -> Received<'u, P::Meta>
+    where
+        P::Held: 'u,
+        'id: 'u,
+    {
+        let (place, bytes) = match unit.into() {
+            UnitRef::Lendable(unit) => (unit.place, self.port.round_held(&self.seal, &unit.held)),
+            UnitRef::Joined(unit) => (unit.place, self.port.round_joined(&self.seal, unit.place)),
+        };
+        let Staged { head, meta } = self.port.round_unit(&self.seal, place);
+        Received { head, meta, bytes }
     }
 
     /// Write the Ethernet addresses of a decapsulated MSDU into a taken
@@ -444,26 +566,35 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// # Errors
     ///
     /// The addresses fall outside the unit; nothing was written.
-    pub fn write_addresses(
-        &mut self,
-        handle: &UnitHandle<'id>,
+    pub fn write_addresses<'u>(
+        &'u mut self,
+        unit: impl Into<UnitMut<'u, 'id, P::Held>>,
         addresses: EthernetAddresses,
-    ) -> Result<(), OutsideTheUnit> {
-        self.port
-            .round_write_addresses(&self.seal, handle.place, addresses)
+    ) -> Result<(), OutsideTheUnit>
+    where
+        P::Held: 'u,
+        'id: 'u,
+    {
+        let bytes = match unit.into() {
+            UnitMut::Lendable(unit) => self.port.round_held_mut(&self.seal, &mut unit.held),
+            UnitMut::Joined(unit) => self.port.round_joined_mut(&self.seal, unit.place),
+        };
+        addresses.write(bytes)
     }
 
     /// Lend a taken unit to the network: it keeps its place.
-    pub fn lend(&mut self, handle: UnitHandle<'id>, lendable: Lendable) -> P::Lent {
-        let Lendable(()) = lendable;
-        let UnitHandle { place, brand: _ } = handle;
-        self.port.round_lend(&self.seal, place)
+    pub fn lend(&mut self, unit: Lendable<'id, P::Held>) -> P::Lent {
+        let Lendable {
+            place,
+            held,
+            brand: _,
+        } = unit;
+        self.port.round_lend(&self.seal, place, held)
     }
 
-    /// Release a taken unit: it goes back at the close.
-    pub fn release(&mut self, handle: UnitHandle<'id>) {
-        let UnitHandle { place, brand: _ } = handle;
-        self.back = self.back.with(place);
+    /// Release a taken unit: its buffer is home now, its place is free at the close.
+    pub fn release(&mut self, unit: impl Into<UnitHandle<'id, P::Held>>) {
+        self.back = self.back.with(unit.into().place());
     }
 
     /// Close the round: one return of everything not taken or released.
@@ -472,28 +603,6 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             port, seal, back, ..
         } = self;
         port.round_close(&seal, back)
-    }
-}
-
-/// A staged unit of a round, before the engine takes it.
-pub struct Unit<'r, 'p, 'id, P: ReceivePort<'id>> {
-    round: &'r mut Round<'p, 'id, P>,
-    place: Index<PLACES>,
-}
-
-impl<'id, P: ReceivePort<'id>> Unit<'_, '_, 'id, P> {
-    /// The unit read in place.
-    pub fn view(&self) -> Received<'_, P::Meta> {
-        self.round.read(self.place)
-    }
-
-    /// Take the unit: it stays in its place, and the engine names it.
-    pub fn take(self) -> UnitHandle<'id> {
-        self.round.back = self.round.back.without(self.place);
-        UnitHandle {
-            place: self.place,
-            brand: PhantomData,
-        }
     }
 }
 

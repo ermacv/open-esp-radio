@@ -1,7 +1,14 @@
-error[E0451]: fields `place` and `handle` of struct `oer_portable_memory_dma::arena::Loan` are private
-  --> tests/ui/arena_loan_is_not_made_by_its_fields.rs:43:12
+error: cannot construct `oer_portable_memory_dma::arena::Loan<_, _>` with struct literal syntax due to private fields
+  --> tests/ui/arena_loan_is_not_made_by_its_fields.rs:43:5
    |
-43 |     Loan { place, handle } // ui-error: E0451
-   |            ^^^^^  ^^^^^^ private field
+43 |     Loan { place, held } // ui-error: cannot construct `oer_portable_memory_dma::arena::Loan<_, _>` with struct literal syntax due t...
+   |     ^^^^   -----  ---- private field
    |            |
    |            private field
+   |
+   = note: ...and other private field `_came` that was not provided
+help: you might have meant to use the `of` associated function
+   |
+43 -     Loan { place, held } // ui-error: cannot construct `oer_portable_memory_dma::arena::Loan<_, _>` with struct literal syntax due to private fields
+43 +     Loan::of(_, _) // ui-error: cannot construct `oer_portable_memory_dma::arena::Loan<_, _>` with struct literal syntax due to private fields
+   |

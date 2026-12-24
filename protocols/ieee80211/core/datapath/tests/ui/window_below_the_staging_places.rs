@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{EngineOfStation, EngineAgreements};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
-use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelPort, StationModel};
+use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelHeld, ModelPort, StationModel};
 
 pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     'static,
@@ -17,7 +17,7 @@ pub type StationEngine<const WINDOW: usize> = EngineOfStation<
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, ModelCaps>, 1, 1, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_lower_mac::Station, ModelCaps, ModelHeld>, 1, 1, FRAMES, WINDOW>;
 
 // The model port stages into eight places: a window of seven leaves one free.
 #[cfg(not(ui_reject))]
