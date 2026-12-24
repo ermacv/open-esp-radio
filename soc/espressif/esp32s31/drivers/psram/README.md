@@ -6,8 +6,7 @@ port, `esp32s31/ip/iomux-mspi-pin`'s pads) and the clock tree's (`esp32s31/ip/hp
 `esp32s31/ip/pmu`, `esp32s31/ip/hp-alive-sys`), mapped into its MMU window from its first page
 and lent as one `&'static mut [u8]`.
 
-`bring_up` is lent the devices (`PsramDevices`, the analog bus off: it
-switches it on for the memory PLL's analog setting alone) and takes the
+`bring_up` is lent the devices (`PsramDevices`) and takes the
 PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value. It maps
 the PSRAM's size through the family's `mmu::map`, makes the mapped memory, its
 one unsafe site ([docs/unsafe.md](../../../../../docs/unsafe.md)), gives it to
@@ -17,8 +16,11 @@ the loan gives the owner back (`NotMapped`); one while the lines are dropped
 keeps the memory, since the engine may still drop them. No public function makes a
 slice from a range; the chip UI twins in `tests/chip-ui` hold it.
 
-The profile (`PsramProfile::octal`) takes the board's size and the memory
-PLL's analog setting; the supply, the two bus clocks' divider (the memory
+The memory PLL is powered, and the end of the calibration that it makes by itself
+is waited for (`psram-mpll-calibration`, a typed boot failure), before the controller's
+function clock is opened and any command leaves.
+
+The profile (`PsramProfile::octal`) takes the board's size; the supply, the two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the
 latencies are the driver's. The window's base is the chip facts' rendered
 `[memory] psram-window` (`oer-soc-espressif-esp32s31-knowledge`, through

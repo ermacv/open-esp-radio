@@ -5,11 +5,9 @@
 #[cfg(any(target_arch = "riscv32", test))]
 use core::num::NonZeroU32;
 
-use oer_portable_bus_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
@@ -160,28 +158,6 @@ fn cpu_rate(
         (Some(hz), false) => CpuRate::Integer(hz),
     }
 }
-
-/// The memory PLL's `I2C_MPLL_IR_CAL_EXT_CAP`, 3, written before the PLL
-/// is powered. Its meaning is not known: the vendor's loader writes it
-/// without a comment, and the ROM leaves 1 (three boards read in the ROM's
-/// download mode); kept until a stand run shows the PSRAM's clock without
-/// it.
-///
-/// SOURCE: ESP-IDF 9a97f6c5
-/// `components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:61`
-/// (`bootloader_hardware_init`, before the memory PLL is configured);
-/// the read of 1: `HW_S31_MPLL_ROUTE_20261220`.
-pub const MEMORY_PLL_IR_CAL_EXT_CAP: FieldValue<Request> = const {
-    match routed_field(
-        oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
-    ) {
-        Some(field) => match field.place(3) {
-            Some(value) => value,
-            None => panic!("3 fits the field"),
-        },
-        None => panic!("a host serves the memory PLL's block"),
-    }
-};
 
 #[cfg(test)]
 mod frequency_tests {

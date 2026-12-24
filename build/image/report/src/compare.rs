@@ -444,8 +444,8 @@ impl Comparison {
             out,
             "# {}: {} → {}",
             head.provenance.package,
-            base.provenance.commit,
-            head.provenance.commit
+            base.provenance.build(),
+            head.provenance.build()
         );
         push_line!(out, "\n## Memory");
         match &self.memory {
@@ -543,8 +543,8 @@ impl Comparison {
              <h1>{}</h1><div class=\"meta\">base <code>{}</code> · head <code>{}</code> · {}</div>",
             escape(&head.provenance.package),
             escape(&head.provenance.package),
-            escape(&base.provenance.commit),
-            escape(&head.provenance.commit),
+            escape(&base.provenance.build()),
+            escape(&head.provenance.build()),
             if self.same() {
                 "<b class=\"good\">same but for the times</b>"
             } else {

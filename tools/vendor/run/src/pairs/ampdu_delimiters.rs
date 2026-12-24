@@ -12,7 +12,7 @@
 use core::mem::MaybeUninit;
 
 use oer_analysis_journal_run::planes::Mark;
-use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_analysis_riscv_execute::{Memory, Reg, Segment};
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{AsWritten, JournalLog};
 use oer_portable_memory_dma::placed::Placed;
@@ -41,7 +41,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseb
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
 
 use super::rates::{Minted, with_port};
-use super::{Devices, Made, Pair, Start, Step, Structures};
+use super::{Devices, Made, Pair, Start, Step, Structures, structure};
 
 /// One case: the rate the aggregate is sent at, the recipient's minimum
 /// start spacing, and the octets of the frame's PSDU, its FCS among them.
@@ -173,6 +173,8 @@ pub const PAIR: Pair<Case> = Pair {
     arguments: |_| vec![(Reg::A0, FRAME.get())],
     structures: Some(Structures { given, left }),
     pointers: &[],
+    data: &[],
+    stack: |_| super::Unwritten::Refused,
     answers: super::Answers::Left,
     cases: &CASES,
     fill: 0,
@@ -194,25 +196,10 @@ const FLAGS: Address<Space> = Address::new(0xfffd_2000);
 const PEER: Address<Space> = Address::new(0xfffd_3000);
 const DESCRIPTOR: Address<Space> = Address::new(0xfffd_4000);
 const BUFFER: Address<Space> = Address::new(0xfffd_5000);
-/// The length of each.
-const BYTES: usize = 256;
-
 /// `DELI_NUM` and `CBW40_DELI_NUM` in the entry: the octets stored at
 /// `+0x124` and `+0x128`.
 const DELI_NUM: usize = 4;
 const CBW40_DELI_NUM: usize = 5;
-
-/// The segment at `base`, zero but each of `written`, an offset and its
-/// octets.
-fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
-    let mut bytes = vec![0; BYTES];
-    for &(offset, octets) in written {
-        for (to, from) in bytes.iter_mut().skip(offset).zip(octets) {
-            *to = *from;
-        }
-    }
-    Segment::new(base, Contents::Data(bytes))
-}
 
 /// The frame of `case` as the library hands it to the ROM:
 ///

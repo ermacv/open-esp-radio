@@ -23,6 +23,9 @@
 
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_wifi_mac_block::{
+    TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
+};
 use oer_portable_memory_dma::{DmaLayout, placed::Placed};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
@@ -50,27 +53,8 @@ const _: () = {
     }
 };
 
-/// The MIC the MAC appends after a frame's MPDU, by the frame's cipher.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxMic {
-    /// An open frame: no MIC.
-    None,
-    /// CCMP-128: eight octets (IEEE 802.11-2020 12.5.3.2).
-    Ccmp128,
-}
-
 /// The entry's bytes before a buffer's MPDU.
 pub const TX_ENTRY_BYTES: usize = WifiTxMetadataEntry::SIZE;
-
-/// The FCS the MAC appends after the MPDU and its MIC.
-pub const TX_FCS_BYTES: usize = 4;
-
-/// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
-/// FCS the MAC appends.
-pub const TX_TAIL_BYTES: usize = TX_CCMP_MIC_BYTES + TX_FCS_BYTES;
-
-/// The octets of a CCMP-128 MIC (IEEE Std 802.11-2020, 12.5.3.2).
-pub const TX_CCMP_MIC_BYTES: usize = 8;
 
 /// One transmit buffer: the eight-byte TX metadata entry at its floor, the
 /// MPDU's `BYTES` after it, then the MIC and FCS room.
@@ -119,8 +103,8 @@ impl<const N: usize, const BYTES: usize> TxRoom<N, BYTES> {
 
     /// The MPDU of the frame laid here, which no chain holds, for its
     /// writer to change: as long as it was laid, by its lay's answer `psdu`.
-    pub fn laid(&mut self, TxPsdu(length, _): TxPsdu<BYTES>) -> &mut [u8] {
-        length.prefix_mut(&mut self.bytes.mpdu)
+    pub fn laid(&mut self, psdu: TxPsdu<BYTES>) -> &mut [u8] {
+        psdu.mpdu().prefix_mut(&mut self.bytes.mpdu)
     }
 }
 
@@ -139,33 +123,6 @@ impl<const BYTES: usize> DmaLayout for TxBuffer<BYTES> {
 /// index. Declared by the image with the layout's `dma_static!`.
 pub type TxPlace<const N: usize, const BYTES: usize> =
     ([TxBuffer<BYTES>; N], [WifiTxDmaDescriptor; N]);
-
-/// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
-/// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
-/// most [`Self::MAX`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxPsdu<const BYTES: usize>(Length<BYTES>, TxMic);
-
-impl<const BYTES: usize> TxPsdu<BYTES> {
-    /// The longest PSDU of the buffer: its MPDU room and the tail.
-    pub const MAX: usize = BYTES + TX_TAIL_BYTES;
-
-    /// The PSDU of an MPDU of `mpdu` octets with `mic`.
-    pub const fn of(mpdu: Length<BYTES>, mic: TxMic) -> Self {
-        Self(mpdu, mic)
-    }
-
-    /// The octets.
-    pub const fn octets(self) -> usize {
-        // At most the room and the tail: `Self::MAX`.
-        let Self(mpdu, mic) = self;
-        let mic = match mic {
-            TxMic::None => 0,
-            TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
-        };
-        mpdu.get().saturating_add(TX_FCS_BYTES).saturating_add(mic)
-    }
-}
 
 /// The entry's fields a publication writes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -1,6 +1,5 @@
 //! The finite MAC BlockAck register leaves.
 
-use crate::types::MacTxQueueIndex;
 use oer_ip_espressif_wifi_mac_block::registers::BlockAck;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
@@ -11,65 +10,6 @@ use super::{
     MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, WifiRadioRegisters,
     element,
 };
-
-/// The BlockAck positions one TX queue's result bank captures: the
-/// `BITMAP` fields of its low and its high word.
-///
-/// SOURCE: register model `TX_BLOCK_ACK_BITMAP_LOW_Qn` and
-/// `TX_BLOCK_ACK_BITMAP_HIGH_Qn` (`BLOB_LIBPP_DBG_READ_RX_BA`), both read by
-/// `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
-pub const TX_BLOCK_ACK_BITMAP_BITS: u32 =
-    oer_ip_espressif_wifi_mac_block::registers::tx_block_ack_bitmap_low_q0::BITMAP_WIDTH
-        + oer_ip_espressif_wifi_mac_block::registers::tx_block_ack_bitmap_high_q0::BITMAP_WIDTH;
-
-/// Result sampled for one completed TX hardware queue.
-///
-/// SOURCE: complete `libpp[hal_debug.o]::dbg_read_rx_ba`.
-/// The hot TX completion path samples the three BlockAck payload words plus
-/// the independent hardware result bit. Use [`TxBlockAckDiagnosticSnapshot`]
-/// when the transmitter address and queues four through seven are needed for
-/// diagnostics.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct TxBlockAckObservation {
-    pub(crate) control: u8,
-    pub(crate) starting_sequence: u16,
-    pub(crate) bitmap: u64,
-    pub(crate) block_ack_received: bool,
-}
-
-/// Semantic TX BlockAck payload sampled without adjacent validity state.
-///
-/// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxBlockAckPayload {
-    control: u8,
-    starting_sequence: u16,
-    bitmap: u64,
-}
-
-impl TxBlockAckPayload {
-    pub const fn control(self) -> u8 {
-        self.control
-    }
-
-    pub const fn starting_sequence(self) -> u16 {
-        self.starting_sequence
-    }
-
-    pub const fn bitmap(self) -> u64 {
-        self.bitmap
-    }
-
-    /// Low word of the protocol bitmap for the vendor-shaped validation ABI.
-    pub const fn bitmap_low(self) -> u32 {
-        self.bitmap as u32
-    }
-
-    /// High word of the protocol bitmap for the vendor-shaped validation ABI.
-    pub const fn bitmap_high(self) -> u32 {
-        (self.bitmap >> 32) as u32
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InternalTxBlockAckSnapshot {
@@ -264,57 +204,7 @@ fn commit_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>) {
     });
 }
 
-/// The three words copied by `hal_mac_tx_get_blockack` for queues zero to
-/// three: control, starting sequence and the bitmap's two halves.
-macro_rules! tx_block_ack_words {
-    ($block:expr, $control:ident, $bitmap_low:ident, $bitmap_high:ident) => {{
-        let control = $block.$control();
-        (
-            control.tid_or_control().to_u8(),
-            control.starting_sequence().to_u16(),
-            $block.$bitmap_low().bitmap(),
-            $block.$bitmap_high().bitmap(),
-        )
-    }};
-}
-
 impl<M: MacPlacement> WifiRadioRegisters<M> {
-    /// Sample the three words copied by `hal_mac_tx_get_blockack`.
-    pub fn read_tx_block_ack_payload(&self, queue: MacTxQueueIndex) -> TxBlockAckPayload {
-        let block = &self.mac.block_ack;
-        let (control, starting_sequence, bitmap_low, bitmap_high) = match queue {
-            MacTxQueueIndex::Zero => tx_block_ack_words!(
-                block,
-                read_tx_block_ack_control_sequence_q0,
-                read_tx_block_ack_bitmap_low_q0,
-                read_tx_block_ack_bitmap_high_q0
-            ),
-            MacTxQueueIndex::One => tx_block_ack_words!(
-                block,
-                read_tx_block_ack_control_sequence_q1,
-                read_tx_block_ack_bitmap_low_q1,
-                read_tx_block_ack_bitmap_high_q1
-            ),
-            MacTxQueueIndex::Two => tx_block_ack_words!(
-                block,
-                read_tx_block_ack_control_sequence_q2,
-                read_tx_block_ack_bitmap_low_q2,
-                read_tx_block_ack_bitmap_high_q2
-            ),
-            MacTxQueueIndex::Three => tx_block_ack_words!(
-                block,
-                read_tx_block_ack_control_sequence_q3,
-                read_tx_block_ack_bitmap_low_q3,
-                read_tx_block_ack_bitmap_high_q3
-            ),
-        };
-        TxBlockAckPayload {
-            control,
-            starting_sequence,
-            bitmap: block_ack_bitmap(bitmap_low, bitmap_high),
-        }
-    }
-
     /// Program one ordinary receive BlockAck entry.
     ///
     /// SOURCE: complete `libpp[hal_ampdu.o]::hal_agreement_add_rx_ba`, size `0x12e`.
@@ -573,35 +463,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             bitmap_status,
             bitmap_load,
         })
-    }
-
-    /// Sample the TX BlockAck payload and its independent validity result.
-    pub(crate) fn read_tx_block_ack_observation(
-        &self,
-        queue: MacTxQueueIndex,
-    ) -> TxBlockAckObservation {
-        let block = &self.mac.block_ack;
-        let payload = self.read_tx_block_ack_payload(queue);
-        let block_ack_received = match queue {
-            MacTxQueueIndex::Zero => block
-                .read_tx_block_ack_transmitter_address_high_q0()
-                .block_ack_received(),
-            MacTxQueueIndex::One => block
-                .read_tx_block_ack_transmitter_address_high_q1()
-                .block_ack_received(),
-            MacTxQueueIndex::Two => block
-                .read_tx_block_ack_transmitter_address_high_q2()
-                .block_ack_received(),
-            MacTxQueueIndex::Three => block
-                .read_tx_block_ack_transmitter_address_high_q3()
-                .block_ack_received(),
-        };
-        TxBlockAckObservation {
-            control: payload.control(),
-            starting_sequence: payload.starting_sequence(),
-            bitmap: payload.bitmap(),
-            block_ack_received,
-        }
     }
 
     /// Sample the standalone internal WDEVTXBA result.

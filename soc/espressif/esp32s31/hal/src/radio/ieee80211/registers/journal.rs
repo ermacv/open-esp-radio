@@ -28,6 +28,20 @@ pub fn with_mac<'l, A: Answers, M: Copy, R>(
     Ok(run(&mut WifiRadioRegisters::hooked(log, memories)?))
 }
 
+/// Give `run` the unit's MAC over `memories` of `log`: for a procedure that is
+/// the unit's alone.
+///
+/// # Errors
+///
+/// A memory shorter than its block's window.
+pub fn with_unit<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut oer_ip_espressif_wifi_mac_block::Mac<Hooked<'l, JournalLog<A, M>>>) -> R,
+) -> Result<R, HostTooSmall> {
+    with_mac(log, memories, |registers| run(&mut registers.mac))
+}
+
 /// What a run of the MAC holds and its stop needs, all over one journal: the
 /// radio's domain, the MAC's registers taken as clocked, the
 /// receive walker's registers and the two interrupt banks.

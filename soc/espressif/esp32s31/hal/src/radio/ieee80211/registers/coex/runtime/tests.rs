@@ -1,11 +1,12 @@
 //! The coexistence runtime leaves, against the generated accessors with literal
 //! values, over words of zeros and of ones.
 
+use oer_ip_espressif_wifi_mac_block::Pti;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 
+use crate::radio::ieee80211::registers::WifiRadioRegisters;
 use crate::radio::ieee80211::registers::journal::with_mac;
-use crate::radio::ieee80211::registers::{MacPti, WifiRadioRegisters};
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 type Log = JournalLog<AsWritten, Unmarked>;
@@ -29,7 +30,7 @@ fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers
 
 #[test]
 fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
-    let (first, second) = (MacPti::new(5), MacPti::new(9));
+    let (first, second) = (Pti::new(5), Pti::new(9));
     same(
         |registers| {
             registers.set_rx_beacon_pti(first.expect("a PTI"), second.expect("a PTI"));
