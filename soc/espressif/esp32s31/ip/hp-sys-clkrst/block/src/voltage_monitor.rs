@@ -3,7 +3,10 @@
 //!
 //! Its two words hold the block's resets too, and no operation here gives one: a reset
 //! would clear the enable of monitor 0, and the vendor warns that setting it again can
-//! stick the count. Every reset that starts the bootstrap again resets the block itself.
+//! stick the count. A reset of the harts' system or a wider one resets the block itself. A
+//! reset of a hart alone, the debugger's, is of a level that reaches no block, so the
+//! bootstrap starts with this one running: the loop's start sets it up over that, its timer
+//! stopped first.
 //!
 //! SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`pvt_ctrl_config`).
 
@@ -11,6 +14,9 @@ use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, hp_sys_clkrst::HpSysClkrstPvt, instances,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// The function clock's divider.
 ///

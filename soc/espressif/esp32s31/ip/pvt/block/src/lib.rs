@@ -5,8 +5,10 @@
 //! partition, and its atoms.
 //!
 //! Its monitor counts the delay cells that a clock's edge passes: fewer on a slow die, at a
-//! low voltage. Its loop holds that count between two limits by moving the codes of the
-//! harts' regulator and of the LP system's, which follow it while the PMU's select says so.
+//! low voltage. Its loop moves the codes of the harts' regulator and of the LP system's,
+//! which follow it while the PMU's select says so, to bring that count between two limits. It
+//! holds it there at rest; what is shorter than its filters, as a load's dips are, it does
+//! not answer (HW_S31_VOLTAGE_LOOP_UNDER_LOAD_20261224).
 //! Its charge pump has a limit of its own.
 //!
 //! An atom is one register sequence without a decision and without a wait: the order of

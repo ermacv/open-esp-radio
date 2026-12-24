@@ -8,18 +8,23 @@
 //! [`start`] gives the loop the drive and lets it run, and its guard,
 //! [`AutomaticVoltage`], is the loop running: its destructor gives the drive back to the
 //! PMU's register at its known code and stops the loop. A start that fails half way ends
-//! the same way.
+//! the same way. A program that hands the chip to the next one ends the guard by
+//! [`AutomaticVoltage::hand_off`], which leaves the loop running.
 //!
 //! The loop's clocks come from the BBPLL, which stays on while it runs.
 //! [`hold_baseband_pll`] holds that PLL on purpose, and [`start`] asks for its proof.
 //!
 //! **While the harts run from a PLL.** The vendor stops the loop when the CPU goes to the
-//! crystal and before a sleep, and starts it after. No code here changes the CPU's clock
+//! crystal, as it does before a sleep, and starts it after. No code here changes the CPU's clock
 //! behind the bootstrap; the light sleep does not take the loop down yet, and keeps the
 //! PLLs and every domain on.
 //!
-//! SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP; `HW_S31_VOLTAGE_MONITOR_20261224` (what the count
-//! and the codes read on three boards).
+//! **It holds the count at rest.** Under a load of both harts the count dips below the lower
+//! limit, a third of the time and more, and the codes stay: the dips do not pass the loop's
+//! filters. The vendor's program dips too.
+//!
+//! SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP; HW_S31_VOLTAGE_MONITOR_20261224 (what the count
+//! and the codes read on three boards); HW_S31_VOLTAGE_LOOP_UNDER_LOAD_20261224.
 
 #[cfg(test)]
 extern crate std;
@@ -88,11 +93,11 @@ pub struct Waits {
     pub settle: BootWait,
     /// Behind the loop's start, before its pump.
     pub loop_start: BootWait,
-    /// Behind the whole start: the loop has reached its codes.
-    pub reached: BootWait,
+    /// Behind the whole start. The loop still moves its codes then: it comes to rest later.
+    pub started: BootWait,
 }
 
-/// What the loop has come to, for a diagnostic record.
+/// What the loop has now, for a diagnostic record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Reading {
     /// The codes that drive the two regulators.
@@ -109,6 +114,8 @@ pub struct Reading {
 ///
 /// **A departure.** The vendor's stop leaves the regulators at the loop's last code. Ours
 /// gives them back before the loop stops, so that nothing runs at a code that no one moves.
+///
+/// [`Self::hand_off`] is the other end: the loop runs on for the next program.
 #[must_use = "letting it go stops the loop"]
 pub struct AutomaticVoltage<
     'a,
@@ -117,9 +124,25 @@ pub struct AutomaticVoltage<
     R: Placement = clkrst::Placed,
 > {
     devices: Devices<'a, P, Q, R>,
+    end: End,
+}
+
+/// What the guard's end does with the loop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum End {
+    /// Stops it.
+    Stops,
+    /// Leaves it to the next program.
+    LeavesItRunning,
 }
 
 impl<P: Placement, Q: Placement, R: Placement> AutomaticVoltage<'_, P, Q, R> {
+    /// Hand the loop to the next program: it runs on, and the regulators follow it. Writes
+    /// nothing. The last step of a program that jumps to another and never comes back.
+    pub fn hand_off(mut self) {
+        self.end = End::LeavesItRunning;
+    }
+
     /// The codes and the count now. Writes nothing.
     pub fn read(&self) -> Reading {
         Reading {
@@ -131,6 +154,10 @@ impl<P: Placement, Q: Placement, R: Placement> AutomaticVoltage<'_, P, Q, R> {
 
 impl<P: Placement, Q: Placement, R: Placement> Drop for AutomaticVoltage<'_, P, Q, R> {
     fn drop(&mut self) {
+        match self.end {
+            End::Stops => {}
+            End::LeavesItRunning => return,
+        }
         let Devices {
             supply,
             monitor,
@@ -166,7 +193,10 @@ where
     C: Clock<Boot> + ?Sized,
 {
     // The guard first: every way out below is its stop.
-    let mut running = AutomaticVoltage { devices };
+    let mut running = AutomaticVoltage {
+        devices,
+        end: End::Stops,
+    };
     let Devices {
         supply,
         monitor,
@@ -183,6 +213,6 @@ where
     monitor.set_up_pump();
     deadline.hold(waits.settle)?;
     monitor.start_pump();
-    deadline.hold(waits.reached)?;
+    deadline.hold(waits.started)?;
     Ok(running)
 }

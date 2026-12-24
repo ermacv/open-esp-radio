@@ -514,7 +514,7 @@ fn the_supply_s_line_names_the_level_taken_and_the_codes_read() {
 
 #[test]
 fn the_voltage_s_line_names_what_drives_and_what_the_loop_came_to() {
-    use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopReached};
+    use oer_soc_espressif_family_boot::voltage::{CoreVoltage, LoopStarted};
     let line = |by| {
         let mut text = std::vec::Vec::new();
         VoltageRecord(by).write(|bytes| text.extend_from_slice(bytes));
@@ -522,7 +522,7 @@ fn the_voltage_s_line_names_what_drives_and_what_the_loop_came_to() {
     };
     assert_eq!(line(CoreVoltage::Fixed), "OER_BOOT core-voltage=fixed\r\n");
     assert_eq!(
-        line(CoreVoltage::Automatic(LoopReached {
+        line(CoreVoltage::Automatic(LoopStarted {
             harts: 23,
             lp_system: 31,
             count: 148,

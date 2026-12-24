@@ -187,8 +187,8 @@ pub const VOLTAGE_WAITS: oer_soc_espressif_esp32s31_drivers_automatic_voltage::W
                 Err(_) => panic!("a boot wait has a nonzero bound"),
             }
         },
-        reached: const {
-            match BootWait::new("voltage-reached", Duration::from_millis(1)) {
+        started: const {
+            match BootWait::new("voltage-started", Duration::from_millis(1)) {
                 Ok(wait) => wait,
                 Err(_) => panic!("a boot wait has a nonzero bound"),
             }
@@ -199,7 +199,7 @@ const _: () = {
     let budget = boot::BOOT_BUDGET;
     if !budget.admits(VOLTAGE_WAITS.settle)
         || !budget.admits(VOLTAGE_WAITS.loop_start)
-        || !budget.admits(VOLTAGE_WAITS.reached)
+        || !budget.admits(VOLTAGE_WAITS.started)
     {
         panic!("the boot budget admits the automatic voltage's settles");
     }

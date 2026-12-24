@@ -8,12 +8,13 @@ pub enum CoreVoltage {
     /// The code computed for every chip: this one carries no calibration for the loop.
     Fixed,
     /// The voltage monitor's loop.
-    Automatic(LoopReached),
+    Automatic(LoopStarted),
 }
 
-/// What the loop had come to when its start ended.
+/// What the loop had when its start ended. It moves on from there: its codes come to rest
+/// later, behind the boot's line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct LoopReached {
+pub struct LoopStarted {
     /// The code of the harts' regulator.
     pub harts: u8,
     /// The code of the LP system's regulator.

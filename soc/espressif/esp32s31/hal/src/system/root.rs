@@ -37,8 +37,8 @@ use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     ownership::{
-        BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
-        SocPeripherals, WatchdogPeripherals,
+        BootPeripherals, CoreVoltagePeripherals, InterruptMatrixPeripherals,
+        MacLocalTimePeripherals, Partitions, SocPeripherals, WatchdogPeripherals,
     },
 };
 
@@ -277,12 +277,7 @@ impl Root {
                 mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
             supply_fuses: SupplyFuseRegisters::new(supply_fuses),
-            core_voltage: CoreVoltageParts {
-                supply: CoreSupply::new(core_voltage.pmu_core_supply),
-                monitor: VoltageMonitor::new(core_voltage.pvt_loop),
-                clock: VoltageMonitorClock::new(core_voltage.hp_sys_clkrst_pvt),
-                fuses: CoreFuseRegisters::new(core_voltage.core_fuses),
-            },
+            core_voltage: CoreVoltageParts::new(core_voltage),
             cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
@@ -316,9 +311,7 @@ impl Root {
             // The measured supply: the bootstrap read it for the memory this program runs
             // from.
             supply_fuses: _,
-            // The regulators of the harts and of the LP system, and the loop that drives
-            // them on a calibrated chip: the bootstrap's, running for the program's life.
-            core_voltage: _,
+            core_voltage,
             entropy,
             reset_cause,
             watchdog,
@@ -495,6 +488,7 @@ impl Root {
                 efuse: EfuseRegisters::new(efuse),
                 entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
+                core_voltage: CoreVoltageParts::new(core_voltage),
                 reset_cause: ResetCauseRegisters::new(reset_cause),
                 hart1: {
                     let (line, irq) = FromCpu1::new(software_interrupt_1);
@@ -551,6 +545,18 @@ pub struct CoreVoltageParts {
     pub clock: VoltageMonitorClock,
     /// What the chip's maker measured of the two codes.
     pub fuses: CoreFuseRegisters,
+}
+
+impl CoreVoltageParts {
+    /// The devices over their partitions, as they stand.
+    const fn new(parts: CoreVoltagePeripherals) -> Self {
+        Self {
+            supply: CoreSupply::new(parts.pmu_core_supply),
+            monitor: VoltageMonitor::new(parts.pvt_loop),
+            clock: VoltageMonitorClock::new(parts.hp_sys_clkrst_pvt),
+            fuses: CoreFuseRegisters::new(parts.core_fuses),
+        }
+    }
 }
 
 /// The bootstrap's unstarted owners: console, timer, the SoC initializer,

@@ -14,8 +14,9 @@
 //! release writes a known value. Nothing is read first and kept.
 //!
 //! - **160 MHz reference**: not the radio's. Its parent BBPLL is the
-//!   bootstrap's, and the console's PLL chain hangs on the gate: a hold
-//!   opens it, and a release writes nothing.
+//!   bootstrap's, and two others hang on the gate: the console's PLL chain and, on a
+//!   calibrated chip, the loop of the automatic voltage, which counts its period from it. So
+//!   a hold opens it, and a release writes nothing.
 //! - **Analog-I2C master, coexistence**: the root's clock links of
 //!   `I2C_ANA_MST` (`master`) and `COEX` (`function`), through their
 //!   generated controls; the radio's at run time. A release closes them.

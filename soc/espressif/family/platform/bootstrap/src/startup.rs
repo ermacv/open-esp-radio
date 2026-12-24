@@ -204,6 +204,8 @@ pub trait BootProfile: Sized {
         ),
         BootFailure,
     >;
+    /// Leave the loop of `kept` running for the runtime. Writes nothing.
+    fn hand_off_voltage(kept: Self::VoltageKept<'_>);
     /// Measure the slow clock the RTC watchdog counts with the chip's slow
     /// clock driver, over its devices in `owner`.
     ///
@@ -428,9 +430,11 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         deadline,
     ));
     crate::cpu_clock_started::<B::Port>(start);
-    // The loop runs from here on, for the runtime too: its guard stays in this frame, which
-    // the jump at the end never leaves.
-    let (_driven, driving) = checked::<B, _>(B::automatic_voltage(
+    // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
+    // it before the CPU's clock is raised; here the harts run at their full rate already, at
+    // the regulators' known code, which `cpu_clock` wrote first.
+    // SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`pmu_init`).
+    let (driven, driving) = checked::<B, _>(B::automatic_voltage(
         &mut voltage,
         &mut clock,
         &mut active,
@@ -520,7 +524,12 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, deadline));
     // SAFETY: this function's caller promises the image, its entry, the
     // publication by `B` above, the hart and its disabled interrupts.
-    unsafe { crate::hand_off::<B::Port, ENTRY>(image, || B::hand_off_watchdogs(watchdogs)) }
+    unsafe {
+        crate::hand_off::<B::Port, ENTRY>(image, || {
+            B::hand_off_voltage(driven);
+            B::hand_off_watchdogs(watchdogs);
+        })
+    }
 }
 
 #[cfg(target_arch = "riscv32")]
