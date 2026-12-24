@@ -16,6 +16,7 @@ oer_protocols_hil_protocol::messages! {
     endpoint Looks = "hart-1/looks" => Looked;
     endpoint Stray = "hart-1/stray" => Strayed;
     endpoint TrapBoth = "hart-1/trap" => Trapping;
+    endpoint Lock = "hart-1/lock" => Locking;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
     topic Missed = "hart-1/missed";
@@ -23,6 +24,7 @@ oer_protocols_hil_protocol::messages! {
     topic Looked = "hart-1/looked";
     topic Strayed = "hart-1/strayed";
     topic Trapping = "hart-1/trapping";
+    topic Locking = "hart-1/locking";
     topic Hanging = "hart-1/hanging";
 }
 
@@ -166,6 +168,17 @@ pub struct TrapBoth;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Trapping;
 
+/// Hart 1 traps, stops hart 0 and locks in its hook.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Lock(pub u8);
+
+/// It is told to: the two saved program counters and the stall word, as this start found them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Locking {
+    pub saved: [u32; 2],
+    pub stall: u32,
+}
+
 /// Hart 1 keeps its executor for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Hang;
@@ -188,6 +201,7 @@ oer_protocols_hil_agent::service! {
         Looks(Looks) => command looks,
         Stray(Stray) => command stray,
         TrapBoth(TrapBoth) => command trap,
+        Lock(Lock) => command lock,
         Hang(Hang) => command hang,
     }
 }

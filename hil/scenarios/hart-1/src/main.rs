@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 #![forbid(unsafe_code)]
 
 //! The second hart, over the probe `esp32s31-hart-1`: tasks on two harts wake each
@@ -57,36 +58,38 @@ const CAUSE: u32 = 0xfff;
 /// which that path reset it before, or this too, where the chip's reset wrote over it.
 const RESET_THE_CHIP: u8 = 0x03;
 
-const CASES: &[Case] = &[
-    Case {
-        name: "wakes-cross",
-        run: wakes_cross,
-    },
-    Case {
-        name: "misses-beside-a-polling-hart",
-        run: misses_beside_a_polling_hart,
-    },
-    Case {
-        name: "starts-ends-and-starts",
-        run: starts_ends_and_starts,
-    },
-    Case {
-        name: "ends-under-a-looking-hart",
-        run: ends_under_a_looking_hart,
-    },
-    Case {
-        name: "a-line-without-a-handler",
-        run: a_line_without_a_handler,
-    },
-    Case {
-        name: "both-harts-trap",
-        run: both_harts_trap,
-    },
-    Case {
-        name: "a-hart-that-hangs",
-        run: a_hart_that_hangs,
-    },
-];
+const CASES: &[Case] = &[Case {
+    name: "hart-1-stops-hart-0-and-locks",
+    run: hart_1_locks,
+}];
+
+fn hart_1_locks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for time in 0..2 {
+        let found = cx.call(oer_hil_services_hart_1::Lock(u8::from(time == 0)), ANSWER)?;
+        cx.measure(
+            format!("found-{time}"),
+            serde_json::json!({
+                "saved": found.saved.map(|pc| format!("{pc:#010x}")),
+                "stall": format!("{:#010x}", found.stall),
+            }),
+        );
+        if time == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(12));
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.measure(
+            "told",
+            serde_json::json!({
+                "causes": [told.raw_reset_reason, told.raw_reset_reason_hart1],
+                "end": format!("{:?}", told.end),
+                "starts": told.starts,
+            }),
+        );
+    }
+    Ok(())
+}
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])

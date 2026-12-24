@@ -109,7 +109,9 @@ fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
         // SAFETY: `rom[]::g_saved_pc`, two words that lie in SRAM above everything that this
         // image and its bootstrap place; nobody writes them now.
         #[allow(unsafe_code)]
-        unsafe { core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2]) }
+        unsafe {
+            core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2])
+        }
     };
     let last = chip.last();
     let (chip, irq, mut hart) = chip.adopt(InterruptTable)?;

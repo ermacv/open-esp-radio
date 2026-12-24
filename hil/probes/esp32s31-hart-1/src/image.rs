@@ -85,6 +85,7 @@ enum Order {
     Looks(u32),
     Stray(Which),
     Trap,
+    Lock,
     Hang,
 }
 
@@ -124,13 +125,33 @@ enum Does {
 oer_soc_espressif_esp32s31_composition::entry!(main);
 second!(Second: &'static mut Parts => second, table InterruptTable);
 
-fn main(chip: Chip) -> ! {
+placed_static! {
+    static LOCKS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false), in critical_data "locks";
+}
+
+/// Its hook traps in the handler, where it was asked to, after the other hart was stopped.
+struct Locks;
+impl oer_soc_espressif_esp32s31_composition::start::Observe for Locks {
+    #[inline(always)]
+    fn exception(
+        _: &oer_soc_espressif_esp32s31_composition::start::Claim<'_>,
+        _: &oer_soc_espressif_esp32s31_composition::start::TrapFrame,
+        _: oer_soc_espressif_esp32s31_composition::start::Stopped<'_, '_>,
+        _: &mut oer_soc_espressif_esp32s31_composition::start::Beside<'_>,
+    ) {
+        if LOCKS.load(core::sync::atomic::Ordering::Relaxed) {
+            oer_portable_machine_riscv::illegal_instruction()
+        }
+    }
+}
+
+fn main(chip: Chip<Locks>) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
 /// Bring the probe up and run it for good.
-fn start(chip: Chip) -> Result<Infallible, StartFault> {
+fn start(chip: Chip<Locks>) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, mut hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
@@ -401,6 +422,17 @@ impl Bench<'_> {
                         .await;
                     harts::trap(&self.timer, at)
                 }
+                Order::Lock => {
+                    // The answer goes out before it.
+                    let at = self.after(Duration::from_millis(100));
+                    LOCKS.store(true, core::sync::atomic::Ordering::Relaxed);
+                    asking.trap(at);
+                    loop {
+                        self.timer
+                            .wait_until(self.after(Duration::from_millis(5)))
+                            .await;
+                    }
+                }
                 Order::Hang => break asking.hang(),
             }
         };
@@ -595,6 +627,21 @@ impl service::Commander for Ordering {
     async fn trap(&mut self, _: TrapBoth) -> Trapping {
         self.order.ready().await.send(Order::Trap);
         Trapping
+    }
+
+    async fn lock(&mut self, go: service::Lock) -> service::Locking {
+        if go.0 != 0 {
+            self.order.ready().await.send(Order::Lock);
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: two words of SRAM that nobody writes, and a PMU word without a read's effect.
+        let (saved, stall) = unsafe {
+            (
+                core::ptr::read_volatile(0x2f07_fff8 as *const [u32; 2]),
+                core::ptr::read_volatile(0x2070_41ec as *const u32),
+            )
+        };
+        service::Locking { saved, stall }
     }
 
     async fn hang(&mut self, _: Hang) -> Hanging {
