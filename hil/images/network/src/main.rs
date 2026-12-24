@@ -12,6 +12,8 @@ mod start;
 fn main() {}
 
 #[cfg(any(target_arch = "riscv32", test))]
+mod cable;
+#[cfg(any(target_arch = "riscv32", test))]
 mod channel;
 #[cfg(any(target_arch = "riscv32", test))]
 mod echo;
